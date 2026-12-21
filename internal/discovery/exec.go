@@ -100,6 +100,7 @@ func (ExecutableScanner) Scan(ctx context.Context, in *Input, _ *Result) (*Resul
 		probeAllow[strings.ToLower(n)] = true
 	}
 	seenResolved := map[string]bool{}
+	var skipped []string // programs named like an agent that are not it
 	for _, w := range wantedBinaries(in.Registry) {
 		first := true
 		for _, d := range dirs {
@@ -130,13 +131,31 @@ func (ExecutableScanner) Scan(ctx context.Context, in *Input, _ *Result) (*Resul
 				if inPath[d] {
 					where = "found on PATH"
 				}
+				var verdict identVerdict
+				if w.agentID != "" || w.agentTool {
+					verdict = identify(in, w.name, p, resolved)
+					switch verdict.state {
+					case identOther, identUnconfirmed:
+						skipped = append(skipped, p+": "+verdict.why)
+						continue
+					}
+				}
 				exe := executableEntity(in, w.name, w.category, p, resolved, where, &problems)
+				if verdict.state == identShim {
+					exe.Attributes.Category = "launcher"
+					exe.Evidence = append(exe.Evidence, ev(scannerExec, verdict.why, contracts.BasisInferred, resolved, ""))
+					b.entity(exe)
+					continue
+				}
+				if verdict.state == identConfirmed {
+					exe.Evidence = append(exe.Evidence, ev(scannerExec, "confirmed as "+w.name+": "+verdict.why, contracts.BasisObserved, resolved, ""))
+				}
 				if in.ProbeVersions && probeAllow[strings.ToLower(w.name)] {
 					probeVersion(ctx, in, &exe, p)
 				}
 				b.entity(exe)
 				if first {
-					linkAgentBinary(in, b, w, exe)
+					linkAgentBinary(in, b, w, exe, verdict)
 				}
 				first = false
 			}
@@ -163,6 +182,11 @@ func (ExecutableScanner) Scan(ctx context.Context, in *Input, _ *Result) (*Resul
 		b.entity(exe)
 		b.edge(exe.ID, contracts.RelLaunches, contracts.EntityID(m.Kind, m.IdentityKey), contracts.EdgeConfigured,
 			ev(scannerExec, "manual entry declares this executable", contracts.BasisDeclared, p, ""))
+	}
+	if len(skipped) > 0 {
+		b.cover(scannerExec, "agent-name-matches", contracts.CoveragePartial,
+			"not listed, because they are not (or could not be confirmed as) the agent with that name: "+strings.Join(sortedUnique(skipped), "; ")+
+				". If one of them is an agent, register it with 'thrianta inventory add'")
 	}
 	if len(problems) > 0 {
 		b.cover(scannerExec, "path", contracts.CoveragePartial, strings.Join(sortedUnique(problems), "; "))
@@ -201,17 +225,27 @@ func executableEntity(in *Input, name, category, p, resolved, where string, prob
 	return exe
 }
 
-func linkAgentBinary(in *Input, b *builder, w wanted, exe contracts.Entity) {
+func linkAgentBinary(in *Input, b *builder, w wanted, exe contracts.Entity, v identVerdict) {
 	var agent contracts.Entity
+	confirm := ev(scannerExec, "program "+w.name+" "+v.why, contracts.BasisInferred, exe.Path, "")
+	if v.state == identConfirmed {
+		confirm = ev(scannerExec, "program "+w.name+" confirmed: "+v.why, contracts.BasisObserved, exe.Path, "")
+	}
 	switch {
 	case w.agentID != "":
 		e, _ := in.Registry.ByID(w.agentID)
 		agent = agentEntity(e)
 		agent.Evidence = []contracts.Evidence{ev(scannerExec, "agent executable "+w.name+" present", contracts.BasisObserved, exe.Path, "")}
+		if v.state != identNoRule {
+			agent.Evidence = append(agent.Evidence, confirm)
+		}
 	case w.agentTool:
 		agent = contracts.NewEntity(contracts.KindAgent, w.name, w.name)
 		agent.Attributes.SupportsHooks = "unknown"
 		agent.Evidence = []contracts.Evidence{ev(scannerExec, "binary name matches a known agent CLI (no registry entry)", contracts.BasisInferred, exe.Path, "")}
+		if v.state != identNoRule {
+			agent.Evidence = append(agent.Evidence, confirm)
+		}
 		b.cover(scannerExec, "agent:"+w.name, contracts.CoveragePartial, "known only by its program name: its config files, MCP servers and credentials are not parsed (no verified config locations in the registry); register it with 'thrianta inventory add --config ...' to include them")
 	default:
 		return

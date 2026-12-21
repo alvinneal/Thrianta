@@ -106,6 +106,14 @@
       "evidence": [
         {
           "scanner": "executable",
+          "fact": "confirmed as codex: installed from npm package @openai/codex",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Roaming/npm/codex.cmd"
+          }
+        },
+        {
+          "scanner": "executable",
           "fact": "found on PATH",
           "basis": "observed",
           "ref": {
@@ -141,6 +149,14 @@
         {
           "scanner": "executable",
           "fact": "agent executable codex present",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Roaming/npm/codex.cmd"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program codex confirmed: installed from npm package @openai/codex",
           "basis": "observed",
           "ref": {
             "file": "C:/Users/alice/AppData/Roaming/npm/codex.cmd"
@@ -232,6 +248,14 @@
           "scanner": "executable",
           "fact": "agent executable claude present",
           "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/.local/bin/claude.exe"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program claude identified by its name (no package information to check)",
+          "basis": "inferred",
           "ref": {
             "file": "C:/Users/alice/.local/bin/claude.exe"
           }

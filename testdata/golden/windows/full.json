@@ -310,6 +310,14 @@
       "evidence": [
         {
           "scanner": "executable",
+          "fact": "confirmed as codex: installed from npm package @openai/codex",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Roaming/npm/codex.cmd"
+          }
+        },
+        {
+          "scanner": "executable",
           "fact": "found on PATH",
           "basis": "observed",
           "ref": {
@@ -470,6 +478,14 @@
           }
         },
         {
+          "scanner": "executable",
+          "fact": "program codex confirmed: installed from npm package @openai/codex",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Roaming/npm/codex.cmd"
+          }
+        },
+        {
           "scanner": "process",
           "fact": "process running",
           "basis": "observed",
@@ -517,6 +533,7 @@
       "attributes": {
         "registry_id": "vscode",
         "registry_verified": false,
+        "category": "editor",
         "supports_hooks": "true",
         "hook_mechanism": "Copilot agent hooks (Preview): ~/.copilot/hooks/, .github/hooks/*.json, inline hooks in .github/copilot/settings.json"
       },
@@ -1083,6 +1100,14 @@
           "scanner": "executable",
           "fact": "agent executable claude present",
           "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/.local/bin/claude.exe"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program claude identified by its name (no package information to check)",
+          "basis": "inferred",
           "ref": {
             "file": "C:/Users/alice/.local/bin/claude.exe"
           }

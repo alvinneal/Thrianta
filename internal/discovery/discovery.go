@@ -36,6 +36,8 @@ type Input struct {
 	// RequireExecBit makes the executable scanner require a POSIX exec bit.
 	// Fixture views disable it because git on Windows does not keep modes.
 	RequireExecBit bool
+
+	idents *identCache // identity verdicts, shared by the scanners of one scan
 }
 
 // Result is what a scanner returns.

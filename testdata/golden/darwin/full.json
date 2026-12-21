@@ -191,30 +191,6 @@
       ]
     },
     {
-      "id": "459fd287b787e7ec2070dbb4d6da3b16",
-      "kind": "agent",
-      "identity_key": "gemini-cli",
-      "name": "Gemini CLI",
-      "status": "present",
-      "origin": "detected",
-      "attributes": {
-        "registry_id": "gemini-cli",
-        "registry_verified": true,
-        "supports_hooks": "true",
-        "hook_mechanism": "settings.json \"hooks\" (BeforeTool, AfterTool, BeforeAgent, SessionStart, ...) at system, user and project level"
-      },
-      "evidence": [
-        {
-          "scanner": "config",
-          "fact": "config directory present",
-          "basis": "observed",
-          "ref": {
-            "file": "/Users/alice/.gemini"
-          }
-        }
-      ]
-    },
-    {
       "id": "4f79a597a1f150cebc960acbc5f38849",
       "kind": "mcp_server",
       "identity_key": "mcp|claude-code|project|/Users/alice/code/api/.mcp.json|mcpServers.pg",
@@ -326,6 +302,14 @@
           }
         },
         {
+          "scanner": "executable",
+          "fact": "program codex confirmed: installed from npm package @openai/codex",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/bin/codex"
+          }
+        },
+        {
           "scanner": "extension",
           "fact": "editor extension openai.chatgpt installed",
           "basis": "observed",
@@ -373,6 +357,7 @@
       "attributes": {
         "registry_id": "vscode",
         "registry_verified": false,
+        "category": "editor",
         "supports_hooks": "true",
         "hook_mechanism": "Copilot agent hooks (Preview): ~/.copilot/hooks/, .github/hooks/*.json, inline hooks in .github/copilot/settings.json"
       },
@@ -792,6 +777,14 @@
         },
         {
           "scanner": "executable",
+          "fact": "confirmed as codex: installed from npm package @openai/codex",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js"
+          }
+        },
+        {
+          "scanner": "executable",
           "fact": "install origin npm: path is inside an npm prefix or node_modules",
           "basis": "inferred",
           "ref": {
@@ -1171,6 +1164,14 @@
           "scanner": "executable",
           "fact": "agent executable claude present",
           "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/claude"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program claude identified by its name (no package information to check)",
+          "basis": "inferred",
           "ref": {
             "file": "/Users/alice/.local/bin/claude"
           }
@@ -1823,6 +1824,12 @@
       "scope": "copilot-cli:credentials",
       "status": "unavailable",
       "reason": "Copilot CLI login token storage location is not documented in the pages checked; not inspected"
+    },
+    {
+      "scanner": "config",
+      "scope": "folder-only-agents",
+      "status": "partial",
+      "reason": "only the config folder exists (the program is not installed or running, and the folder held no config for it), so these are not listed as agents. Gemini CLI (/Users/alice/.gemini)"
     },
     {
       "scanner": "config",

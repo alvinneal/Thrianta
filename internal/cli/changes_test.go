@@ -145,7 +145,7 @@ func TestCoverageCommand(t *testing.T) {
 	}
 	for _, internal := range []string{"agent:", "process-environment", "mcp-tools", "Phase 1"} {
 		if strings.Contains(r.out, internal) {
-			t.Errorf("coverage output shows internal name %q", internal)
+			t.Errorf("coverage output shows internal name %q:\n%s", internal, r.out)
 		}
 	}
 	if r := mustRun(t, fixtureApp(t, dd, fx, nil), "coverage", "--all"); !strings.Contains(r.out, "FULLY INSPECTED") {

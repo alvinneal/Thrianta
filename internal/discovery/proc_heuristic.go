@@ -22,21 +22,82 @@ var wrapperNames = setOf("sh", "bash", "zsh", "dash", "fish", "ksh", "cmd", "pow
 	"npm", "npx", "npx-cli", "npm-cli", "pnpm", "pnpx", "yarn", "bunx", "uv", "uvx", "pipx", "poetry", "pdm", "hatch",
 	"docker", "podman", "nerdctl", "conmon", "containerd-shim", "containerd-shim-runc-v2", "tini", "dumb-init")
 
+// shellNames are command shells. An interactive one (no -c, no script)
+// means a person typed what runs below it.
+var shellNames = setOf("sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh", "nu", "elvish", "xonsh", "cmd", "powershell", "pwsh")
+
+// isInteractiveShell reports a shell a person types into.
+func isInteractiveShell(p platform.Process) bool {
+	argv := p.Cmdline
+	if len(argv) == 0 {
+		return shellNames[progName(p.Name)]
+	}
+	if !shellNames[progName(argv[0])] && !shellNames[progName(p.Name)] {
+		return false
+	}
+	for _, a := range argv[1:] {
+		la := strings.ToLower(a)
+		if la == "-c" || la == "/c" || la == "-command" || la == "-file" || la == "-encodedcommand" || (strings.HasPrefix(la, "-") && !strings.HasPrefix(la, "--") && strings.Contains(la[1:], "c")) {
+			return false
+		}
+		if !strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "/") {
+			return false // a script
+		}
+		if strings.HasPrefix(a, "/") && !strings.EqualFold(a, "/k") && len(a) > 2 {
+			return false // bash /path/script.sh
+		}
+	}
+	return true
+}
+
+// notAgentNames talk to models or start servers without being agents:
+// browsers (web chat UIs), network tools, proxies, build and dev tools.
+var notAgentNames = setOf("firefox", "firefox-bin", "firefox-esr", "isolated web co", "web content", "chrome", "chromium", "chromium-browser",
+	"google-chrome", "chrome_crashpad_handler", "brave", "brave-browser", "msedge", "microsoft-edge", "safari", "vivaldi", "vivaldi-bin",
+	"opera", "epiphany", "webkitwebprocess", "webkitnetworkprocess", "librewolf", "zen", "arc",
+	"curl", "wget", "http", "https", "xh", "httpie", "nc", "ncat", "socat", "telnet", "ssh", "websocat", "grpcurl",
+	"nginx", "caddy", "haproxy", "traefik", "envoy", "docker-proxy", "rootlessport", "slirp4netns", "pasta", "kubectl",
+	"nodemon", "tsx", "ts-node", "concurrently", "turbo", "nx", "make", "just", "task", "cargo", "go", "gradle", "mvn",
+	"pytest", "watchexec", "entr", "foreman", "overmind", "honcho", "docker-compose", "xargs", "parallel", "time", "nice",
+	"ionice", "stdbuf", "flock", "script", "direnv", "mise", "asdf", "devbox", "nix-shell", "conda", "mamba")
+
+var browserNames = setOf("firefox", "firefox-bin", "firefox-esr", "librewolf", "chrome", "chromium", "chromium-browser", "google-chrome",
+	"brave", "brave-browser", "msedge", "microsoft-edge", "safari", "vivaldi", "vivaldi-bin", "opera", "epiphany", "zen", "arc")
+
+// inBrowser reports a process that belongs to a web browser: a chat page
+// in a browser talking to a local model is not an agent on this machine.
+func inBrowser(p *platform.Process, procs map[int32]*platform.Process) bool {
+	for i := 0; p != nil && i < 8; i++ {
+		if browserNames[primaryName(*p)] || browserNames[strings.ToLower(stripScriptExt(p.Name))] {
+			return true
+		}
+		p = procs[p.PPID]
+	}
+	return false
+}
+
+func isNotAgent(p platform.Process) bool {
+	return notAgentNames[primaryName(p)] || notAgentNames[strings.ToLower(stripScriptExt(p.Name))]
+}
+
 // infraNames are process managers, terminals and session roots. An MCP server
 // whose nearest non-wrapper ancestor is one of these was started by a person
 // or a service, not by an agent.
 var infraNames = setOf("systemd", "init", "launchd", "sshd", "login", "sudo", "su", "doas", "tmux", "tmux: server", "screen",
 	"gnome-terminal-server", "konsole", "kitty", "alacritty", "wezterm-gui", "ghostty", "foot", "xterm", "terminal", "iterm2",
 	"windowsterminal", "openconsole", "conhost", "explorer", "services", "svchost", "wininit", "supervisord", "pm2", "runsv", "s6-supervise",
-	"gnome-shell", "plasmashell", "kwin_wayland", "xfce4-terminal", "tilix", "terminator", "ptyxis", "zellij")
+	"gnome-shell", "plasmashell", "kwin_wayland", "xfce4-terminal", "tilix", "terminator", "ptyxis", "zellij",
+	"kgx", "gnome-console", "blackbox", "mate-terminal", "lxterminal", "qterminal", "sakura", "terminology", "yakuake", "guake",
+	"tilda", "cosmic-term", "rio", "st", "urxvt", "rxvt", "warp", "hyper", "tabby", "wezterm", "wezterm-mux-server", "contour",
+	"systemd-run", "cron", "crond", "anacron", "atd", "launchctl", "taskhostw", "taskeng")
 
 // agentFrameworks maps command-line tokens (package, module or CLI names)
 // to the agent framework they belong to.
 var agentFrameworks = map[string]string{
 	"claude-agent-sdk": "Claude Agent SDK", "claude_agent_sdk": "Claude Agent SDK", "@anthropic-ai/claude-agent-sdk": "Claude Agent SDK",
-	"langgraph": "LangGraph", "langgraph_api": "LangGraph", "langgraph-cli": "LangGraph", "@langchain/langgraph": "LangGraph",
+	"langgraph": "LangGraph", "langgraph_api": "LangGraph", "langgraph_cli": "LangGraph", "langgraph-cli": "LangGraph", "@langchain/langgraph": "LangGraph",
 	"langchain": "LangChain", "@langchain/core": "LangChain",
-	"crewai":  "CrewAI",
+	"crewai": "CrewAI", "crewai_cli": "CrewAI",
 	"autogen": "AutoGen", "autogen_agentchat": "AutoGen", "autogenstudio": "AutoGen", "pyautogen": "AutoGen",
 	"@openai/agents": "OpenAI Agents SDK", "openai-agents": "OpenAI Agents SDK",
 	"smolagents":  "smolagents",
@@ -106,46 +167,181 @@ func isInfra(p platform.Process) bool {
 	return infraNames[primaryName(p)] || infraNames[strings.ToLower(stripScriptExt(p.Name))] || p.PID <= 1
 }
 
-// looksLikeMCP reports whether a process command line names an MCP server.
-func looksLikeMCP(p platform.Process) bool {
-	if mcpProcessName(p) != "" {
-		return true
+// looksLikeMCP reports whether a process runs an MCP server.
+func looksLikeMCP(p platform.Process) bool { return mcpProcessName(p) != "" }
+
+// mcpDisplayName is the server name shown for an MCP-like process.
+func mcpDisplayName(p platform.Process) string { return mcpProcessName(p) }
+
+// runnerNames start a package or command given as an argument; the verbs
+// say which subcommand does so ("" means the runner always does).
+var runnerVerbs = map[string]map[string]bool{
+	"npx": nil, "npx-cli": nil, "bunx": nil, "pnpx": nil, "uvx": nil,
+	"npm": setOf("exec", "x"), "npm-cli": setOf("exec", "x"), "pnpm": setOf("exec", "dlx"), "yarn": setOf("dlx", "exec"),
+	"pipx": setOf("run"), "poetry": setOf("run"), "pdm": setOf("run"), "hatch": setOf("run"), "rye": setOf("run"), "pixi": setOf("run", "exec"),
+	"docker": setOf("run", "exec"), "podman": setOf("run", "exec"), "nerdctl": setOf("run", "exec"),
+}
+
+// runnerValueFlags take a value. For the package flags the value is itself
+// something that runs.
+var (
+	runnerValueFlags = setOf("-e", "--env", "-v", "--volume", "--name", "-p", "--publish", "-w", "--workdir", "--network", "--mount",
+		"--label", "-l", "--env-file", "--entrypoint", "-u", "--user", "--platform", "--python", "--index-url", "--cache-dir", "-c", "--call")
+	runnerPackageFlags = setOf("--package", "--from", "--with")
+)
+
+func progName(s string) string {
+	return strings.TrimPrefix(strings.ToLower(stripScriptExt(fsview.Base(strings.ReplaceAll(s, "\\", "/")))), "-")
+}
+
+// runTargets returns what a process runs: the program itself, or for an
+// interpreter its script or module, for a package runner the package, for
+// a container CLI the image. Shells return nothing: their children show
+// what they run.
+func runTargets(p platform.Process) []string {
+	argv := p.Cmdline
+	if len(argv) == 0 {
+		argv = []string{p.Name}
 	}
-	for i, a := range p.Cmdline {
-		if i > 6 {
+	prog := progName(argv[0])
+	exe := ""
+	if p.Exe != "" {
+		exe = progName(p.Exe)
+	}
+	if isInterpreter(prog) || isInterpreter(exe) || isInterpreter(strings.ToLower(p.Name)) {
+		s := scriptArg(p)
+		if s == "" {
+			return nil
+		}
+		if _, ok := runnerVerbs[progName(s)]; ok { // node .../npx-cli.js pkg
+			for i, a := range argv {
+				if a == s {
+					return runnerTargets(progName(s), argv[i+1:])
+				}
+			}
+		}
+		return []string{s}
+	}
+	if _, ok := runnerVerbs[prog]; ok {
+		return runnerTargets(prog, argv[1:])
+	}
+	if shellNames[prog] || wrapperNames[prog] {
+		return nil
+	}
+	return []string{argv[0]}
+}
+
+func runnerTargets(prog string, args []string) []string {
+	verbs := runnerVerbs[prog]
+	var out []string
+	started := verbs == nil
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") {
+			flag, val, hasVal := strings.Cut(a, "=")
+			if runnerPackageFlags[flag] || (flag == "-p" && (prog == "npx" || prog == "npm")) {
+				if hasVal {
+					out = append(out, val)
+				} else if i+1 < len(args) {
+					out = append(out, args[i+1])
+					i++
+				}
+			} else if runnerValueFlags[flag] && !hasVal {
+				i++
+			}
+			continue
+		}
+		if !started {
+			if verbs[a] {
+				started = true
+			} else if prog != "docker" && prog != "podman" && prog != "nerdctl" {
+				return out // npm install, poetry add, ...: nothing is run
+			} else if a == "container" {
+				continue // docker container run
+			} else {
+				return out
+			}
+			continue
+		}
+		out = append(out, a)
+		if len(out) >= 2 {
 			break
 		}
-		if strings.Contains(strings.ToLower(a), "@modelcontextprotocol/server-") {
+	}
+	return out
+}
+
+// mcpTargetName returns a server name if a run target is named like an MCP
+// server: a word "mcp" (mcp-server-time, weather_mcp, mcp), a name ending in
+// mcp (fastmcp), or an @modelcontextprotocol/server-* package. MCP tools
+// that are clients, like the MCP Inspector, are not servers.
+func mcpTargetName(t string) string {
+	t = strings.ReplaceAll(t, "\\", "/")
+	lt := strings.ToLower(t)
+	if strings.Contains(lt, "@modelcontextprotocol/inspector") || strings.Contains(lt, "mcp-inspector") {
+		return ""
+	}
+	if i := strings.Index(lt, "@modelcontextprotocol/server-"); i >= 0 {
+		n := lt[i+len("@modelcontextprotocol/"):]
+		n, _, _ = strings.Cut(n, "/")
+		if at := strings.Index(n, "@"); at > 0 {
+			n = n[:at]
+		}
+		return n
+	}
+	name := func(seg string) string {
+		seg = strings.ToLower(stripScriptExt(seg))
+		if at := strings.LastIndex(seg, "@"); at > 0 {
+			seg = seg[:at] // pkg@1.2.3
+		}
+		if i := strings.Index(seg, "=="); i > 0 {
+			seg = seg[:i]
+		}
+		seg, _, _ = strings.Cut(seg, ":") // image:tag
+		return seg
+	}
+	segs := strings.Split(strings.TrimRight(t, "/"), "/")
+	base := name(segs[len(segs)-1])
+	if hasMCPWord(base) {
+		return base
+	}
+	// a script inside a project or package named like a server:
+	// .../weather_mcp/server.py, .../mcp-server-x/dist/index.js
+	for i := len(segs) - 2; i >= 0 && i >= len(segs)-3; i-- {
+		d := name(segs[i])
+		if hasMCPWord(d) {
+			return d
+		}
+		if d != "dist" && d != "build" && d != "src" && d != "bin" && d != "lib" && d != "out" {
+			break
+		}
+	}
+	return ""
+}
+
+func hasMCPWord(s string) bool {
+	if strings.HasSuffix(s, ".txt") || strings.HasSuffix(s, ".log") || strings.HasSuffix(s, ".md") || strings.HasSuffix(s, ".json") {
+		return false
+	}
+	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9') }) {
+		switch {
+		case w == "mcp", w == "modelcontextprotocol":
+			return true
+		case strings.HasSuffix(w, "mcp") && len(w) <= 12: // fastmcp, githubmcp
+			return true
+		case strings.HasPrefix(w, "mcp") && setOf("server", "servers", "srv", "proxy", "gateway", "bridge", "remote")[w[3:]]:
 			return true
 		}
 	}
 	return false
 }
 
-// mcpDisplayName is mcpProcessName extended to @modelcontextprotocol packages.
-func mcpDisplayName(p platform.Process) string {
-	if n := mcpProcessName(p); n != "" {
-		return n
-	}
-	for _, a := range p.Cmdline {
-		la := strings.ToLower(a)
-		if i := strings.Index(la, "@modelcontextprotocol/"); i >= 0 {
-			n := la[i+len("@modelcontextprotocol/"):]
-			if at := strings.Index(n, "@"); at > 0 {
-				n = n[:at]
-			}
-			return n
-		}
-	}
-	return ""
-}
-
-// frameworkOf returns the agent framework named on the command line, if any.
-// Only the program itself, its script/module and package specs count, so an
-// editor opening a file under a framework's directory does not match.
+// frameworkOf returns the agent framework a process runs, if any. Only what
+// the process runs counts (its program, script, module or package), so
+// "pip install crewai" or an editor opening a framework's file does not.
 func frameworkOf(p platform.Process) string {
 	check := func(tok string) string {
-		tok = strings.ToLower(strings.TrimSpace(tok))
+		tok = strings.ToLower(strings.TrimSpace(strings.ReplaceAll(tok, "\\", "/")))
 		if tok == "" || strings.Contains(tok, redact.Marker) {
 			return ""
 		}
@@ -176,21 +372,8 @@ func frameworkOf(p platform.Process) string {
 		}
 		return ""
 	}
-	if f := check(primaryName(p)); f != "" {
-		return f
-	}
-	exe := strings.ToLower(stripScriptExt(fsview.Base(firstOr(p.Cmdline, p.Name))))
-	if !isInterpreter(exe) && !wrapperNames[exe] && !isInterpreter(strings.ToLower(stripScriptExt(p.Name))) {
-		return ""
-	}
-	for i, a := range p.Cmdline {
-		if i == 0 || strings.HasPrefix(a, "-") {
-			continue
-		}
-		if i > 8 {
-			break
-		}
-		if f := check(strings.ReplaceAll(a, "\\", "/")); f != "" {
+	for _, t := range runTargets(p) {
+		if f := check(t); f != "" {
 			return f
 		}
 	}
@@ -244,7 +427,7 @@ func inferAgents(b *builder, snap platform.ProcessSnapshot, procs map[int32]*pla
 		return false
 	}
 	add := func(p *platform.Process, signal contracts.Evidence, framework string) {
-		if _, known := agentOfPID[p.PID]; known || isInfra(*p) || isWrapper(*p) || looksLikeMCP(*p) {
+		if _, known := agentOfPID[p.PID]; known || isInfra(*p) || isWrapper(*p) || isNotAgent(*p) || isInteractiveShell(*p) || looksLikeMCP(*p) {
 			return
 		}
 		key, name := inferredIdentity(*p)
@@ -279,11 +462,13 @@ func inferAgents(b *builder, snap platform.ProcessSnapshot, procs map[int32]*pla
 		if !looksLikeMCP(*p) || attributed(pid) {
 			continue
 		}
+		// walk up past wrappers, dev tools and the server's own helpers; an
+		// interactive shell on the way means a person started the server
 		cur := procs[p.PPID]
-		for i := 0; cur != nil && i < 8 && (isWrapper(*cur) || looksLikeMCP(*cur)); i++ {
+		for i := 0; cur != nil && i < 8 && !isInteractiveShell(*cur) && (isWrapper(*cur) || isNotAgent(*cur) || looksLikeMCP(*cur)); i++ {
 			cur = procs[cur.PPID]
 		}
-		if cur == nil || isInfra(*cur) {
+		if cur == nil || isInfra(*cur) || isInteractiveShell(*cur) {
 			if parent := procs[p.PPID]; !listening[pid] && (parent == nil || !looksLikeMCP(*parent)) {
 				standalone[pid] = true
 			}
@@ -317,7 +502,7 @@ func inferAgents(b *builder, snap platform.ProcessSnapshot, procs map[int32]*pla
 		for i := 0; cur != nil && i < 8 && isWrapper(*cur); i++ {
 			cur = procs[cur.PPID]
 		}
-		if cur == nil || runtimeOfPID[cur.PID] != "" {
+		if cur == nil || runtimeOfPID[cur.PID] != "" || isNotAgent(*cur) || isInteractiveShell(*cur) || inBrowser(cur, procs) {
 			continue
 		}
 		add(cur, pev(scannerProc, fmt.Sprintf("has an open connection to the local model runtime %s (localhost:%d)", rt, c.RemotePort), contracts.BasisInferred, c.PID), "")

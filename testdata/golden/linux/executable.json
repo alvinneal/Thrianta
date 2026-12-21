@@ -20,6 +20,14 @@
           "ref": {
             "file": "/home/alice/.local/bin/goose"
           }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program goose confirmed: its config directory /home/alice/.config/goose exists",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/bin/goose"
+          }
         }
       ]
     },
@@ -40,6 +48,14 @@
           "scanner": "executable",
           "fact": "binary name matches a known agent CLI (no registry entry)",
           "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.local/bin/aider"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program aider confirmed: installed from Python package aider-chat",
+          "basis": "observed",
           "ref": {
             "file": "/home/alice/.local/bin/aider"
           }
@@ -170,6 +186,14 @@
         },
         {
           "scanner": "executable",
+          "fact": "confirmed as claude: installed in its own install directory /home/alice/.local/share/claude",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/share/claude/versions/2.1.300"
+          }
+        },
+        {
+          "scanner": "executable",
           "fact": "install origin vendor_installer: path is inside Claude Code vendor install dir /home/alice/.local/share/claude/versions",
           "basis": "inferred",
           "ref": {
@@ -274,6 +298,14 @@
           "ref": {
             "file": "/usr/bin/codex"
           }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program codex confirmed: installed from npm package @openai/codex",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/codex"
+          }
         }
       ]
     },
@@ -292,6 +324,14 @@
         "resolved_path": "/home/alice/.cargo/bin/goose"
       },
       "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "confirmed as goose: its config directory /home/alice/.config/goose exists",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.cargo/bin/goose"
+          }
+        },
         {
           "scanner": "executable",
           "fact": "install origin cargo: path is inside ~/.cargo/bin",
@@ -352,6 +392,14 @@
         },
         {
           "scanner": "executable",
+          "fact": "confirmed as codex: installed from npm package @openai/codex",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/lib/node_modules/@openai/codex/bin/codex.js"
+          }
+        },
+        {
+          "scanner": "executable",
           "fact": "install origin npm: path is inside an npm prefix or node_modules",
           "basis": "inferred",
           "ref": {
@@ -397,6 +445,14 @@
           "basis": "observed",
           "ref": {
             "file": "/home/alice/.local/bin/aider"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "confirmed as aider: installed from Python package aider-chat",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/share/pipx/venvs/aider-chat/bin/aider"
           }
         },
         {
@@ -461,6 +517,14 @@
         {
           "scanner": "executable",
           "fact": "agent executable claude present",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/bin/claude"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program claude confirmed: installed in its own install directory /home/alice/.local/share/claude",
           "basis": "observed",
           "ref": {
             "file": "/home/alice/.local/bin/claude"

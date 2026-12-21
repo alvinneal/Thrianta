@@ -166,3 +166,86 @@ func hasEdge(r *Result, from string, rel contracts.Relation, to string) bool {
 	}
 	return false
 }
+
+// Everyday processes that only mention MCP, a framework or a model must not
+// become agents or MCP servers.
+func TestHeuristicFalsePositives(t *testing.T) {
+	r := runProcs(t, platform.ProcessSnapshot{
+		Processes: []platform.Process{
+			proc(1, 0, "/usr/lib/systemd/systemd", "/sbin/init"),
+			proc(5, 1, "/usr/bin/kgx", "kgx"),
+			proc(10, 5, "/usr/bin/bash", "bash"),
+			// files and commands that merely mention mcp
+			proc(11, 10, "/usr/bin/vim", "vim", "mcp-notes.txt"),
+			proc(12, 10, "/usr/bin/tail", "tail", "-f", "/var/log/mcp-server.log"),
+			proc(13, 10, "/usr/bin/grep", "grep", "-r", "mcp", "."),
+			proc(14, 10, "/usr/bin/git", "git", "clone", "https://github.com/x/mcp-server-demo"),
+			proc(15, 10, "/usr/bin/mcpelauncher-client", "mcpelauncher-client"),
+			// installing a framework is not running it
+			proc(20, 10, "/usr/bin/python3", "python3", "-m", "pip", "install", "crewai", "langchain"),
+			proc(21, 10, "/usr/bin/uv", "uv", "pip", "install", "langgraph"),
+			proc(22, 10, "/usr/bin/node", "node", "/usr/lib/node_modules/npm/bin/npm-cli.js", "install", "@mastra/core"),
+			proc(23, 10, "/usr/bin/python3", "python3", "train.py", "--model", "langchain"),
+			// a person starts an MCP server from an IDE terminal: the IDE is not its client
+			proc(30, 1, "/opt/idea/bin/idea", "idea"),
+			proc(31, 30, "/usr/bin/zsh", "/usr/bin/zsh", "-i"),
+			proc(32, 31, "/usr/bin/node", "node", "/home/alice/weather_mcp/server.js"),
+			// a dev tool restarting a server while a person develops it
+			proc(40, 10, "/usr/bin/node", "node", "/home/alice/proj/node_modules/.bin/nodemon", "server.js"),
+			proc(41, 40, "/usr/bin/node", "node", "/home/alice/proj/mcp-server-notes/dist/index.js"),
+			// web UI and curl talking to the local model
+			proc(50, 1, "/usr/lib64/firefox/firefox", "firefox"),
+			proc(51, 50, "/usr/lib64/firefox/firefox", "/usr/lib64/firefox/firefox", "-contentproc"),
+			proc(52, 10, "/usr/bin/curl", "curl", "localhost:11434/api/tags"),
+			proc(500, 1, "/usr/local/bin/ollama", "/usr/local/bin/ollama", "serve"),
+			// the MCP Inspector is an MCP client tool, not a server and not an agent
+			proc(60, 10, "/usr/bin/node", "node", "/home/alice/.npm/_npx/9/node_modules/.bin/mcp-inspector"),
+		},
+		Listeners: []platform.Listener{{PID: 500, Addr: "127.0.0.1", Port: 11434}},
+		Conns:     []platform.Conn{{PID: 51, RemoteAddr: "127.0.0.1", RemotePort: 11434}, {PID: 52, RemoteAddr: "127.0.0.1", RemotePort: 11434}},
+	})
+	for _, e := range r.Entities {
+		if e.Kind == contracts.KindAgent && e.Origin == contracts.OriginDetected && strings.HasPrefix(e.IdentityKey, "proc-agent|") {
+			t.Errorf("false positive agent %q: %v", e.Name, e.Evidence)
+		}
+	}
+	servers := map[string]bool{}
+	for _, e := range r.Entities {
+		if e.Kind == contracts.KindMCPServer && e.Status == contracts.StatusRunning {
+			servers[e.Name] = true
+		}
+	}
+	for _, bad := range []string{"mcp-notes", "mcp-server", "mcp", "mcp-server-demo", "mcpelauncher-client", "mcp-inspector"} {
+		if servers[bad] {
+			t.Errorf("false positive MCP server %q", bad)
+		}
+	}
+	// the servers people started are real and reported as standalone
+	for _, good := range []string{"weather_mcp", "mcp-server-notes"} {
+		if !servers[good] {
+			t.Errorf("missed standalone server %q (have %v)", good, servers)
+		}
+	}
+}
+
+func TestRunTargets(t *testing.T) {
+	cases := []struct {
+		p    platform.Process
+		want string
+	}{
+		{proc(1, 0, "/usr/bin/docker", "docker", "run", "-i", "--rm", "-e", "GITHUB_TOKEN", "ghcr.io/github/github-mcp-server"), "github-mcp-server"},
+		{proc(1, 0, "/usr/bin/uvx", "uvx", "--from", "git+https://x/y", "mcp-server-git"), "mcp-server-git"},
+		{proc(1, 0, "/usr/bin/npx", "npx", "-y", "@modelcontextprotocol/server-filesystem@2025.1.1", "/home"), "server-filesystem"},
+		{proc(1, 0, "/usr/bin/python3", "python3", "-m", "mcp_server_fetch"), "mcp_server_fetch"},
+		{proc(1, 0, "/usr/bin/fastmcp", "fastmcp", "run", "server.py"), "fastmcp"},
+		{proc(1, 0, "/usr/bin/npx", "npx", "-y", "mcp-remote", "https://example.com/mcp"), "mcp-remote"},
+		{proc(1, 0, "/usr/bin/npm", "npm", "install", "mcp-server-x"), ""},
+		{proc(1, 0, "/usr/bin/docker", "docker", "pull", "mcp/github"), ""},
+		{proc(1, 0, "/usr/bin/less", "less", "mcp.md"), ""},
+	}
+	for _, c := range cases {
+		if got := mcpProcessName(c.p); got != c.want {
+			t.Errorf("mcpProcessName(%v) = %q, want %q", c.p.Cmdline, got, c.want)
+		}
+	}
+}

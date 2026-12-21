@@ -1,6 +1,7 @@
 id: vscode
 name: Visual Studio Code
 kind: agent
+role: editor  # hosts Copilot and other AI extensions; they are listed as the agents
 binaries: [code, code-insiders]
 process_names: []
 extension_ids: [github.copilot, github.copilot-chat]

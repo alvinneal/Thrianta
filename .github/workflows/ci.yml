@@ -69,6 +69,7 @@ jobs:
         run: |
           go test ./internal/discovery -run '^$' -fuzz FuzzRedactArgs -fuzztime 60s
           go test ./internal/discovery -run '^$' -fuzz FuzzParseConfig -fuzztime 60s
+          go test ./internal/discovery -run '^$' -fuzz FuzzGoBuildInfo -fuzztime 30s
       - name: Cross-compile
         run: |
           for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do

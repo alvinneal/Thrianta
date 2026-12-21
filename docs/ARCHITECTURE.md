@@ -124,14 +124,40 @@ Takes one snapshot of the process table: PID, parent PID, name, executable path,
 
 ## How an agent is recognized
 
-Thrianta uses four independent signals. The first is exact; the others are behavioural and their evidence is labelled `inferred`.
+Thrianta uses four independent signals. The first is exact; the others are behavioural and their evidence is labelled `inferred` ("deduced" in the CLI).
 
 | Signal | How | Example |
 |---|---|---|
-| **Known name** | Registry entry (configs, binaries, process names), manual entry, or agent name in `tools.yaml` (aider, goose, amp, crush, qwen, cline, auggie, droid, jules, kiro-cli, kimi, openhands, plandex, codebuff, interpreter, llm, aichat, sgpt, mods) | `claude`, `codex`, `copilot`, `aider` |
-| **MCP client** | Walk up from any MCP-server process, skipping shells and package runners (`sh`, `npx`, `uvx`, `docker`, ...). The first real ancestor is an MCP client, so it is an agent, unless it is a terminal, multiplexer or service manager (then the server is reported as standalone). | `python3 triage.py` that started `mcp-server-github` |
-| **Agent framework** | The program, its script/module, or an installed-package path on its command line names an agent framework: Claude Agent SDK, LangGraph, LangChain, CrewAI, AutoGen, OpenAI Agents SDK, smolagents, Pydantic AI, LlamaIndex, Mastra, Semantic Kernel, Strands Agents, Google ADK, Letta, Agno, mcp-agent, fast-agent. Only interpreter and runner command lines are checked, so `vim .../langchain/x.py` does not match. | `python -m crewai run`, `node .../node_modules/@mastra/core/...` |
-| **Local model client** | An established connection to the listening port of a known local model runtime (Ollama) | a script talking to `localhost:11434` |
+| **Known name, confirmed** | Registry entry (configs, binaries, process names), manual entry, or agent name in `tools.yaml`, then checked against `registry/identities.yaml` (see below). | `claude`, `codex`, `aider` |
+| **MCP client** | Walk up from an MCP-server process past launchers (`sh -c`, `npx`, `uvx`, `docker`), dev tools (`nodemon`, `make`, `pytest`) and the server's own helpers. The first other process is its client, so it is an agent. If the walk reaches an **interactive shell** (a terminal you type into, including an IDE's terminal), a terminal, multiplexer or service manager, a person started the server: it is reported as a standalone server and nobody becomes an agent. | `python3 triage.py` that started `mcp-server-github` |
+| **Agent framework** | What the process *runs* names an agent framework: the program, the script or `-m` module an interpreter runs, the package `npx`/`uvx`/`pipx run` start, or a script inside the framework's installed package. Frameworks: Claude Agent SDK, LangGraph, LangChain, CrewAI, AutoGen, OpenAI Agents SDK, smolagents, Pydantic AI, LlamaIndex, Mastra, Semantic Kernel, Strands Agents, Google ADK, Letta, Agno, mcp-agent, fast-agent. | `python -m crewai run`, `node .../node_modules/@mastra/core/...` |
+| **Local model client** | An established connection to the listening port of a known local model runtime (Ollama), from a process that is not a browser (or inside one), a network tool (`curl`, `ssh`), a proxy or a dev tool. | a script talking to `localhost:11434` |
+
+**What counts as an MCP server process.** The same "what it runs" rule: the program name, or the script, module, package or container image an interpreter, package runner or `docker run` starts, contains the word `mcp` (`mcp-server-time`, `weather_mcp`, `fastmcp`, `github-mcp-server`), or is an `@modelcontextprotocol/server-*` package. Other arguments never count, so `vim mcp-notes.txt`, `tail -f mcp.log`, `grep mcp`, `npm install mcp-x` or `mcpelauncher` are not servers. The MCP Inspector is a client tool, not a server. A launcher (`npx`) whose server runs as its own child is not reported separately.
+
+### Confirming a program really is the agent (`identify.go`, `registry/identities.yaml`)
+
+A name match alone causes false positives: `goose` is also a database migration tool, `copilot` is also AWS's CLI, and a person's own `claude.py` is not Claude Code. Before a program or process with an agent's name is listed, Thrianta reads (never runs) where it comes from:
+
+| Check | Reads | Example |
+|---|---|---|
+| npm package | the `node_modules/<package>` path the program resolves to, or the path inside a Windows `.cmd` shim | `@openai/codex` |
+| Python package | the pipx/uv tool venv name, or the module a Python launch script imports | `aider-chat`, `from llm.cli import cli` |
+| Go module | the build info every Go 1.18+ binary embeds (streamed, a few KB parsed) | `github.com/pressly/goose/v3` |
+| Install directory | a directory only this agent uses | `~/.local/share/claude/` |
+| Config directory | a documented config folder only this agent creates | `~/.config/goose` |
+| Launcher | a launcher that installs the agent on first use is not the agent | VS Code's `copilot-shim` |
+
+The outcome:
+
+- **Confirmed** (evidence `observed`): listed.
+- **A different package or Go module**: not listed. The program is named in `thrianta coverage` under "Programs named like agents".
+- **Nothing to check:** a distinctive name (`claude`, `aichat`) is listed as "identified by its name". A name other software uses (`goose`, `copilot`, `llm`, `mods`, `interpreter`, `amp`, `droid`, `jules`, `kimi`) is not listed and is reported in coverage instead, so nothing is hidden.
+- **A script run by an interpreter** must come from the agent's package, so `python3 claude.py` in your project is never Claude Code.
+
+Package names in `identities.yaml` were checked against the npm and PyPI registries (bin maps and wheel entry points) and the Go module proxy.
+
+**Config folders alone.** An agent whose only trace is its config folder (no program, no process, nothing read from the folder) is not listed. A folder outlives an uninstall, and some folders are shared: VS Code's built-in Copilot writes `~/.copilot`, the Copilot CLI's folder. Such agents are named in coverage under "Agent config folders without the agent".
 
 An agent found by behaviour is named after its script or program (`triage (python3.12)`), gets category `unrecognized` or `framework:<name>`, and is keyed by executable plus script path, so it keeps the same ID across restarts. To give it a proper name and have its configs parsed, register it: `thrianta inventory add --name "Triage bot" --exec /home/you/bots/triage.py --config ...`.
 
@@ -196,6 +222,7 @@ What Thrianta assumes: it runs as you, on your machine. Config files, extension 
 Honest coverage means stating these; each also appears in `thrianta coverage`.
 
 - **Behavioural detection sees the process table only.** A custom program that calls a remote model API directly, without MCP, a known framework on its command line, or a local model runtime, is not identified as an agent. Register it by hand.
+- **Native agents with a shared name:** a natively installed `goose`, `droid` or similar, with no config folder yet, cannot be told apart from other programs of that name without running it. It is reported in coverage, not listed. Register it by hand if it is yours.
 - **Extensions without their own process:** an editor extension is marked running only when it has a process of its own (Copilot does). One that runs entirely inside the editor's shared extension host (Cline, for example) shows as `present` even while in use.
 - **Remote traffic is not attributed** (which process talks to which remote MCP server or model API). That needs the egress proxy (Phase 3).
 - **macOS sockets:** localhost listeners and connections are not inspected on macOS, because the only available non-cgo source runs `lsof`. HTTP MCP servers there are never marked running.

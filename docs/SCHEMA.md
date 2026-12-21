@@ -30,7 +30,7 @@ The document 'thrianta inventory export' writes: every entity, edge and coverage
 | `entities[].attributes` | object | yes | Typed, non-secret details. Which fields are set depends on kind. |
 | `entities[].attributes.registry_id` | string |  | Registry entry that identified this entity (registry/*.yaml). |
 | `entities[].attributes.registry_verified` | bool |  | Whether the registry entry was verified against vendor documentation. |
-| `entities[].attributes.category` | string |  | Programs: agent, editor, mcp_runtime, code_hosting, container, cloud_cli, database_client, model_runtime, llm_cli. Extensions: ai_agent (is an agent) or ai_tools (only gives tools to agents). Agents found by behaviour: unrecognized or framework:<name>. |
+| `entities[].attributes.category` | string |  | Agents: editor for an editor that hosts AI extensions (they are the agents). Programs: agent, editor, launcher, mcp_runtime, code_hosting, container, cloud_cli, database_client, model_runtime, llm_cli. Extensions: ai_agent (is an agent) or ai_tools (only gives tools to agents). Agents found by behaviour: unrecognized or framework:<name>. |
 | `entities[].attributes.scope` | string |  | Config scope: user, project, managed (admin-enforced), local, system. |
 | `entities[].attributes.project_path` | string |  | Project directory for project-scoped configs. |
 | `entities[].attributes.config_format` | string |  | Parser used for a config file: mcp_json, claude_json, vscode_mcp, codex_toml, opencode, ... |
@@ -119,7 +119,7 @@ One discovered or registered thing: agent, MCP server, executable, extension, in
 | `attributes` | object | yes | Typed, non-secret details. Which fields are set depends on kind. |
 | `attributes.registry_id` | string |  | Registry entry that identified this entity (registry/*.yaml). |
 | `attributes.registry_verified` | bool |  | Whether the registry entry was verified against vendor documentation. |
-| `attributes.category` | string |  | Programs: agent, editor, mcp_runtime, code_hosting, container, cloud_cli, database_client, model_runtime, llm_cli. Extensions: ai_agent (is an agent) or ai_tools (only gives tools to agents). Agents found by behaviour: unrecognized or framework:<name>. |
+| `attributes.category` | string |  | Agents: editor for an editor that hosts AI extensions (they are the agents). Programs: agent, editor, launcher, mcp_runtime, code_hosting, container, cloud_cli, database_client, model_runtime, llm_cli. Extensions: ai_agent (is an agent) or ai_tools (only gives tools to agents). Agents found by behaviour: unrecognized or framework:<name>. |
 | `attributes.scope` | string |  | Config scope: user, project, managed (admin-enforced), local, system. |
 | `attributes.project_path` | string |  | Project directory for project-scoped configs. |
 | `attributes.config_format` | string |  | Parser used for a config file: mcp_json, claude_json, vscode_mcp, codex_toml, opencode, ... |

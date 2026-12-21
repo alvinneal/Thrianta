@@ -125,7 +125,7 @@ type Launcher struct {
 type Attributes struct {
 	RegistryID       string    `json:"registry_id,omitempty" doc:"Registry entry that identified this entity (registry/*.yaml)."`
 	RegistryVerified *bool     `json:"registry_verified,omitempty" doc:"Whether the registry entry was verified against vendor documentation."`
-	Category         string    `json:"category,omitempty" doc:"Programs: agent, editor, mcp_runtime, code_hosting, container, cloud_cli, database_client, model_runtime, llm_cli. Extensions: ai_agent (is an agent) or ai_tools (only gives tools to agents). Agents found by behaviour: unrecognized or framework:<name>."`
+	Category         string    `json:"category,omitempty" doc:"Agents: editor for an editor that hosts AI extensions (they are the agents). Programs: agent, editor, launcher, mcp_runtime, code_hosting, container, cloud_cli, database_client, model_runtime, llm_cli. Extensions: ai_agent (is an agent) or ai_tools (only gives tools to agents). Agents found by behaviour: unrecognized or framework:<name>."`
 	Scope            string    `json:"scope,omitempty" doc:"Config scope: user, project, managed (admin-enforced), local, system."`
 	ProjectPath      string    `json:"project_path,omitempty" doc:"Project directory for project-scoped configs."`
 	ConfigFormat     string    `json:"config_format,omitempty" doc:"Parser used for a config file: mcp_json, claude_json, vscode_mcp, codex_toml, opencode, ..."`

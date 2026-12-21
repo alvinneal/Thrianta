@@ -110,6 +110,7 @@
       "attributes": {
         "registry_id": "vscode",
         "registry_verified": false,
+        "category": "editor",
         "supports_hooks": "true",
         "hook_mechanism": "Copilot agent hooks (Preview): ~/.copilot/hooks/, .github/hooks/*.json, inline hooks in .github/copilot/settings.json"
       },

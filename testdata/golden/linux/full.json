@@ -20,6 +20,14 @@
           "ref": {
             "file": "/home/alice/.local/bin/goose"
           }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program goose confirmed: its config directory /home/alice/.config/goose exists",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/bin/goose"
+          }
         }
       ]
     },
@@ -253,6 +261,14 @@
           "scanner": "executable",
           "fact": "binary name matches a known agent CLI (no registry entry)",
           "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.local/bin/aider"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program aider confirmed: installed from Python package aider-chat",
+          "basis": "observed",
           "ref": {
             "file": "/home/alice/.local/bin/aider"
           }
@@ -620,6 +636,14 @@
           "basis": "observed",
           "ref": {
             "file": "/home/alice/.local/bin/claude"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "confirmed as claude: installed in its own install directory /home/alice/.local/share/claude",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/share/claude/versions/2.1.300"
           }
         },
         {
@@ -1279,6 +1303,14 @@
           }
         },
         {
+          "scanner": "executable",
+          "fact": "program codex confirmed: installed from npm package @openai/codex",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/codex"
+          }
+        },
+        {
           "scanner": "process",
           "fact": "process running",
           "basis": "observed",
@@ -1414,6 +1446,7 @@
       "attributes": {
         "registry_id": "vscode",
         "registry_verified": false,
+        "category": "editor",
         "supports_hooks": "true",
         "hook_mechanism": "Copilot agent hooks (Preview): ~/.copilot/hooks/, .github/hooks/*.json, inline hooks in .github/copilot/settings.json"
       },
@@ -1638,6 +1671,14 @@
         "resolved_path": "/home/alice/.cargo/bin/goose"
       },
       "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "confirmed as goose: its config directory /home/alice/.config/goose exists",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.cargo/bin/goose"
+          }
+        },
         {
           "scanner": "executable",
           "fact": "install origin cargo: path is inside ~/.cargo/bin",
@@ -1924,6 +1965,14 @@
         },
         {
           "scanner": "executable",
+          "fact": "confirmed as codex: installed from npm package @openai/codex",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/lib/node_modules/@openai/codex/bin/codex.js"
+          }
+        },
+        {
+          "scanner": "executable",
           "fact": "install origin npm: path is inside an npm prefix or node_modules",
           "basis": "inferred",
           "ref": {
@@ -2129,30 +2178,6 @@
           "basis": "observed",
           "ref": {
             "file": "/home/alice/projects/webapp/.mcp.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "b0588bc450ab064371ffa6669cb3114e",
-      "kind": "agent",
-      "identity_key": "cursor",
-      "name": "Cursor",
-      "status": "present",
-      "origin": "detected",
-      "attributes": {
-        "registry_id": "cursor",
-        "registry_verified": false,
-        "supports_hooks": "unknown",
-        "hook_mechanism": "hooks.json (not verified: vendor docs could not be checked)"
-      },
-      "evidence": [
-        {
-          "scanner": "config",
-          "fact": "config directory present",
-          "basis": "observed",
-          "ref": {
-            "file": "/home/alice/.cursor"
           }
         }
       ]
@@ -2446,6 +2471,14 @@
           "basis": "observed",
           "ref": {
             "file": "/home/alice/.local/bin/aider"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "confirmed as aider: installed from Python package aider-chat",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/share/pipx/venvs/aider-chat/bin/aider"
           }
         },
         {
@@ -2996,6 +3029,14 @@
         {
           "scanner": "executable",
           "fact": "agent executable claude present",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/bin/claude"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program claude confirmed: installed in its own install directory /home/alice/.local/share/claude",
           "basis": "observed",
           "ref": {
             "file": "/home/alice/.local/bin/claude"
@@ -4748,6 +4789,12 @@
       "scope": "copilot-cli:credentials",
       "status": "unavailable",
       "reason": "Copilot CLI login token storage location is not documented in the pages checked; not inspected"
+    },
+    {
+      "scanner": "config",
+      "scope": "folder-only-agents",
+      "status": "partial",
+      "reason": "only the config folder exists (the program is not installed or running, and the folder held no config for it), so these are not listed as agents. Cursor (/home/alice/.cursor)"
     },
     {
       "scanner": "config",

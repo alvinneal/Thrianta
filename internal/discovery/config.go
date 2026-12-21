@@ -16,6 +16,8 @@ import (
 	"github.com/alvinneal/Thrianta/internal/fsview"
 )
 
+const factConfigDirPresent = "config directory present"
+
 const (
 	scannerConfig  = "config"
 	maxConfigBytes = 16 << 20
@@ -54,6 +56,9 @@ func agentEntity(e registry.Entry) contracts.Entity {
 	}
 	ent := contracts.NewEntity(agentKind(e), key, e.Name)
 	ent.Attributes.RegistryID = e.ID
+	if e.Role == "editor" {
+		ent.Attributes.Category = "editor"
+	}
 	if e.Manual {
 		ent.Attributes.RegistryID = ""
 	} else {
@@ -249,7 +254,7 @@ func (r *configRun) handle(st *entryState, c registry.Config, p, project string)
 	switch c.Role {
 	case "presence":
 		st.found = true
-		st.evidence = append(st.evidence, ev(scannerConfig, "config directory present", contracts.BasisObserved, p, ""))
+		st.evidence = append(st.evidence, ev(scannerConfig, factConfigDirPresent, contracts.BasisObserved, p, ""))
 		return
 	case "models":
 		if !info.IsDir() {

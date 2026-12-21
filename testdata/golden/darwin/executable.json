@@ -123,6 +123,14 @@
           "ref": {
             "file": "/opt/homebrew/bin/codex"
           }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program codex confirmed: installed from npm package @openai/codex",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/bin/codex"
+          }
         }
       ]
     },
@@ -156,6 +164,14 @@
           "basis": "observed",
           "ref": {
             "file": "/opt/homebrew/bin/codex"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "confirmed as codex: installed from npm package @openai/codex",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js"
           }
         },
         {
@@ -269,6 +285,14 @@
           "scanner": "executable",
           "fact": "agent executable claude present",
           "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/claude"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program claude identified by its name (no package information to check)",
+          "basis": "inferred",
           "ref": {
             "file": "/Users/alice/.local/bin/claude"
           }

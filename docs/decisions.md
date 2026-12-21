@@ -130,3 +130,14 @@ Registry and name matching cannot find custom agents (scripts, framework apps). 
 - An extension is marked running when, below a running editor process, a process runs from its directory or carries a helper name listed in `registry/extensions.yaml` (Copilot: `copilot-runtime`, observed on this machine, and `copilot-language-server`). Extensions without their own process cannot be distinguished from idle ones; coverage says so.
 - Shells and OS package managers are no longer recorded: every machine has them and they carried no signal. The remaining programs are the runtimes MCP servers launch through and tools that reach code hosting, containers, cloud and databases.
 - Versions are also inferred from a `releases/<version>` or `versions/<version>` directory in the install path.
+
+## 2026-12-21 Fewer false positives: confirm identities, stricter behaviour rules
+- A program or process with an agent's name is checked against `registry/identities.yaml` before it is listed: npm package path (or `.cmd` shim), Python venv or launch-script import, Go build info (parsed from the binary's bytes, never executed), install or config directory. A different package or module means it is not the agent; for names other software also uses (goose, copilot, llm, mods, ...) an unconfirmable program is not listed. Both cases are named in coverage, so nothing disappears silently. Package names were checked against npm, PyPI wheel entry points and the Go module proxy.
+- A script run by an interpreter counts as an agent only if it comes from the agent's package (a person's `claude.py` is not Claude Code).
+- VS Code's `copilot-shim` is a launcher that installs Copilot CLI on first use; it is recorded as a launcher, not as the agent (observed on Linux).
+- An agent known only from its config folder is not listed (folders outlive uninstalls and can be shared: VS Code's Copilot writes `~/.copilot`); coverage names it.
+- MCP-server and framework detection look only at what a process runs (program, script or module, runner package, container image), not at every argument. Word-based matching (`mcp` as a word, `*mcp`, `@modelcontextprotocol/server-*`), and the MCP Inspector is excluded.
+- The MCP-client walk stops at an interactive shell: a server a person starts in any terminal (including an IDE's) is standalone, and the terminal or IDE is not an agent. Dev tools (nodemon, make, pytest, ...) are walked through.
+- Local-model clients exclude browsers, network tools, proxies and dev tools.
+- VS Code gets `role: editor`: it is shown as an editor hosting AI extensions, the extensions are the agents.
+- Text output groups results with a one-line description per group and uses installed / configured / not found for the stored present / missing.

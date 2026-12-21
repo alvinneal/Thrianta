@@ -43,6 +43,7 @@ type Entry struct {
 	ID                  string         `yaml:"id"`
 	Name                string         `yaml:"name"`
 	Kind                string         `yaml:"kind"`
+	Role                string         `yaml:"role"` // "editor": hosts AI extensions rather than being an agent
 	Binaries            []string       `yaml:"binaries"`
 	ProcessNames        []string       `yaml:"process_names"`
 	ExtensionIDs        []string       `yaml:"extension_ids"`
@@ -82,10 +83,27 @@ type Extension struct {
 	Source       string   `yaml:"source"`
 }
 
+// Identity says how to confirm, without running it, that a program with an
+// agent's name is that agent (registry/identities.yaml).
+type Identity struct {
+	Name         string   `yaml:"name"`
+	NPM          []string `yaml:"npm"`
+	Python       []string `yaml:"python"`
+	Go           []string `yaml:"go"`
+	Paths        []string `yaml:"paths"`
+	ConfirmDirs  PerOS    `yaml:"confirm_dirs"`
+	ShimPaths    []string `yaml:"shim_paths"`
+	Collides     bool     `yaml:"collides"`
+	CollidesWith string   `yaml:"collides_with"`
+	Verified     *bool    `yaml:"verified"`
+	Source       string   `yaml:"source"`
+}
+
 type Registry struct {
 	Entries    []Entry
 	Tools      []Tool
 	Extensions []Extension
+	Identities map[string]Identity // by lower-case program name
 }
 
 // ExtensionByID finds a known extension (case-insensitive id).
@@ -142,6 +160,37 @@ func LoadFS(fsys fs.FS) (*Registry, error) {
 				continue
 			}
 			r.Extensions = append(r.Extensions, doc.Extensions...)
+			continue
+		}
+		if f == "identities.yaml" {
+			var doc struct {
+				Identities []Identity `yaml:"identities"`
+			}
+			if err := strictUnmarshal(b, &doc); err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", f, err))
+				continue
+			}
+			r.Identities = map[string]Identity{}
+			for _, id := range doc.Identities {
+				k := strings.ToLower(id.Name)
+				switch {
+				case k == "":
+					problems = append(problems, "identities.yaml: entry without name")
+				case id.Verified == nil || id.Source == "":
+					problems = append(problems, fmt.Sprintf("identities.yaml: %s needs verified and source", id.Name))
+				case id.Collides && id.CollidesWith == "":
+					problems = append(problems, fmt.Sprintf("identities.yaml: %s collides: say with what (collides_with)", id.Name))
+				}
+				if _, dup := r.Identities[k]; dup {
+					problems = append(problems, fmt.Sprintf("identities.yaml: duplicate %s", id.Name))
+				}
+				for osk := range id.ConfirmDirs {
+					if !oses[osk] {
+						problems = append(problems, fmt.Sprintf("identities.yaml: %s: unknown os key %q", id.Name, osk))
+					}
+				}
+				r.Identities[k] = id
+			}
 			continue
 		}
 		if f == "tools.yaml" {
@@ -205,6 +254,9 @@ func validate(file string, e *Entry) []string {
 	}
 	if e.Kind != "agent" && e.Kind != "integration" {
 		add("kind must be agent or integration, got %q", e.Kind)
+	}
+	if e.Role != "" && e.Role != "editor" {
+		add("role must be empty or editor, got %q", e.Role)
 	}
 	if !hookVal[e.SupportsHooks] {
 		add("supports_hooks must be true, false or unknown (quoted), got %q", e.SupportsHooks)

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -28,33 +29,62 @@ func basisWord(b contracts.Basis) string {
 	return string(b)
 }
 
+const statusLegend = "STATUS: running = in the process list now; installed / configured = on this machine but not running; disabled = turned off in its config or by you; not found = registered by you but not on this machine."
+
 const basisLegend = "seen = observed directly (a file, a running process); stated = written in a config file or by you; deduced = concluded by a rule, could be wrong"
 
-// section groups entities in the list view.
+// section groups entities in the list and scan views. about says in one
+// line what the entries are, so a reader can tell the groups apart.
 type section struct {
 	title  string
-	note   string
+	about  string
 	member func(contracts.Entity) bool
 	hidden bool // only with --all (or --kind)
 	noun   string
 }
 
+func isEditor(e contracts.Entity) bool {
+	return e.Kind == contracts.KindAgent && e.Attributes.Category == "editor"
+}
+
 func isAgentLike(e contracts.Entity) bool {
-	return e.Kind == contracts.KindAgent || (e.Kind == contracts.KindExtension && e.Attributes.Category == discovery.ExtRoleAgent)
+	return (e.Kind == contracts.KindAgent && !isEditor(e)) || (e.Kind == contracts.KindExtension && e.Attributes.Category == discovery.ExtRoleAgent)
 }
 
 var sections = []section{
-	{title: "AGENTS", member: isAgentLike, noun: "agent"},
-	{title: "MCP SERVERS", member: func(e contracts.Entity) bool { return e.Kind == contracts.KindMCPServer }, noun: "MCP server"},
-	{title: "MODEL RUNTIMES AND INTEGRATIONS", member: func(e contracts.Entity) bool { return e.Kind == contracts.KindIntegration }, noun: "integration"},
-	{title: "CREDENTIALS", note: "names and locations only; values are never read", member: func(e contracts.Entity) bool { return e.Kind == contracts.KindCredentialRef }, noun: "credential reference"},
-	{title: "AI TOOL EXTENSIONS", note: "extensions that give tools to an agent but are not agents", hidden: true, noun: "AI tool extension",
+	{title: "AGENTS", about: "AI programs that act on their own: run commands, edit files, call tools", member: isAgentLike, noun: "agent"},
+	{title: "EDITORS WITH AI", about: "editors that host the AI extensions above and their MCP servers", member: isEditor, noun: "editor"},
+	{title: "MCP SERVERS", about: "plug-ins that give agents tools: files, GitHub, databases, web, ...",
+		member: func(e contracts.Entity) bool { return e.Kind == contracts.KindMCPServer }, noun: "MCP server"},
+	{title: "INTEGRATIONS", about: "services agents use: local model runtimes, the GitHub CLI login",
+		member: func(e contracts.Entity) bool { return e.Kind == contracts.KindIntegration }, noun: "integration"},
+	{title: "CREDENTIALS", about: "logins and API keys agents can use; names and locations only, values are never read",
+		member: func(e contracts.Entity) bool { return e.Kind == contracts.KindCredentialRef }, noun: "credential"},
+	{title: "AI TOOL EXTENSIONS", about: "editor extensions that give tools to an agent but are not agents", hidden: true, noun: "AI tool extension",
 		member: func(e contracts.Entity) bool { return e.Kind == contracts.KindExtension && !isAgentLike(e) }},
-	{title: "PROGRAMS", note: "runtimes MCP servers launch through, and tools that reach code hosting, containers, cloud and databases", hidden: true, noun: "program",
+	{title: "PROGRAMS", about: "runtimes MCP servers start through, and tools that reach code hosting, containers, cloud and databases", hidden: true, noun: "program",
 		member: func(e contracts.Entity) bool {
 			return e.Kind == contracts.KindExecutable || e.Kind == contracts.KindTool
 		}},
-	{title: "CONFIG FILES", hidden: true, noun: "config file", member: func(e contracts.Entity) bool { return e.Kind == contracts.KindConfigSource }},
+	{title: "CONFIG FILES", about: "agent config files that were read", hidden: true, noun: "config file",
+		member: func(e contracts.Entity) bool { return e.Kind == contracts.KindConfigSource }},
+}
+
+// statusWord is the status in plain words for the kind of entry.
+func statusWord(e contracts.Entity) string {
+	switch e.Status {
+	case contracts.StatusPresent:
+		switch e.Kind {
+		case contracts.KindMCPServer:
+			return "configured"
+		case contracts.KindCredentialRef, contracts.KindConfigSource:
+			return "present"
+		}
+		return "installed"
+	case contracts.StatusMissing:
+		return "not found"
+	}
+	return string(e.Status)
 }
 
 // view indexes an inventory for rendering.
@@ -63,12 +93,24 @@ type view struct {
 	byID map[string]contracts.Entity
 	in   map[string][]contracts.Edge
 	out  map[string][]contracts.Edge
+	home string
+}
+
+// tilde shortens the user's home directory to ~ for display.
+func (v *view) tilde(p string) string {
+	if v.home != "" && (p == v.home || strings.HasPrefix(p, v.home+"/")) {
+		return "~" + p[len(v.home):]
+	}
+	return p
 }
 
 func newView(inv contracts.Inventory) *view {
 	v := &view{inv: inv, byID: map[string]contracts.Entity{}, in: map[string][]contracts.Edge{}, out: map[string][]contracts.Edge{}}
 	for _, e := range inv.Entities {
 		v.byID[e.ID] = e
+	}
+	if h, err := os.UserHomeDir(); err == nil && len(h) > 1 {
+		v.home = strings.TrimRight(strings.ReplaceAll(h, "\\", "/"), "/")
 	}
 	for _, ed := range inv.Edges {
 		v.in[ed.To] = append(v.in[ed.To], ed)
@@ -147,7 +189,7 @@ func (v *view) where(e contracts.Entity) string {
 			return "environment variable"
 		}
 		if len(e.Attributes.KeyPaths) > 0 {
-			return e.Path + " (" + strings.Join(e.Attributes.KeyPaths, ", ") + ")"
+			return v.tilde(e.Path) + " (" + strings.Join(e.Attributes.KeyPaths, ", ") + ")"
 		}
 	case e.Kind == contracts.KindMCPServer:
 		if e.Attributes.URL != "" {
@@ -161,7 +203,7 @@ func (v *view) where(e contracts.Entity) string {
 		}
 	}
 	if e.Path != "" {
-		return e.Path
+		return v.tilde(e.Path)
 	}
 	return "-"
 }
@@ -179,6 +221,9 @@ func (v *view) usedBy(e contracts.Entity) string {
 	}
 	sort.Strings(names)
 	if len(names) == 0 {
+		if e.Kind == contracts.KindCredentialRef && e.Attributes.CredentialSource == "env" {
+			return "any agent started from this shell"
+		}
 		return "-"
 	}
 	return strings.Join(names, ", ")
@@ -239,10 +284,7 @@ func (v *view) renderList(w io.Writer, entities []contracts.Entity, all bool) {
 			continue
 		}
 		sortEntities(list)
-		title := fmt.Sprintf("%s (%d)", s.title, len(list))
-		if s.note != "" {
-			title += "  " + s.note
-		}
+		title := fmt.Sprintf("%s (%d): %s", s.title, len(list), s.about)
 		if printed > 0 {
 			fmt.Fprintln(w)
 		}
@@ -253,12 +295,12 @@ func (v *view) renderList(w io.Writer, entities []contracts.Entity, all bool) {
 		case "AGENTS":
 			fmt.Fprintln(tw, "  ID\tNAME\tSTATUS\tVERSION\tHOW FOUND\tWHERE")
 			for _, e := range list {
-				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", e.ID[:12], e.Name, e.Status, orDash(e.Version), v.howFound(e), v.where(e))
+				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", e.ID[:12], e.Name, statusWord(e), orDash(e.Version), v.howFound(e), v.where(e))
 			}
 		case "MCP SERVERS":
 			fmt.Fprintln(tw, "  ID\tNAME\tSTATUS\tUSED BY\tRUNS\tNOTE")
 			for _, e := range list {
-				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", e.ID[:12], e.Name, e.Status, v.usedBy(e), v.where(e), v.notes(e))
+				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", e.ID[:12], e.Name, statusWord(e), v.usedBy(e), v.where(e), v.notes(e))
 			}
 		case "CREDENTIALS":
 			fmt.Fprintln(tw, "  ID\tNAME\tUSED BY\tWHERE")
@@ -268,12 +310,12 @@ func (v *view) renderList(w io.Writer, entities []contracts.Entity, all bool) {
 		case "PROGRAMS":
 			fmt.Fprintln(tw, "  ID\tNAME\tSTATUS\tVERSION\tTYPE\tPATH")
 			for _, e := range list {
-				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", e.ID[:12], e.Name, e.Status, orDash(e.Version), orDash(e.Attributes.Category), orDash(e.Path))
+				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", e.ID[:12], e.Name, statusWord(e), orDash(e.Version), orDash(e.Attributes.Category), orDash(v.tilde(e.Path)))
 			}
 		default:
 			fmt.Fprintln(tw, "  ID\tNAME\tSTATUS\tWHERE")
 			for _, e := range list {
-				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", e.ID[:12], e.Name, e.Status, v.where(e))
+				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", e.ID[:12], e.Name, statusWord(e), v.where(e))
 			}
 		}
 		tw.Flush()
@@ -294,47 +336,83 @@ func (v *view) renderList(w io.Writer, entities []contracts.Entity, all bool) {
 		}
 		fmt.Fprintf(w, "Also recorded, not shown: %s. Show them with --all.\n", strings.Join(parts, ", "))
 	}
-	fmt.Fprintln(w, "STATUS: running = seen in the process list; present = installed or configured, not running; disabled = turned off in config or by you; missing = registered by you but not found.")
+	fmt.Fprintln(w, statusLegend)
 	fmt.Fprintln(w, "Details and evidence for one entry: thrianta inventory show <ID or name>")
 }
 
-// counts summarizes the inventory by section, in plain words.
-func (v *view) counts(entities []contracts.Entity) string {
-	var shown, hidden []string
-	running := 0
-	for _, e := range entities {
-		if isAgentLike(e) && e.Status == contracts.StatusRunning {
-			running++
-		}
-	}
-	nHidden := 0
+// renderSummary prints the scan result: one block per kind of entry, each
+// headed by what that kind is, then a line for what is hidden.
+func (v *view) renderSummary(w io.Writer, entities []contracts.Entity) {
+	var hidden []string
+	printed := false
 	for _, s := range sections {
-		n := 0
+		var list []contracts.Entity
 		for _, e := range entities {
 			if s.member(e) {
-				n++
+				list = append(list, e)
 			}
 		}
-		if n == 0 {
+		if len(list) == 0 {
 			continue
 		}
 		if s.hidden {
-			nHidden += n
-			hidden = append(hidden, s.noun+"s")
+			hidden = append(hidden, countNoun(len(list), s.noun))
 			continue
 		}
-		w := fmt.Sprintf("%d %s", n, s.noun)
-		if n != 1 {
-			w += "s"
+		sortEntities(list)
+		if s.title == "CREDENTIALS" {
+			fmt.Fprintf(w, "%s (%d): %s. See 'thrianta inventory list'.\n\n", s.title, len(list), s.about)
+			continue
 		}
-		if s.noun == "agent" {
-			w += fmt.Sprintf(" (%d running)", running)
+		fmt.Fprintf(w, "%s (%d): %s\n", s.title, len(list), s.about)
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		for _, e := range list {
+			ver := ""
+			if e.Version != "" {
+				ver = "v" + e.Version
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", e.Name, statusWord(e), ver, v.summaryDetail(e))
 		}
-		shown = append(shown, w)
+		tw.Flush()
+		fmt.Fprintln(w)
+		printed = true
 	}
-	out := strings.Join(shown, ", ")
-	if nHidden > 0 {
-		out += fmt.Sprintf("; plus %d supporting entries (%s), see 'thrianta inventory list --all'", nHidden, strings.Join(hidden, ", "))
+	if !printed {
+		fmt.Fprintln(w, "No agents, MCP servers or integrations found.")
+		fmt.Fprintln(w)
 	}
-	return out
+	if len(hidden) > 0 {
+		fmt.Fprintf(w, "Also recorded: %s ('thrianta inventory list --all')\n", strings.Join(hidden, ", "))
+	}
+}
+
+// summaryDetail is the one fact that matters most for an entry.
+func (v *view) summaryDetail(e contracts.Entity) string {
+	switch {
+	case e.Kind == contracts.KindMCPServer:
+		d := ""
+		if u := v.usedBy(e); u != "-" {
+			d = "used by " + u
+		}
+		if e.Attributes.Unpinned {
+			d = strings.TrimPrefix(d+"; UNPINNED: downloads the newest version on every start", "; ")
+		}
+		return d
+	case e.Kind == contracts.KindExtension:
+		return "extension " + v.where(e)
+	case e.Origin == contracts.OriginManual:
+		return v.howFound(e)
+	case strings.HasPrefix(v.howFound(e), "deduced"):
+		return v.howFound(e)
+	case e.Path != "":
+		return v.tilde(e.Path)
+	}
+	return "configured, program not found"
+}
+
+func countNoun(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }

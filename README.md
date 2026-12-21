@@ -26,56 +26,64 @@ Example on a developer machine (home directory shortened to `/home/you`):
 
 ```
 $ thrianta scan
-Scan scan-000002 complete (3.767s)
+Scan scan-000001 finished in 3.946s
 
-Agents and integrations:
-  Claude Code              running, v2.1.353
-  Codex CLI                running, v0.179.0
-  GitHub CLI               present
-  GitHub Copilot Chat      running, v0.79.0, editor extension
-  GitHub Copilot CLI       present
-  mybot (python3.15)       running, deduced: starts MCP servers, 1 MCP server
-  Visual Studio Code       running
+AGENTS (4): AI programs that act on their own: run commands, edit files, call tools
+  Claude Code          running  v2.1.353  ~/.local/bin/claude
+  Codex CLI            running  v0.179.0  ~/.local/bin/codex
+  GitHub Copilot Chat  running  v0.79.0   extension in Visual Studio Code
+  mybot (python3.15)   running            deduced: starts MCP servers
 
-Found: 6 agents (5 running), 2 MCP servers, 1 integration, 4 credential references; plus 15 supporting entries (AI tool extensions, programs, config files), see 'thrianta inventory list --all'
-Blind spots: 10 areas not inspected, 12 only partly (see 'thrianta coverage')
-Changes since previous scan: 3 (+0 runtime start/stop)
-  + added agent "mybot (python3.15)" (c838eb97cbcf)
-  + added mcp_server "mcp-server-demo" (6b2af9e6f8e7)
-  + new edge mybot (python3.15) --launches--> mcp-server-demo (observed)
+EDITORS WITH AI (1): editors that host the AI extensions above and their MCP servers
+  Visual Studio Code  running    /usr/bin/code
+
+MCP SERVERS (2): plug-ins that give agents tools: files, GitHub, databases, web, ...
+  mcp-server-demo  running       used by mybot (python3.15)
+  github           configured    used by GitHub Copilot Chat
+
+INTEGRATIONS (1): services agents use: local model runtimes, the GitHub CLI login
+  GitHub CLI  installed    /usr/bin/gh
+
+CREDENTIALS (4): logins and API keys agents can use; names and locations only, values are never read. See 'thrianta inventory list'.
+
+Also recorded: 1 AI tool extension, 10 programs, 4 config files ('thrianta inventory list --all')
+Blind spots: 10 areas not inspected, 14 only partly (see 'thrianta coverage')
+Changes: first scan, recorded as the baseline
 ```
 
 ```
 $ thrianta inventory list
-Inventory from scan-000002
+Inventory from scan-000001
 
-AGENTS (6)
+AGENTS (4): AI programs that act on their own: run commands, edit files, call tools
   ID            NAME                 STATUS   VERSION  HOW FOUND                                 WHERE
-  f65cab5d742e  Claude Code          running  2.1.353  running process                           /home/you/.local/bin/claude
-  597b3c3de574  Codex CLI            running  0.179.0  running process                           /home/you/.local/bin/codex
+  f65cab5d742e  Claude Code          running  2.1.353  running process                           ~/.local/bin/claude
+  597b3c3de574  Codex CLI            running  0.179.0  running process                           ~/.local/bin/codex
   13b1900e3a21  GitHub Copilot Chat  running  0.79.0   editor extension, its process is running  in Visual Studio Code
   c838eb97cbcf  mybot (python3.15)   running  -        deduced: starts MCP servers               /usr/bin/python3.15
-  6581e085cd54  Visual Studio Code   running  -        running process                           /usr/bin/code
-  81d02d0302b2  GitHub Copilot CLI   present  -        program installed                         /usr/bin/copilot
 
-MCP SERVERS (2)
-  ID            NAME             STATUS   USED BY              RUNS                                 NOTE
-  6b2af9e6f8e7  mcp-server-demo  running  mybot (python3.15)   mcp-server-demo 90
-  b357def69bae  github           present  GitHub Copilot Chat  provided by an extension at runtime
+EDITORS WITH AI (1): editors that host the AI extensions above and their MCP servers
+  ID            NAME                STATUS   WHERE
+  6581e085cd54  Visual Studio Code  running  /usr/bin/code
 
-MODEL RUNTIMES AND INTEGRATIONS (1)
-  ID            NAME        STATUS   WHERE
-  327c6b84078f  GitHub CLI  present  /usr/bin/gh
+MCP SERVERS (2): plug-ins that give agents tools: files, GitHub, databases, web, ...
+  ID            NAME             STATUS      USED BY              RUNS                                 NOTE
+  6b2af9e6f8e7  mcp-server-demo  running     mybot (python3.15)   mcp-server-demo 90
+  b357def69bae  github           configured  GitHub Copilot Chat  provided by an extension at runtime
 
-CREDENTIALS (4)  names and locations only; values are never read
-  ID            NAME                         USED BY      WHERE
-  102bfb0324d0  .credentials.json            Claude Code  /home/you/.claude/.credentials.json (claudeAiOauth.accessToken, claudeAiOauth.refreshToken)
-  83fe802fa48d  auth.json                    Codex CLI    /home/you/.codex/auth.json (tokens.access_token, tokens.id_token, tokens.refresh_token)
-  df148789bc94  CLAUDE_CODE_MESSAGING_TOKEN  -            environment variable
-  89092d3ed654  hosts.yml                    GitHub CLI   /home/you/.config/gh/hosts.yml
+INTEGRATIONS (1): services agents use: local model runtimes, the GitHub CLI login
+  ID            NAME        STATUS     WHERE
+  327c6b84078f  GitHub CLI  installed  /usr/bin/gh
+
+CREDENTIALS (4): logins and API keys agents can use; names and locations only, values are never read
+  ID            NAME                         USED BY                            WHERE
+  102bfb0324d0  .credentials.json            Claude Code                        ~/.claude/.credentials.json (claudeAiOauth.accessToken, claudeAiOauth.refreshToken)
+  83fe802fa48d  auth.json                    Codex CLI                          ~/.codex/auth.json (tokens.access_token, tokens.id_token, tokens.refresh_token)
+  df148789bc94  CLAUDE_CODE_MESSAGING_TOKEN  any agent started from this shell  environment variable
+  89092d3ed654  hosts.yml                    GitHub CLI                         ~/.config/gh/hosts.yml
 
 Also recorded, not shown: 1 AI tool extension, 10 programs, 4 config files. Show them with --all.
-STATUS: running = seen in the process list; present = installed or configured, not running; disabled = turned off in config or by you; missing = registered by you but not found.
+STATUS: running = in the process list now; installed / configured = on this machine but not running; disabled = turned off in its config or by you; not found = registered by you but not on this machine.
 Details and evidence for one entry: thrianta inventory show <ID or name>
 ```
 
@@ -83,12 +91,23 @@ Details and evidence for one entry: thrianta inventory show <ID or name>
 
 ## Reading the output
 
+Results are grouped, and each group says what it holds:
+
+| Group | What it is |
+|---|---|
+| **Agents** | AI programs that act on their own: Claude Code, Codex, Copilot Chat inside VS Code, or a custom script that starts MCP servers. |
+| **Editors with AI** | Editors such as VS Code that host AI extensions. The extensions are the agents; the editor is where they run. |
+| **MCP servers** | Plug-ins that give agents tools (files, GitHub, databases, ...), with the agent that uses each. |
+| **Integrations** | Services agents use: a local model runtime (Ollama), the GitHub CLI login. |
+| **Credentials** | Logins and API keys agents can reach. Names and locations only; values are never read. |
+
+
 | Word | Meaning |
 |---|---|
 | **running** | Seen in the process list right now. |
-| **present** | Installed or configured, but not running at scan time. |
+| **installed** / **configured** | On this machine (a program, or an MCP server in a config file), but not running at scan time. (`present` in JSON.) |
 | **disabled** | Turned off in its config, or by you (`inventory disable`). |
-| **missing** | You registered it by hand, but the scan did not find it. |
+| **not found** | You registered it by hand, but the scan did not find it. (`missing` in JSON.) |
 | **seen** | Evidence observed directly: a file that exists, a process that runs. (`observed` in JSON.) |
 | **stated** | Written in a config file or manifest, or entered by you. Thrianta did not see it happen. (`declared` in JSON.) |
 | **deduced** | Concluded by a rule, e.g. "this process started an MCP server, so it is an agent". Usually right, can be wrong. (`inferred` in JSON.) |

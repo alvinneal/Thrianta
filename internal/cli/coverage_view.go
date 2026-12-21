@@ -27,6 +27,8 @@ var scopeLabels = map[string]string{
 	"extension-mcp-servers": "MCP servers added by editor extensions",
 	"editors":               "Editor extensions",
 	"editor-extensions":     "Running state of editor extensions",
+	"agent-name-matches":    "Programs named like agents",
+	"folder-only-agents":    "Agent config folders without the agent",
 }
 
 var topicLabels = map[string]string{

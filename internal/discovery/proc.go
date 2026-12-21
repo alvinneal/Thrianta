@@ -64,6 +64,80 @@ func procNames(p platform.Process) []string {
 	return names
 }
 
+type nameSource struct {
+	name   string
+	script bool // the name of the script an interpreter runs
+}
+
+// procNameSources is procNames, telling script names apart.
+func procNameSources(p platform.Process) []nameSource {
+	out := []nameSource{{name: strings.ToLower(stripScriptExt(p.Name))}}
+	if p.Exe != "" {
+		out = append(out, nameSource{name: strings.ToLower(stripScriptExt(fsview.Base(p.Exe)))})
+	}
+	if len(p.Cmdline) > 0 {
+		a0 := strings.ToLower(stripScriptExt(fsview.Base(p.Cmdline[0])))
+		out = append(out, nameSource{name: a0})
+		if isInterpreter(a0) || isInterpreter(strings.ToLower(p.Name)) {
+			for _, a := range p.Cmdline[1:] {
+				if strings.HasPrefix(a, "-") {
+					continue
+				}
+				out = append(out, nameSource{name: strings.ToLower(stripScriptExt(fsview.Base(a))), script: true})
+				break
+			}
+		}
+	}
+	return out
+}
+
+// procIsAgent checks a process that has an agent's name against that
+// agent's identity rule: a different package, a launcher, or (for names
+// other software also uses) no way to tell, means it is not the agent. A
+// script run by an interpreter must come from the agent's package: a
+// person's own claude.py is not Claude Code.
+func procIsAgent(in *Input, name string, p platform.Process, script bool) bool {
+	resolve := func(x string) string {
+		if r, err := in.FS.EvalSymlinks(x); err == nil {
+			return r
+		}
+		return x
+	}
+	if script {
+		s := strings.ReplaceAll(scriptArg(p), "\\", "/")
+		if !fsview.IsAbs(s) {
+			return false
+		}
+		v := identify(in, name, s, resolve(s))
+		if v.state == identNoRule {
+			return inPackageDir(s)
+		}
+		return v.state == identConfirmed
+	}
+	path := strings.TrimSuffix(fsview.Clean(p.Exe), " (deleted)")
+	if p.Exe == "" || isInterpreter(strings.ToLower(stripScriptExt(fsview.Base(path)))) {
+		path = ""
+		if s := strings.ReplaceAll(scriptArg(p), "\\", "/"); fsview.IsAbs(s) {
+			path = s
+		}
+	}
+	if path == "" {
+		return identify(in, name, "", "").accepted()
+	}
+	return identify(in, name, path, resolve(path)).accepted()
+}
+
+// inPackageDir reports whether a script is part of an installed package.
+func inPackageDir(s string) bool {
+	l := strings.ToLower(s)
+	for _, m := range []string{"/node_modules/", "/site-packages/", "/dist-packages/", "/pipx/venvs/", "/uv/tools/"} {
+		if strings.Contains(l, m) {
+			return true
+		}
+	}
+	return false
+}
+
 type agentMatch struct {
 	entityID string
 	agentKey string // identity key, used to find its configured servers
@@ -119,16 +193,18 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 	runtimeOfPID := map[int32]string{} // pid -> local model runtime name
 	matches := map[string]*agentMatch{}
 	agentOfPID := map[int32]string{}
+	nReg, nManual := len(in.Registry.Entries), len(ManualRegistryEntries(in.Manual))
 	for _, pid := range pids {
 		p := procs[pid]
-		names := procNames(*p)
+		names := procNameSources(*p)
 		var hit *registry.Entry
 		for i := range entries {
 			e := &entries[i]
+			manual := i >= nReg && i < nReg+nManual
 			cands := append(append([]string{}, e.ProcessNames...), e.Binaries...)
 			for _, c := range cands {
 				for _, n := range names {
-					if strings.EqualFold(c, n) {
+					if strings.EqualFold(c, n.name) && (manual || procIsAgent(in, c, *p, n.script)) {
 						hit = e
 					}
 				}
@@ -263,7 +339,7 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 						b.entity(up)
 						b.edge(id, contracts.RelLaunches, s.ID, contracts.EdgeObserved, pev(scannerProc, "server process is a descendant of the agent process", contracts.BasisObserved, c))
 					}
-					if !matched {
+					if !matched && !startsMCPChild(c, children, procs) {
 						if name := mcpProcessName(*p); name != "" {
 							key := "proc|" + m.agentKey + "|" + name
 							o := contracts.NewEntity(contracts.KindMCPServer, key, name)
@@ -371,6 +447,18 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 	return b.result(), nil
 }
 
+// startsMCPChild reports a launcher (npx, uvx, docker run) whose MCP server
+// runs as its own child process: the child is the server, not the launcher.
+func startsMCPChild(pid int32, children map[int32][]int32, procs map[int32]*platform.Process) bool {
+	found := false
+	walkDescendants(pid, children, 3, func(c int32) {
+		if p := procs[c]; p != nil && !found && looksLikeMCP(*p) {
+			found = true
+		}
+	})
+	return found
+}
+
 func firstOr(s []string, d string) string {
 	if len(s) > 0 {
 		return s[0]
@@ -436,26 +524,14 @@ func stdioMatches(s *contracts.Entity, p platform.Process) bool {
 	return true
 }
 
-// mcpProcessName returns a short server name if the command line looks like
-// an MCP server (an argument basename containing "mcp"), else "".
+// mcpProcessName returns a short server name if what the process runs (its
+// program, or the script, module, package or image an interpreter, package
+// runner or container CLI starts) is named like an MCP server, else "".
+// Other arguments do not count: "vim mcp-notes.txt" is not an MCP server.
 func mcpProcessName(p platform.Process) string {
-	argv := p.Cmdline
-	if len(argv) == 0 {
-		argv = []string{p.Name}
-	}
-	for i, a := range argv {
-		if i > 3 {
-			break
-		}
-		if strings.HasPrefix(a, "-") || strings.Contains(a, redact.Marker) {
-			continue
-		}
-		base := strings.ToLower(stripScriptExt(fsview.Base(a)))
-		if at := strings.LastIndex(base, "@"); at > 0 {
-			base = base[:at]
-		}
-		if strings.Contains(base, "mcp") {
-			return base
+	for _, t := range runTargets(p) {
+		if n := mcpTargetName(t); n != "" {
+			return n
 		}
 	}
 	return ""

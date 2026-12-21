@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"sort"
 	"strings"
 	"time"
 
@@ -162,49 +161,8 @@ func summarize(sc contracts.Scan, inv contracts.Inventory, changes []contracts.C
 
 func (a *App) printScanSummary(s scanSummary, inv contracts.Inventory) {
 	w := a.Out
-	fmt.Fprintf(w, "Scan %s complete (%s)\n\n", s.Scan.ID, s.Scan.Finished.Sub(s.Scan.Started).Round(time.Millisecond))
-	var agents []contracts.Entity
-	for _, e := range inv.Entities {
-		if isAgentLike(e) || e.Kind == contracts.KindIntegration {
-			agents = append(agents, e)
-		}
-	}
-	sort.Slice(agents, func(i, j int) bool { return strings.ToLower(agents[i].Name) < strings.ToLower(agents[j].Name) })
-	v := newView(inv)
-	servers := map[string]int{}
-	for _, ed := range inv.Edges {
-		if ed.Relation == contracts.RelLaunches || ed.Relation == contracts.RelConnectsTo {
-			for _, e := range inv.Entities {
-				if e.ID == ed.To && e.Kind == contracts.KindMCPServer {
-					servers[ed.From]++
-				}
-			}
-		}
-	}
-	if len(agents) > 0 {
-		fmt.Fprintln(w, "Agents and integrations:")
-		for _, e := range agents {
-			extra := []string{string(e.Status)}
-			if e.Version != "" {
-				extra = append(extra, "v"+e.Version)
-			}
-			if e.Origin == contracts.OriginManual {
-				extra = append(extra, "added by you")
-			}
-			if e.Kind == contracts.KindExtension {
-				extra = append(extra, "editor extension")
-			}
-			if h := v.howFound(e); strings.HasPrefix(h, "deduced") {
-				extra = append(extra, h)
-			}
-			if n := servers[e.ID]; n > 0 {
-				extra = append(extra, plural(n, "MCP server"))
-			}
-			fmt.Fprintf(w, "  %-24s %s\n", e.Name, strings.Join(extra, ", "))
-		}
-		fmt.Fprintln(w)
-	}
-	fmt.Fprintf(w, "Found: %s\n", v.counts(inv.Entities))
+	fmt.Fprintf(w, "Scan %s finished in %s\n\n", s.Scan.ID, s.Scan.Finished.Sub(s.Scan.Started).Round(time.Millisecond))
+	newView(inv).renderSummary(w, inv.Entities)
 	fmt.Fprintf(w, "Blind spots: %d areas not inspected, %d only partly (see 'thrianta coverage')\n", s.Coverage["unavailable"], s.Coverage["partial"])
 	if s.Baseline {
 		fmt.Fprintln(w, "Changes: first scan, recorded as the baseline")

@@ -32,6 +32,7 @@ func Run(ctx context.Context, in *Input, scanners []Scanner) (*Result, error) {
 		b.merge(r)
 	}
 	link(b)
+	dropFolderOnlyAgents(b)
 	return finalize(b), nil
 }
 
@@ -98,6 +99,42 @@ func sortedIDs(b *builder) []string {
 }
 
 // finalize drops edges whose endpoints are not in the inventory.
+// dropFolderOnlyAgents removes agents whose only trace is their config
+// folder: no program, no process, no config read from it, nothing linked.
+// A folder can outlive an uninstall or be shared with another product
+// (VS Code's Copilot writes ~/.copilot), so it does not show the agent is
+// installed. The finding stays visible in coverage.
+func dropFolderOnlyAgents(b *builder) {
+	linked := map[string]bool{}
+	for _, e := range b.edges {
+		linked[e.From], linked[e.To] = true, true
+	}
+	var dropped []string
+	for _, id := range sortedIDs(b) {
+		e := b.ents[id]
+		if e.Kind != contracts.KindAgent || e.Origin == contracts.OriginManual || e.Status != contracts.StatusPresent || linked[id] || len(e.Evidence) == 0 {
+			continue
+		}
+		folderOnly := true
+		where := ""
+		for _, ev := range e.Evidence {
+			if ev.Fact != factConfigDirPresent {
+				folderOnly = false
+				break
+			}
+			where = ev.Ref.File
+		}
+		if folderOnly {
+			dropped = append(dropped, e.Name+" ("+where+")")
+			delete(b.ents, id)
+		}
+	}
+	if len(dropped) > 0 {
+		b.cover(scannerConfig, "folder-only-agents", contracts.CoveragePartial,
+			"only the config folder exists (the program is not installed or running, and the folder held no config for it), so these are not listed as agents. "+strings.Join(dropped, "; "))
+	}
+}
+
 func finalize(b *builder) *Result {
 	for id, e := range b.edges {
 		if b.ents[e.From] == nil || b.ents[e.To] == nil {
