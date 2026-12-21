@@ -166,6 +166,15 @@ func TestNameCollisionsAreNotAgents(t *testing.T) {
 	if note == "" || !strings.Contains(note, "github.com/pressly/goose") || !strings.Contains(note, "copilot-cli") {
 		t.Errorf("skipped programs must be reported in coverage, got %q", note)
 	}
+	var procNote string
+	for _, c := range r.Coverage {
+		if c.Scope == "agent-name-processes" {
+			procNote = c.Reason
+		}
+	}
+	if !strings.Contains(procNote, "pid 10") || !strings.Contains(procNote, "pid 11") {
+		t.Errorf("skipped processes must be reported in coverage, got %q", procNote)
+	}
 }
 
 // The build info parser reads bytes from arbitrary files: it must never
@@ -174,8 +183,9 @@ func FuzzGoBuildInfo(f *testing.F) {
 	f.Add(fakeGoBinary("github.com/pressly/goose/v3/cmd/goose")[4096:])
 	f.Add([]byte("\xff Go buildinf:\x08\x02"))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		if p := parseGoBuildInfo(b); p != "" && !strings.Contains(string(b), p) {
-			t.Fatalf("result %q not in input", p)
+		p := parseGoBuildInfo(b)
+		if p != "" && (!strings.Contains(string(b), p) || !goModPathRE.MatchString(p)) {
+			t.Fatalf("result %q not in input or not a module path", p)
 		}
 	})
 }

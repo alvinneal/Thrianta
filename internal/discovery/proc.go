@@ -194,6 +194,7 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 	matches := map[string]*agentMatch{}
 	agentOfPID := map[int32]string{}
 	nReg, nManual := len(in.Registry.Entries), len(ManualRegistryEntries(in.Manual))
+	var skippedProcs []string // processes with an agent's name that are not that agent
 	for _, pid := range pids {
 		p := procs[pid]
 		names := procNameSources(*p)
@@ -204,8 +205,13 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 			cands := append(append([]string{}, e.ProcessNames...), e.Binaries...)
 			for _, c := range cands {
 				for _, n := range names {
-					if strings.EqualFold(c, n.name) && (manual || procIsAgent(in, c, *p, n.script)) {
+					if !strings.EqualFold(c, n.name) {
+						continue
+					}
+					if manual || procIsAgent(in, c, *p, n.script) {
 						hit = e
+					} else {
+						skippedProcs = append(skippedProcs, fmt.Sprintf("running process %q (pid %d) is not counted as %s", firstOr(p.Cmdline, p.Name), pid, c))
 					}
 				}
 			}
@@ -300,6 +306,11 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 
 	markRunningExtensions(b, in, prior, procs, children, matches)
 	inferAgents(b, snap, procs, pids, matches, agentOfPID, runtimeOfPID)
+	if len(skippedProcs) > 0 {
+		b.cover(scannerProc, "agent-name-processes", contracts.CoveragePartial,
+			"a different program, a launcher, or one that could not be confirmed; the behaviour rules (starting MCP servers, frameworks, local models) still apply to them: "+
+				capList(skippedProcs, 20))
+	}
 
 	// descendants of agent processes
 	ids := make([]string, 0, len(matches))

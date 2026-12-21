@@ -175,4 +175,4 @@ go test ./internal/discovery -run '^$' -fuzz FuzzRedactArgs -fuzztime 60s
 
 Tests run against fake home directories for Linux, macOS and Windows (`testdata/home/<os>/`), so all three platforms are tested on any machine. Those fixtures contain planted fake secrets (`tcanary_...`); tests assert they never appear in any output, database or log. Real-looking secrets anywhere in the repository fail the build (`internal/repocheck`).
 
-Project rules for contributors and coding agents are in [CLAUDE.md](CLAUDE.md); design decisions in [docs/decisions.md](docs/decisions.md).
+Design decisions are recorded in [docs/decisions.md](docs/decisions.md); the architecture is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

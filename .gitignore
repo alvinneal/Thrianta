@@ -15,6 +15,7 @@ audit.jsonl
 *.jsonl
 
 # secrets and local config
+CLAUDE.md
 .env
 .env.*
 *.pem

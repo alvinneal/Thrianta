@@ -185,7 +185,7 @@ func (ExecutableScanner) Scan(ctx context.Context, in *Input, _ *Result) (*Resul
 	}
 	if len(skipped) > 0 {
 		b.cover(scannerExec, "agent-name-matches", contracts.CoveragePartial,
-			"not listed, because they are not (or could not be confirmed as) the agent with that name: "+strings.Join(sortedUnique(skipped), "; ")+
+			"not listed, because they are not (or could not be confirmed as) the agent with that name: "+capList(skipped, 20)+
 				". If one of them is an agent, register it with 'thrianta inventory add'")
 	}
 	if len(problems) > 0 {

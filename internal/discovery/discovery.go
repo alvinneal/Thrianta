@@ -9,8 +9,10 @@ package discovery
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/alvinneal/Thrianta/internal/contracts"
 	"github.com/alvinneal/Thrianta/internal/discovery/registry"
@@ -315,4 +317,14 @@ func ev(scanner, fact string, basis contracts.Basis, file, key string) contracts
 
 func pev(scanner, fact string, basis contracts.Basis, pid int32) contracts.Evidence {
 	return contracts.Evidence{Scanner: scanner, Fact: fact, Basis: basis, Ref: contracts.Ref{PID: pid}}
+}
+
+// capList joins at most max sorted unique items and says how many more
+// there were, so one coverage entry stays readable on a busy machine.
+func capList(items []string, max int) string {
+	u := sortedUnique(items)
+	if len(u) <= max {
+		return strings.Join(u, "; ")
+	}
+	return strings.Join(u[:max], "; ") + fmt.Sprintf("; and %d more", len(u)-max)
 }

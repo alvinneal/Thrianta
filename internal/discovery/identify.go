@@ -215,6 +215,14 @@ func readHead(f fsview.FS, p string, n int) ([]byte, error) {
 
 var goBuildInfoMagic = []byte("\xff Go buildinf:")
 
+// maxGoScanBytes bounds how much of a file is searched for Go build info
+// (the section sits near the start of real binaries).
+const maxGoScanBytes = 512 << 20
+
+// goModPathRE is what a Go module or package path can look like. Build
+// info comes from an untrusted file, so anything else is ignored.
+var goModPathRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~/+\-]{0,199}$`)
+
 // goMainPath returns the main package path from the build info Go 1.18+
 // embeds in every binary (the data debug/buildinfo reads), by streaming
 // the file. It returns "" for anything else.
@@ -236,7 +244,7 @@ func goMainPath(f fsview.FS, p string) string {
 			n, err := rc.Read(tmp)
 			buf = append(buf, tmp[:n]...)
 			total += int64(n)
-			if err != nil || total > maxHashBytes {
+			if err != nil || total > maxGoScanBytes {
 				eof = true
 			}
 		}
@@ -316,8 +324,10 @@ func parseGoBuildInfo(b []byte) string {
 			modPath, _, _ = strings.Cut(v, "\t")
 		}
 	}
-	if main != "" {
-		return main
+	for _, cand := range []string{main, modPath} {
+		if goModPathRE.MatchString(cand) {
+			return cand
+		}
 	}
-	return modPath
+	return ""
 }

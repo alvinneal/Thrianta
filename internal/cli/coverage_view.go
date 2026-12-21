@@ -28,6 +28,7 @@ var scopeLabels = map[string]string{
 	"editors":               "Editor extensions",
 	"editor-extensions":     "Running state of editor extensions",
 	"agent-name-matches":    "Programs named like agents",
+	"agent-name-processes":  "Processes named like agents",
 	"folder-only-agents":    "Agent config folders without the agent",
 }
 
