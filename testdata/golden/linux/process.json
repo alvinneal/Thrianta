@@ -1,0 +1,595 @@
+{
+  "entities": [
+    {
+      "id": "1c9d5bc8f47d3a18d97abee78f150e50",
+      "kind": "integration",
+      "identity_key": "ollama",
+      "name": "Ollama",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "ollama",
+        "registry_verified": true,
+        "supports_hooks": "false",
+        "hook_mechanism": "local model runtime; no agent hooks",
+        "ports": [
+          11434
+        ],
+        "pids": [
+          500
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "listening on localhost:11434",
+          "basis": "observed",
+          "ref": {
+            "pid": 500
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "process running",
+          "basis": "observed",
+          "ref": {
+            "pid": 500
+          }
+        }
+      ]
+    },
+    {
+      "id": "2926096fa80b1bbadf52befa629f7ec3",
+      "kind": "executable",
+      "identity_key": "exe:/usr/bin/node",
+      "name": "node",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "pids": [
+          101,
+          102,
+          200,
+          400,
+          701
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 101
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 102
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 200
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 400
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 701
+          }
+        }
+      ]
+    },
+    {
+      "id": "2936bd12bd3bc0e0d338f28c21dc637e",
+      "kind": "executable",
+      "identity_key": "exe:/home/alice/.local/bin/claude",
+      "name": "claude",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "pids": [
+          100
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 100
+          }
+        }
+      ]
+    },
+    {
+      "id": "2bd98ff39edb2c56bb15b006bd32ed73",
+      "kind": "mcp_server",
+      "identity_key": "proc|claude-code|mcp-server-unknown",
+      "name": "mcp-server-unknown",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "transport": "stdio",
+        "command": "node",
+        "args": [
+          "/home/alice/.npm/_npx/abc/node_modules/.bin/mcp-server-unknown",
+          "--token=\u003credacted\u003e"
+        ],
+        "pids": [
+          102
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "MCP-like process running under Claude Code with no matching config entry",
+          "basis": "observed",
+          "ref": {
+            "pid": 102
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "identified as an MCP server from its command line",
+          "basis": "inferred",
+          "ref": {
+            "pid": 102
+          }
+        }
+      ]
+    },
+    {
+      "id": "459fd287b787e7ec2070dbb4d6da3b16",
+      "kind": "agent",
+      "identity_key": "gemini-cli",
+      "name": "Gemini CLI",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "gemini-cli",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "settings.json \"hooks\" (BeforeTool, AfterTool, BeforeAgent, SessionStart, ...) at system, user and project level",
+        "pids": [
+          400
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running",
+          "basis": "observed",
+          "ref": {
+            "pid": 400
+          }
+        }
+      ]
+    },
+    {
+      "id": "597b3c3de574808a76167a274e037c63",
+      "kind": "agent",
+      "identity_key": "codex",
+      "name": "Codex CLI",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "codex",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "[hooks] table in config.toml (same schema as hooks.json), gated by features.hooks",
+        "pids": [
+          200
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running",
+          "basis": "observed",
+          "ref": {
+            "pid": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "60ced618d354a641c70b6bb9de9615ae",
+      "kind": "mcp_server",
+      "identity_key": "proc|proc-agent|/home/alice/acme/bin/acme|acme-db-mcp",
+      "name": "acme-db-mcp",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "transport": "stdio",
+        "command": "node",
+        "args": [
+          "/usr/bin/npx",
+          "-y",
+          "acme-db-mcp"
+        ],
+        "pids": [
+          701
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "MCP-like process running under acme with no matching config entry",
+          "basis": "observed",
+          "ref": {
+            "pid": 701
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "identified as an MCP server from its command line",
+          "basis": "inferred",
+          "ref": {
+            "pid": 701
+          }
+        }
+      ]
+    },
+    {
+      "id": "63f53a43a44c5dd8e1b6051f0a5bd467",
+      "kind": "mcp_server",
+      "identity_key": "mcp|gemini-cli|user|/home/alice/.gemini/settings.json|mcpServers.weather",
+      "name": "weather",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "ports": [
+          8765
+        ],
+        "pids": [
+          300
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "a process is listening on localhost:8765, the port in this server's URL",
+          "basis": "observed",
+          "ref": {
+            "pid": 300
+          }
+        }
+      ]
+    },
+    {
+      "id": "7b35f777e91d5d0e7635c35ec810e8f5",
+      "kind": "executable",
+      "identity_key": "exe:/home/alice/.local/share/claude/versions/2.1.299",
+      "name": "claude",
+      "version": "2.1.299",
+      "status": "running",
+      "origin": "detected",
+      "install_origin": "vendor_installer",
+      "path": "/home/alice/.local/share/claude/versions/2.1.299",
+      "sha256": "ac1a8fa7951865527c5d509a1503a33c3f20f16fcdfa4e5d5802adf7b2d793af",
+      "attributes": {
+        "category": "agent",
+        "pids": [
+          600
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "executable of a running agent process (not the binary on the search path)",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/share/claude/versions/2.1.299"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin vendor_installer: path is inside Claude Code vendor install dir /home/alice/.local/share/claude/versions",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.local/share/claude/versions/2.1.299"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "version 2.1.299 from versioned install directory name",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.local/share/claude/versions/2.1.299"
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 600
+          }
+        }
+      ]
+    },
+    {
+      "id": "8ddbf3b55a86a75422e70b789a8c76da",
+      "kind": "agent",
+      "identity_key": "proc-agent|/home/alice/acme/bin/acme",
+      "name": "acme",
+      "status": "running",
+      "origin": "detected",
+      "path": "/home/alice/acme/bin/acme",
+      "attributes": {
+        "category": "unrecognized",
+        "command": "/home/alice/acme/bin/acme",
+        "args": [
+          "--serve"
+        ],
+        "supports_hooks": "unknown",
+        "pids": [
+          700
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running; no registry entry or manual registration matches it",
+          "basis": "observed",
+          "ref": {
+            "pid": 700
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "started MCP server process \"acme-db-mcp\" (pid 701): it acts as an MCP client",
+          "basis": "inferred",
+          "ref": {
+            "pid": 700
+          }
+        }
+      ]
+    },
+    {
+      "id": "d859d1eb89d7e0a2128716a1b1c9b6b9",
+      "kind": "executable",
+      "identity_key": "exe:/usr/bin/bash",
+      "name": "bash",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "pids": [
+          103
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 103
+          }
+        }
+      ]
+    },
+    {
+      "id": "e2839181cdeb4ffef4eda85a06b21bc3",
+      "kind": "mcp_server",
+      "identity_key": "mcp|claude-code|user|/home/alice/.claude.json|mcpServers.filesystem",
+      "name": "filesystem",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "pids": [
+          101
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "running as a descendant of Claude Code (pid 100)",
+          "basis": "observed",
+          "ref": {
+            "pid": 101
+          }
+        }
+      ]
+    },
+    {
+      "id": "f3c80af2c209680786aa5229f380187b",
+      "kind": "executable",
+      "identity_key": "exe:/usr/bin/ollama",
+      "name": "ollama",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "pids": [
+          500
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 500
+          }
+        }
+      ]
+    },
+    {
+      "id": "f65cab5d742edc08ff43c7ae82b888f4",
+      "kind": "agent",
+      "identity_key": "claude-code",
+      "name": "Claude Code",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "claude-code",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "settings.json \"hooks\" (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart, Stop, ...); also managed policy settings and plugin hooks/hooks.json",
+        "pids": [
+          100,
+          600
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running",
+          "basis": "observed",
+          "ref": {
+            "pid": 100
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "process running",
+          "basis": "observed",
+          "ref": {
+            "pid": 600
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "running process executable /home/alice/.local/share/claude/versions/2.1.299 differs from the one on the search path (running version 2.1.299)",
+          "basis": "observed",
+          "ref": {
+            "pid": 600
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "68f2500fa60b0db2ce9499e306e2db7f",
+      "from": "f65cab5d742edc08ff43c7ae82b888f4",
+      "to": "e2839181cdeb4ffef4eda85a06b21bc3",
+      "relation": "launches",
+      "state": "observed",
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "server process is a descendant of the agent process",
+          "basis": "observed",
+          "ref": {
+            "pid": 101
+          }
+        }
+      ]
+    },
+    {
+      "id": "71aeb433043dc6139484d34575800498",
+      "from": "f65cab5d742edc08ff43c7ae82b888f4",
+      "to": "2bd98ff39edb2c56bb15b006bd32ed73",
+      "relation": "launches",
+      "state": "observed",
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "server process is a descendant of the agent process",
+          "basis": "observed",
+          "ref": {
+            "pid": 102
+          }
+        }
+      ]
+    },
+    {
+      "id": "864243da77b58ff8bbb1fc2fcf770b3a",
+      "from": "8ddbf3b55a86a75422e70b789a8c76da",
+      "to": "60ced618d354a641c70b6bb9de9615ae",
+      "relation": "launches",
+      "state": "observed",
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "server process is a descendant of the agent process",
+          "basis": "observed",
+          "ref": {
+            "pid": 701
+          }
+        }
+      ]
+    },
+    {
+      "id": "8d6092cf979ffaa1550e200f88090d08",
+      "from": "459fd287b787e7ec2070dbb4d6da3b16",
+      "to": "63f53a43a44c5dd8e1b6051f0a5bd467",
+      "relation": "connects_to",
+      "state": "observed",
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "agent process has an established connection to localhost:8765",
+          "basis": "observed",
+          "ref": {
+            "pid": 400
+          }
+        }
+      ]
+    },
+    {
+      "id": "c3c908da43eb034bc3e88290696d4532",
+      "from": "7b35f777e91d5d0e7635c35ec810e8f5",
+      "to": "f65cab5d742edc08ff43c7ae82b888f4",
+      "relation": "launches",
+      "state": "observed",
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "agent process runs this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 600
+          }
+        }
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "scanner": "process",
+      "scope": "process-environment",
+      "status": "unavailable",
+      "reason": "process environments are never read (they hold secrets); credentials passed to running agents via env are not visible"
+    },
+    {
+      "scanner": "process",
+      "scope": "processes",
+      "status": "partial",
+      "reason": "executable path unreadable for 3 processes (fixture: other users)"
+    },
+    {
+      "scanner": "process",
+      "scope": "remote-mcp-traffic",
+      "status": "unavailable",
+      "reason": "connections to remote (non-localhost) MCP servers are not attributed in Phase 1"
+    },
+    {
+      "scanner": "process",
+      "scope": "unrecognized-agents",
+      "status": "partial",
+      "reason": "agents without a registry entry are identified only by behaviour visible in the process table: starting an MCP server, running a known agent framework, or connecting to a local model runtime; a custom program that calls a remote model API directly is not identified"
+    }
+  ]
+}

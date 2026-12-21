@@ -1,0 +1,617 @@
+{
+  "entities": [
+    {
+      "id": "01a51150324f250bbaace64837eb273c",
+      "kind": "agent",
+      "identity_key": "goose",
+      "name": "goose",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "cargo",
+      "path": "/home/alice/.local/bin/goose",
+      "attributes": {
+        "supports_hooks": "unknown"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "binary name matches a known agent CLI (no registry entry)",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.local/bin/goose"
+          }
+        }
+      ]
+    },
+    {
+      "id": "1c08906f0c877988d368bdff0680be46",
+      "kind": "agent",
+      "identity_key": "aider",
+      "name": "aider",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "pip",
+      "path": "/home/alice/.local/bin/aider",
+      "attributes": {
+        "supports_hooks": "unknown"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "binary name matches a known agent CLI (no registry entry)",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.local/bin/aider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "1c9d5bc8f47d3a18d97abee78f150e50",
+      "kind": "integration",
+      "identity_key": "ollama",
+      "name": "Ollama",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "system_package",
+      "path": "/usr/bin/ollama",
+      "attributes": {
+        "registry_id": "ollama",
+        "registry_verified": true,
+        "supports_hooks": "false",
+        "hook_mechanism": "local model runtime; no agent hooks"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "agent executable ollama present",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/ollama"
+          }
+        }
+      ]
+    },
+    {
+      "id": "269c1a4d9ff8d1bc7bb4091872fde23e",
+      "kind": "executable",
+      "identity_key": "exe:/usr/bin/git",
+      "name": "git",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "system_package",
+      "path": "/usr/bin/git",
+      "sha256": "05aa1e0733bd60593feeb3c29cffe5cd243c40ca29d20946d143081e0df507c2",
+      "attributes": {
+        "category": "vcs"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/git"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin system_package: path is in a distribution-managed directory /usr/bin/",
+          "basis": "inferred",
+          "ref": {
+            "file": "/usr/bin/git"
+          }
+        }
+      ]
+    },
+    {
+      "id": "2926096fa80b1bbadf52befa629f7ec3",
+      "kind": "executable",
+      "identity_key": "exe:/usr/bin/node",
+      "name": "node",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "system_package",
+      "path": "/usr/bin/node",
+      "sha256": "78c1255dad28dd0797fafa8d1a400b4697f1032ef9847063058f5034a335eb8c",
+      "attributes": {
+        "category": "package_manager"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/node"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin system_package: path is in a distribution-managed directory /usr/bin/",
+          "basis": "inferred",
+          "ref": {
+            "file": "/usr/bin/node"
+          }
+        }
+      ]
+    },
+    {
+      "id": "2936bd12bd3bc0e0d338f28c21dc637e",
+      "kind": "executable",
+      "identity_key": "exe:/home/alice/.local/bin/claude",
+      "name": "claude",
+      "version": "2.1.300",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "vendor_installer",
+      "path": "/home/alice/.local/bin/claude",
+      "sha256": "ae47f5968e7e120df9ebeedc3c403c0822a6e04357b53ce2d9f86bb57f8ec5ae",
+      "attributes": {
+        "category": "agent",
+        "resolved_path": "/home/alice/.local/share/claude/versions/2.1.300"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/bin/claude"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "symlink resolves to /home/alice/.local/share/claude/versions/2.1.300",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/bin/claude"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin vendor_installer: path is inside Claude Code vendor install dir /home/alice/.local/share/claude/versions",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.local/share/claude/versions/2.1.300"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "version 2.1.300 from versioned install directory name",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.local/share/claude/versions/2.1.300"
+          }
+        }
+      ]
+    },
+    {
+      "id": "3298c82903a7f393e301a5a88e289a72",
+      "kind": "executable",
+      "identity_key": "exe:/usr/bin/npx",
+      "name": "npx",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "system_package",
+      "path": "/usr/bin/npx",
+      "sha256": "89771cc678c760859f9570a76c37e905da1c0ae2c5cd6934ef3ba5d31aedc541",
+      "attributes": {
+        "category": "package_manager"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/npx"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin system_package: path is in a distribution-managed directory /usr/bin/",
+          "basis": "inferred",
+          "ref": {
+            "file": "/usr/bin/npx"
+          }
+        }
+      ]
+    },
+    {
+      "id": "3459a662574e00c4da07df9c39ef106d",
+      "kind": "executable",
+      "identity_key": "exe:/usr/bin/podman",
+      "name": "podman",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "system_package",
+      "path": "/usr/bin/podman",
+      "sha256": "5045bec4649f09c72c22f2f2dc9ba6bfa12fe5bd216c24a86c88bceaddc0628e",
+      "attributes": {
+        "category": "container"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/podman"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin system_package: path is in a distribution-managed directory /usr/bin/",
+          "basis": "inferred",
+          "ref": {
+            "file": "/usr/bin/podman"
+          }
+        }
+      ]
+    },
+    {
+      "id": "597b3c3de574808a76167a274e037c63",
+      "kind": "agent",
+      "identity_key": "codex",
+      "name": "Codex CLI",
+      "version": "0.80.0",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "npm",
+      "path": "/usr/bin/codex",
+      "attributes": {
+        "registry_id": "codex",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "[hooks] table in config.toml (same schema as hooks.json), gated by features.hooks"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "agent executable codex present",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/codex"
+          }
+        }
+      ]
+    },
+    {
+      "id": "81b326c7b0a9dc4c831af0b853e6887c",
+      "kind": "executable",
+      "identity_key": "exe:/home/alice/.local/bin/goose",
+      "name": "goose",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "cargo",
+      "path": "/home/alice/.local/bin/goose",
+      "sha256": "44995510c986043f6f7ca20bc9c52374bc019cbd1aaafb94625df16eb0abe97e",
+      "attributes": {
+        "category": "agent",
+        "resolved_path": "/home/alice/.cargo/bin/goose"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "install origin cargo: path is inside ~/.cargo/bin",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.cargo/bin/goose"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/bin/goose"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "symlink resolves to /home/alice/.cargo/bin/goose",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/bin/goose"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a3775bd67662cc404e03315673f56d7b",
+      "kind": "executable",
+      "identity_key": "exe:/usr/bin/codex",
+      "name": "codex",
+      "version": "0.80.0",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "npm",
+      "path": "/usr/bin/codex",
+      "sha256": "a59c47872b71f12589942892464e764c0db350c20b72228645615cc36e0a0725",
+      "attributes": {
+        "category": "agent",
+        "resolved_path": "/usr/lib/node_modules/@openai/codex/bin/codex.js"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/codex"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "symlink resolves to /usr/lib/node_modules/@openai/codex/bin/codex.js",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/codex"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin npm: path is inside an npm prefix or node_modules",
+          "basis": "inferred",
+          "ref": {
+            "file": "/usr/lib/node_modules/@openai/codex/bin/codex.js"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "version 0.80.0 from npm package.json /usr/lib/node_modules/@openai/codex/package.json",
+          "basis": "declared",
+          "ref": {
+            "file": "/usr/lib/node_modules/@openai/codex/bin/codex.js"
+          }
+        }
+      ]
+    },
+    {
+      "id": "c9ca235dfda8cc8edb86fe468f5241c1",
+      "kind": "executable",
+      "identity_key": "exe:/home/alice/.local/bin/aider",
+      "name": "aider",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "pip",
+      "path": "/home/alice/.local/bin/aider",
+      "sha256": "718cc799152a1e3c495f2365664ae0d08468a2476bc14dceb4a08c3ff3983751",
+      "attributes": {
+        "category": "agent",
+        "resolved_path": "/home/alice/.local/share/pipx/venvs/aider-chat/bin/aider"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/bin/aider"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "symlink resolves to /home/alice/.local/share/pipx/venvs/aider-chat/bin/aider",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/bin/aider"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin pip: path is inside a Python virtualenv or pipx venv",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.local/share/pipx/venvs/aider-chat/bin/aider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "d859d1eb89d7e0a2128716a1b1c9b6b9",
+      "kind": "executable",
+      "identity_key": "exe:/usr/bin/bash",
+      "name": "bash",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "system_package",
+      "path": "/usr/bin/bash",
+      "sha256": "a32f81d3023cf6a4ce8d00e6bd64574b112ab71b42818dd6448633b669c921ee",
+      "attributes": {
+        "category": "shell"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/bash"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin system_package: path is in a distribution-managed directory /usr/bin/",
+          "basis": "inferred",
+          "ref": {
+            "file": "/usr/bin/bash"
+          }
+        }
+      ]
+    },
+    {
+      "id": "f3c80af2c209680786aa5229f380187b",
+      "kind": "executable",
+      "identity_key": "exe:/usr/bin/ollama",
+      "name": "ollama",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "system_package",
+      "path": "/usr/bin/ollama",
+      "sha256": "a03784c1dbebdc0a81bd9043ba4bd933e2351841a65d4fefa71f47d93c892da5",
+      "attributes": {
+        "category": "model_runtime"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/ollama"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin system_package: path is in a distribution-managed directory /usr/bin/",
+          "basis": "inferred",
+          "ref": {
+            "file": "/usr/bin/ollama"
+          }
+        }
+      ]
+    },
+    {
+      "id": "f65cab5d742edc08ff43c7ae82b888f4",
+      "kind": "agent",
+      "identity_key": "claude-code",
+      "name": "Claude Code",
+      "version": "2.1.300",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "vendor_installer",
+      "path": "/home/alice/.local/bin/claude",
+      "attributes": {
+        "registry_id": "claude-code",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "settings.json \"hooks\" (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart, Stop, ...); also managed policy settings and plugin hooks/hooks.json"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "agent executable claude present",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.local/bin/claude"
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "08e8ec601cd59131c505b5dcbf97d54c",
+      "from": "a3775bd67662cc404e03315673f56d7b",
+      "to": "597b3c3de574808a76167a274e037c63",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first codex on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/usr/bin/codex"
+          }
+        }
+      ]
+    },
+    {
+      "id": "235d5e994e90e87f833314eb6645a75b",
+      "from": "c9ca235dfda8cc8edb86fe468f5241c1",
+      "to": "1c08906f0c877988d368bdff0680be46",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first aider on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.local/bin/aider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "50ff0e7a6fcd40a21a108499d589f43a",
+      "from": "2936bd12bd3bc0e0d338f28c21dc637e",
+      "to": "f65cab5d742edc08ff43c7ae82b888f4",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first claude on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.local/bin/claude"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a62a0c435a0ece0078a4f8fb9814350d",
+      "from": "f3c80af2c209680786aa5229f380187b",
+      "to": "1c9d5bc8f47d3a18d97abee78f150e50",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first ollama on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/usr/bin/ollama"
+          }
+        }
+      ]
+    },
+    {
+      "id": "d0260b66d05d25906c6cefa95da736c7",
+      "from": "81b326c7b0a9dc4c831af0b853e6887c",
+      "to": "01a51150324f250bbaace64837eb273c",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first goose on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.local/bin/goose"
+          }
+        }
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "scanner": "executable",
+      "scope": "agent:aider",
+      "status": "partial",
+      "reason": "known only by its program name: its config files, MCP servers and credentials are not parsed (no verified config locations in the registry); register it with 'thrianta inventory add --config ...' to include them"
+    },
+    {
+      "scanner": "executable",
+      "scope": "agent:goose",
+      "status": "partial",
+      "reason": "known only by its program name: its config files, MCP servers and credentials are not parsed (no verified config locations in the registry); register it with 'thrianta inventory add --config ...' to include them"
+    },
+    {
+      "scanner": "executable",
+      "scope": "path",
+      "status": "complete",
+      "reason": "15 directories searched (PATH and known bin dirs)"
+    },
+    {
+      "scanner": "executable",
+      "scope": "versions",
+      "status": "partial",
+      "reason": "versions are inferred from install paths and package manifests only; run with --probe-versions to ask allowlisted binaries"
+    }
+  ]
+}

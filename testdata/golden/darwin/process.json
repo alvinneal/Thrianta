@@ -1,0 +1,183 @@
+{
+  "entities": [
+    {
+      "id": "1c9d5bc8f47d3a18d97abee78f150e50",
+      "kind": "integration",
+      "identity_key": "ollama",
+      "name": "Ollama",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "ollama",
+        "registry_verified": true,
+        "supports_hooks": "false",
+        "hook_mechanism": "local model runtime; no agent hooks",
+        "ports": [
+          11434
+        ],
+        "pids": [
+          60
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "listening on localhost:11434",
+          "basis": "observed",
+          "ref": {
+            "pid": 60
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "process running",
+          "basis": "observed",
+          "ref": {
+            "pid": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "4f79a597a1f150cebc960acbc5f38849",
+      "kind": "mcp_server",
+      "identity_key": "mcp|claude-code|project|/Users/alice/code/api/.mcp.json|mcpServers.pg",
+      "name": "pg",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "pids": [
+          51
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "running as a descendant of Claude Code (pid 50)",
+          "basis": "observed",
+          "ref": {
+            "pid": 51
+          }
+        }
+      ]
+    },
+    {
+      "id": "c9f754aa996a1c0446528dd601888db2",
+      "kind": "executable",
+      "identity_key": "exe:/Users/alice/.local/bin/claude",
+      "name": "claude",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "pids": [
+          50
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "ea9f766bf40bd5f57b586d70f5a3aa1f",
+      "kind": "executable",
+      "identity_key": "exe:/opt/homebrew/bin/ollama",
+      "name": "ollama",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "pids": [
+          60
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 60
+          }
+        }
+      ]
+    },
+    {
+      "id": "f65cab5d742edc08ff43c7ae82b888f4",
+      "kind": "agent",
+      "identity_key": "claude-code",
+      "name": "Claude Code",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "claude-code",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "settings.json \"hooks\" (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart, Stop, ...); also managed policy settings and plugin hooks/hooks.json",
+        "pids": [
+          50
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running",
+          "basis": "observed",
+          "ref": {
+            "pid": 50
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "461e1e567fbfb5b0be3c602f84b92a80",
+      "from": "f65cab5d742edc08ff43c7ae82b888f4",
+      "to": "4f79a597a1f150cebc960acbc5f38849",
+      "relation": "launches",
+      "state": "observed",
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "server process is a descendant of the agent process",
+          "basis": "observed",
+          "ref": {
+            "pid": 51
+          }
+        }
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "scanner": "process",
+      "scope": "process-environment",
+      "status": "unavailable",
+      "reason": "process environments are never read (they hold secrets); credentials passed to running agents via env are not visible"
+    },
+    {
+      "scanner": "process",
+      "scope": "processes",
+      "status": "complete",
+      "reason": "4 processes inspected"
+    },
+    {
+      "scanner": "process",
+      "scope": "remote-mcp-traffic",
+      "status": "unavailable",
+      "reason": "connections to remote (non-localhost) MCP servers are not attributed in Phase 1"
+    },
+    {
+      "scanner": "process",
+      "scope": "unrecognized-agents",
+      "status": "partial",
+      "reason": "agents without a registry entry are identified only by behaviour visible in the process table: starting an MCP server, running a known agent framework, or connecting to a local model runtime; a custom program that calls a remote model API directly is not identified"
+    }
+  ]
+}

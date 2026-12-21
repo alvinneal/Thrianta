@@ -1,0 +1,28 @@
+model = "gpt-5"
+
+[mcp_servers.context7]
+command = "npx"
+args = ["-y", "@upstash/context7-mcp@1.0.14"]
+
+[mcp_servers.figma]
+url = "https://mcp.figma.com/mcp"
+bearer_token_env_var = "FIGMA_TOKEN"
+http_headers = { "X-Figma-Region" = "us-east-1" }
+
+[mcp_servers.docker-gh]
+command = "docker"
+args = ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN=tcanary_DOCKERENV_11", "ghcr.io/github/github-mcp-server"]
+enabled = false
+
+[mcp_servers.secret-oauth]
+url = "https://mcp.example.org/mcp"
+[mcp_servers.secret-oauth.oauth]
+client_id = "abc"
+client_secret = "tcanary_OAUTHSECRET_12"
+
+[hooks]
+[[hooks.PreToolUse]]
+matcher = "shell"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "/home/alice/bin/guard"

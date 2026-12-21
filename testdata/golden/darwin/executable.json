@@ -1,0 +1,378 @@
+{
+  "entities": [
+    {
+      "id": "1c9d5bc8f47d3a18d97abee78f150e50",
+      "kind": "integration",
+      "identity_key": "ollama",
+      "name": "Ollama",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "brew",
+      "path": "/opt/homebrew/bin/ollama",
+      "attributes": {
+        "registry_id": "ollama",
+        "registry_verified": true,
+        "supports_hooks": "false",
+        "hook_mechanism": "local model runtime; no agent hooks"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "agent executable ollama present",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/bin/ollama"
+          }
+        }
+      ]
+    },
+    {
+      "id": "269c1a4d9ff8d1bc7bb4091872fde23e",
+      "kind": "executable",
+      "identity_key": "exe:/usr/bin/git",
+      "name": "git",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "system_package",
+      "path": "/usr/bin/git",
+      "sha256": "e4e357c63a230235c5669883bad33515f7faade64270021a6be7e2dd61e1db90",
+      "attributes": {
+        "category": "vcs"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/bin/git"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin system_package: path is in a system directory /usr/bin/",
+          "basis": "inferred",
+          "ref": {
+            "file": "/usr/bin/git"
+          }
+        }
+      ]
+    },
+    {
+      "id": "37fc6f258c6ea4eb2563cfdf026de392",
+      "kind": "executable",
+      "identity_key": "exe:/opt/homebrew/bin/node",
+      "name": "node",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "brew",
+      "path": "/opt/homebrew/bin/node",
+      "sha256": "78c1255dad28dd0797fafa8d1a400b4697f1032ef9847063058f5034a335eb8c",
+      "attributes": {
+        "category": "package_manager",
+        "resolved_path": "/opt/homebrew/Cellar/node/23.1.0/bin/node"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "install origin brew: path is inside a Homebrew prefix",
+          "basis": "inferred",
+          "ref": {
+            "file": "/opt/homebrew/Cellar/node/23.1.0/bin/node"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/bin/node"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "symlink resolves to /opt/homebrew/Cellar/node/23.1.0/bin/node",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/bin/node"
+          }
+        }
+      ]
+    },
+    {
+      "id": "597b3c3de574808a76167a274e037c63",
+      "kind": "agent",
+      "identity_key": "codex",
+      "name": "Codex CLI",
+      "version": "0.79.0",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "npm",
+      "path": "/opt/homebrew/bin/codex",
+      "attributes": {
+        "registry_id": "codex",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "[hooks] table in config.toml (same schema as hooks.json), gated by features.hooks"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "agent executable codex present",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/bin/codex"
+          }
+        }
+      ]
+    },
+    {
+      "id": "c8ca42aa60fe49c6f642a96fdb9a2deb",
+      "kind": "executable",
+      "identity_key": "exe:/opt/homebrew/bin/codex",
+      "name": "codex",
+      "version": "0.79.0",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "npm",
+      "path": "/opt/homebrew/bin/codex",
+      "sha256": "a59c47872b71f12589942892464e764c0db350c20b72228645615cc36e0a0725",
+      "attributes": {
+        "category": "agent",
+        "resolved_path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/bin/codex"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "symlink resolves to /opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/bin/codex"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin npm: path is inside an npm prefix or node_modules",
+          "basis": "inferred",
+          "ref": {
+            "file": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "version 0.79.0 from npm package.json /opt/homebrew/lib/node_modules/@openai/codex/package.json",
+          "basis": "declared",
+          "ref": {
+            "file": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js"
+          }
+        }
+      ]
+    },
+    {
+      "id": "c9f754aa996a1c0446528dd601888db2",
+      "kind": "executable",
+      "identity_key": "exe:/Users/alice/.local/bin/claude",
+      "name": "claude",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "/Users/alice/.local/bin/claude",
+      "sha256": "9a1010264e6b0d2cf7ee13fb8b64bc56ed1fe483492cc87a11cd018c2a87bded",
+      "attributes": {
+        "category": "agent"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found in known bin dir",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/claude"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin unknown: no install-origin rule matched",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.local/bin/claude"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ea9f766bf40bd5f57b586d70f5a3aa1f",
+      "kind": "executable",
+      "identity_key": "exe:/opt/homebrew/bin/ollama",
+      "name": "ollama",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "brew",
+      "path": "/opt/homebrew/bin/ollama",
+      "sha256": "a03784c1dbebdc0a81bd9043ba4bd933e2351841a65d4fefa71f47d93c892da5",
+      "attributes": {
+        "category": "model_runtime",
+        "resolved_path": "/opt/homebrew/Cellar/ollama/0.9.0/bin/ollama"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "install origin brew: path is inside a Homebrew prefix",
+          "basis": "inferred",
+          "ref": {
+            "file": "/opt/homebrew/Cellar/ollama/0.9.0/bin/ollama"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/bin/ollama"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "symlink resolves to /opt/homebrew/Cellar/ollama/0.9.0/bin/ollama",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/bin/ollama"
+          }
+        }
+      ]
+    },
+    {
+      "id": "f58beb57eb41925699b19dbd38288213",
+      "kind": "executable",
+      "identity_key": "exe:/bin/zsh",
+      "name": "zsh",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "system_package",
+      "path": "/bin/zsh",
+      "sha256": "2f883bfa2ddd083e1e2f6f4b502663cba0f123b1863fa98fd95f4781e5fc0ad9",
+      "attributes": {
+        "category": "shell"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/bin/zsh"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin system_package: path is in a system directory /bin/",
+          "basis": "inferred",
+          "ref": {
+            "file": "/bin/zsh"
+          }
+        }
+      ]
+    },
+    {
+      "id": "f65cab5d742edc08ff43c7ae82b888f4",
+      "kind": "agent",
+      "identity_key": "claude-code",
+      "name": "Claude Code",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "/Users/alice/.local/bin/claude",
+      "attributes": {
+        "registry_id": "claude-code",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "settings.json \"hooks\" (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart, Stop, ...); also managed policy settings and plugin hooks/hooks.json"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "agent executable claude present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/claude"
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "25930fc97cdba68a9382ca85d19480db",
+      "from": "c9f754aa996a1c0446528dd601888db2",
+      "to": "f65cab5d742edc08ff43c7ae82b888f4",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first claude on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.local/bin/claude"
+          }
+        }
+      ]
+    },
+    {
+      "id": "5f5e9046b5ac469a25ddf11425f6dc33",
+      "from": "c8ca42aa60fe49c6f642a96fdb9a2deb",
+      "to": "597b3c3de574808a76167a274e037c63",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first codex on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/opt/homebrew/bin/codex"
+          }
+        }
+      ]
+    },
+    {
+      "id": "c5a6b81662a55a63640e4909cc80240d",
+      "from": "ea9f766bf40bd5f57b586d70f5a3aa1f",
+      "to": "1c9d5bc8f47d3a18d97abee78f150e50",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first ollama on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/opt/homebrew/bin/ollama"
+          }
+        }
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "scanner": "executable",
+      "scope": "path",
+      "status": "complete",
+      "reason": "11 directories searched (PATH and known bin dirs)"
+    },
+    {
+      "scanner": "executable",
+      "scope": "versions",
+      "status": "partial",
+      "reason": "versions are inferred from install paths and package manifests only; run with --probe-versions to ask allowlisted binaries"
+    }
+  ]
+}

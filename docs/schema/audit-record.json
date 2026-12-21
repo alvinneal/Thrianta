@@ -1,0 +1,54 @@
+{
+  "$id": "https://github.com/alvinneal/Thrianta/schema/audit-record.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One line of audit.jsonl: an append-only, SHA-256 hash-chained record. hash = sha256 of the canonical JSON of the record with hash empty; prev_hash links to the previous record.",
+  "properties": {
+    "actor": {
+      "description": "Who caused the record: user@host, or a component.",
+      "type": "string"
+    },
+    "hash": {
+      "description": "sha256 (hex) of the canonical JSON of this record with hash set to \"\".",
+      "type": "string"
+    },
+    "payload": {
+      "description": "Type-specific details. Never contains secret values."
+    },
+    "prev_hash": {
+      "description": "hash of the previous record (64 zeros for the first record).",
+      "type": "string"
+    },
+    "seq": {
+      "description": "Sequence number, starting at 1, with no gaps.",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "time": {
+      "description": "Time the record was written (UTC).",
+      "format": "date-time",
+      "type": "string"
+    },
+    "type": {
+      "description": "Record type: scan.started, scan.finished, scan.failed, inventory.change, inventory.annotate, manual.add, manual.edit, manual.remove.",
+      "type": "string"
+    },
+    "v": {
+      "description": "Record format version.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "actor",
+    "hash",
+    "payload",
+    "prev_hash",
+    "seq",
+    "time",
+    "type",
+    "v"
+  ],
+  "title": "Audit record",
+  "type": "object",
+  "x-schema-version": "1"
+}

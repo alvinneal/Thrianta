@@ -1,0 +1,56 @@
+id: vscode
+name: Visual Studio Code
+kind: agent
+binaries: [code, code-insiders]
+process_names: []
+extension_ids: [github.copilot, github.copilot-chat]
+supports_hooks: "true"
+hook_mechanism: "Copilot agent hooks (Preview): ~/.copilot/hooks/, .github/hooks/*.json, inline hooks in .github/copilot/settings.json"
+verified: false
+source: "code.visualstudio.com/docs/copilot/customization/mcp-servers, /reference/mcp-configuration, /customization/hooks (checked 2026-12-19). Workspace .vscode/mcp.json is confirmed (deprecated Local harness, removal planned Feb 2027); the user-level mcp.json path is NOT stated on those pages."
+configs:
+  - role: mcp
+    format: vscode_mcp
+    scope: user
+    paths:
+      linux: ["${XDG_CONFIG_HOME:-~/.config}/Code/User/mcp.json"]
+      darwin: ["~/Library/Application Support/Code/User/mcp.json"]
+      windows: ["%APPDATA%/Code/User/mcp.json"]
+    verified: false
+    source: "user profile folder convention; docs only name the 'MCP: Open User Configuration' command"
+  - role: settings
+    format: vscode_settings
+    scope: user
+    paths:
+      linux: ["${XDG_CONFIG_HOME:-~/.config}/Code/User/settings.json"]
+      darwin: ["~/Library/Application Support/Code/User/settings.json"]
+      windows: ["%APPDATA%/Code/User/settings.json"]
+    verified: false
+    source: "user profile folder convention; legacy \"mcp\" key in settings"
+  - role: mcp
+    format: vscode_mcp
+    scope: project
+    paths: {all: ["{project}/.vscode/mcp.json"]}
+    verified: true
+    source: "docs: workspace .vscode/mcp.json (Local harness, deprecated)"
+  - role: hooks
+    format: hooks_json
+    scope: project
+    paths: {all: ["{project}/.github/hooks"]}
+    verified: true
+    source: "docs: workspace hooks .github/hooks/*.json"
+  - role: settings
+    format: mcp_json
+    scope: project
+    paths: {all: ["{project}/.github/copilot/settings.json", "{project}/.github/copilot/settings.local.json"]}
+    verified: true
+    source: "docs: inline hooks in Copilot settings files"
+  - role: presence
+    format: dir
+    scope: user
+    paths:
+      linux: ["${XDG_CONFIG_HOME:-~/.config}/Code/User"]
+      darwin: ["~/Library/Application Support/Code/User"]
+      windows: ["%APPDATA%/Code/User"]
+    verified: false
+    source: "user profile folder convention"

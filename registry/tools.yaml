@@ -1,0 +1,22 @@
+# Related executables found on PATH and in known bin dirs. Agent binaries
+# listed here that have no registry entry also produce an agent entity with
+# basis "inferred", both when found on disk and when seen running. These are
+# program names only: no config locations are claimed for them, so their
+# configs are not parsed (coverage reports this). New names default to
+# probe: false, so --probe-versions never runs a program we have not checked.
+tools:
+  - {category: agent, names: [aider], agent: true, probe: true}
+  - {category: agent, names: [goose], agent: true, probe: true}
+  # coding agent CLIs without a registry entry yet
+  - {category: agent, names: [amp, crush, qwen, cline, auggie, droid, jules, kiro-cli, kimi, openhands, plandex, codebuff, interpreter], agent: true, probe: false}
+  # general LLM command-line clients (can run tools or shell commands)
+  - {category: llm_cli, names: [llm, aichat, sgpt, mods], agent: true, probe: false}
+  - {category: agent, names: [claude, codex, opencode, gemini, copilot, cursor-agent], probe: true}
+  - {category: editor, names: [code, code-insiders, codium, cursor, windsurf, zed]}
+  - {category: model_runtime, names: [ollama], probe: true}
+  - {category: shell, names: [bash, zsh, fish, sh, dash, ksh, nu, pwsh, powershell], probe: false}
+  - {category: vcs, names: [git, gh, glab, hg], probe: true}
+  - {category: package_manager, names: [npm, npx, pnpm, yarn, bun, deno, pip, pip3, pipx, uv, uvx, cargo, brew, dnf, rpm, apt, flatpak, snap, winget, go, node, python3, python], probe: true}
+  - {category: container, names: [docker, podman, nerdctl, kubectl, helm], probe: true}
+  - {category: cloud_cli, names: [aws, gcloud, az, doctl, flyctl, vercel, terraform, heroku], probe: true}
+  - {category: database_client, names: [psql, mysql, sqlite3, redis-cli, mongosh, sqlcmd], probe: true}

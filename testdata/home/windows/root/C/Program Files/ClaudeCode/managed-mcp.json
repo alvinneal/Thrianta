@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "corp-search": {
+      "type": "http",
+      "url": "https://search.corp.example/mcp?key=tcanary_CORPKEY_41"
+    }
+  }
+}

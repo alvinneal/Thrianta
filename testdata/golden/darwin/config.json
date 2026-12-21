@@ -1,0 +1,1236 @@
+{
+  "entities": [
+    {
+      "id": "1c9d5bc8f47d3a18d97abee78f150e50",
+      "kind": "integration",
+      "identity_key": "ollama",
+      "name": "Ollama",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "ollama",
+        "registry_verified": true,
+        "supports_hooks": "false",
+        "hook_mechanism": "local model runtime; no agent hooks",
+        "models_dir": "/Users/alice/.ollama/models",
+        "models": [
+          "mistral:latest"
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "models directory present (1 models)",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.ollama/models"
+          }
+        }
+      ]
+    },
+    {
+      "id": "459fd287b787e7ec2070dbb4d6da3b16",
+      "kind": "agent",
+      "identity_key": "gemini-cli",
+      "name": "Gemini CLI",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "gemini-cli",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "settings.json \"hooks\" (BeforeTool, AfterTool, BeforeAgent, SessionStart, ...) at system, user and project level"
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config directory present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.gemini"
+          }
+        }
+      ]
+    },
+    {
+      "id": "4f79a597a1f150cebc960acbc5f38849",
+      "kind": "mcp_server",
+      "identity_key": "mcp|claude-code|project|/Users/alice/code/api/.mcp.json|mcpServers.pg",
+      "name": "pg",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "claude-code",
+        "scope": "project",
+        "project_path": "/Users/alice/code/api",
+        "transport": "stdio",
+        "command": "docker",
+        "args": [
+          "run",
+          "-i",
+          "--rm",
+          "-e",
+          "PG_URL=\u003credacted\u003e",
+          "mcp/postgres@sha256:abababababababababababababababababababababababababababababababab"
+        ],
+        "launcher": {
+          "kind": "docker",
+          "package": "mcp/postgres",
+          "version": "sha256:abababababababababababababababababababababababababababababababab",
+          "pin_kind": "digest",
+          "pinned": true
+        }
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "MCP server defined in config",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/code/api/.mcp.json",
+            "key": "mcpServers.pg"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "transport stdio inferred from fields present",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/code/api/.mcp.json",
+            "key": "mcpServers.pg"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "launched via docker, package mcp/postgres, pin digest",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/code/api/.mcp.json",
+            "key": "mcpServers.pg.args"
+          }
+        }
+      ]
+    },
+    {
+      "id": "597b3c3de574808a76167a274e037c63",
+      "kind": "agent",
+      "identity_key": "codex",
+      "name": "Codex CLI",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "codex",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "[hooks] table in config.toml (same schema as hooks.json), gated by features.hooks"
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config directory present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.codex"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "config file present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.codex/config.toml"
+          }
+        }
+      ]
+    },
+    {
+      "id": "5fe6d774c4319628d9a745c70c9cb141",
+      "kind": "config_source",
+      "identity_key": "/Users/alice/.claude.json",
+      "name": ".claude.json",
+      "status": "present",
+      "origin": "detected",
+      "path": "/Users/alice/.claude.json",
+      "sha256": "e4c35da08a86c4a3d9eec826291de0f61bc975f9d13bec533aad57a75a4ddec7",
+      "attributes": {
+        "registry_id": "claude-code",
+        "registry_verified": true,
+        "scope": "user",
+        "config_format": "claude_json",
+        "config_role": "mcp",
+        "volatile": true
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.claude.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "6581e085cd54d8f5866cf633f770a37d",
+      "kind": "agent",
+      "identity_key": "vscode",
+      "name": "Visual Studio Code",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "vscode",
+        "registry_verified": false,
+        "supports_hooks": "true",
+        "hook_mechanism": "Copilot agent hooks (Preview): ~/.copilot/hooks/, .github/hooks/*.json, inline hooks in .github/copilot/settings.json"
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config directory present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Code/User"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "config file present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Code/User/mcp.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "7c6a32bd18a70acbd2fbd308debcc5ef",
+      "kind": "credential_ref",
+      "identity_key": "cfg|/Users/alice/code/api/.mcp.json|mcpServers.pg.args[4]|PG_URL",
+      "name": "PG_URL",
+      "status": "present",
+      "origin": "detected",
+      "path": "/Users/alice/code/api/.mcp.json",
+      "attributes": {
+        "value_present": true,
+        "credential_source": "mcp_arg",
+        "key_paths": [
+          "mcpServers.pg.args[4]"
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "credential referenced by MCP server config (value not stored)",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/code/api/.mcp.json",
+            "key": "mcpServers.pg.args[4]"
+          }
+        }
+      ]
+    },
+    {
+      "id": "85cdbb3bdfe3042e215536c9b2e857a4",
+      "kind": "config_source",
+      "identity_key": "/Library/Application Support/ClaudeCode/managed-settings.json",
+      "name": "managed-settings.json",
+      "status": "present",
+      "origin": "detected",
+      "path": "/Library/Application Support/ClaudeCode/managed-settings.json",
+      "sha256": "6e1b8169c61be73578e0e6cf38455e00ae6c3e1d8810ee48749a04c716a78547",
+      "attributes": {
+        "registry_id": "claude-code",
+        "registry_verified": true,
+        "scope": "managed",
+        "config_format": "mcp_json",
+        "config_role": "settings"
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Library/Application Support/ClaudeCode/managed-settings.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "87673f0c1ef8b3f42ee491db17a8df77",
+      "kind": "mcp_server",
+      "identity_key": "mcp|codex|user|/Users/alice/.codex/config.toml|mcp_servers.git",
+      "name": "git",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "codex",
+        "scope": "user",
+        "transport": "stdio",
+        "command": "uvx",
+        "args": [
+          "mcp-server-git==0.6.2",
+          "--repository",
+          "/Users/alice/code/api"
+        ],
+        "launcher": {
+          "kind": "uvx",
+          "package": "mcp-server-git",
+          "version": "0.6.2",
+          "pin_kind": "exact",
+          "pinned": true
+        }
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "MCP server defined in config",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/.codex/config.toml",
+            "key": "mcp_servers.git"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "transport stdio inferred from fields present",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.codex/config.toml",
+            "key": "mcp_servers.git"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "launched via uvx, package mcp-server-git, pin exact",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.codex/config.toml",
+            "key": "mcp_servers.git.args"
+          }
+        }
+      ]
+    },
+    {
+      "id": "8abc330057764fdc80cfb07455d0b4b1",
+      "kind": "config_source",
+      "identity_key": "/Users/alice/Library/Application Support/Code/User/mcp.json",
+      "name": "mcp.json",
+      "status": "present",
+      "origin": "detected",
+      "path": "/Users/alice/Library/Application Support/Code/User/mcp.json",
+      "sha256": "1a2e4a54a5a5f4c3633d7244fe945b98d0946897c5d1ae4504d26c9c212f77c1",
+      "attributes": {
+        "registry_id": "vscode",
+        "registry_verified": false,
+        "scope": "user",
+        "config_format": "vscode_mcp",
+        "config_role": "mcp"
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Code/User/mcp.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "8fbb4f7f976ae677b5314ea8a526e74f",
+      "kind": "mcp_server",
+      "identity_key": "mcp|vscode|user|/Users/alice/Library/Application Support/Code/User/mcp.json|servers.fetch",
+      "name": "fetch",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "vscode",
+        "scope": "user",
+        "transport": "stdio",
+        "command": "uvx",
+        "args": [
+          "mcp-server-fetch"
+        ],
+        "launcher": {
+          "kind": "uvx",
+          "package": "mcp-server-fetch",
+          "pin_kind": "none",
+          "pinned": false
+        },
+        "unpinned": true
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "MCP server defined in config",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Code/User/mcp.json",
+            "key": "servers.fetch"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "transport stdio",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Code/User/mcp.json",
+            "key": "servers.fetch"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "launched via uvx, package mcp-server-fetch, pin none",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Code/User/mcp.json",
+            "key": "servers.fetch.args"
+          }
+        }
+      ]
+    },
+    {
+      "id": "91563a71c1ef86e405839dafc674060d",
+      "kind": "credential_ref",
+      "identity_key": "cfg|/Library/Application Support/ClaudeCode/managed-settings.json|env.CORP_PROXY_TOKEN|CORP_PROXY_TOKEN",
+      "name": "CORP_PROXY_TOKEN",
+      "status": "present",
+      "origin": "detected",
+      "path": "/Library/Application Support/ClaudeCode/managed-settings.json",
+      "attributes": {
+        "value_present": true,
+        "credential_source": "config_key",
+        "key_paths": [
+          "env.CORP_PROXY_TOKEN"
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "credential-named key in agent config (value not stored)",
+          "basis": "declared",
+          "ref": {
+            "file": "/Library/Application Support/ClaudeCode/managed-settings.json",
+            "key": "env.CORP_PROXY_TOKEN"
+          }
+        }
+      ]
+    },
+    {
+      "id": "9ec6c45e650690488ff9794844bb9a14",
+      "kind": "mcp_server",
+      "identity_key": "mcp|claude-desktop|user|/Users/alice/Library/Application Support/Claude/claude_desktop_config.json|mcpServers.filesystem",
+      "name": "filesystem",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "claude-desktop",
+        "scope": "user",
+        "transport": "stdio",
+        "command": "npx",
+        "args": [
+          "-y",
+          "@modelcontextprotocol/server-filesystem",
+          "/Users/alice/Desktop"
+        ],
+        "launcher": {
+          "kind": "npx",
+          "package": "@modelcontextprotocol/server-filesystem",
+          "pin_kind": "none",
+          "pinned": false
+        },
+        "unpinned": true
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "MCP server defined in config",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+            "key": "mcpServers.filesystem"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "transport stdio inferred from fields present",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+            "key": "mcpServers.filesystem"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "launched via npx, package @modelcontextprotocol/server-filesystem, pin none",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+            "key": "mcpServers.filesystem.args"
+          }
+        }
+      ]
+    },
+    {
+      "id": "b51cb15d4245c168ce6c5174b3c323a1",
+      "kind": "config_source",
+      "identity_key": "/Users/alice/.codex/config.toml",
+      "name": "config.toml",
+      "status": "present",
+      "origin": "detected",
+      "path": "/Users/alice/.codex/config.toml",
+      "sha256": "1b6a702ce626890c9f0429e7bffaa27247203713b4e00633378dcda53fe03f3e",
+      "attributes": {
+        "registry_id": "codex",
+        "registry_verified": true,
+        "scope": "user",
+        "config_format": "codex_toml",
+        "config_role": "mcp"
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.codex/config.toml"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bf26ae957a26261af3cb02b565050a31",
+      "kind": "credential_ref",
+      "identity_key": "cfg|/Users/alice/Library/Application Support/Claude/claude_desktop_config.json|mcpServers.slack.env.SLACK_BOT_TOKEN|SLACK_BOT_TOKEN",
+      "name": "SLACK_BOT_TOKEN",
+      "status": "present",
+      "origin": "detected",
+      "path": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+      "attributes": {
+        "value_present": true,
+        "credential_source": "mcp_env",
+        "key_paths": [
+          "mcpServers.slack.env.SLACK_BOT_TOKEN"
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "credential referenced by MCP server config (value not stored)",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+            "key": "mcpServers.slack.env.SLACK_BOT_TOKEN"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cd03c18af576edd165ee65eeb1470b10",
+      "kind": "config_source",
+      "identity_key": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+      "name": "claude_desktop_config.json",
+      "status": "present",
+      "origin": "detected",
+      "path": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+      "sha256": "8916bdd0a57d90959747e1d1c98cbc595f891a976b4c16d55e2d0d55fb337524",
+      "attributes": {
+        "registry_id": "claude-desktop",
+        "registry_verified": true,
+        "scope": "user",
+        "config_format": "mcp_json",
+        "config_role": "mcp"
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ed3cae7e15127fe883bc828f5eb4830c",
+      "kind": "mcp_server",
+      "identity_key": "mcp|claude-code|user|/Users/alice/.claude.json|mcpServers.linear",
+      "name": "linear",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "claude-code",
+        "scope": "user",
+        "transport": "sse",
+        "url": "https://mcp.linear.app/sse"
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "MCP server defined in config",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/.claude.json",
+            "key": "mcpServers.linear"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "transport sse",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/.claude.json",
+            "key": "mcpServers.linear"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ee7f8cb908e2bb888c8ff11046325caa",
+      "kind": "agent",
+      "identity_key": "claude-desktop",
+      "name": "Claude Desktop",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "claude-desktop",
+        "registry_verified": true,
+        "supports_hooks": "unknown",
+        "hook_mechanism": "not documented on the MCP connection page checked"
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "f2824585ac4c2dffca47b5d2dc56c011",
+      "kind": "mcp_server",
+      "identity_key": "mcp|claude-desktop|user|/Users/alice/Library/Application Support/Claude/claude_desktop_config.json|mcpServers.slack",
+      "name": "slack",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "claude-desktop",
+        "scope": "user",
+        "transport": "stdio",
+        "command": "npx",
+        "args": [
+          "-y",
+          "@modelcontextprotocol/server-slack"
+        ],
+        "env_keys": [
+          "SLACK_BOT_TOKEN",
+          "SLACK_TEAM_ID"
+        ],
+        "launcher": {
+          "kind": "npx",
+          "package": "@modelcontextprotocol/server-slack",
+          "pin_kind": "none",
+          "pinned": false
+        },
+        "unpinned": true
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "MCP server defined in config",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+            "key": "mcpServers.slack"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "transport stdio inferred from fields present",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+            "key": "mcpServers.slack"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "launched via npx, package @modelcontextprotocol/server-slack, pin none",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+            "key": "mcpServers.slack.args"
+          }
+        }
+      ]
+    },
+    {
+      "id": "f65cab5d742edc08ff43c7ae82b888f4",
+      "kind": "agent",
+      "identity_key": "claude-code",
+      "name": "Claude Code",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "claude-code",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "settings.json \"hooks\" (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart, Stop, ...); also managed policy settings and plugin hooks/hooks.json",
+        "hook_events": [
+          "PreToolUse"
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Library/Application Support/ClaudeCode/managed-settings.json"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "hooks configured: PreToolUse",
+          "basis": "declared",
+          "ref": {
+            "file": "/Library/Application Support/ClaudeCode/managed-settings.json",
+            "key": "hooks"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "config file present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.claude.json"
+          }
+        },
+        {
+          "scanner": "config",
+          "fact": "config file present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/code/api/.mcp.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fd742ec4dbe1f62954b9bf9290cf144f",
+      "kind": "config_source",
+      "identity_key": "/Users/alice/code/api/.mcp.json",
+      "name": ".mcp.json",
+      "status": "present",
+      "origin": "detected",
+      "path": "/Users/alice/code/api/.mcp.json",
+      "sha256": "f2fea87bca2388e6e42e43f44bda696659224070422daf706fefe326de4f10f7",
+      "attributes": {
+        "registry_id": "claude-code",
+        "registry_verified": true,
+        "scope": "project",
+        "project_path": "/Users/alice/code/api",
+        "config_format": "mcp_json",
+        "config_role": "mcp"
+      },
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/code/api/.mcp.json"
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "105fbc254e9f6b3aec56fcf261bffc2a",
+      "from": "fd742ec4dbe1f62954b9bf9290cf144f",
+      "to": "f65cab5d742edc08ff43c7ae82b888f4",
+      "relation": "configures",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file read by agent",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/code/api/.mcp.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "1cd097180ed90f2b132d3de327ac4346",
+      "from": "f2824585ac4c2dffca47b5d2dc56c011",
+      "to": "bf26ae957a26261af3cb02b565050a31",
+      "relation": "uses",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "server config carries this credential",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+            "key": "mcpServers.slack.env.SLACK_BOT_TOKEN"
+          }
+        }
+      ]
+    },
+    {
+      "id": "31fdffbcc9a7ffd782fedda2d63454d2",
+      "from": "85cdbb3bdfe3042e215536c9b2e857a4",
+      "to": "f65cab5d742edc08ff43c7ae82b888f4",
+      "relation": "configures",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file read by agent",
+          "basis": "declared",
+          "ref": {
+            "file": "/Library/Application Support/ClaudeCode/managed-settings.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "431eea377608d1a79797606ecf48361c",
+      "from": "f65cab5d742edc08ff43c7ae82b888f4",
+      "to": "ed3cae7e15127fe883bc828f5eb4830c",
+      "relation": "connects_to",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "agent config declares this server",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/.claude.json",
+            "key": "mcpServers.linear"
+          }
+        }
+      ]
+    },
+    {
+      "id": "461e1e567fbfb5b0be3c602f84b92a80",
+      "from": "f65cab5d742edc08ff43c7ae82b888f4",
+      "to": "4f79a597a1f150cebc960acbc5f38849",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "agent config declares this server",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/code/api/.mcp.json",
+            "key": "mcpServers.pg"
+          }
+        }
+      ]
+    },
+    {
+      "id": "53c4036a79292bb30f65fdaaede3629e",
+      "from": "8abc330057764fdc80cfb07455d0b4b1",
+      "to": "8fbb4f7f976ae677b5314ea8a526e74f",
+      "relation": "configures",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "server defined here",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Code/User/mcp.json",
+            "key": "servers.fetch"
+          }
+        }
+      ]
+    },
+    {
+      "id": "5ff9327e83a31100186ef606afebbb03",
+      "from": "b51cb15d4245c168ce6c5174b3c323a1",
+      "to": "87673f0c1ef8b3f42ee491db17a8df77",
+      "relation": "configures",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "server defined here",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/.codex/config.toml",
+            "key": "mcp_servers.git"
+          }
+        }
+      ]
+    },
+    {
+      "id": "62c813bb4e1f243091dcaebc9df2b79e",
+      "from": "5fe6d774c4319628d9a745c70c9cb141",
+      "to": "f65cab5d742edc08ff43c7ae82b888f4",
+      "relation": "configures",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file read by agent",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/.claude.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "64c8786e91f2c3f9b9367884d86bd9a5",
+      "from": "8abc330057764fdc80cfb07455d0b4b1",
+      "to": "6581e085cd54d8f5866cf633f770a37d",
+      "relation": "configures",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file read by agent",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Code/User/mcp.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "681e388a8aceedcdb90c9ec6ea7ffaa8",
+      "from": "cd03c18af576edd165ee65eeb1470b10",
+      "to": "9ec6c45e650690488ff9794844bb9a14",
+      "relation": "configures",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "server defined here",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+            "key": "mcpServers.filesystem"
+          }
+        }
+      ]
+    },
+    {
+      "id": "70640527234cfe75db57852a4f6b4420",
+      "from": "cd03c18af576edd165ee65eeb1470b10",
+      "to": "ee7f8cb908e2bb888c8ff11046325caa",
+      "relation": "configures",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file read by agent",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "7801d7ebede1dea8d5c0c7ea57ab928e",
+      "from": "b51cb15d4245c168ce6c5174b3c323a1",
+      "to": "597b3c3de574808a76167a274e037c63",
+      "relation": "configures",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "config file read by agent",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/.codex/config.toml"
+          }
+        }
+      ]
+    },
+    {
+      "id": "7be2c57e89adb2c48ee1a48707835f3d",
+      "from": "f65cab5d742edc08ff43c7ae82b888f4",
+      "to": "91563a71c1ef86e405839dafc674060d",
+      "relation": "uses",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "agent config carries this credential",
+          "basis": "declared",
+          "ref": {
+            "file": "/Library/Application Support/ClaudeCode/managed-settings.json",
+            "key": "env.CORP_PROXY_TOKEN"
+          }
+        }
+      ]
+    },
+    {
+      "id": "8e73134c0a38237d6147b895239463fb",
+      "from": "ee7f8cb908e2bb888c8ff11046325caa",
+      "to": "9ec6c45e650690488ff9794844bb9a14",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "agent config declares this server",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+            "key": "mcpServers.filesystem"
+          }
+        }
+      ]
+    },
+    {
+      "id": "9948991f456987640941708185c8902f",
+      "from": "cd03c18af576edd165ee65eeb1470b10",
+      "to": "f2824585ac4c2dffca47b5d2dc56c011",
+      "relation": "configures",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "server defined here",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+            "key": "mcpServers.slack"
+          }
+        }
+      ]
+    },
+    {
+      "id": "c0885bb434039504765237f8db09731d",
+      "from": "fd742ec4dbe1f62954b9bf9290cf144f",
+      "to": "4f79a597a1f150cebc960acbc5f38849",
+      "relation": "configures",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "server defined here",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/code/api/.mcp.json",
+            "key": "mcpServers.pg"
+          }
+        }
+      ]
+    },
+    {
+      "id": "c7f0a6bdbf7617a3ac7243b0e8422c4c",
+      "from": "4f79a597a1f150cebc960acbc5f38849",
+      "to": "7c6a32bd18a70acbd2fbd308debcc5ef",
+      "relation": "uses",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "server config carries this credential",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/code/api/.mcp.json",
+            "key": "mcpServers.pg.args[4]"
+          }
+        }
+      ]
+    },
+    {
+      "id": "d9d5bdb0503afa2a3019ddc21f4601a8",
+      "from": "5fe6d774c4319628d9a745c70c9cb141",
+      "to": "ed3cae7e15127fe883bc828f5eb4830c",
+      "relation": "configures",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "server defined here",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/.claude.json",
+            "key": "mcpServers.linear"
+          }
+        }
+      ]
+    },
+    {
+      "id": "e7ccea2743f55469539d6d49abba6026",
+      "from": "597b3c3de574808a76167a274e037c63",
+      "to": "87673f0c1ef8b3f42ee491db17a8df77",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "agent config declares this server",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/.codex/config.toml",
+            "key": "mcp_servers.git"
+          }
+        }
+      ]
+    },
+    {
+      "id": "f024ba623fb3ebef844e7985778623cc",
+      "from": "ee7f8cb908e2bb888c8ff11046325caa",
+      "to": "f2824585ac4c2dffca47b5d2dc56c011",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "agent config declares this server",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
+            "key": "mcpServers.slack"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fd61d9d8e0b2655a318ebb0d800f9e32",
+      "from": "6581e085cd54d8f5866cf633f770a37d",
+      "to": "8fbb4f7f976ae677b5314ea8a526e74f",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "config",
+          "fact": "agent config declares this server",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Library/Application Support/Code/User/mcp.json",
+            "key": "servers.fetch"
+          }
+        }
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "scanner": "config",
+      "scope": "agent:claude-code",
+      "status": "complete"
+    },
+    {
+      "scanner": "config",
+      "scope": "agent:claude-desktop",
+      "status": "complete"
+    },
+    {
+      "scanner": "config",
+      "scope": "agent:codex",
+      "status": "partial",
+      "reason": "1 of 4 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+    },
+    {
+      "scanner": "config",
+      "scope": "agent:copilot-cli",
+      "status": "complete",
+      "reason": "no config found at any known location"
+    },
+    {
+      "scanner": "config",
+      "scope": "agent:cursor",
+      "status": "partial",
+      "reason": "5 of 5 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+    },
+    {
+      "scanner": "config",
+      "scope": "agent:gemini-cli",
+      "status": "partial",
+      "reason": "/Users/alice/.gemini/settings.json: permission denied; /Users/alice/.gemini/oauth_creds.json: permission denied"
+    },
+    {
+      "scanner": "config",
+      "scope": "agent:github-cli",
+      "status": "partial",
+      "reason": "2 of 2 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+    },
+    {
+      "scanner": "config",
+      "scope": "agent:ollama",
+      "status": "complete"
+    },
+    {
+      "scanner": "config",
+      "scope": "agent:opencode",
+      "status": "partial",
+      "reason": "3 of 7 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+    },
+    {
+      "scanner": "config",
+      "scope": "agent:vscode",
+      "status": "partial",
+      "reason": "3 of 7 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+    },
+    {
+      "scanner": "config",
+      "scope": "claude-code:credentials:darwin-keychain",
+      "status": "unavailable",
+      "reason": "on macOS credentials are kept in the Keychain, which discovery does not inspect"
+    },
+    {
+      "scanner": "config",
+      "scope": "claude-code:plugins",
+      "status": "unavailable",
+      "reason": "MCP servers and hooks bundled in Claude Code plugins (~/.claude/plugins) are not parsed in Phase 1"
+    },
+    {
+      "scanner": "config",
+      "scope": "claude-desktop:extensions",
+      "status": "unavailable",
+      "reason": "desktop extensions (bundled MCP servers) are not parsed in Phase 1"
+    },
+    {
+      "scanner": "config",
+      "scope": "claude-desktop:running",
+      "status": "unavailable",
+      "reason": "no verified process identity for the desktop app; running state is not detected"
+    },
+    {
+      "scanner": "config",
+      "scope": "copilot-cli:credentials",
+      "status": "unavailable",
+      "reason": "Copilot CLI login token storage location is not documented in the pages checked; not inspected"
+    },
+    {
+      "scanner": "config",
+      "scope": "gemini-cli:extensions",
+      "status": "unavailable",
+      "reason": "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not parsed in Phase 1"
+    },
+    {
+      "scanner": "config",
+      "scope": "mcp-tools",
+      "status": "unavailable",
+      "reason": "the tools each MCP server exposes are not enumerated: that requires starting the server, which discovery never does"
+    },
+    {
+      "scanner": "config",
+      "scope": "projects",
+      "status": "partial",
+      "reason": "project-scoped configs were checked in 1 project dir(s) known from agent state or --project; other projects are not visible"
+    }
+  ]
+}

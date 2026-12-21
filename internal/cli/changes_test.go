@@ -1,0 +1,157 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/alvinneal/Thrianta/internal/contracts"
+	"github.com/alvinneal/Thrianta/internal/testfixture"
+)
+
+func writeFile(t *testing.T, root, logical, content string) {
+	t.Helper()
+	p := filepath.Join(root, "root", filepath.FromSlash(strings.TrimPrefix(logical, "/")))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChangeDetectionAcrossFixtureStates(t *testing.T) {
+	dd := t.TempDir()
+	dir := testfixture.CopyTree(t, filepath.Join(testfixture.RepoRoot(t), "testdata", "home", "linux"))
+	// state 1: OpenCode not installed at all
+	os.RemoveAll(filepath.Join(dir, "root", "home", "alice", ".config", "opencode"))
+	fx := testfixture.LoadDir(t, dir)
+	mustRun(t, fixtureApp(t, dd, fx, nil), "scan")
+
+	// --- mutate the machine ---
+	// install: OpenCode binary appears on PATH
+	writeFile(t, dir, "/home/alice/.local/bin/opencode", "fake opencode\n")
+	// remove: Cursor's mcp.json and the Copilot CLI MCP config disappear
+	os.Remove(filepath.Join(dir, "root", "home", "alice", ".copilot", "mcp-config.json"))
+	// reconfigure: Claude Code's filesystem server gets a new root dir and an unpinned server is added
+	cj := filepath.Join(dir, "root", "home", "alice", ".claude.json")
+	b, _ := os.ReadFile(cj)
+	var doc map[string]any
+	json.Unmarshal(b, &doc)
+	servers := doc["mcpServers"].(map[string]any)
+	servers["filesystem"].(map[string]any)["args"] = []any{"-y", "@modelcontextprotocol/server-filesystem", "/home/alice"}
+	servers["brave"] = map[string]any{"command": "npx", "args": []any{"-y", "@brave/brave-search-mcp-server"}, "env": map[string]any{"BRAVE_API_KEY": "tcanary_BRAVE_26"}}
+	// pinned server becomes unpinned
+	ctx7 := filepath.Join(dir, "root", "home", "alice", ".codex", "config.toml")
+	cb, _ := os.ReadFile(ctx7)
+	os.WriteFile(ctx7, []byte(strings.Replace(string(cb), "@upstash/context7-mcp@1.0.14", "@upstash/context7-mcp@latest", 1)), 0o644)
+	nb, _ := json.MarshalIndent(doc, "", "  ")
+	os.WriteFile(cj, nb, 0o644)
+	// version + hash change: Claude auto-updates to a new versions dir
+	writeFile(t, dir, "/home/alice/.local/share/claude/versions/2.1.301", "fake claude binary 2.1.301\n")
+	fx2 := testfixture.LoadDir(t, dir)
+	fx2.FS.Links["/home/alice/.local/bin/claude"] = "/home/alice/.local/share/claude/versions/2.1.301"
+	// hash change only: git rebuilt in place
+	writeFile(t, dir, "/usr/bin/git", "fake git, rebuilt\n")
+	// new credential reference in the environment
+	fx2.Env["OPENAI_API_KEY"] = "tcanary_ENV_27"
+
+	r := mustRun(t, fixtureApp(t, dd, fx2, nil), "scan")
+	if !strings.Contains(r.out, "Changes since previous scan:") {
+		t.Fatal(r.out)
+	}
+	r = mustRun(t, fixtureApp(t, dd, fx2, nil), "changes", "--since", "scan-000001", "--json")
+	var out struct {
+		Changes []contracts.ChangeEvent `json:"changes"`
+	}
+	if err := json.Unmarshal([]byte(r.out), &out); err != nil {
+		t.Fatal(err)
+	}
+	has := func(typ contracts.ChangeType, kind contracts.Kind, name, field string) bool {
+		for _, c := range out.Changes {
+			if c.Type == typ && (kind == "" || c.Kind == kind) && c.Name == name && c.Field == field {
+				return true
+			}
+		}
+		return false
+	}
+	checks := []struct {
+		desc  string
+		typ   contracts.ChangeType
+		kind  contracts.Kind
+		name  string
+		field string
+	}{
+		{"install: new agent", contracts.ChangeAdded, contracts.KindAgent, "OpenCode", ""},
+		{"install: new executable", contracts.ChangeAdded, contracts.KindExecutable, "opencode", ""},
+		{"removed config", contracts.ChangeRemoved, contracts.KindConfigSource, "mcp-config.json", ""},
+		{"removed server", contracts.ChangeRemoved, contracts.KindMCPServer, "azure", ""},
+		{"config changed", contracts.ChangeChanged, contracts.KindMCPServer, "filesystem", "config"},
+		{"new server", contracts.ChangeAdded, contracts.KindMCPServer, "brave", ""},
+		{"new unpinned launcher", contracts.ChangeChanged, contracts.KindMCPServer, "brave", "unpinned"},
+		{"pinned -> unpinned", contracts.ChangeChanged, contracts.KindMCPServer, "context7", "unpinned"},
+		{"version changed", contracts.ChangeChanged, contracts.KindExecutable, "claude", "version"},
+		{"agent version changed", contracts.ChangeChanged, contracts.KindAgent, "Claude Code", "version"},
+		{"hash changed", contracts.ChangeChanged, contracts.KindExecutable, "git", "sha256"},
+		{"config file hash changed", contracts.ChangeChanged, contracts.KindConfigSource, "config.toml", "sha256"},
+		{"new credential ref (env)", contracts.ChangeAdded, contracts.KindCredentialRef, "OPENAI_API_KEY", ""},
+		{"new credential ref (config)", contracts.ChangeAdded, contracts.KindCredentialRef, "BRAVE_API_KEY", ""},
+	}
+	for _, c := range checks {
+		if !has(c.typ, c.kind, c.name, c.field) {
+			t.Errorf("missing change: %s (%s %s %q field %q)", c.desc, c.typ, c.kind, c.name, c.field)
+		}
+	}
+	// ~/.claude.json is volatile: its hash churn is not reported as a change
+	if has(contracts.ChangeChanged, contracts.KindConfigSource, ".claude.json", "sha256") {
+		t.Error("volatile ~/.claude.json hash change must not be reported")
+	}
+	// human output reads well
+	r = mustRun(t, fixtureApp(t, dd, fx2, nil), "changes")
+	for _, want := range []string{"new unpinned launcher", "new credential reference", "version changed", "hash changed", "+ added agent \"OpenCode\""} {
+		if !strings.Contains(r.out, want) {
+			t.Errorf("changes output lacks %q:\n%s", want, r.out)
+		}
+	}
+	// --since the latest scan: nothing newer
+	r = mustRun(t, fixtureApp(t, dd, fx2, nil), "changes", "--since", "scan-000002")
+	if !strings.Contains(r.out, "No changes") {
+		t.Errorf("expected no changes after the latest scan:\n%s", r.out)
+	}
+	if r := runCLI(t, fixtureApp(t, dd, fx2, nil), "changes", "--since", "scan-999999"); r.code == 0 {
+		t.Error("unknown scan id must fail")
+	}
+	// every change is in the audit log
+	logb, _ := os.ReadFile(filepath.Join(dd, "audit.jsonl"))
+	if n := strings.Count(string(logb), `"type":"inventory.change"`); n < len(out.Changes) {
+		t.Errorf("audit has %d change records, want >= %d", n, len(out.Changes))
+	}
+	mustRun(t, fixtureApp(t, dd, fx2, nil), "audit", "verify")
+	assertNoCanaryInDir(t, dd)
+}
+
+func TestCoverageCommand(t *testing.T) {
+	dd := t.TempDir()
+	fx := testfixture.Load(t, "linux")
+	mustRun(t, fixtureApp(t, dd, fx, nil), "scan")
+	r := mustRun(t, fixtureApp(t, dd, fx, nil), "coverage")
+	for _, want := range []string{"UNAVAILABLE", "PARTIAL", "permission denied", "mcp-tools", "process-environment", "not verified against vendor docs"} {
+		if !strings.Contains(r.out, want) {
+			t.Errorf("coverage output lacks %q", want)
+		}
+	}
+	r = mustRun(t, fixtureApp(t, dd, fx, nil), "coverage", "--json")
+	var doc struct {
+		Coverage []contracts.CoverageEntry `json:"coverage"`
+	}
+	if json.Unmarshal([]byte(r.out), &doc) != nil || len(doc.Coverage) < 10 {
+		t.Fatal(r.out)
+	}
+	for _, c := range doc.Coverage {
+		if c.Status != contracts.CoverageComplete && c.Reason == "" {
+			t.Errorf("non-complete coverage without a reason: %+v", c)
+		}
+	}
+}

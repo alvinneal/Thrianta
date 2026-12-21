@@ -1,0 +1,13 @@
+{
+  "name": "mcp-helper",
+  "publisher": "acme",
+  "version": "0.1.0",
+  "contributes": {
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "acmeProvider",
+        "label": "Acme MCP"
+      }
+    ]
+  }
+}

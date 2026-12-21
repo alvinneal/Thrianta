@@ -1,0 +1,19 @@
+# Editor extensions known to embed an AI agent. Matching is by extension id
+# (publisher.name, case-insensitive). Extensions not listed here are still
+# reported when their manifest contributes chat participants, language model
+# tools/providers or MCP server definition providers.
+source: "Marketplace extension ids as published; not path data, no vendor-doc verification needed"
+extensions:
+  - {id: anthropic.claude-code, agent: claude-code, name: "Claude Code for VS Code"}
+  - {id: github.copilot, agent: vscode, name: "GitHub Copilot"}
+  - {id: github.copilot-chat, agent: vscode, name: "GitHub Copilot Chat"}
+  - {id: openai.chatgpt, agent: codex, name: "Codex (OpenAI)"}
+  - {id: google.geminicodeassist, agent: gemini-cli, name: "Gemini Code Assist"}
+  - {id: saoudrizwan.claude-dev, name: "Cline"}
+  - {id: rooveterinaryinc.roo-cline, name: "Roo Code"}
+  - {id: kilocode.kilo-code, name: "Kilo Code"}
+  - {id: continue.continue, name: "Continue"}
+  - {id: sourcegraph.cody-ai, name: "Cody"}
+  - {id: amazonwebservices.amazon-q-vscode, name: "Amazon Q"}
+  - {id: codeium.codeium, name: "Windsurf Plugin (Codeium)"}
+  - {id: tabnine.tabnine-vscode, name: "Tabnine"}

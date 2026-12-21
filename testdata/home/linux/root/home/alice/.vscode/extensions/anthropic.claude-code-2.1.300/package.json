@@ -1,0 +1,13 @@
+{
+  "name": "claude-code",
+  "publisher": "Anthropic",
+  "version": "2.1.300",
+  "displayName": "Claude Code for VS Code",
+  "contributes": {
+    "commands": [
+      {
+        "command": "claude-code.run"
+      }
+    ]
+  }
+}

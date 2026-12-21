@@ -1,0 +1,198 @@
+{
+  "entities": [
+    {
+      "id": "32decbb62da9b937ad20ae3b90dd4d19",
+      "kind": "executable",
+      "identity_key": "exe:C:/Program Files/nodejs/node.exe",
+      "name": "node",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "pids": [
+          102,
+          200
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 102
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "597b3c3de574808a76167a274e037c63",
+      "kind": "agent",
+      "identity_key": "codex",
+      "name": "Codex CLI",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "codex",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "[hooks] table in config.toml (same schema as hooks.json), gated by features.hooks",
+        "pids": [
+          200
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running",
+          "basis": "observed",
+          "ref": {
+            "pid": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "96fe5b3e640cff969be7f467163d0232",
+      "kind": "executable",
+      "identity_key": "exe:C:/Users/alice/.local/bin/claude.exe",
+      "name": "claude",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "pids": [
+          100
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running from this executable",
+          "basis": "observed",
+          "ref": {
+            "pid": 100
+          }
+        }
+      ]
+    },
+    {
+      "id": "f65cab5d742edc08ff43c7ae82b888f4",
+      "kind": "agent",
+      "identity_key": "claude-code",
+      "name": "Claude Code",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "claude-code",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "settings.json \"hooks\" (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart, Stop, ...); also managed policy settings and plugin hooks/hooks.json",
+        "pids": [
+          100
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "process running",
+          "basis": "observed",
+          "ref": {
+            "pid": 100
+          }
+        }
+      ]
+    },
+    {
+      "id": "fc6c913e1e105e8560d24426066ee20f",
+      "kind": "mcp_server",
+      "identity_key": "mcp|claude-code|user|C:/Users/alice/.claude.json|mcpServers.filesystem",
+      "name": "filesystem",
+      "status": "running",
+      "origin": "detected",
+      "attributes": {
+        "pids": [
+          101,
+          102
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "running as a descendant of Claude Code (pid 100)",
+          "basis": "observed",
+          "ref": {
+            "pid": 101
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "running as a descendant of Claude Code (pid 100)",
+          "basis": "observed",
+          "ref": {
+            "pid": 102
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "d1ea873caf7996656bcb690dd161a14f",
+      "from": "f65cab5d742edc08ff43c7ae82b888f4",
+      "to": "fc6c913e1e105e8560d24426066ee20f",
+      "relation": "launches",
+      "state": "observed",
+      "evidence": [
+        {
+          "scanner": "process",
+          "fact": "server process is a descendant of the agent process",
+          "basis": "observed",
+          "ref": {
+            "pid": 101
+          }
+        },
+        {
+          "scanner": "process",
+          "fact": "server process is a descendant of the agent process",
+          "basis": "observed",
+          "ref": {
+            "pid": 102
+          }
+        }
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "scanner": "process",
+      "scope": "process-environment",
+      "status": "unavailable",
+      "reason": "process environments are never read (they hold secrets); credentials passed to running agents via env are not visible"
+    },
+    {
+      "scanner": "process",
+      "scope": "processes",
+      "status": "complete",
+      "reason": "5 processes inspected"
+    },
+    {
+      "scanner": "process",
+      "scope": "remote-mcp-traffic",
+      "status": "unavailable",
+      "reason": "connections to remote (non-localhost) MCP servers are not attributed in Phase 1"
+    },
+    {
+      "scanner": "process",
+      "scope": "unrecognized-agents",
+      "status": "partial",
+      "reason": "agents without a registry entry are identified only by behaviour visible in the process table: starting an MCP server, running a known agent framework, or connecting to a local model runtime; a custom program that calls a remote model API directly is not identified"
+    }
+  ]
+}

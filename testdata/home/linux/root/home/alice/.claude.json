@@ -1,0 +1,52 @@
+{
+  "numStartups": 5,
+  "userID": "0123abcd",
+  "oauthAccount": {
+    "emailAddress": "alice@example.com",
+    "accessToken": "tcanary_CLAUDEJSON_01"
+  },
+  "mcpServers": {
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": {
+        "Authorization": "Bearer tcanary_HEADER_02"
+      }
+    },
+    "filesystem": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "/home/alice/projects"
+      ]
+    },
+    "remote-with-token": {
+      "type": "sse",
+      "url": "https://user:tcanary_USERINFO_03@mcp.example.com/sse?api_key=tcanary_QUERY_04"
+    }
+  },
+  "projects": {
+    "/home/alice/projects/webapp": {
+      "allowedTools": [],
+      "mcpServers": {
+        "postgres": {
+          "command": "uvx",
+          "args": [
+            "mcp-server-postgres==0.3.1",
+            "--password",
+            "tcanary_ARGPW_05"
+          ],
+          "env": {
+            "PGPASSWORD": "tcanary_ENV_06",
+            "PGHOST": "localhost"
+          }
+        }
+      }
+    },
+    "/home/alice/projects/gone": {
+      "allowedTools": []
+    }
+  }
+}

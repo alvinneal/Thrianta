@@ -1,0 +1,115 @@
+{
+  "$defs": {
+    "Evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "description": "How the fact is known: observed (seen directly), inferred (derived by a rule), declared (stated by a user or config).",
+          "enum": [
+            "observed",
+            "inferred",
+            "declared"
+          ],
+          "type": "string"
+        },
+        "fact": {
+          "description": "Human-readable statement of what was seen. Never contains file content or secret values.",
+          "type": "string"
+        },
+        "ref": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            }
+          ],
+          "description": "Where the fact came from."
+        },
+        "scanner": {
+          "description": "Scanner that recorded the fact: config, executable, process, extension, credential, manual.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "basis",
+        "fact",
+        "ref",
+        "scanner"
+      ],
+      "type": "object"
+    },
+    "Ref": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "description": "Logical path of the file the fact came from (slash-separated; \"C:/...\" on Windows).",
+          "type": "string"
+        },
+        "key": {
+          "description": "Key path inside the file, e.g. \"mcpServers.github\". Never the value.",
+          "type": "string"
+        },
+        "pid": {
+          "description": "Process ID the fact was observed on.",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/alvinneal/Thrianta/schema/edge.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A relationship between two entities, configured (from a config file), observed (from the process table) or both.",
+  "properties": {
+    "evidence": {
+      "description": "Facts behind the edge.",
+      "items": {
+        "$ref": "#/$defs/Evidence"
+      },
+      "type": "array"
+    },
+    "from": {
+      "description": "Source entity ID.",
+      "type": "string"
+    },
+    "id": {
+      "description": "Stable ID derived from from, relation and to.",
+      "type": "string"
+    },
+    "relation": {
+      "description": "configures (config -\u003e agent/server), launches (agent -\u003e server, executable -\u003e agent), exposes (extension -\u003e server), uses (server -\u003e credential/executable), connects_to (agent -\u003e HTTP server).",
+      "enum": [
+        "configures",
+        "launches",
+        "exposes",
+        "uses",
+        "connects_to"
+      ],
+      "type": "string"
+    },
+    "state": {
+      "description": "configured (stated in a config file), observed (seen in the process table), both.",
+      "enum": [
+        "configured",
+        "observed",
+        "both"
+      ],
+      "type": "string"
+    },
+    "to": {
+      "description": "Target entity ID.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "evidence",
+    "from",
+    "id",
+    "relation",
+    "state",
+    "to"
+  ],
+  "title": "Edge",
+  "type": "object",
+  "x-schema-version": "1"
+}

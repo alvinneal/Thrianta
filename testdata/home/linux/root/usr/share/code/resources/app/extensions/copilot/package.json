@@ -1,0 +1,22 @@
+{
+  "name": "copilot-chat",
+  "publisher": "GitHub",
+  "version": "0.79.0",
+  "contributes": {
+    "chatParticipants": [
+      {
+        "id": "github.copilot.default"
+      }
+    ],
+    "languageModelTools": [
+      {
+        "name": "t"
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "github"
+      }
+    ]
+  }
+}

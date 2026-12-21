@@ -1,0 +1,188 @@
+# Thrianta architecture (Phase 1: discovery and inventory)
+
+This document explains exactly how Thrianta finds AI agents on a machine, what it reads to do so, what it refuses to do, and how the results are stored. It describes the code as it is; where a behaviour is a heuristic or has a known blind spot, it says so.
+
+- [Tech stack](#tech-stack)
+- [Code map](#code-map)
+- [What one `thrianta scan` does](#what-one-thrianta-scan-does)
+- [The five scanners](#the-five-scanners)
+- [How an agent is recognized](#how-an-agent-is-recognized)
+- [Identity, merging and evidence](#identity-merging-and-evidence)
+- [Secret handling](#secret-handling)
+- [Storage, change detection and the audit log](#storage-change-detection-and-the-audit-log)
+- [Security model](#security-model)
+- [Known limits](#known-limits)
+
+## Tech stack
+
+| Layer | Choice | Why |
+|---|---|---|
+| Language | Go 1.26+, `CGO_ENABLED=0` | One static binary per OS, no C toolchain, memory-safe, easy cross-compilation. |
+| Database | SQLite via `modernc.org/sqlite` (pure Go) | Local, single-file, transactional; WAL mode, `synchronous=FULL`, foreign keys on. Schema changes only through numbered migrations (`internal/store/migrations`). |
+| Audit log | Append-only JSONL file, SHA-256 hash chain | Tamper-evident and readable with any text tool; chain head also stored in SQLite so truncation is detected. |
+| Process table | `github.com/shirou/gopsutil/v4` | Cross-platform process and socket listing. Only functions that do not execute anything are used (see [Security model](#security-model)). |
+| Config parsing | stdlib `encoding/json`, in-tree JSONC comment stripper, `go.yaml.in/yaml/v3`, `github.com/pelletier/go-toml/v2` | The formats agent configs actually use. |
+| CLI | stdlib `flag` | No framework needed. |
+| Schemas | JSON Schema 2020-12, generated from the Go types (`internal/schema`) | Published schemas cannot drift from the code. |
+
+Indirect dependencies come from those four (`go.sum` pins every hash). Each direct dependency is justified in `docs/decisions.md`. CI runs `govulncheck` on every push.
+
+## Code map
+
+```
+cmd/thrianta/                 main(): builds the App and runs it
+internal/cli/                 commands, output (terminal-safe writer), data-dir checks
+internal/discovery/           the scanners and the orchestrator (Run)
+internal/discovery/registry/  loads and validates registry/*.yaml (embedded in the binary)
+registry/                     DATA: where each known agent keeps its configs, binaries, process names
+internal/inventory/           reconcile (merge manual entries), diff (changes), graph rendering
+internal/redact/              every secret-removal rule
+internal/fsview/              read-only filesystem view (host, or a fixture root for tests)
+internal/platform/            per-OS paths, process lister, extension dirs; later-phase interfaces
+internal/runner/              Deny runner (default) and the opt-in --version Probe
+internal/store/               SQLite persistence and migrations
+internal/audit/               hash-chained audit log and verifier
+internal/contracts/           the data types (Entity, Edge, Evidence, Coverage, Change, Event)
+internal/schema/              JSON Schema generation for the contracts
+internal/supplychain/         Phase 2 interfaces (stubs; no network)
+internal/repocheck/           tests that keep secrets and personal paths out of the repository
+testdata/home/{linux,darwin,windows}/   fake home directories used by every test
+```
+
+## What one `thrianta scan` does
+
+```mermaid
+flowchart TD
+    A[thrianta scan] --> B[Data dir check<br/>owned by you, 0700, outside any project]
+    B --> C[Open SQLite + audit log<br/>refuse if the log's hash chain is broken]
+    C --> D[audit: scan.started]
+    D --> E[Build Input<br/>read-only FS view, env map, registry, process lister, Deny runner]
+    E --> S1[1 Config scanner]
+    S1 --> S2[2 Extension scanner]
+    S2 --> S3[3 Executable scanner]
+    S3 --> S4[4 Credential scanner]
+    S4 --> S5[5 Process scanner]
+    S5 --> L[link: server --uses--> executable]
+    L --> F[finalize: drop edges to missing entities]
+    F --> R[Reconcile with manual entries,<br/>user annotations, previous scan]
+    R --> DF[Diff against previous scan]
+    DF --> ST[Store snapshot + changes in one transaction]
+    ST --> AU[audit: one record per change,<br/>scan.finished; update chain head in SQLite]
+```
+
+Details:
+
+1. **Data dir.** Default `~/.local/share/thrianta` (Linux), `~/Library/Application Support/Thrianta` (macOS), `%LOCALAPPDATA%\Thrianta` (Windows), or `$THRIANTA_HOME` / `--data-dir`. It must be outside the current git project (the control plane never lives inside a workspace). On Unix it must be owned by you; group/world permissions are removed (dir 0700, files 0600), and a database or audit file that is a symlink is refused.
+2. **Scanners run in a fixed order**, each receiving the merged result of the ones before it (`Scan(ctx, input, prior)`). Order matters: the process scanner needs the configured servers and the executables to match running processes against.
+3. **A scanner that fails or panics** does not stop the scan. It is recovered and recorded as an `unavailable` coverage entry with the reason.
+4. **Reconcile** merges hand-registered entries into detected ones (same identity key, so "Claude Code" registered by hand merges with the detected Claude Code), re-applies your tags/notes/disabled flags, keeps `first_seen` from earlier scans, and carries a probed version forward while the binary's hash is unchanged.
+5. **Diff** compares with the previous scan: entities and edges added/removed, version, hash, status, MCP server config, pinning, credential presence, hook events. Process start/stop (`running`) is recorded but hidden by `thrianta changes` unless `--all`. The first scan is a baseline with no changes.
+
+## The five scanners
+
+All scanners read through `fsview.FS`, a read-only interface (`Stat`, `Lstat`, `ReadDir`, `Open`, `EvalSymlinks` and nothing else). Every file is opened non-blocking and must be a regular file (FIFOs, devices and sockets are refused, so a planted named pipe cannot hang a scan), and every read is size-capped.
+
+### 1. Config scanner (`internal/discovery/config.go`, `parse.go`)
+
+- **Source of truth:** `registry/*.yaml`. Each agent entry lists its config files per OS and scope (user, project, managed, system), the format, and whether the location was **verified** against vendor documentation (`verified: true/false` plus a `source` note). Paths are templates (`~`, `${XDG_CONFIG_HOME:-~/.config}`, `%APPDATA%`, `{project}`) expanded for the target OS.
+- **Pass 1** reads user, managed and system configs. It also learns project directories from agent state (Claude Code's `~/.claude.json` lists them) and from `--project DIR`.
+- **Pass 2** reads project-scoped configs (`.mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json`, ...) in every known project.
+- **Parsing:** JSON, JSONC (comments and trailing commas), TOML, YAML, decoded into a generic tree; a per-format extractor walks the tree to find MCP server definitions (`mcpServers`, `servers`, `mcp_servers`, `mcp.servers`, ...), hooks, and credential-bearing keys.
+- **Produces:** the agent (status `present`), one `config_source` per file (with SHA-256), one `mcp_server` per server (transport, command, redacted args, redacted URL, env and header *names*, launcher analysis), `credential_ref` entities for secrets in config (name, file, key path, `value_present`), and `configures`/`uses` edges.
+- **Launcher analysis:** `npx`, `bunx`, `pnpx`, `pnpm dlx`, `yarn dlx`, `uvx`, `uv tool run`, `pipx run`, `docker|podman|nerdctl run` (including Windows `cmd /c npx ...`) are parsed for the package and its pin: `exact` (fixed version), `digest` (image digest), `tag` (mutable), `none` (latest). Anything not exact or digest is flagged **unpinned**: it runs whatever is newest at launch time.
+- **Coverage:** an unreadable or malformed file, or a location the registry marks unverified, makes that agent's coverage `partial` with the reason.
+
+### 2. Extension scanner (`ext.go`)
+
+Reads `package.json` of every extension in VS Code, VS Code Insiders, VSCodium and Cursor (user dirs and the built-in dir), honouring the `.obsolete` list. An extension is reported when it is a known AI extension (`registry/extensions.yaml`, mapped to its agent) or declares AI contribution points (`chatParticipants`, `languageModelTools`, `mcpServerDefinitionProviders`). MCP server providers become `mcp_server` entities with an `exposes` edge.
+
+### 3. Executable scanner (`exec.go`)
+
+Looks for the binaries named in the registry and `registry/tools.yaml` (agent CLIs, shells, git, package managers, container and cloud CLIs, database clients) on `PATH` and known bin dirs, honouring `PATHEXT` on Windows. For each: path, symlink target, SHA-256, install origin inferred from the path (`vendor_installer`, `npm`, `pip`, `cargo`, `brew`, `system_package`), and version from the install path or package manifest. With `--probe-versions` only, allowlisted programs are run as `<absolute path> --version` (see [Security model](#security-model)).
+
+### 4. Credential scanner (`creds.go`)
+
+Checks the scanning user's environment for credential-named variables (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, ...) and records **name and presence only**. Values are compared against empty and immediately discarded. (Credential *files* listed in the registry, for example `~/.claude/.credentials.json` or `~/.config/gh/hosts.yml`, are read by the config scanner and recorded the same way: path, key paths, presence.)
+
+### 5. Process scanner (`proc.go`, `proc_heuristic.go`)
+
+Takes one snapshot of the process table: PID, parent PID, name, executable path, command line (redacted immediately), user; plus TCP listeners and localhost connections (Linux: `/proc`; Windows: iphlpapi; macOS: skipped, see limits). It never reads process environments or memory. Then:
+
+1. **Known agents:** a process whose name, executable or script (`node .../codex.js`, `python -m aider`) matches a registry entry, a manual entry or a `tools.yaml` agent name marks that agent `running`, with its PIDs. A running binary that differs from the one on `PATH` (e.g. an old version still running after an auto-update) becomes its own executable entity.
+2. **Unknown agents:** see the next section.
+3. **MCP servers:** descendants of each agent process (up to depth 5) are matched against that agent's configured stdio servers (by package name, command and first argument). A match marks the server `running` and adds an `observed` launches edge. An MCP-looking descendant with no config entry becomes an observed-only `mcp_server`.
+4. **HTTP MCP servers:** configured servers with a localhost URL are marked running when something listens on that port; agents with an established connection to it get a `connects_to` edge. Unknown MCP-looking listeners are reported too.
+5. **Edge states:** every edge is `configured` (a config file says so), `observed` (the process table shows it) or `both`.
+
+## How an agent is recognized
+
+Thrianta uses four independent signals. The first is exact; the others are behavioural and their evidence is labelled `inferred`.
+
+| Signal | How | Example |
+|---|---|---|
+| **Known name** | Registry entry (configs, binaries, process names), manual entry, or agent name in `tools.yaml` (aider, goose, amp, crush, qwen, cline, auggie, droid, jules, kiro-cli, kimi, openhands, plandex, codebuff, interpreter, llm, aichat, sgpt, mods) | `claude`, `codex`, `copilot`, `aider` |
+| **MCP client** | Walk up from any MCP-server process, skipping shells and package runners (`sh`, `npx`, `uvx`, `docker`, ...). The first real ancestor is an MCP client, so it is an agent, unless it is a terminal, multiplexer or service manager (then the server is reported as standalone). | `python3 triage.py` that started `mcp-server-github` |
+| **Agent framework** | The program, its script/module, or an installed-package path on its command line names an agent framework: Claude Agent SDK, LangGraph, LangChain, CrewAI, AutoGen, OpenAI Agents SDK, smolagents, Pydantic AI, LlamaIndex, Mastra, Semantic Kernel, Strands Agents, Google ADK, Letta, Agno, mcp-agent, fast-agent. Only interpreter and runner command lines are checked, so `vim .../langchain/x.py` does not match. | `python -m crewai run`, `node .../node_modules/@mastra/core/...` |
+| **Local model client** | An established connection to the listening port of a known local model runtime (Ollama) | a script talking to `localhost:11434` |
+
+An agent found by behaviour is named after its script or program (`triage (python3.12)`), gets category `unrecognized` or `framework:<name>`, and is keyed by executable plus script path, so it keeps the same ID across restarts. To give it a proper name and have its configs parsed, register it: `thrianta inventory add --name "Triage bot" --exec /home/you/bots/triage.py --config ...`.
+
+## Identity, merging and evidence
+
+- **Stable IDs:** `id = first 32 hex of sha256(kind + NUL + identity_key)`. Identity keys are natural keys: the registry id for an agent, `exe:<path>` for an executable, `mcp|<agent>|<scope>|<file>|<key path>` for a configured server, the file path for a config. Rescans therefore update entities instead of duplicating them.
+- **Merging:** scanners can describe the same entity (the config scanner sees Claude Code's settings, the executable scanner its binary, the process scanner that it runs). The builder merges by ID: the strongest status wins (`running` > `disabled` > `present` > `missing`, so a server disabled in its config stays disabled even though its file is present), lists are unioned, and evidence from every scanner is kept.
+- **Evidence:** every entity and edge carries `evidence[]`: which scanner, what fact, its basis (`observed`, `inferred`, `declared`), and where (file + key path, or PID). `thrianta inventory show <name>` prints it all.
+- **Coverage:** every gap is a `coverage` entry (`complete`, `partial`, `unavailable`) with a reason, e.g. unreadable directories, unverified registry paths, processes whose executable could not be read, and things never inspected (process environments, OS keychains, remote MCP traffic).
+
+## Secret handling
+
+The rule: no secret value may exist in any struct, log, event, database row or test output.
+
+1. **By construction:** `contracts.Attributes` is a closed, typed struct (a test fails if anyone adds a free-form map). Env vars and HTTP headers are stored as **names** only; credentials as name + location + `value_present`.
+2. **At parse time:** every command, argument and URL taken from a config file or a process command line goes through `internal/redact` before it is stored anywhere:
+   - flags with secret names (`--api-key`, `--token`, `--password`, ...) in `--flag value` and `--flag=value` form;
+   - env assignments (`-e NAME=value`, `NAME=value`);
+   - HTTP headers (`-H "Authorization: ..."`);
+   - URLs: userinfo removed, query **values** and fragments removed, token-like path segments replaced;
+   - program-specific password flags (`mysql -p...`, `sshpass -p`, `redis-cli -a`);
+   - shell strings (`sh -c "..."`, `cmd /c "..."`) split into words and redacted twice, shell-aware and whitespace-split;
+   - any value that looks like a token (known prefixes such as `sk-`, `ghp_`, `AKIA`, `xox`, or high entropy).
+3. **Process environments are never read.**
+4. **Errors never quote file content:** parser errors are reduced to line/column and type.
+5. **Tests prove it:** fixture homes for all three OSes contain planted fake secrets (`tcanary_...`) in configs, env vars and process command lines; tests assert none appears in any scanner output, CLI output, database file or audit log, and that every file holding a planted secret was actually read. Fuzz tests throw millions of generated inputs at the redactor and the config parsers; every leak they found is kept as a permanent regression input in `internal/discovery/testdata/fuzz/`.
+
+## Storage, change detection and the audit log
+
+- **SQLite tables:** `scans`, `scan_entities`/`scan_edges` (each scan's snapshot), `entities`/`edges` (current inventory), `coverage`, `changes`, `manual_entries`, `annotations`, `meta` (audit head), `schema_migrations`. A scan's snapshot, changes and current inventory are written in one transaction.
+- **Audit log** (`audit.jsonl`): one JSON record per line: `v, seq, time, actor, type, payload, prev_hash, hash`. `hash = sha256(canonical JSON of the record with hash="")`, `prev_hash` is the previous record's hash (64 zeros for the first). Each append is fsync'ed; the file is 0600. The latest `seq` and `hash` are also stored in SQLite. `thrianta audit verify` recomputes the whole chain and compares it with the stored head, which detects edits, reordering, deletion and truncation. Thrianta refuses to append to a log that does not verify.
+- **Schemas:** `thrianta schema` lists every data contract; `thrianta schema entity` shows its fields; `--json` prints the JSON Schema. The same is in [SCHEMA.md](SCHEMA.md) and [docs/schema/](schema/).
+
+## Security model
+
+What Thrianta assumes: it runs as you, on your machine. Config files, extension manifests and process command lines on that machine may have been written by other software, including malicious software. Thrianta treats all of them as untrusted input.
+
+| Threat | Defense |
+|---|---|
+| Discovery executes something it found | Scanners have no exec path: the default `Runner` denies everything and counts attempts; a test fails if a scan makes one. gopsutil functions that shell out (on macOS, `net.Connections` runs `lsof`) are not used. |
+| `--probe-versions` runs a planted binary | Opt-in only. Allowlisted names, absolute path, argument exactly `--version`, no `.cmd`/`.bat`; the binary and its directory must be owned by root or you and not writable by others; empty environment, private empty working dir, 3 s timeout, whole process group killed on timeout, 4 KB output cap, output redacted. |
+| A secret ends up in the inventory | See [Secret handling](#secret-handling). |
+| A planted FIFO, device or huge file hangs or exhausts the scan | Non-blocking open, regular files only, per-file size limits, JSON nesting limits from the decoders. |
+| A config or process name rewrites your terminal (ANSI escapes, bidi overrides) | All CLI output passes through a writer that turns control characters and bidi overrides into visible `\uXXXX` text (identical meaning inside JSON). |
+| Tampering with the history | Hash-chained audit log plus the head stored in SQLite; `audit verify`; append refused on a broken chain. |
+| Another user reads or swaps the data | Data dir must be yours; 0700/0600; symlinked data files refused; data dir path cannot inject SQLite options. |
+| The data store sits where an agent can reach it | Data dir is refused inside the current project/workspace. |
+| A malicious YAML/JSON/TOML file | Strict decoders, size caps, errors never echo content; YAML decoding rejects excessive aliasing. |
+| Dependency or CI compromise | Four direct dependencies, hashes pinned in `go.sum`, `govulncheck` in CI, GitHub Actions pinned to commit SHAs, read-only workflow token. |
+| Secrets committed to this repository | `internal/repocheck` fails the build on real-looking tokens, key files, databases, audit logs or a developer home path anywhere in the tree. |
+
+## Known limits
+
+Honest coverage means stating these; each also appears in `thrianta coverage`.
+
+- **Behavioural detection sees the process table only.** A custom program that calls a remote model API directly, without MCP, a known framework on its command line, or a local model runtime, is not identified as an agent. Register it by hand.
+- **Remote traffic is not attributed** (which process talks to which remote MCP server or model API). That needs the egress proxy (Phase 3).
+- **macOS sockets:** localhost listeners and connections are not inspected on macOS, because the only available non-cgo source runs `lsof`. HTTP MCP servers there are never marked running.
+- **Other users' processes:** without privileges, their executable paths and command lines are unreadable; this is counted and reported.
+- **Not parsed yet:** OS keychains, Claude Code plugins, Claude Desktop extensions, Gemini CLI extensions, and the tools each MCP server exposes (which would require starting the server).
+- **Registry accuracy:** locations marked `verified: false` (Cursor, some VS Code and OpenCode paths) are checked but may be incomplete.
+- **Windows:** ownership checks for probed binaries are not implemented (probing stays opt-in and allowlisted).

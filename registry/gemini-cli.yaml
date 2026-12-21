@@ -1,0 +1,50 @@
+id: gemini-cli
+name: Gemini CLI
+kind: agent
+binaries: [gemini]
+process_names: [gemini]
+extension_ids: [google.geminicodeassist]
+supports_hooks: "true"
+hook_mechanism: 'settings.json "hooks" (BeforeTool, AfterTool, BeforeAgent, SessionStart, ...) at system, user and project level'
+verified: true
+source: "geminicli.com/docs/reference/configuration and /docs/hooks (checked 2026-12-19). Note: the docs state Gemini CLI was replaced by Antigravity CLI on 2026-06-18; Antigravity CLI is not in the registry yet."
+env_credentials: [GEMINI_API_KEY, GOOGLE_API_KEY]
+configs:
+  - role: mcp
+    format: gemini_settings
+    scope: user
+    paths: {all: ["~/.gemini/settings.json"]}
+    verified: true
+    source: "docs: user settings"
+  - role: mcp
+    format: gemini_settings
+    scope: project
+    paths: {all: ["{project}/.gemini/settings.json"]}
+    verified: true
+    source: "docs: project settings"
+  - role: mcp
+    format: gemini_settings
+    scope: system
+    paths:
+      all: ["${GEMINI_CLI_SYSTEM_SETTINGS_PATH}"]
+      linux: ["/etc/gemini-cli/settings.json", "/etc/gemini-cli/system-defaults.json"]
+      darwin: ["/Library/Application Support/GeminiCli/settings.json", "/Library/Application Support/GeminiCli/system-defaults.json"]
+      windows: ["C:/ProgramData/gemini-cli/settings.json", "C:/ProgramData/gemini-cli/system-defaults.json"]
+    verified: true
+    source: "docs: system settings and system defaults per OS"
+  - role: presence
+    format: dir
+    scope: user
+    paths: {all: ["~/.gemini"]}
+    verified: true
+    source: "docs: user settings dir"
+  - role: credentials
+    format: json
+    scope: user
+    paths: {all: ["~/.gemini/oauth_creds.json"]}
+    verified: false
+    source: "commonly reported OAuth cache; not confirmed in the pages checked"
+coverage_notes:
+  - scope: "gemini-cli:extensions"
+    status: unavailable
+    reason: "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not parsed in Phase 1"

@@ -1,0 +1,141 @@
+{
+  "$defs": {
+    "Evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "description": "How the fact is known: observed (seen directly), inferred (derived by a rule), declared (stated by a user or config).",
+          "enum": [
+            "observed",
+            "inferred",
+            "declared"
+          ],
+          "type": "string"
+        },
+        "fact": {
+          "description": "Human-readable statement of what was seen. Never contains file content or secret values.",
+          "type": "string"
+        },
+        "ref": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            }
+          ],
+          "description": "Where the fact came from."
+        },
+        "scanner": {
+          "description": "Scanner that recorded the fact: config, executable, process, extension, credential, manual.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "basis",
+        "fact",
+        "ref",
+        "scanner"
+      ],
+      "type": "object"
+    },
+    "Ref": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "description": "Logical path of the file the fact came from (slash-separated; \"C:/...\" on Windows).",
+          "type": "string"
+        },
+        "key": {
+          "description": "Key path inside the file, e.g. \"mcpServers.github\". Never the value.",
+          "type": "string"
+        },
+        "pid": {
+          "description": "Process ID the fact was observed on.",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/alvinneal/Thrianta/schema/event.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Normalized runtime event shared by later phases (gateways, policy, telemetry). Phase 1 defines it and provides a writer only.",
+  "properties": {
+    "action": {
+      "description": "What happened, e.g. \"mcp.tool_call\".",
+      "type": "string"
+    },
+    "actor": {
+      "description": "User or component that caused the event.",
+      "type": "string"
+    },
+    "agent": {
+      "description": "Agent entity ID.",
+      "type": "string"
+    },
+    "basis": {
+      "description": "How the event is known.",
+      "enum": [
+        "observed",
+        "inferred",
+        "declared"
+      ],
+      "type": "string"
+    },
+    "decision": {
+      "description": "Policy decision: allow, ask, deny, none (observe-only).",
+      "enum": [
+        "allow",
+        "ask",
+        "deny",
+        "none"
+      ],
+      "type": "string"
+    },
+    "evidence": {
+      "description": "Facts behind the event.",
+      "items": {
+        "$ref": "#/$defs/Evidence"
+      },
+      "type": "array"
+    },
+    "id": {
+      "description": "Event ID.",
+      "type": "string"
+    },
+    "resource": {
+      "description": "What it happened to.",
+      "type": "string"
+    },
+    "schema_version": {
+      "description": "Event schema version.",
+      "type": "string"
+    },
+    "tenant": {
+      "description": "Tenant (always \"local\" in the personal edition).",
+      "type": "string"
+    },
+    "time": {
+      "description": "Event time (UTC).",
+      "format": "date-time",
+      "type": "string"
+    },
+    "workspace": {
+      "description": "Managed workspace the event happened in.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "action",
+    "actor",
+    "basis",
+    "decision",
+    "id",
+    "schema_version",
+    "tenant",
+    "time"
+  ],
+  "title": "Runtime event",
+  "type": "object",
+  "x-schema-version": "1"
+}

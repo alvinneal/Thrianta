@@ -1,0 +1,274 @@
+{
+  "entities": [
+    {
+      "id": "162a7430825395cf126e558ba4cfe576",
+      "kind": "extension",
+      "identity_key": "ext|/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/copilot",
+      "name": "GitHub Copilot Chat",
+      "version": "0.79.0",
+      "status": "present",
+      "origin": "detected",
+      "path": "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/copilot",
+      "sha256": "068afd320ff20d388c89496103c22e352c3af200d9523c4add84edccd6d0c283",
+      "attributes": {
+        "registry_id": "vscode",
+        "category": "vscode",
+        "scope": "builtin",
+        "publisher": "GitHub",
+        "contributes": [
+          "chatParticipants",
+          "mcpServerDefinitionProviders"
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "extension github.copilot-chat installed",
+          "basis": "observed",
+          "ref": {
+            "file": "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/copilot/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "known AI extension id",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/copilot/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "manifest contributes mcpServerDefinitionProviders, chatParticipants",
+          "basis": "declared",
+          "ref": {
+            "file": "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/copilot/package.json",
+            "key": "contributes"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "version from manifest",
+          "basis": "declared",
+          "ref": {
+            "file": "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/copilot/package.json",
+            "key": "version"
+          }
+        }
+      ]
+    },
+    {
+      "id": "597b3c3de574808a76167a274e037c63",
+      "kind": "agent",
+      "identity_key": "codex",
+      "name": "Codex CLI",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "codex",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "[hooks] table in config.toml (same schema as hooks.json), gated by features.hooks"
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "editor extension openai.chatgpt installed",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.vscode/extensions/openai.chatgpt-1.0.0/package.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "6581e085cd54d8f5866cf633f770a37d",
+      "kind": "agent",
+      "identity_key": "vscode",
+      "name": "Visual Studio Code",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "vscode",
+        "registry_verified": false,
+        "supports_hooks": "true",
+        "hook_mechanism": "Copilot agent hooks (Preview): ~/.copilot/hooks/, .github/hooks/*.json, inline hooks in .github/copilot/settings.json"
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "application extensions directory present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "user extensions directory present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.vscode/extensions"
+          }
+        }
+      ]
+    },
+    {
+      "id": "d4a3bf6cc69e04e639594ea6b733ebc2",
+      "kind": "extension",
+      "identity_key": "ext|/Users/alice/.vscode/extensions/openai.chatgpt-1.0.0",
+      "name": "Codex (OpenAI)",
+      "version": "1.0.0",
+      "status": "present",
+      "origin": "detected",
+      "path": "/Users/alice/.vscode/extensions/openai.chatgpt-1.0.0",
+      "sha256": "ecbb0495ba45925e82d56a88306eed6024a24a5b6d72b22e19a114784e40cb6c",
+      "attributes": {
+        "registry_id": "codex",
+        "category": "vscode",
+        "scope": "user",
+        "publisher": "openai"
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "extension openai.chatgpt installed",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.vscode/extensions/openai.chatgpt-1.0.0/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "known AI extension id",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.vscode/extensions/openai.chatgpt-1.0.0/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "version from manifest",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/.vscode/extensions/openai.chatgpt-1.0.0/package.json",
+            "key": "version"
+          }
+        }
+      ]
+    },
+    {
+      "id": "db134e3e1976ccbcc74c36fa761c877e",
+      "kind": "mcp_server",
+      "identity_key": "extmcp|/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/copilot|github",
+      "name": "github",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "scope": "extension"
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "MCP server definition provider contributed by github.copilot-chat",
+          "basis": "declared",
+          "ref": {
+            "file": "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/copilot/package.json",
+            "key": "contributes.mcpServerDefinitionProviders"
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "0dcc81c933ebe6be487143c95147c00c",
+      "from": "6581e085cd54d8f5866cf633f770a37d",
+      "to": "d4a3bf6cc69e04e639594ea6b733ebc2",
+      "relation": "uses",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "installed in this editor's extensions directory",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.vscode/extensions/openai.chatgpt-1.0.0"
+          }
+        }
+      ]
+    },
+    {
+      "id": "4b2a858a132f0ddab34b7dadf9fc4c7e",
+      "from": "d4a3bf6cc69e04e639594ea6b733ebc2",
+      "to": "597b3c3de574808a76167a274e037c63",
+      "relation": "exposes",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "extension embeds this agent",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.vscode/extensions/openai.chatgpt-1.0.0/package.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "60a210d2f70c038948d3fc44dc901143",
+      "from": "162a7430825395cf126e558ba4cfe576",
+      "to": "db134e3e1976ccbcc74c36fa761c877e",
+      "relation": "exposes",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "extension provides MCP server definitions at runtime",
+          "basis": "declared",
+          "ref": {
+            "file": "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/copilot/package.json",
+            "key": "contributes.mcpServerDefinitionProviders"
+          }
+        }
+      ]
+    },
+    {
+      "id": "c2ed147c22f60824b1579d15217eed52",
+      "from": "6581e085cd54d8f5866cf633f770a37d",
+      "to": "162a7430825395cf126e558ba4cfe576",
+      "relation": "uses",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "installed in this editor's extensions directory",
+          "basis": "observed",
+          "ref": {
+            "file": "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/copilot"
+          }
+        }
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "scanner": "extension",
+      "scope": "extension-mcp-servers",
+      "status": "unavailable",
+      "reason": "servers that extensions register at runtime (mcpServerDefinitionProviders) are only known by provider id; their commands are not visible without running the editor"
+    },
+    {
+      "scanner": "extension",
+      "scope": "extensions:/Applications/Visual Studio Code.app/Contents/Resources/app/extensions",
+      "status": "complete",
+      "reason": "1 extensions read, 1 AI-related"
+    },
+    {
+      "scanner": "extension",
+      "scope": "extensions:/Users/alice/.vscode/extensions",
+      "status": "complete",
+      "reason": "1 extensions read, 1 AI-related"
+    }
+  ]
+}

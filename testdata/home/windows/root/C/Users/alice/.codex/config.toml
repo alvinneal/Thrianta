@@ -1,0 +1,4 @@
+[mcp_servers.ctx]
+command = "npx"
+args = ["-y", "@upstash/context7-mcp"]
+env = { "CONTEXT7_API_KEY" = "tcanary_CTX_42" }

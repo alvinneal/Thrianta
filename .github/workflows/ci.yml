@@ -1,0 +1,76 @@
+name: ci
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+# Least privilege: the workflow only reads the repository.
+permissions:
+  contents: read
+
+# Actions are pinned to full commit SHAs (a tag can be moved; a SHA cannot).
+# actions/checkout v7.0.1, actions/setup-go v7.1.0.
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          # latest patch release, so standard-library security fixes apply;
+          # go.mod states the minimum (1.26)
+          go-version: stable
+          check-latest: true
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test -count=1 ./...
+      - name: Test (race)
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: stable
+          check-latest: true
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+      - name: govulncheck (known vulnerabilities in dependencies and stdlib)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Generated files are up to date
+        run: |
+          go test ./internal/discovery -update
+          go test ./internal/schema -update
+          git diff --exit-code testdata/golden docs/schema docs/SCHEMA.md
+      - name: Fuzz redaction and config parsing (short)
+        run: |
+          go test ./internal/discovery -run '^$' -fuzz FuzzRedactArgs -fuzztime 60s
+          go test ./internal/discovery -run '^$' -fuzz FuzzParseConfig -fuzztime 60s
+      - name: Cross-compile
+        run: |
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go build -o /dev/null ./cmd/thrianta
+          done

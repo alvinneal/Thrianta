@@ -1,0 +1,28 @@
+{
+  "theme": "Default",
+  "mcpServers": {
+    "weather": {
+      "httpUrl": "http://localhost:8765/mcp",
+      "headers": {
+        "X-API-Key": "tcanary_GEMHDR_15"
+      }
+    },
+    "legacy-sse": {
+      "url": "http://127.0.0.1:9000/sse",
+      "trust": false
+    }
+  },
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "guard"
+          }
+        ]
+      }
+    ]
+  }
+}

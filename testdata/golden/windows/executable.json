@@ -1,0 +1,341 @@
+{
+  "entities": [
+    {
+      "id": "1c9d5bc8f47d3a18d97abee78f150e50",
+      "kind": "integration",
+      "identity_key": "ollama",
+      "name": "Ollama",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "C:/Users/alice/AppData/Local/Programs/Ollama/ollama.exe",
+      "attributes": {
+        "registry_id": "ollama",
+        "registry_verified": true,
+        "supports_hooks": "false",
+        "hook_mechanism": "local model runtime; no agent hooks"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "agent executable ollama present",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Local/Programs/Ollama/ollama.exe"
+          }
+        }
+      ]
+    },
+    {
+      "id": "32decbb62da9b937ad20ae3b90dd4d19",
+      "kind": "executable",
+      "identity_key": "exe:C:/Program Files/nodejs/node.exe",
+      "name": "node",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "C:/Program Files/nodejs/node.exe",
+      "sha256": "6dd72337b3f608b866164b9766365748afc108ea96f1ccbec55830dc346bc973",
+      "attributes": {
+        "category": "package_manager"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Program Files/nodejs/node.exe"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin unknown: no install-origin rule matched",
+          "basis": "inferred",
+          "ref": {
+            "file": "C:/Program Files/nodejs/node.exe"
+          }
+        }
+      ]
+    },
+    {
+      "id": "3357918272fd4db12c80fbc979a26c58",
+      "kind": "executable",
+      "identity_key": "exe:C:/Program Files/nodejs/npx.cmd",
+      "name": "npx",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "C:/Program Files/nodejs/npx.cmd",
+      "sha256": "30d7eb8b48e35acc9e9e80ff1a9dcc4a401bb26d12ef407a1143bee571414798",
+      "attributes": {
+        "category": "package_manager"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Program Files/nodejs/npx.cmd"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin unknown: no install-origin rule matched",
+          "basis": "inferred",
+          "ref": {
+            "file": "C:/Program Files/nodejs/npx.cmd"
+          }
+        }
+      ]
+    },
+    {
+      "id": "3ba771839838222119b2182bf35cf3dc",
+      "kind": "executable",
+      "identity_key": "exe:C:/Users/alice/AppData/Roaming/npm/codex.cmd",
+      "name": "codex",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "npm",
+      "path": "C:/Users/alice/AppData/Roaming/npm/codex.cmd",
+      "sha256": "724fa5b18be8c81739b6884465d8e4516063fb806a1d26d9e3b3cf8e84038d09",
+      "attributes": {
+        "category": "agent"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Roaming/npm/codex.cmd"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin npm: path is inside an npm prefix or node_modules",
+          "basis": "inferred",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Roaming/npm/codex.cmd"
+          }
+        }
+      ]
+    },
+    {
+      "id": "597b3c3de574808a76167a274e037c63",
+      "kind": "agent",
+      "identity_key": "codex",
+      "name": "Codex CLI",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "npm",
+      "path": "C:/Users/alice/AppData/Roaming/npm/codex.cmd",
+      "attributes": {
+        "registry_id": "codex",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "[hooks] table in config.toml (same schema as hooks.json), gated by features.hooks"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "agent executable codex present",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Roaming/npm/codex.cmd"
+          }
+        }
+      ]
+    },
+    {
+      "id": "80feabc90cd034b4db6d515d33a2b7f7",
+      "kind": "executable",
+      "identity_key": "exe:C:/Program Files/Git/cmd/git.exe",
+      "name": "git",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "C:/Program Files/Git/cmd/git.exe",
+      "sha256": "e0e14aaf4c74d8f2558d0a46fe30070bf5e213f0234b7b62aa29235cb0c21dc6",
+      "attributes": {
+        "category": "vcs"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found in known bin dir",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Program Files/Git/cmd/git.exe"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin unknown: no install-origin rule matched",
+          "basis": "inferred",
+          "ref": {
+            "file": "C:/Program Files/Git/cmd/git.exe"
+          }
+        }
+      ]
+    },
+    {
+      "id": "96fe5b3e640cff969be7f467163d0232",
+      "kind": "executable",
+      "identity_key": "exe:C:/Users/alice/.local/bin/claude.exe",
+      "name": "claude",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "C:/Users/alice/.local/bin/claude.exe",
+      "sha256": "d3d8e545a7f5a3680560179c10a2e439e642ab1d9df8a60c8d4d7cfe56b1e057",
+      "attributes": {
+        "category": "agent"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/.local/bin/claude.exe"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin unknown: no install-origin rule matched",
+          "basis": "inferred",
+          "ref": {
+            "file": "C:/Users/alice/.local/bin/claude.exe"
+          }
+        }
+      ]
+    },
+    {
+      "id": "f65cab5d742edc08ff43c7ae82b888f4",
+      "kind": "agent",
+      "identity_key": "claude-code",
+      "name": "Claude Code",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "C:/Users/alice/.local/bin/claude.exe",
+      "attributes": {
+        "registry_id": "claude-code",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "settings.json \"hooks\" (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart, Stop, ...); also managed policy settings and plugin hooks/hooks.json"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "agent executable claude present",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/.local/bin/claude.exe"
+          }
+        }
+      ]
+    },
+    {
+      "id": "f7a51da9acfbb6a4ee22a1a0e6891665",
+      "kind": "executable",
+      "identity_key": "exe:C:/Users/alice/AppData/Local/Programs/Ollama/ollama.exe",
+      "name": "ollama",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "C:/Users/alice/AppData/Local/Programs/Ollama/ollama.exe",
+      "sha256": "2412f9f5e23482b1140f6ab6dbcc53604df2a279938e7cbcb3ab35acb8343415",
+      "attributes": {
+        "category": "model_runtime"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Local/Programs/Ollama/ollama.exe"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin unknown: no install-origin rule matched",
+          "basis": "inferred",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Local/Programs/Ollama/ollama.exe"
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "72aa905018a9c2b97a4da852ef70fa5c",
+      "from": "f7a51da9acfbb6a4ee22a1a0e6891665",
+      "to": "1c9d5bc8f47d3a18d97abee78f150e50",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first ollama on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Local/Programs/Ollama/ollama.exe"
+          }
+        }
+      ]
+    },
+    {
+      "id": "9fa52fb6e95dc73039d1f5fa403b5495",
+      "from": "3ba771839838222119b2182bf35cf3dc",
+      "to": "597b3c3de574808a76167a274e037c63",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first codex on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Roaming/npm/codex.cmd"
+          }
+        }
+      ]
+    },
+    {
+      "id": "b1dd70e070cc3e18ed6b9c07ff6ec21a",
+      "from": "96fe5b3e640cff969be7f467163d0232",
+      "to": "f65cab5d742edc08ff43c7ae82b888f4",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first claude on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "C:/Users/alice/.local/bin/claude.exe"
+          }
+        }
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "scanner": "executable",
+      "scope": "path",
+      "status": "complete",
+      "reason": "11 directories searched (PATH and known bin dirs)"
+    },
+    {
+      "scanner": "executable",
+      "scope": "versions",
+      "status": "partial",
+      "reason": "versions are inferred from install paths and package manifests only; run with --probe-versions to ask allowlisted binaries"
+    }
+  ]
+}

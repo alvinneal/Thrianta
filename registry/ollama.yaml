@@ -1,0 +1,26 @@
+id: ollama
+name: Ollama
+kind: integration
+binaries: [ollama]
+process_names: [ollama]
+supports_hooks: "false"
+hook_mechanism: "local model runtime; no agent hooks"
+verified: true
+source: "docs.ollama.com/faq (Where are models stored?) and docs.ollama.com/linux (checked 2026-12-19)"
+configs:
+  - role: models
+    format: dir
+    scope: user
+    paths:
+      all: ["${OLLAMA_MODELS}"]
+      linux: ["/usr/share/ollama/.ollama/models"]
+      darwin: ["~/.ollama/models"]
+      windows: ["%USERPROFILE%/.ollama/models"]
+    verified: true
+    source: "docs: default models dirs per OS; OLLAMA_MODELS override"
+  - role: models
+    format: dir
+    scope: user
+    paths: {linux: ["~/.ollama/models"]}
+    verified: false
+    source: "user-run 'ollama serve' on Linux; docs list only the service path"

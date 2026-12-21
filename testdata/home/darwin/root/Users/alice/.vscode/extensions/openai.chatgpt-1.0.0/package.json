@@ -1,0 +1,6 @@
+{
+  "name": "chatgpt",
+  "publisher": "openai",
+  "version": "1.0.0",
+  "contributes": {}
+}

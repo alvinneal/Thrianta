@@ -1,0 +1,25 @@
+id: claude-desktop
+name: Claude Desktop
+kind: agent
+binaries: []
+supports_hooks: unknown
+hook_mechanism: "not documented on the MCP connection page checked"
+verified: true
+source: "modelcontextprotocol.io/docs/develop/connect-local-servers (checked 2026-12-19)"
+configs:
+  - role: mcp
+    format: mcp_json
+    scope: user
+    paths:
+      darwin: ["~/Library/Application Support/Claude/claude_desktop_config.json"]
+      windows: ["%APPDATA%/Claude/claude_desktop_config.json"]
+      linux: ["~/.config/Claude/claude_desktop_config.json"]
+    verified: true
+    source: "MCP docs: claude_desktop_config.json locations"
+coverage_notes:
+  - scope: "claude-desktop:running"
+    status: unavailable
+    reason: "no verified process identity for the desktop app; running state is not detected"
+  - scope: "claude-desktop:extensions"
+    status: unavailable
+    reason: "desktop extensions (bundled MCP servers) are not parsed in Phase 1"

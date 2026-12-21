@@ -1,0 +1,19 @@
+id: github-cli
+name: GitHub CLI
+kind: integration
+binaries: [gh]
+supports_hooks: "false"
+hook_mechanism: "not an agent"
+verified: false
+source: "conventional gh config location; not checked against vendor docs"
+env_credentials: [GH_TOKEN, GITHUB_TOKEN, GH_ENTERPRISE_TOKEN]
+configs:
+  - role: credentials
+    format: yaml
+    scope: user
+    paths:
+      linux: ["${GH_CONFIG_DIR}/hosts.yml", "${XDG_CONFIG_HOME:-~/.config}/gh/hosts.yml"]
+      darwin: ["${GH_CONFIG_DIR}/hosts.yml", "~/.config/gh/hosts.yml"]
+      windows: ["${GH_CONFIG_DIR}/hosts.yml", "%APPDATA%/GitHub CLI/hosts.yml"]
+    verified: false
+    source: "unverified"

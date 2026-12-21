@@ -1,0 +1,33 @@
+{
+  "$id": "https://github.com/alvinneal/Thrianta/schema/annotation.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "User tags, notes and disabled flag attached to a detected entity.",
+  "properties": {
+    "disabled": {
+      "description": "Disabled by the user.",
+      "type": "boolean"
+    },
+    "entity_id": {
+      "description": "Detected entity the annotation applies to.",
+      "type": "string"
+    },
+    "notes": {
+      "description": "User notes (scrubbed).",
+      "type": "string"
+    },
+    "tags": {
+      "description": "User tags.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "entity_id"
+  ],
+  "title": "Annotation",
+  "type": "object",
+  "x-schema-version": "1"
+}

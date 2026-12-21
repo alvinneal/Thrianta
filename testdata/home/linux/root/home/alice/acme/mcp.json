@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "acme-db": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "acme-db-mcp"
+      ],
+      "env": {
+        "ACME_DB_PASSWORD": "tcanary_ACME_22"
+      }
+    }
+  }
+}

@@ -1,0 +1,385 @@
+{
+  "entities": [
+    {
+      "id": "13b1900e3a2121995dbaaacbc4d4fa3f",
+      "kind": "extension",
+      "identity_key": "ext|/usr/share/code/resources/app/extensions/copilot",
+      "name": "GitHub Copilot Chat",
+      "version": "0.79.0",
+      "status": "present",
+      "origin": "detected",
+      "path": "/usr/share/code/resources/app/extensions/copilot",
+      "sha256": "3bf72a97b553e86c85abccaa2ae748ba3c503251a9aba98ce4c195243a10d069",
+      "attributes": {
+        "registry_id": "vscode",
+        "category": "vscode",
+        "scope": "builtin",
+        "publisher": "GitHub",
+        "contributes": [
+          "chatParticipants",
+          "languageModelTools",
+          "mcpServerDefinitionProviders"
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "extension github.copilot-chat installed",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/share/code/resources/app/extensions/copilot/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "known AI extension id",
+          "basis": "inferred",
+          "ref": {
+            "file": "/usr/share/code/resources/app/extensions/copilot/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "manifest contributes mcpServerDefinitionProviders, chatParticipants, languageModelTools",
+          "basis": "declared",
+          "ref": {
+            "file": "/usr/share/code/resources/app/extensions/copilot/package.json",
+            "key": "contributes"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "version from manifest",
+          "basis": "declared",
+          "ref": {
+            "file": "/usr/share/code/resources/app/extensions/copilot/package.json",
+            "key": "version"
+          }
+        }
+      ]
+    },
+    {
+      "id": "47cc29e1341e9a3359ce043af6c62bf8",
+      "kind": "extension",
+      "identity_key": "ext|/home/alice/.vscode/extensions/acme.mcp-helper-0.1.0",
+      "name": "acme.mcp-helper",
+      "version": "0.1.0",
+      "status": "present",
+      "origin": "detected",
+      "path": "/home/alice/.vscode/extensions/acme.mcp-helper-0.1.0",
+      "sha256": "4f001a86045085f338aed1532b4e40d30ba1143434e2166dd22fcc119b98ea4f",
+      "attributes": {
+        "category": "vscode",
+        "scope": "user",
+        "publisher": "acme",
+        "contributes": [
+          "mcpServerDefinitionProviders"
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "extension acme.mcp-helper installed",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions/acme.mcp-helper-0.1.0/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "manifest contributes mcpServerDefinitionProviders",
+          "basis": "declared",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions/acme.mcp-helper-0.1.0/package.json",
+            "key": "contributes"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "version from manifest",
+          "basis": "declared",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions/acme.mcp-helper-0.1.0/package.json",
+            "key": "version"
+          }
+        }
+      ]
+    },
+    {
+      "id": "6581e085cd54d8f5866cf633f770a37d",
+      "kind": "agent",
+      "identity_key": "vscode",
+      "name": "Visual Studio Code",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "vscode",
+        "registry_verified": false,
+        "supports_hooks": "true",
+        "hook_mechanism": "Copilot agent hooks (Preview): ~/.copilot/hooks/, .github/hooks/*.json, inline hooks in .github/copilot/settings.json"
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "user extensions directory present",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "application extensions directory present",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/share/code/resources/app/extensions"
+          }
+        }
+      ]
+    },
+    {
+      "id": "84a511debed2a64cc666193384b9661e",
+      "kind": "mcp_server",
+      "identity_key": "extmcp|/home/alice/.vscode/extensions/acme.mcp-helper-0.1.0|acmeProvider",
+      "name": "acmeProvider",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "scope": "extension"
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "MCP server definition provider contributed by acme.mcp-helper",
+          "basis": "declared",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions/acme.mcp-helper-0.1.0/package.json",
+            "key": "contributes.mcpServerDefinitionProviders"
+          }
+        }
+      ]
+    },
+    {
+      "id": "b357def69bae603cc5e48035b01d4677",
+      "kind": "mcp_server",
+      "identity_key": "extmcp|/usr/share/code/resources/app/extensions/copilot|github",
+      "name": "github",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "scope": "extension"
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "MCP server definition provider contributed by github.copilot-chat",
+          "basis": "declared",
+          "ref": {
+            "file": "/usr/share/code/resources/app/extensions/copilot/package.json",
+            "key": "contributes.mcpServerDefinitionProviders"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bb4b577504c34e2e8b98822bdd002b50",
+      "kind": "extension",
+      "identity_key": "ext|/home/alice/.vscode/extensions/anthropic.claude-code-2.1.300",
+      "name": "Claude Code for VS Code",
+      "version": "2.1.300",
+      "status": "present",
+      "origin": "detected",
+      "path": "/home/alice/.vscode/extensions/anthropic.claude-code-2.1.300",
+      "sha256": "6c7cc5674d29764b33c2adf7d214b3fc8d4675e7ee47fbf4762298482818c609",
+      "attributes": {
+        "registry_id": "claude-code",
+        "category": "vscode",
+        "scope": "user",
+        "publisher": "Anthropic"
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "extension anthropic.claude-code installed",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions/anthropic.claude-code-2.1.300/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "known AI extension id",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions/anthropic.claude-code-2.1.300/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "version from manifest",
+          "basis": "declared",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions/anthropic.claude-code-2.1.300/package.json",
+            "key": "version"
+          }
+        }
+      ]
+    },
+    {
+      "id": "f65cab5d742edc08ff43c7ae82b888f4",
+      "kind": "agent",
+      "identity_key": "claude-code",
+      "name": "Claude Code",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "claude-code",
+        "registry_verified": true,
+        "supports_hooks": "true",
+        "hook_mechanism": "settings.json \"hooks\" (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart, Stop, ...); also managed policy settings and plugin hooks/hooks.json"
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "editor extension anthropic.claude-code installed",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions/anthropic.claude-code-2.1.300/package.json"
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "779ec0186ab048d431ebf9c51bb72365",
+      "from": "6581e085cd54d8f5866cf633f770a37d",
+      "to": "bb4b577504c34e2e8b98822bdd002b50",
+      "relation": "uses",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "installed in this editor's extensions directory",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions/anthropic.claude-code-2.1.300"
+          }
+        }
+      ]
+    },
+    {
+      "id": "8f5696fe5ca5550cf243c4b3aae5ad35",
+      "from": "47cc29e1341e9a3359ce043af6c62bf8",
+      "to": "84a511debed2a64cc666193384b9661e",
+      "relation": "exposes",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "extension provides MCP server definitions at runtime",
+          "basis": "declared",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions/acme.mcp-helper-0.1.0/package.json",
+            "key": "contributes.mcpServerDefinitionProviders"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ce975eb9c61d6302526233e47aeb1237",
+      "from": "6581e085cd54d8f5866cf633f770a37d",
+      "to": "47cc29e1341e9a3359ce043af6c62bf8",
+      "relation": "uses",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "installed in this editor's extensions directory",
+          "basis": "observed",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions/acme.mcp-helper-0.1.0"
+          }
+        }
+      ]
+    },
+    {
+      "id": "e901b0129937dfc1401ae7325a95351f",
+      "from": "bb4b577504c34e2e8b98822bdd002b50",
+      "to": "f65cab5d742edc08ff43c7ae82b888f4",
+      "relation": "exposes",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "extension embeds this agent",
+          "basis": "inferred",
+          "ref": {
+            "file": "/home/alice/.vscode/extensions/anthropic.claude-code-2.1.300/package.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ead5f406a5005d19bf503a0c6f07129f",
+      "from": "13b1900e3a2121995dbaaacbc4d4fa3f",
+      "to": "b357def69bae603cc5e48035b01d4677",
+      "relation": "exposes",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "extension provides MCP server definitions at runtime",
+          "basis": "declared",
+          "ref": {
+            "file": "/usr/share/code/resources/app/extensions/copilot/package.json",
+            "key": "contributes.mcpServerDefinitionProviders"
+          }
+        }
+      ]
+    },
+    {
+      "id": "f2542df4e37e8d74bc33d12953208de3",
+      "from": "6581e085cd54d8f5866cf633f770a37d",
+      "to": "13b1900e3a2121995dbaaacbc4d4fa3f",
+      "relation": "uses",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "installed in this editor's extensions directory",
+          "basis": "observed",
+          "ref": {
+            "file": "/usr/share/code/resources/app/extensions/copilot"
+          }
+        }
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "scanner": "extension",
+      "scope": "extension-mcp-servers",
+      "status": "unavailable",
+      "reason": "servers that extensions register at runtime (mcpServerDefinitionProviders) are only known by provider id; their commands are not visible without running the editor"
+    },
+    {
+      "scanner": "extension",
+      "scope": "extensions:/home/alice/.cursor/extensions",
+      "status": "partial",
+      "reason": "permission denied"
+    },
+    {
+      "scanner": "extension",
+      "scope": "extensions:/home/alice/.vscode/extensions",
+      "status": "partial",
+      "reason": "4 extensions read, 2 AI-related; unreadable: broken.ext-1.0.0: package.json: syntax error at byte 2"
+    },
+    {
+      "scanner": "extension",
+      "scope": "extensions:/usr/share/code/resources/app/extensions",
+      "status": "complete",
+      "reason": "2 extensions read, 1 AI-related"
+    }
+  ]
+}

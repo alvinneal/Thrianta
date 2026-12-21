@@ -1,0 +1,80 @@
+id: claude-code
+name: Claude Code
+kind: agent
+binaries: [claude]
+process_names: [claude]
+extension_ids: [anthropic.claude-code]
+supports_hooks: "true"
+hook_mechanism: 'settings.json "hooks" (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart, Stop, ...); also managed policy settings and plugin hooks/hooks.json'
+verified: true
+source: "code.claude.com/docs/en/settings, /mcp, /hooks, /managed-settings, /managed-mcp (checked 2026-12-19)"
+env_credentials: [ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN]
+vendor_install_dirs:
+  linux: ["~/.local/share/claude/versions"]
+vendor_install_source: "observed on a Fedora host (native installer symlinks ~/.local/bin/claude into this dir); not in vendor docs"
+configs:
+  - role: mcp
+    format: claude_json
+    scope: user
+    volatile: true          # rewritten by Claude Code on every start; hash churn is not a config change
+    paths: {all: ["~/.claude.json"]}
+    verified: true
+    source: "docs: user and local scope MCP servers live in ~/.claude.json (local scope under projects.<path>.mcpServers)"
+  - role: settings
+    format: mcp_json
+    scope: user
+    paths: {all: ["${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json"]}
+    verified: true
+    source: "docs: user settings ~/.claude/settings.json; CLAUDE_CONFIG_DIR relocates it; on Windows ~ is %USERPROFILE%"
+  - role: mcp
+    format: mcp_json
+    scope: project
+    paths: {all: ["{project}/.mcp.json"]}
+    verified: true
+    source: "docs: project scope MCP servers in .mcp.json at the project root"
+  - role: settings
+    format: mcp_json
+    scope: project
+    paths: {all: ["{project}/.claude/settings.json", "{project}/.claude/settings.local.json"]}
+    verified: true
+    source: "docs: project settings"
+  - role: settings
+    format: mcp_json
+    scope: managed
+    paths:
+      linux: ["/etc/claude-code/managed-settings.json"]
+      darwin: ["/Library/Application Support/ClaudeCode/managed-settings.json"]
+      windows: ["C:/Program Files/ClaudeCode/managed-settings.json"]
+    verified: true
+    source: "docs: managed-settings"
+  - role: mcp
+    format: mcp_json
+    scope: managed
+    paths:
+      linux: ["/etc/claude-code/managed-mcp.json"]
+      darwin: ["/Library/Application Support/ClaudeCode/managed-mcp.json"]
+      windows: ["C:/Program Files/ClaudeCode/managed-mcp.json"]
+    verified: true
+    source: "docs: managed-mcp"
+  - role: presence
+    format: dir
+    scope: user
+    paths: {all: ["${CLAUDE_CONFIG_DIR:-~/.claude}"]}
+    verified: true
+    source: "docs: user config dir"
+  - role: credentials
+    format: json
+    scope: user
+    paths:
+      linux: ["${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json"]
+      windows: ["${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json"]
+    verified: false
+    source: "observed on a Fedora host; not confirmed in the pages checked"
+coverage_notes:
+  - scope: "claude-code:plugins"
+    status: unavailable
+    reason: "MCP servers and hooks bundled in Claude Code plugins (~/.claude/plugins) are not parsed in Phase 1"
+  - scope: "claude-code:credentials:darwin-keychain"
+    status: unavailable
+    reason: "on macOS credentials are kept in the Keychain, which discovery does not inspect"
+    os: [darwin]

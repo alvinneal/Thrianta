@@ -1,0 +1,37 @@
+{
+  "$id": "https://github.com/alvinneal/Thrianta/schema/coverage.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What a scanner could and could not inspect. Gaps are reported, never hidden.",
+  "properties": {
+    "reason": {
+      "description": "Why coverage is not complete, or what was inspected.",
+      "type": "string"
+    },
+    "scanner": {
+      "description": "Scanner reporting the coverage.",
+      "type": "string"
+    },
+    "scope": {
+      "description": "What was or was not inspected, e.g. \"agent:cursor\", \"processes\", \"process-environment\".",
+      "type": "string"
+    },
+    "status": {
+      "description": "complete, partial (some locations unreadable or unverified), unavailable (not inspected at all).",
+      "enum": [
+        "complete",
+        "partial",
+        "unavailable"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "scanner",
+    "scope",
+    "status"
+  ],
+  "title": "Coverage entry",
+  "type": "object",
+  "x-schema-version": "1"
+}

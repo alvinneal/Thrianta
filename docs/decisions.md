@@ -1,0 +1,123 @@
+# Decisions
+
+Non-obvious decisions, newest last. Each entry: date, decision, why.
+
+## 2026-12-19 Go module path
+`github.com/alvinneal/Thrianta`, matching the GitHub remote exactly. `go 1.25.0` is the minimum so CI and contributors are not forced onto the newest toolchain.
+
+## 2026-12-19 No free-form maps in contracts
+`Entity.Attributes` is a closed, typed struct and not `map[string]any`. A free-form map is the easiest way for env values or headers to leak into storage. `TestNoFreeFormFields` fails the build if any contract type gains a map or interface field. Adding an attribute means adding a reviewed field.
+
+## 2026-12-19 Redaction happens in the parser, and it is conservative
+Config files are decoded into a transient generic tree inside one parse function and immediately converted into typed, redacted results. Values of env maps and header maps are never copied out: only key names plus `value_present`. Args are passed through `redact.Args`, which drops values after secret-named flags, `KEY=VALUE` assignments, `-e`/`-H` values, URL userinfo, query and fragment values, and token-shaped strings (known prefixes or long high-entropy strings). When unsure, we redact. Process command lines go through the same function, and process environments are never read.
+
+## 2026-12-19 Audit log is a separate JSONL file
+User decision. The log is `<datadir>/audit.jsonl`, opened with O_APPEND and mode 0600, with fsync after every record. Each line carries `prev_hash` and `hash`. The hash is SHA-256 over the canonical JSON of the record with `hash` empty. The chain head (count and hash) is mirrored into SQLite (`meta` table). `audit verify` checks the chain and the head. A consistent rewrite of the whole file therefore still fails against the database head, and so does truncation of the tail.
+- If a crash happens between the file fsync and the head update, the file is one record ahead of the database. On the next open, a log that verifies catches the database head up. A file that is *behind* the database is reported as truncation.
+- `Open` refuses to extend a log that does not verify, so tampering cannot be buried under new records.
+- Unknown fields are rejected during verification.
+
+## 2026-12-19 `vendor_installer` install origin
+User approved, and the schema is unreleased. It is inferred from vendor-specific install directories listed in the registry (data, not code), with basis `inferred` and the path as evidence. The fallback is `unknown`.
+
+## 2026-12-19 Go 1.26 minimum
+gopsutil v4.26 requires Go 1.26. We accept that rather than pin an old gopsutil.
+
+## 2026-12-19 Dependencies
+- `modernc.org/sqlite`: pure-Go SQLite, so no cgo. This keeps cross-compiling for macOS and Windows trivial.
+- `github.com/shirou/gopsutil/v4`: process table and sockets on Linux, macOS and Windows without executing `ps`/`lsof`/`netstat`. This upholds the no-exec principle.
+- `go.yaml.in/yaml/v3`: the registry and manual-entry YAML. It is the maintained successor of the archived `gopkg.in/yaml.v3`.
+- `github.com/pelletier/go-toml/v2`: Codex CLI `config.toml`.
+- The CLI uses stdlib `flag`, and JSONC is a ~60-line in-tree stripper. Neither justified a dependency.
+
+## 2026-12-19 Data dir must be outside the project
+`DataDir()` refuses a data dir inside the current git work tree (or cwd). This upholds principle 5: the control plane's store and audit log are never inside a project or workspace.
+
+## 2026-12-19 Logical paths and rooted filesystem
+Scanners see paths as slash-separated logical paths (`/home/a/...`, `C:/Users/a/...`) through `fsview.FS`. The host view maps them to OS paths. `fsview.Rooted` maps them under a fixture dir, and supports virtual symlinks and simulated permission-denied paths. As a result, Linux, macOS and Windows fixture tests run identically on any CI host. Real symlinks in fixtures would not survive a git checkout on Windows, and permission bits cannot be tested as root.
+
+## 2026-12-19 PathResolver is pure, keyed by target OS
+Per-OS layout logic (config dirs, data dirs, PATH separator, PATHEXT, extension dirs, known bin dirs) is pure Go keyed by a target GOOS. Only host wiring (`HostOS`, the live process lister) sits behind `_linux/_darwin/_windows` build tags. This is what lets the Windows layout be tested on Linux.
+
+## 2026-12-19 Registry verification results
+Checked against vendor docs on 2026-12-19. Each file's `source` field records what was confirmed and where.
+- **Cursor:** cursor.com doc pages redirect to docs.grok.com. We did not follow a redirect to a different product domain, so every Cursor path is `verified: false` and `supports_hooks: unknown`.
+- **Gemini CLI:** the docs carry a banner saying Gemini CLI was replaced by Antigravity CLI on 2026-06-18. The Gemini entry stays because installed copies still exist. Antigravity CLI is not in the registry yet.
+- **VS Code:** only workspace `.vscode/mcp.json` (the deprecated Local harness) is confirmed. The user-level `mcp.json` path is not stated on the pages, so it is marked unverified.
+- **OpenCode:** the docs describe the V2 schema (`mcp.servers.<name>`). The parser also accepts V1 (`mcp.<name>`). Only the Linux `~/.config/opencode` path is confirmed.
+- **Claude Code `.credentials.json`:** observed on this Fedora host, not in the docs pages checked, so `verified: false`.
+- **Claude Code vendor install dir:** `~/.local/share/claude/versions` was observed on this host. It drives the `vendor_installer` inference.
+
+## 2026-12-19 Coverage is honest about unverified paths
+An agent whose registry entry has unverified path templates gets `partial` coverage, with the count in the reason. This applies even when something was found, because we may be looking in the wrong place. Things we deliberately do not parse (plugins, desktop extensions, keychains, MCP tool lists) are listed as `unavailable` coverage entries, from `coverage_notes` in the registry.
+
+## 2026-12-19 Two secret-name rules
+`IsSecretName` is broad and is used where a value sits next to a name: env maps, headers, CLI flags. `IsStrongSecretName` is used when walking arbitrary config documents, where camelCase keys like `impressionKey` in `~/.claude.json` are not credentials. Both are only ever used to decide what to *name* as a credential reference. Values are never stored either way.
+
+## 2026-12-19 Package-spec vs token heuristic
+Long strings are considered token-like only if some separator-delimited segment mixes letters and digits or is 16 or more characters long. Package specs like `mcp-server-postgres==0.3.1` and `@scope/pkg@2025.4.25` survive. Random tokens do not.
+
+## 2026-12-19 MCP server identity
+`mcp|<agent>|<scope>|<config file>|<key path>`. The same server name in two agents' configs, or in two scopes, is two entities, because each is a separate trust decision. Credential refs found in a server definition are keyed by file and key path. Environment-variable refs are keyed by `env:<NAME>`, so every server that reads `GITHUB_TOKEN` points at one entity.
+
+## 2026-12-19 Scanner order and the prior result
+Scanners run in a fixed order: config, extension, executable, credential, process. Each receives the merged result of the scanners before it. A scanner is still pure over (Input, prior), which keeps it fixture-testable. The process scanner needs the prior result to match running processes to configured MCP servers and to known executables. A scanner that errors or panics becomes an `unavailable` coverage entry and never aborts the scan.
+
+## 2026-12-19 Running binary vs installed binary
+When an agent process runs an executable that is not the one on the search path, it becomes its own executable entity with its own hash and version. The typical case is an auto-updating CLI (Claude Code here was running 2.1.346 while 2.1.353 was installed). The link is an *observed* launches edge, and the agent gets evidence that the running version differs. A replaced executable (`(deleted)` on Linux) is noted.
+
+## 2026-12-19 First scan is a baseline; runtime changes are separated
+The first scan records no change events, because everything would read as "added". Process start/stop (status running<->present) is recorded as field `running`, and edge configured<->both flips as `edge_state`. `thrianta changes` hides these unless `--all` is given, so installs and reconfiguration are not buried under process churn. Both are still written to the audit log.
+
+## 2026-12-19 Probed versions carry over while the hash is unchanged
+A version learned with `--probe-versions` (basis observed) is kept on later non-probing scans while the binary's SHA-256 is unchanged. This is recorded as inferred evidence. Without this, every scan after a probe would report version removals.
+
+## 2026-12-19 Process matching rules
+- **Agents** are matched by process name, executable basename or argv[0]. For interpreter processes (node, python, bun, deno), argv[1] is used, so `node /usr/bin/codex` is Codex. An executable path known to `launch` an agent is also a match.
+- **Configured stdio servers** match a descendant (depth ≤ 5) by launcher package name or by command plus first positional argument.
+- **HTTP/SSE servers** match a loopback listener on the port in their URL. An agent's established loopback connection to that port gives an observed `connects_to` edge.
+- **Unconfigured MCP-like processes** (an argv basename containing "mcp") under an agent, or listening on loopback, are reported as observed-only `mcp_server` entities with inferred evidence.
+
+## 2026-12-19 Extensions: AI-related only, including built-ins
+Only extensions that are known AI extensions (`registry/extensions.yaml`), or that contribute chat participants, language model tools or providers, chat sessions or MCP server definition providers, become entities. Application (built-in) extension dirs are scanned too, because VS Code now ships Copilot Chat built in (`/usr/share/code/resources/app/extensions/copilot` on this host). VS Code's `.obsolete` list is honored, so uninstalled-but-not-yet-deleted extensions are not reported. MCP servers registered through `mcpServerDefinitionProviders` are known only by provider id, and that gap is reported as unavailable coverage.
+
+## 2026-12-19 Environment credentials
+The credential scanner records names of credential-like variables (`IsStrongSecretName`, plus every `env_credentials` name in the registry) from the scanning environment, with `value_present`. It never records values. Coverage is `partial` because agents started by services, IDEs or other shells may have different environments. OS credential stores are `unavailable`.
+
+## 2026-12-19 Agent version inheritance
+After reconcile, an agent without a version takes the version of the executable on the search path that launches it (configured edge), with inferred evidence. Observed edges from a different running binary are not used, because the installed version is what the inventory reports. The running version is recorded on its own executable entity.
+
+## 2026-12-19 Manual identity and merge
+A manual entry's identity key is `Slug(name)` (or an explicit `identity_key` in YAML). Registry ids use the same slug form, so `inventory add --name "Claude Code"` merges with the detected Claude Code. The merged entity has origin `manual` and `attributes.detected: true`. It keeps the manual name, tags and notes, adds every detection fact as evidence, and takes observed facts (version, status, path) from detection. Renames keep the ID. Manual entries that declare config paths or an executable are fed to the scanners, so their MCP servers, binaries and processes are discovered like a registry agent's.
+
+## 2026-12-19 Edit rules
+- `edit` and `remove` apply to manual entries only. A detected fact cannot be edited, because the next scan would contradict it. Removing a detected entity is refused with a pointer to `disable`, because it would reappear.
+- `tag` and `disable` work on any entity. For detected entities they are stored as annotations keyed by entity ID, which re-attach on every rescan.
+- Removing a manual entry that was merged leaves the detected entity in place.
+
+## 2026-12-19 Free text is scrubbed
+Notes, tags and launch commands are user-authored but still pass through the redactor (token-looking words, secret flags). A pasted key cannot end up in the database or audit log.
+
+## 2026-12-19 Materialize after every manual change
+Manual edits rebuild the current inventory immediately from the latest scan's detected-only snapshot (stored per scan) plus manual entries and annotations. Declared paths are checked read-only, and a declared executable or config file that does not exist sets status `missing` with observed evidence.
+
+## 2026-12-19 No hidden execution through gopsutil
+gopsutil shells out on some platforms. On macOS, `net.Connections` runs `lsof`, and some process fields (status, foreground) run `ps`. Thrianta calls only exec-free gopsutil functions: process name, ppid, exe and cmdline (sysctl/libproc on macOS, procfs on Linux, Win32 on Windows), and TCP sockets on Linux (procfs) and Windows (iphlpapi) only. On macOS, socket inspection is skipped and reported as a coverage gap. Any new gopsutil call must be checked for `invoke.Command` in its platform file before use.
+
+## 2026-12-19 Repository secret hygiene
+`internal/repocheck` scans every file in the working tree (tracked or not, excluding .git and build output) for real credential shapes, forbidden file names (.env, keys, Thrianta databases and audit logs) and the developer's home path. It runs in `go test ./...`, so CI and local runs fail before a leak is committed. Fixture secrets must use the `tcanary_` prefix. Test values that must look like real tokens are assembled at runtime (`"gh" + "p_" + ...`), so no token-shaped literal exists in the tree for secret scanners or GitHub push protection to flag. The test never prints a matched value.
+
+## 2026-12-21 Behavioural identification of unknown agents
+Registry and name matching cannot find custom agents (scripts, framework apps). The process scanner now also infers an agent from three process-table signals: it starts an MCP server (nearest ancestor of an MCP-looking process, skipping shells and package runners and excluding terminals and service managers), its command line runs a known agent framework (checked only on interpreter and runner command lines and package paths, to avoid matching editors), or it holds a connection to a local model runtime's port. Evidence for these is `inferred`, the category is `unrecognized` or `framework:<name>`, and the identity key is executable plus script path, so the ID is stable across restarts. Agents listed only in tools.yaml are now matched as running too (previously found on disk only). A coverage entry states the blind spot: a program that calls a remote model API directly is not identified. Versioned interpreter names (python3.12) are recognized.
+
+## 2026-12-21 Hardening pass
+- File reads: non-blocking open, regular files only (FIFOs and devices refused), checked on the open descriptor.
+- Data dir: must be owned by the current user (Unix); tightened to 0700/0600 on every open; symlinked db/log refused; `?`, `#` and NUL rejected in the path (the path is part of the SQLite DSN).
+- Version probes: binary and its directory must be owned by root or the user and not group/world-writable; private temp working dir; process group killed on timeout.
+- Terminal output: every CLI writer escapes C0/C1 controls, DEL and bidi/separator characters as `\uXXXX` text. Inside JSON this is the standard escape for the same character, so machine output keeps its meaning.
+- Redaction: program-specific password flags (mysql family `-pX`, `sshpass -p`, `redis-cli -a`), shell command strings split and redacted in two passes (shell-aware, then whitespace), strings containing whitespace are never URL-parsed, implausible query keys are redacted. Fuzz-found inputs are committed under `internal/discovery/testdata/fuzz` as regression seeds.
+- `inventory add --file` is size-capped and its YAML errors never echo values.
+- CI: actions pinned to commit SHAs, `persist-credentials: false`, latest stable Go (`go.mod` states the minimum only), govulncheck, short fuzz runs, generated-file freshness.
+
+## 2026-12-21 Schemas generated from the Go types
+`thrianta schema` and `docs/SCHEMA.md` / `docs/schema/*.json` are generated by reflection over the contract types, with descriptions from `doc:"..."` struct tags (no effect on JSON encoding, so no schema version change). Tests fail when a field lacks a doc tag, when the generated files are stale, or when real scan output (all three OS goldens) does not validate against the published schemas.

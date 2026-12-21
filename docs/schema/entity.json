@@ -1,0 +1,395 @@
+{
+  "$defs": {
+    "Attributes": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "description": "Arguments (redacted: secret flags, URL credentials and token-like values replaced with \u003credacted\u003e).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "category": {
+          "description": "Executable or tool category (agent, shell, vcs, ...); for inferred agents \"unrecognized\" or \"framework:\u003cname\u003e\".",
+          "type": "string"
+        },
+        "command": {
+          "description": "Program an MCP server or agent is started with (redacted).",
+          "type": "string"
+        },
+        "config_format": {
+          "description": "Parser used for a config file: mcp_json, claude_json, vscode_mcp, codex_toml, opencode, ...",
+          "type": "string"
+        },
+        "config_paths": {
+          "description": "Config files declared for a manual entry.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "config_role": {
+          "description": "What the config file is for: mcp, settings, hooks, credentials, models.",
+          "type": "string"
+        },
+        "contributes": {
+          "description": "AI-related contribution points an extension declares (chatParticipants, languageModelTools, mcpServerDefinitionProviders, ...).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "credential_source": {
+          "description": "Where a credential reference lives: config, env, file.",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Working directory the server is started in.",
+          "type": "string"
+        },
+        "detected": {
+          "description": "A manual entry that a scan also detected (the two were merged).",
+          "type": "boolean"
+        },
+        "env_keys": {
+          "description": "Names of environment variables the config sets for the server. Values are never read.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "header_keys": {
+          "description": "Names of HTTP headers the config sends. Values are never read.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hook_events": {
+          "description": "Hook events configured on this machine (event names only).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hook_mechanism": {
+          "description": "How the agent exposes hooks.",
+          "type": "string"
+        },
+        "key_paths": {
+          "description": "Key paths in the file that hold credentials (names only).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "launch_command": {
+          "description": "Declared launch command of a manual entry (redacted).",
+          "type": "string"
+        },
+        "launcher": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Launcher"
+            }
+          ],
+          "description": "Package-runner details when the command is npx, uvx, pipx run, docker run, ..."
+        },
+        "mcp_format": {
+          "description": "Format of the declared config files of a manual entry.",
+          "type": "string"
+        },
+        "models": {
+          "description": "Model names found in the models directory.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "models_dir": {
+          "description": "Local model directory (model runtimes).",
+          "type": "string"
+        },
+        "pids": {
+          "description": "Process IDs seen running in this scan.",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "ports": {
+          "description": "Local TCP ports the process listens on.",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "project_path": {
+          "description": "Project directory for project-scoped configs.",
+          "type": "string"
+        },
+        "publisher": {
+          "description": "Extension publisher.",
+          "type": "string"
+        },
+        "registry_id": {
+          "description": "Registry entry that identified this entity (registry/*.yaml).",
+          "type": "string"
+        },
+        "registry_verified": {
+          "description": "Whether the registry entry was verified against vendor documentation.",
+          "type": "boolean"
+        },
+        "resolved_path": {
+          "description": "Target after resolving symlinks.",
+          "type": "string"
+        },
+        "scope": {
+          "description": "Config scope: user, project, managed (admin-enforced), local, system.",
+          "type": "string"
+        },
+        "supports_hooks": {
+          "description": "Whether the agent offers hooks Thrianta can use later: true, false, unknown.",
+          "type": "string"
+        },
+        "transport": {
+          "description": "MCP transport: stdio, http, sse.",
+          "type": "string"
+        },
+        "unpinned": {
+          "description": "The launcher runs a package or image without a fixed version or digest.",
+          "type": "boolean"
+        },
+        "url": {
+          "description": "Server URL with userinfo, query values, fragment and token-like path segments removed.",
+          "type": "string"
+        },
+        "value_present": {
+          "description": "For credential references: whether a non-empty value exists. The value itself is never stored.",
+          "type": "boolean"
+        },
+        "value_ref": {
+          "description": "Name of the env var or input the credential value is read from, when the config references one.",
+          "type": "string"
+        },
+        "volatile": {
+          "description": "File rewritten by its agent during normal use; hash changes are not reported as drift.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "description": "How the fact is known: observed (seen directly), inferred (derived by a rule), declared (stated by a user or config).",
+          "enum": [
+            "observed",
+            "inferred",
+            "declared"
+          ],
+          "type": "string"
+        },
+        "fact": {
+          "description": "Human-readable statement of what was seen. Never contains file content or secret values.",
+          "type": "string"
+        },
+        "ref": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Ref"
+            }
+          ],
+          "description": "Where the fact came from."
+        },
+        "scanner": {
+          "description": "Scanner that recorded the fact: config, executable, process, extension, credential, manual.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "basis",
+        "fact",
+        "ref",
+        "scanner"
+      ],
+      "type": "object"
+    },
+    "Launcher": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "description": "Package runner: npx, bunx, pnpx, pnpm dlx, yarn dlx, uvx, uv tool run, pipx, docker, podman, nerdctl.",
+          "type": "string"
+        },
+        "package": {
+          "description": "Package spec or image reference with the version, tag or digest removed.",
+          "type": "string"
+        },
+        "pin_kind": {
+          "description": "exact (fixed version), digest (content hash), tag (mutable image tag), none (latest).",
+          "type": "string"
+        },
+        "pinned": {
+          "description": "True for exact and digest pins. Unpinned launchers fetch whatever is newest at run time.",
+          "type": "boolean"
+        },
+        "version": {
+          "description": "Pinned version, tag or digest, if any.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "pin_kind",
+        "pinned"
+      ],
+      "type": "object"
+    },
+    "Ref": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "description": "Logical path of the file the fact came from (slash-separated; \"C:/...\" on Windows).",
+          "type": "string"
+        },
+        "key": {
+          "description": "Key path inside the file, e.g. \"mcpServers.github\". Never the value.",
+          "type": "string"
+        },
+        "pid": {
+          "description": "Process ID the fact was observed on.",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/alvinneal/Thrianta/schema/entity.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One discovered or registered thing: agent, MCP server, executable, extension, integration, credential reference or config file.",
+  "properties": {
+    "attributes": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Attributes"
+        }
+      ],
+      "description": "Typed, non-secret details. Which fields are set depends on kind."
+    },
+    "evidence": {
+      "description": "Every fact behind this entity, with its basis and source.",
+      "items": {
+        "$ref": "#/$defs/Evidence"
+      },
+      "type": "array"
+    },
+    "first_seen": {
+      "description": "First scan that saw this entity.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "id": {
+      "description": "Stable ID: first 32 hex chars of sha256(kind + NUL + identity_key). The same thing gets the same ID on every scan.",
+      "type": "string"
+    },
+    "identity_key": {
+      "description": "Natural key the ID is derived from, e.g. a registry id, \"exe:/usr/bin/git\" or \"mcp|claude-code|user|\u003cfile\u003e|\u003ckey\u003e\".",
+      "type": "string"
+    },
+    "install_origin": {
+      "description": "How the program was installed, inferred from its path.",
+      "enum": [
+        "system_package",
+        "npm",
+        "pip",
+        "cargo",
+        "brew",
+        "vendor_installer",
+        "manual",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "kind": {
+      "description": "What the entity is.",
+      "enum": [
+        "agent",
+        "mcp_server",
+        "tool",
+        "executable",
+        "extension",
+        "integration",
+        "credential_ref",
+        "config_source"
+      ],
+      "type": "string"
+    },
+    "last_seen": {
+      "description": "Latest scan that saw this entity.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name.",
+      "type": "string"
+    },
+    "notes": {
+      "description": "User notes (scrubbed of secret-looking values on input).",
+      "type": "string"
+    },
+    "origin": {
+      "description": "detected by a scanner, or manual (registered by hand; survives rescans).",
+      "enum": [
+        "detected",
+        "manual"
+      ],
+      "type": "string"
+    },
+    "path": {
+      "description": "Main file of the entity: executable, config file or extension directory.",
+      "type": "string"
+    },
+    "sha256": {
+      "description": "SHA-256 of the file at Path.",
+      "type": "string"
+    },
+    "status": {
+      "description": "present (installed or configured), running (seen in the process table), disabled (disabled in config or by the user), missing (declared but not found).",
+      "enum": [
+        "present",
+        "running",
+        "disabled",
+        "missing"
+      ],
+      "type": "string"
+    },
+    "tags": {
+      "description": "User tags.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "version": {
+      "description": "Version, from the install path, a package manifest or (with --probe-versions) the program itself.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "attributes",
+    "evidence",
+    "id",
+    "identity_key",
+    "kind",
+    "name",
+    "origin",
+    "status"
+  ],
+  "title": "Entity",
+  "type": "object",
+  "x-schema-version": "1"
+}

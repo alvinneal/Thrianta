@@ -1,0 +1,191 @@
+{
+  "entities": [
+    {
+      "id": "413dc5286795477f5ccd3075a304c961",
+      "kind": "extension",
+      "identity_key": "ext|C:/Users/alice/AppData/Local/Programs/Microsoft VS Code/resources/app/extensions/copilot",
+      "name": "GitHub Copilot Chat",
+      "version": "0.79.0",
+      "status": "present",
+      "origin": "detected",
+      "path": "C:/Users/alice/AppData/Local/Programs/Microsoft VS Code/resources/app/extensions/copilot",
+      "sha256": "2cd63ffbcc0c47667746247c40bfc0c79fd2e646121d97d9df8e575c6c1fbf75",
+      "attributes": {
+        "registry_id": "vscode",
+        "category": "vscode",
+        "scope": "builtin",
+        "publisher": "GitHub",
+        "contributes": [
+          "languageModelTools"
+        ]
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "extension github.copilot-chat installed",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Local/Programs/Microsoft VS Code/resources/app/extensions/copilot/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "known AI extension id",
+          "basis": "inferred",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Local/Programs/Microsoft VS Code/resources/app/extensions/copilot/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "manifest contributes languageModelTools",
+          "basis": "declared",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Local/Programs/Microsoft VS Code/resources/app/extensions/copilot/package.json",
+            "key": "contributes"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "version from manifest",
+          "basis": "declared",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Local/Programs/Microsoft VS Code/resources/app/extensions/copilot/package.json",
+            "key": "version"
+          }
+        }
+      ]
+    },
+    {
+      "id": "4f2988e19c768eeb059c87dc639561d9",
+      "kind": "extension",
+      "identity_key": "ext|C:/Users/alice/.vscode/extensions/saoudrizwan.claude-dev-3.20.0",
+      "name": "Cline",
+      "version": "3.20.0",
+      "status": "present",
+      "origin": "detected",
+      "path": "C:/Users/alice/.vscode/extensions/saoudrizwan.claude-dev-3.20.0",
+      "sha256": "f6ed549c649c9aef545d18c3c89773c2993209d581050f3ced6d45c6c3e1ca8b",
+      "attributes": {
+        "category": "vscode",
+        "scope": "user",
+        "publisher": "saoudrizwan"
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "extension saoudrizwan.claude-dev installed",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/.vscode/extensions/saoudrizwan.claude-dev-3.20.0/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "known AI extension id",
+          "basis": "inferred",
+          "ref": {
+            "file": "C:/Users/alice/.vscode/extensions/saoudrizwan.claude-dev-3.20.0/package.json"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "version from manifest",
+          "basis": "declared",
+          "ref": {
+            "file": "C:/Users/alice/.vscode/extensions/saoudrizwan.claude-dev-3.20.0/package.json",
+            "key": "version"
+          }
+        }
+      ]
+    },
+    {
+      "id": "6581e085cd54d8f5866cf633f770a37d",
+      "kind": "agent",
+      "identity_key": "vscode",
+      "name": "Visual Studio Code",
+      "status": "present",
+      "origin": "detected",
+      "attributes": {
+        "registry_id": "vscode",
+        "registry_verified": false,
+        "supports_hooks": "true",
+        "hook_mechanism": "Copilot agent hooks (Preview): ~/.copilot/hooks/, .github/hooks/*.json, inline hooks in .github/copilot/settings.json"
+      },
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "user extensions directory present",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/.vscode/extensions"
+          }
+        },
+        {
+          "scanner": "extension",
+          "fact": "application extensions directory present",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Local/Programs/Microsoft VS Code/resources/app/extensions"
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "00c54afc82525058afabd04bcfaf0486",
+      "from": "6581e085cd54d8f5866cf633f770a37d",
+      "to": "4f2988e19c768eeb059c87dc639561d9",
+      "relation": "uses",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "installed in this editor's extensions directory",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/.vscode/extensions/saoudrizwan.claude-dev-3.20.0"
+          }
+        }
+      ]
+    },
+    {
+      "id": "41cb7a06a580feb6497d1960706e1cd8",
+      "from": "6581e085cd54d8f5866cf633f770a37d",
+      "to": "413dc5286795477f5ccd3075a304c961",
+      "relation": "uses",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "extension",
+          "fact": "installed in this editor's extensions directory",
+          "basis": "observed",
+          "ref": {
+            "file": "C:/Users/alice/AppData/Local/Programs/Microsoft VS Code/resources/app/extensions/copilot"
+          }
+        }
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "scanner": "extension",
+      "scope": "extension-mcp-servers",
+      "status": "unavailable",
+      "reason": "servers that extensions register at runtime (mcpServerDefinitionProviders) are only known by provider id; their commands are not visible without running the editor"
+    },
+    {
+      "scanner": "extension",
+      "scope": "extensions:C:/Users/alice/.vscode/extensions",
+      "status": "complete",
+      "reason": "1 extensions read, 1 AI-related"
+    },
+    {
+      "scanner": "extension",
+      "scope": "extensions:C:/Users/alice/AppData/Local/Programs/Microsoft VS Code/resources/app/extensions",
+      "status": "complete",
+      "reason": "1 extensions read, 1 AI-related"
+    }
+  ]
+}

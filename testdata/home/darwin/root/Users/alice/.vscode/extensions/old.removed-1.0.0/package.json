@@ -1,0 +1,12 @@
+{
+  "name": "removed",
+  "publisher": "old",
+  "version": "1.0.0",
+  "contributes": {
+    "chatParticipants": [
+      {
+        "id": "y"
+      }
+    ]
+  }
+}
