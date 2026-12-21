@@ -92,8 +92,8 @@
       "path": "/usr/share/code/resources/app/extensions/copilot",
       "sha256": "3bf72a97b553e86c85abccaa2ae748ba3c503251a9aba98ce4c195243a10d069",
       "attributes": {
-        "registry_id": "vscode",
-        "category": "vscode",
+        "registry_id": "github.copilot-chat",
+        "category": "ai_agent",
         "scope": "builtin",
         "publisher": "GitHub",
         "contributes": [
@@ -487,7 +487,7 @@
       "path": "/usr/bin/git",
       "sha256": "05aa1e0733bd60593feeb3c29cffe5cd243c40ca29d20946d143081e0df507c2",
       "attributes": {
-        "category": "vcs"
+        "category": "code_hosting"
       },
       "evidence": [
         {
@@ -519,7 +519,7 @@
       "path": "/usr/bin/node",
       "sha256": "78c1255dad28dd0797fafa8d1a400b4697f1032ef9847063058f5034a335eb8c",
       "attributes": {
-        "category": "package_manager",
+        "category": "mcp_runtime",
         "pids": [
           101,
           102,
@@ -771,7 +771,7 @@
       "path": "/usr/bin/npx",
       "sha256": "89771cc678c760859f9570a76c37e905da1c0ae2c5cd6934ef3ba5d31aedc541",
       "attributes": {
-        "category": "package_manager"
+        "category": "mcp_runtime"
       },
       "evidence": [
         {
@@ -1029,7 +1029,7 @@
       "path": "/home/alice/.vscode/extensions/acme.mcp-helper-0.1.0",
       "sha256": "4f001a86045085f338aed1532b4e40d30ba1143434e2166dd22fcc119b98ea4f",
       "attributes": {
-        "category": "vscode",
+        "category": "ai_tools",
         "scope": "user",
         "publisher": "acme",
         "contributes": [
@@ -2299,8 +2299,8 @@
       "path": "/home/alice/.vscode/extensions/anthropic.claude-code-2.1.300",
       "sha256": "6c7cc5674d29764b33c2adf7d214b3fc8d4675e7ee47fbf4762298482818c609",
       "attributes": {
-        "registry_id": "claude-code",
-        "category": "vscode",
+        "registry_id": "anthropic.claude-code",
+        "category": "ai_agent",
         "scope": "user",
         "publisher": "Anthropic"
       },
@@ -2574,49 +2574,6 @@
           "ref": {
             "file": "/home/alice/.codex/config.toml",
             "key": "mcp_servers.secret-oauth"
-          }
-        }
-      ]
-    },
-    {
-      "id": "d859d1eb89d7e0a2128716a1b1c9b6b9",
-      "kind": "executable",
-      "identity_key": "exe:/usr/bin/bash",
-      "name": "bash",
-      "status": "running",
-      "origin": "detected",
-      "install_origin": "system_package",
-      "path": "/usr/bin/bash",
-      "sha256": "a32f81d3023cf6a4ce8d00e6bd64574b112ab71b42818dd6448633b669c921ee",
-      "attributes": {
-        "category": "shell",
-        "pids": [
-          103
-        ]
-      },
-      "evidence": [
-        {
-          "scanner": "executable",
-          "fact": "found on PATH",
-          "basis": "observed",
-          "ref": {
-            "file": "/usr/bin/bash"
-          }
-        },
-        {
-          "scanner": "executable",
-          "fact": "install origin system_package: path is in a distribution-managed directory /usr/bin/",
-          "basis": "inferred",
-          "ref": {
-            "file": "/usr/bin/bash"
-          }
-        },
-        {
-          "scanner": "process",
-          "fact": "process running from this executable",
-          "basis": "observed",
-          "ref": {
-            "pid": 103
           }
         }
       ]
@@ -4712,23 +4669,25 @@
       "scanner": "config",
       "scope": "agent:claude-code",
       "status": "partial",
-      "reason": "1 of 9 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 1 of 9 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:claude-desktop",
-      "status": "complete"
+      "status": "complete",
+      "reason": "config found and read"
     },
     {
       "scanner": "config",
       "scope": "agent:codex",
       "status": "partial",
-      "reason": "1 of 4 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 1 of 4 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:copilot-cli",
-      "status": "complete"
+      "status": "complete",
+      "reason": "config found and read"
     },
     {
       "scanner": "config",
@@ -4746,36 +4705,37 @@
       "scanner": "config",
       "scope": "agent:github-cli",
       "status": "partial",
-      "reason": "2 of 2 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 2 of 2 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:ollama",
       "status": "partial",
-      "reason": "1 of 3 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 1 of 3 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:opencode",
-      "status": "complete"
+      "status": "complete",
+      "reason": "config found and read"
     },
     {
       "scanner": "config",
       "scope": "agent:vscode",
       "status": "partial",
-      "reason": "3 of 7 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 3 of 7 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "claude-code:plugins",
       "status": "unavailable",
-      "reason": "MCP servers and hooks bundled in Claude Code plugins (~/.claude/plugins) are not parsed in Phase 1"
+      "reason": "MCP servers and hooks bundled in Claude Code plugins (~/.claude/plugins) are not read yet"
     },
     {
       "scanner": "config",
       "scope": "claude-desktop:extensions",
       "status": "unavailable",
-      "reason": "desktop extensions (bundled MCP servers) are not parsed in Phase 1"
+      "reason": "desktop extensions (bundled MCP servers) are not read yet"
     },
     {
       "scanner": "config",
@@ -4793,7 +4753,7 @@
       "scanner": "config",
       "scope": "gemini-cli:extensions",
       "status": "unavailable",
-      "reason": "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not parsed in Phase 1"
+      "reason": "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not read yet"
     },
     {
       "scanner": "config",
@@ -4805,13 +4765,13 @@
       "scanner": "config",
       "scope": "projects",
       "status": "partial",
-      "reason": "project-scoped configs were checked in 2 project dir(s) known from agent state or --project; other projects are not visible"
+      "reason": "project configs (.mcp.json, .vscode/mcp.json, ...) were read in 2 project folder(s) known from agent state or --project; other projects are not visible"
     },
     {
       "scanner": "credential",
       "scope": "environment",
       "status": "partial",
-      "reason": "3 credential-named variables found in the scanning user's environment; agents started elsewhere (services, other shells, IDEs) may have different environments"
+      "reason": "3 credential-named variable(s) found in your environment (names only); agents started elsewhere (services, other shells, editors) may see different ones"
     },
     {
       "scanner": "credential",
@@ -4869,6 +4829,12 @@
     },
     {
       "scanner": "process",
+      "scope": "editor-extensions",
+      "status": "partial",
+      "reason": "an editor extension is marked running only when it has a process of its own (e.g. Copilot's copilot-runtime); extensions that run entirely inside the editor's shared extension host stay 'present' even while in use"
+    },
+    {
+      "scanner": "process",
       "scope": "process-environment",
       "status": "unavailable",
       "reason": "process environments are never read (they hold secrets); credentials passed to running agents via env are not visible"
@@ -4883,7 +4849,7 @@
       "scanner": "process",
       "scope": "remote-mcp-traffic",
       "status": "unavailable",
-      "reason": "connections to remote (non-localhost) MCP servers are not attributed in Phase 1"
+      "reason": "which agent talks to which remote (non-localhost) MCP server or model API is not tracked yet; that needs the planned network proxy"
     },
     {
       "scanner": "process",

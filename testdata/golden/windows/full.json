@@ -133,7 +133,7 @@
       "path": "C:/Program Files/nodejs/node.exe",
       "sha256": "6dd72337b3f608b866164b9766365748afc108ea96f1ccbec55830dc346bc973",
       "attributes": {
-        "category": "package_manager",
+        "category": "mcp_runtime",
         "pids": [
           102,
           200
@@ -185,7 +185,7 @@
       "path": "C:/Program Files/nodejs/npx.cmd",
       "sha256": "30d7eb8b48e35acc9e9e80ff1a9dcc4a401bb26d12ef407a1143bee571414798",
       "attributes": {
-        "category": "package_manager"
+        "category": "mcp_runtime"
       },
       "evidence": [
         {
@@ -337,8 +337,8 @@
       "path": "C:/Users/alice/AppData/Local/Programs/Microsoft VS Code/resources/app/extensions/copilot",
       "sha256": "2cd63ffbcc0c47667746247c40bfc0c79fd2e646121d97d9df8e575c6c1fbf75",
       "attributes": {
-        "registry_id": "vscode",
-        "category": "vscode",
+        "registry_id": "github.copilot-chat",
+        "category": "ai_agent",
         "scope": "builtin",
         "publisher": "GitHub",
         "contributes": [
@@ -393,7 +393,8 @@
       "path": "C:/Users/alice/.vscode/extensions/saoudrizwan.claude-dev-3.20.0",
       "sha256": "f6ed549c649c9aef545d18c3c89773c2993209d581050f3ced6d45c6c3e1ca8b",
       "attributes": {
-        "category": "vscode",
+        "registry_id": "saoudrizwan.claude-dev",
+        "category": "ai_agent",
         "scope": "user",
         "publisher": "saoudrizwan"
       },
@@ -629,7 +630,7 @@
       "path": "C:/Program Files/Git/cmd/git.exe",
       "sha256": "e0e14aaf4c74d8f2558d0a46fe30070bf5e213f0234b7b62aa29235cb0c21dc6",
       "attributes": {
-        "category": "vcs"
+        "category": "code_hosting"
       },
       "evidence": [
         {
@@ -1754,29 +1755,31 @@
       "scanner": "config",
       "scope": "agent:claude-code",
       "status": "partial",
-      "reason": "1 of 9 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 1 of 9 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:claude-desktop",
-      "status": "complete"
+      "status": "complete",
+      "reason": "config found and read"
     },
     {
       "scanner": "config",
       "scope": "agent:codex",
       "status": "partial",
-      "reason": "1 of 4 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 1 of 4 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:copilot-cli",
-      "status": "complete"
+      "status": "complete",
+      "reason": "config found and read"
     },
     {
       "scanner": "config",
       "scope": "agent:cursor",
       "status": "partial",
-      "reason": "5 of 5 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "not found; 5 of 5 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
@@ -1788,36 +1791,37 @@
       "scanner": "config",
       "scope": "agent:github-cli",
       "status": "partial",
-      "reason": "2 of 2 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "not found; 2 of 2 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:ollama",
-      "status": "complete"
+      "status": "complete",
+      "reason": "config found and read"
     },
     {
       "scanner": "config",
       "scope": "agent:opencode",
       "status": "partial",
-      "reason": "3 of 7 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "not found; 3 of 7 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:vscode",
       "status": "partial",
-      "reason": "3 of 7 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 3 of 7 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "claude-code:plugins",
       "status": "unavailable",
-      "reason": "MCP servers and hooks bundled in Claude Code plugins (~/.claude/plugins) are not parsed in Phase 1"
+      "reason": "MCP servers and hooks bundled in Claude Code plugins (~/.claude/plugins) are not read yet"
     },
     {
       "scanner": "config",
       "scope": "claude-desktop:extensions",
       "status": "unavailable",
-      "reason": "desktop extensions (bundled MCP servers) are not parsed in Phase 1"
+      "reason": "desktop extensions (bundled MCP servers) are not read yet"
     },
     {
       "scanner": "config",
@@ -1835,7 +1839,7 @@
       "scanner": "config",
       "scope": "gemini-cli:extensions",
       "status": "unavailable",
-      "reason": "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not parsed in Phase 1"
+      "reason": "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not read yet"
     },
     {
       "scanner": "config",
@@ -1847,13 +1851,13 @@
       "scanner": "config",
       "scope": "projects",
       "status": "partial",
-      "reason": "project-scoped configs were checked in 0 project dir(s) known from agent state or --project; other projects are not visible"
+      "reason": "project configs (.mcp.json, .vscode/mcp.json, ...) were read in 0 project folder(s) known from agent state or --project; other projects are not visible"
     },
     {
       "scanner": "credential",
       "scope": "environment",
       "status": "partial",
-      "reason": "1 credential-named variables found in the scanning user's environment; agents started elsewhere (services, other shells, IDEs) may have different environments"
+      "reason": "1 credential-named variable(s) found in your environment (names only); agents started elsewhere (services, other shells, editors) may see different ones"
     },
     {
       "scanner": "credential",
@@ -1893,6 +1897,12 @@
     },
     {
       "scanner": "process",
+      "scope": "editor-extensions",
+      "status": "partial",
+      "reason": "an editor extension is marked running only when it has a process of its own (e.g. Copilot's copilot-runtime); extensions that run entirely inside the editor's shared extension host stay 'present' even while in use"
+    },
+    {
+      "scanner": "process",
       "scope": "process-environment",
       "status": "unavailable",
       "reason": "process environments are never read (they hold secrets); credentials passed to running agents via env are not visible"
@@ -1907,7 +1917,7 @@
       "scanner": "process",
       "scope": "remote-mcp-traffic",
       "status": "unavailable",
-      "reason": "connections to remote (non-localhost) MCP servers are not attributed in Phase 1"
+      "reason": "which agent talks to which remote (non-localhost) MCP server or model API is not tracked yet; that needs the planned network proxy"
     },
     {
       "scanner": "process",

@@ -11,8 +11,8 @@
       "path": "C:/Users/alice/AppData/Local/Programs/Microsoft VS Code/resources/app/extensions/copilot",
       "sha256": "2cd63ffbcc0c47667746247c40bfc0c79fd2e646121d97d9df8e575c6c1fbf75",
       "attributes": {
-        "registry_id": "vscode",
-        "category": "vscode",
+        "registry_id": "github.copilot-chat",
+        "category": "ai_agent",
         "scope": "builtin",
         "publisher": "GitHub",
         "contributes": [
@@ -67,7 +67,8 @@
       "path": "C:/Users/alice/.vscode/extensions/saoudrizwan.claude-dev-3.20.0",
       "sha256": "f6ed549c649c9aef545d18c3c89773c2993209d581050f3ced6d45c6c3e1ca8b",
       "attributes": {
-        "category": "vscode",
+        "registry_id": "saoudrizwan.claude-dev",
+        "category": "ai_agent",
         "scope": "user",
         "publisher": "saoudrizwan"
       },

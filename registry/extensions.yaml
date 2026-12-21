@@ -1,12 +1,17 @@
 # Editor extensions known to embed an AI agent. Matching is by extension id
-# (publisher.name, case-insensitive). Extensions not listed here are still
+# (publisher.name, case-insensitive). process_names lists helper processes an
+# extension starts under the editor; the process scanner marks the extension
+# running when it sees one below a running editor process. Any process that
+# runs code from an extension's own directory marks it running as well. Extensions not listed here are still
 # reported when their manifest contributes chat participants, language model
 # tools/providers or MCP server definition providers.
 source: "Marketplace extension ids as published; not path data, no vendor-doc verification needed"
 extensions:
   - {id: anthropic.claude-code, agent: claude-code, name: "Claude Code for VS Code"}
-  - {id: github.copilot, agent: vscode, name: "GitHub Copilot"}
-  - {id: github.copilot-chat, agent: vscode, name: "GitHub Copilot Chat"}
+  - {id: github.copilot, agent: vscode, name: "GitHub Copilot", process_names: [copilot-language-server],
+     source: "GitHub Copilot language server (npm @github/copilot-language-server), started by the extension"}
+  - {id: github.copilot-chat, agent: vscode, name: "GitHub Copilot Chat", process_names: [copilot-runtime, copilot-language-server],
+     source: "copilot-runtime observed as a child of the VS Code extension host on Linux (VS Code bundles @microsoft/copilot-sdk), 2026-12-21"}
   - {id: openai.chatgpt, agent: codex, name: "Codex (OpenAI)"}
   - {id: google.geminicodeassist, agent: gemini-cli, name: "Gemini Code Assist"}
   - {id: saoudrizwan.claude-dev, name: "Cline"}

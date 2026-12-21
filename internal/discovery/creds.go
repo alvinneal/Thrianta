@@ -47,7 +47,7 @@ func (CredentialScanner) Scan(_ context.Context, in *Input, _ *Result) (*Result,
 		}
 	}
 	b.cover(scannerCred, "environment", contracts.CoveragePartial,
-		fmt.Sprintf("%d credential-named variables found in the scanning user's environment; agents started elsewhere (services, other shells, IDEs) may have different environments", n))
+		fmt.Sprintf("%d credential-named variable(s) found in your environment (names only); agents started elsewhere (services, other shells, editors) may see different ones", n))
 	b.cover(scannerCred, "os-credential-stores", contracts.CoverageUnavailable, "OS credential stores (macOS Keychain, Secret Service, Windows Credential Manager) are not inspected")
 	return b.result(), nil
 }

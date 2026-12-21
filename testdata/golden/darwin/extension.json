@@ -11,8 +11,8 @@
       "path": "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/copilot",
       "sha256": "068afd320ff20d388c89496103c22e352c3af200d9523c4add84edccd6d0c283",
       "attributes": {
-        "registry_id": "vscode",
-        "category": "vscode",
+        "registry_id": "github.copilot-chat",
+        "category": "ai_agent",
         "scope": "builtin",
         "publisher": "GitHub",
         "contributes": [
@@ -124,8 +124,8 @@
       "path": "/Users/alice/.vscode/extensions/openai.chatgpt-1.0.0",
       "sha256": "ecbb0495ba45925e82d56a88306eed6024a24a5b6d72b22e19a114784e40cb6c",
       "attributes": {
-        "registry_id": "codex",
-        "category": "vscode",
+        "registry_id": "openai.chatgpt",
+        "category": "ai_agent",
         "scope": "user",
         "publisher": "openai"
       },

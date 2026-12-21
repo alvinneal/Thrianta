@@ -3223,23 +3223,25 @@
       "scanner": "config",
       "scope": "agent:claude-code",
       "status": "partial",
-      "reason": "1 of 9 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 1 of 9 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:claude-desktop",
-      "status": "complete"
+      "status": "complete",
+      "reason": "config found and read"
     },
     {
       "scanner": "config",
       "scope": "agent:codex",
       "status": "partial",
-      "reason": "1 of 4 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 1 of 4 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:copilot-cli",
-      "status": "complete"
+      "status": "complete",
+      "reason": "config found and read"
     },
     {
       "scanner": "config",
@@ -3257,36 +3259,37 @@
       "scanner": "config",
       "scope": "agent:github-cli",
       "status": "partial",
-      "reason": "2 of 2 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 2 of 2 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:ollama",
       "status": "partial",
-      "reason": "1 of 3 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 1 of 3 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:opencode",
-      "status": "complete"
+      "status": "complete",
+      "reason": "config found and read"
     },
     {
       "scanner": "config",
       "scope": "agent:vscode",
       "status": "partial",
-      "reason": "3 of 7 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 3 of 7 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "claude-code:plugins",
       "status": "unavailable",
-      "reason": "MCP servers and hooks bundled in Claude Code plugins (~/.claude/plugins) are not parsed in Phase 1"
+      "reason": "MCP servers and hooks bundled in Claude Code plugins (~/.claude/plugins) are not read yet"
     },
     {
       "scanner": "config",
       "scope": "claude-desktop:extensions",
       "status": "unavailable",
-      "reason": "desktop extensions (bundled MCP servers) are not parsed in Phase 1"
+      "reason": "desktop extensions (bundled MCP servers) are not read yet"
     },
     {
       "scanner": "config",
@@ -3304,7 +3307,7 @@
       "scanner": "config",
       "scope": "gemini-cli:extensions",
       "status": "unavailable",
-      "reason": "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not parsed in Phase 1"
+      "reason": "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not read yet"
     },
     {
       "scanner": "config",
@@ -3316,7 +3319,7 @@
       "scanner": "config",
       "scope": "projects",
       "status": "partial",
-      "reason": "project-scoped configs were checked in 2 project dir(s) known from agent state or --project; other projects are not visible"
+      "reason": "project configs (.mcp.json, .vscode/mcp.json, ...) were read in 2 project folder(s) known from agent state or --project; other projects are not visible"
     }
   ]
 }

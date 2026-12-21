@@ -75,6 +75,11 @@ type Extension struct {
 	ID    string `yaml:"id"`
 	Agent string `yaml:"agent"`
 	Name  string `yaml:"name"`
+	// ProcessNames are helper processes the extension starts under the
+	// editor; seeing one marks the extension running. Source says where
+	// the names come from.
+	ProcessNames []string `yaml:"process_names"`
+	Source       string   `yaml:"source"`
 }
 
 type Registry struct {

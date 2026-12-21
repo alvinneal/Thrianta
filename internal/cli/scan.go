@@ -165,11 +165,12 @@ func (a *App) printScanSummary(s scanSummary, inv contracts.Inventory) {
 	fmt.Fprintf(w, "Scan %s complete (%s)\n\n", s.Scan.ID, s.Scan.Finished.Sub(s.Scan.Started).Round(time.Millisecond))
 	var agents []contracts.Entity
 	for _, e := range inv.Entities {
-		if e.Kind == contracts.KindAgent || e.Kind == contracts.KindIntegration {
+		if isAgentLike(e) || e.Kind == contracts.KindIntegration {
 			agents = append(agents, e)
 		}
 	}
 	sort.Slice(agents, func(i, j int) bool { return strings.ToLower(agents[i].Name) < strings.ToLower(agents[j].Name) })
+	v := newView(inv)
 	servers := map[string]int{}
 	for _, ed := range inv.Edges {
 		if ed.Relation == contracts.RelLaunches || ed.Relation == contracts.RelConnectsTo {
@@ -188,7 +189,13 @@ func (a *App) printScanSummary(s scanSummary, inv contracts.Inventory) {
 				extra = append(extra, "v"+e.Version)
 			}
 			if e.Origin == contracts.OriginManual {
-				extra = append(extra, "manual")
+				extra = append(extra, "added by you")
+			}
+			if e.Kind == contracts.KindExtension {
+				extra = append(extra, "editor extension")
+			}
+			if h := v.howFound(e); strings.HasPrefix(h, "deduced") {
+				extra = append(extra, h)
 			}
 			if n := servers[e.ID]; n > 0 {
 				extra = append(extra, plural(n, "MCP server"))
@@ -197,13 +204,8 @@ func (a *App) printScanSummary(s scanSummary, inv contracts.Inventory) {
 		}
 		fmt.Fprintln(w)
 	}
-	var kinds []string
-	for k, n := range s.Counts {
-		kinds = append(kinds, fmt.Sprintf("%s %d", k, n))
-	}
-	sort.Strings(kinds)
-	fmt.Fprintf(w, "Entities: %s (%d running)\n", strings.Join(kinds, ", "), s.Running)
-	fmt.Fprintf(w, "Coverage: %d complete, %d partial, %d unavailable (see 'thrianta coverage')\n", s.Coverage["complete"], s.Coverage["partial"], s.Coverage["unavailable"])
+	fmt.Fprintf(w, "Found: %s\n", v.counts(inv.Entities))
+	fmt.Fprintf(w, "Blind spots: %d areas not inspected, %d only partly (see 'thrianta coverage')\n", s.Coverage["unavailable"], s.Coverage["partial"])
 	if s.Baseline {
 		fmt.Fprintln(w, "Changes: first scan, recorded as the baseline")
 		return

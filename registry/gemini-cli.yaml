@@ -47,4 +47,4 @@ configs:
 coverage_notes:
   - scope: "gemini-cli:extensions"
     status: unavailable
-    reason: "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not parsed in Phase 1"
+    reason: "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not read yet"

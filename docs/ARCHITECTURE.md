@@ -94,11 +94,18 @@ All scanners read through `fsview.FS`, a read-only interface (`Stat`, `Lstat`, `
 
 ### 2. Extension scanner (`ext.go`)
 
-Reads `package.json` of every extension in VS Code, VS Code Insiders, VSCodium and Cursor (user dirs and the built-in dir), honouring the `.obsolete` list. An extension is reported when it is a known AI extension (`registry/extensions.yaml`, mapped to its agent) or declares AI contribution points (`chatParticipants`, `languageModelTools`, `mcpServerDefinitionProviders`). MCP server providers become `mcp_server` entities with an `exposes` edge.
+Reads `package.json` of every extension in VS Code, VS Code Insiders, VSCodium and Cursor (user dirs and the built-in dir), honouring the `.obsolete` list. An extension is reported when it is a known AI extension (`registry/extensions.yaml`) or its manifest declares AI contribution points. It gets one of two roles (`attributes.category`):
+
+- `ai_agent`: a known AI extension, or one that adds a chat participant, chat agent, chat session or model provider. It is listed with the agents.
+- `ai_tools`: it only gives tools to agents (`languageModelTools`, MCP server providers), e.g. VS Code's built-in Mermaid extension. Listed only with `--all`.
+
+MCP server providers become `mcp_server` entities with an `exposes` edge. Whether an extension is **running** is decided later by the process scanner (step 3 below), because extensions run inside the editor's processes.
 
 ### 3. Executable scanner (`exec.go`)
 
-Looks for the binaries named in the registry and `registry/tools.yaml` (agent CLIs, shells, git, package managers, container and cloud CLIs, database clients) on `PATH` and known bin dirs, honouring `PATHEXT` on Windows. For each: path, symlink target, SHA-256, install origin inferred from the path (`vendor_installer`, `npm`, `pip`, `cargo`, `brew`, `system_package`), and version from the install path or package manifest. With `--probe-versions` only, allowlisted programs are run as `<absolute path> --version` (see [Security model](#security-model)).
+Looks for the binaries named in the registry and `registry/tools.yaml` on `PATH` and known bin dirs, honouring `PATHEXT` on Windows. For each: path, symlink target, SHA-256, install origin inferred from the path (`vendor_installer`, `npm`, `pip`, `cargo`, `brew`, `system_package`), and version from the install path or package manifest. With `--probe-versions` only, allowlisted programs are run as `<absolute path> --version` (see [Security model](#security-model)).
+
+Besides agent CLIs, it records the programs that decide what an agent with shell access can reach: code hosting (`git`, `gh`, `glab`), containers (`docker`, `podman`, `kubectl`, `helm`), cloud CLIs, database clients, and the runtimes MCP servers launch through (`node`, `npx`, `python`, `uv`, `uvx`, `pipx`, ...), which is how an unpinned `npx` server is linked to the `npx` it runs. Shells and OS package managers are deliberately not recorded: every machine has them. These programs are hidden from the default `inventory list`.
 
 ### 4. Credential scanner (`creds.go`)
 
@@ -109,10 +116,11 @@ Checks the scanning user's environment for credential-named variables (`*_API_KE
 Takes one snapshot of the process table: PID, parent PID, name, executable path, command line (redacted immediately), user; plus TCP listeners and localhost connections (Linux: `/proc`; Windows: iphlpapi; macOS: skipped, see limits). It never reads process environments or memory. Then:
 
 1. **Known agents:** a process whose name, executable or script (`node .../codex.js`, `python -m aider`) matches a registry entry, a manual entry or a `tools.yaml` agent name marks that agent `running`, with its PIDs. A running binary that differs from the one on `PATH` (e.g. an old version still running after an auto-update) becomes its own executable entity.
-2. **Unknown agents:** see the next section.
-3. **MCP servers:** descendants of each agent process (up to depth 5) are matched against that agent's configured stdio servers (by package name, command and first argument). A match marks the server `running` and adds an `observed` launches edge. An MCP-looking descendant with no config entry becomes an observed-only `mcp_server`.
-4. **HTTP MCP servers:** configured servers with a localhost URL are marked running when something listens on that port; agents with an established connection to it get a `connects_to` edge. Unknown MCP-looking listeners are reported too.
-5. **Edge states:** every edge is `configured` (a config file says so), `observed` (the process table shows it) or `both`.
+2. **Editor extensions:** below a running editor process, a process that runs code from an extension's directory, or that has a helper name listed for the extension in `registry/extensions.yaml` (GitHub Copilot: `copilot-runtime`, `copilot-language-server`), marks that extension `running`. The same helper name outside the editor does not count.
+3. **Unknown agents:** see the next section.
+4. **MCP servers:** descendants of each agent process (up to depth 5) are matched against that agent's configured stdio servers (by package name, command and first argument). A match marks the server `running` and adds an `observed` launches edge. An MCP-looking descendant with no config entry becomes an observed-only `mcp_server`.
+5. **HTTP MCP servers:** configured servers with a localhost URL are marked running when something listens on that port; agents with an established connection to it get a `connects_to` edge. Unknown MCP-looking listeners are reported too.
+6. **Edge states:** every edge is `configured` (a config file says so), `observed` (the process table shows it) or `both`.
 
 ## How an agent is recognized
 
@@ -131,7 +139,15 @@ An agent found by behaviour is named after its script or program (`triage (pytho
 
 - **Stable IDs:** `id = first 32 hex of sha256(kind + NUL + identity_key)`. Identity keys are natural keys: the registry id for an agent, `exe:<path>` for an executable, `mcp|<agent>|<scope>|<file>|<key path>` for a configured server, the file path for a config. Rescans therefore update entities instead of duplicating them.
 - **Merging:** scanners can describe the same entity (the config scanner sees Claude Code's settings, the executable scanner its binary, the process scanner that it runs). The builder merges by ID: the strongest status wins (`running` > `disabled` > `present` > `missing`, so a server disabled in its config stays disabled even though its file is present), lists are unioned, and evidence from every scanner is kept.
-- **Evidence:** every entity and edge carries `evidence[]`: which scanner, what fact, its basis (`observed`, `inferred`, `declared`), and where (file + key path, or PID). `thrianta inventory show <name>` prints it all.
+- **Evidence:** every entity and edge carries `evidence[]`: which scanner, what fact, its basis, and where (file + key path, or PID). The basis is one of three words; the CLI prints the plain form:
+
+  | JSON | CLI | Meaning |
+  |---|---|---|
+  | `observed` | seen | Thrianta saw it directly: the file exists, the process runs. |
+  | `declared` | stated | A config file, manifest or you say so; Thrianta did not see it happen. |
+  | `inferred` | deduced | Concluded by a rule (a path pattern, a process that starts MCP servers). Usually right, can be wrong. |
+
+  `thrianta inventory show <name>` prints all of it.
 - **Coverage:** every gap is a `coverage` entry (`complete`, `partial`, `unavailable`) with a reason, e.g. unreadable directories, unverified registry paths, processes whose executable could not be read, and things never inspected (process environments, OS keychains, remote MCP traffic).
 
 ## Secret handling
@@ -180,6 +196,7 @@ What Thrianta assumes: it runs as you, on your machine. Config files, extension 
 Honest coverage means stating these; each also appears in `thrianta coverage`.
 
 - **Behavioural detection sees the process table only.** A custom program that calls a remote model API directly, without MCP, a known framework on its command line, or a local model runtime, is not identified as an agent. Register it by hand.
+- **Extensions without their own process:** an editor extension is marked running only when it has a process of its own (Copilot does). One that runs entirely inside the editor's shared extension host (Cline, for example) shows as `present` even while in use.
 - **Remote traffic is not attributed** (which process talks to which remote MCP server or model API). That needs the egress proxy (Phase 3).
 - **macOS sockets:** localhost listeners and connections are not inspected on macOS, because the only available non-cgo source runs `lsof`. HTTP MCP servers there are never marked running.
 - **Other users' processes:** without privileges, their executable paths and command lines are unreadable; this is counted and reported.

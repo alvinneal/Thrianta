@@ -11,7 +11,7 @@
           "type": "array"
         },
         "category": {
-          "description": "Executable or tool category (agent, shell, vcs, ...); for inferred agents \"unrecognized\" or \"framework:\u003cname\u003e\".",
+          "description": "Programs: agent, editor, mcp_runtime, code_hosting, container, cloud_cli, database_client, model_runtime, llm_cli. Extensions: ai_agent (is an agent) or ai_tools (only gives tools to agents). Agents found by behaviour: unrecognized or framework:\u003cname\u003e.",
           "type": "string"
         },
         "command": {

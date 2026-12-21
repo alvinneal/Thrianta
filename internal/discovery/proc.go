@@ -222,6 +222,7 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 		}
 	}
 
+	markRunningExtensions(b, in, prior, procs, children, matches)
 	inferAgents(b, snap, procs, pids, matches, agentOfPID, runtimeOfPID)
 
 	// descendants of agent processes
@@ -364,8 +365,9 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 		b.cover(scannerProc, "processes", contracts.CoverageComplete, fmt.Sprintf("%d processes inspected", len(snap.Processes)))
 	}
 	b.cover(scannerProc, "unrecognized-agents", contracts.CoveragePartial, "agents without a registry entry are identified only by behaviour visible in the process table: starting an MCP server, running a known agent framework, or connecting to a local model runtime; a custom program that calls a remote model API directly is not identified")
+	b.cover(scannerProc, "editor-extensions", contracts.CoveragePartial, "an editor extension is marked running only when it has a process of its own (e.g. Copilot's copilot-runtime); extensions that run entirely inside the editor's shared extension host stay 'present' even while in use")
 	b.cover(scannerProc, "process-environment", contracts.CoverageUnavailable, "process environments are never read (they hold secrets); credentials passed to running agents via env are not visible")
-	b.cover(scannerProc, "remote-mcp-traffic", contracts.CoverageUnavailable, "connections to remote (non-localhost) MCP servers are not attributed in Phase 1")
+	b.cover(scannerProc, "remote-mcp-traffic", contracts.CoverageUnavailable, "which agent talks to which remote (non-localhost) MCP server or model API is not tracked yet; that needs the planned network proxy")
 	return b.result(), nil
 }
 

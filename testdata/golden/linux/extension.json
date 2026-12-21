@@ -11,8 +11,8 @@
       "path": "/usr/share/code/resources/app/extensions/copilot",
       "sha256": "3bf72a97b553e86c85abccaa2ae748ba3c503251a9aba98ce4c195243a10d069",
       "attributes": {
-        "registry_id": "vscode",
-        "category": "vscode",
+        "registry_id": "github.copilot-chat",
+        "category": "ai_agent",
         "scope": "builtin",
         "publisher": "GitHub",
         "contributes": [
@@ -69,7 +69,7 @@
       "path": "/home/alice/.vscode/extensions/acme.mcp-helper-0.1.0",
       "sha256": "4f001a86045085f338aed1532b4e40d30ba1143434e2166dd22fcc119b98ea4f",
       "attributes": {
-        "category": "vscode",
+        "category": "ai_tools",
         "scope": "user",
         "publisher": "acme",
         "contributes": [
@@ -192,8 +192,8 @@
       "path": "/home/alice/.vscode/extensions/anthropic.claude-code-2.1.300",
       "sha256": "6c7cc5674d29764b33c2adf7d214b3fc8d4675e7ee47fbf4762298482818c609",
       "attributes": {
-        "registry_id": "claude-code",
-        "category": "vscode",
+        "registry_id": "anthropic.claude-code",
+        "category": "ai_agent",
         "scope": "user",
         "publisher": "Anthropic"
       },

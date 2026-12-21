@@ -33,6 +33,6 @@ func listSockets(ctx context.Context, snap *ProcessSnapshot) {
 		}
 	}
 	if noPID > 0 {
-		snap.Gaps = append(snap.Gaps, fmt.Sprintf("owning process unknown for %d tcp sockets (insufficient privilege)", noPID))
+		snap.Gaps = append(snap.Gaps, fmt.Sprintf("the owner of %d network connections cannot be identified without administrator rights", noPID))
 	}
 }

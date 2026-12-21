@@ -366,29 +366,6 @@
       ]
     },
     {
-      "id": "d859d1eb89d7e0a2128716a1b1c9b6b9",
-      "kind": "executable",
-      "identity_key": "exe:/usr/bin/bash",
-      "name": "bash",
-      "status": "running",
-      "origin": "detected",
-      "attributes": {
-        "pids": [
-          103
-        ]
-      },
-      "evidence": [
-        {
-          "scanner": "process",
-          "fact": "process running from this executable",
-          "basis": "observed",
-          "ref": {
-            "pid": 103
-          }
-        }
-      ]
-    },
-    {
       "id": "e2839181cdeb4ffef4eda85a06b21bc3",
       "kind": "mcp_server",
       "identity_key": "mcp|claude-code|user|/home/alice/.claude.json|mcpServers.filesystem",
@@ -569,6 +546,12 @@
   "coverage": [
     {
       "scanner": "process",
+      "scope": "editor-extensions",
+      "status": "partial",
+      "reason": "an editor extension is marked running only when it has a process of its own (e.g. Copilot's copilot-runtime); extensions that run entirely inside the editor's shared extension host stay 'present' even while in use"
+    },
+    {
+      "scanner": "process",
       "scope": "process-environment",
       "status": "unavailable",
       "reason": "process environments are never read (they hold secrets); credentials passed to running agents via env are not visible"
@@ -583,7 +566,7 @@
       "scanner": "process",
       "scope": "remote-mcp-traffic",
       "status": "unavailable",
-      "reason": "connections to remote (non-localhost) MCP servers are not attributed in Phase 1"
+      "reason": "which agent talks to which remote (non-localhost) MCP server or model API is not tracked yet; that needs the planned network proxy"
     },
     {
       "scanner": "process",

@@ -83,7 +83,7 @@
       "path": "/usr/bin/git",
       "sha256": "05aa1e0733bd60593feeb3c29cffe5cd243c40ca29d20946d143081e0df507c2",
       "attributes": {
-        "category": "vcs"
+        "category": "code_hosting"
       },
       "evidence": [
         {
@@ -115,7 +115,7 @@
       "path": "/usr/bin/node",
       "sha256": "78c1255dad28dd0797fafa8d1a400b4697f1032ef9847063058f5034a335eb8c",
       "attributes": {
-        "category": "package_manager"
+        "category": "mcp_runtime"
       },
       "evidence": [
         {
@@ -197,7 +197,7 @@
       "path": "/usr/bin/npx",
       "sha256": "89771cc678c760859f9570a76c37e905da1c0ae2c5cd6934ef3ba5d31aedc541",
       "attributes": {
-        "category": "package_manager"
+        "category": "mcp_runtime"
       },
       "evidence": [
         {
@@ -405,38 +405,6 @@
           "basis": "inferred",
           "ref": {
             "file": "/home/alice/.local/share/pipx/venvs/aider-chat/bin/aider"
-          }
-        }
-      ]
-    },
-    {
-      "id": "d859d1eb89d7e0a2128716a1b1c9b6b9",
-      "kind": "executable",
-      "identity_key": "exe:/usr/bin/bash",
-      "name": "bash",
-      "status": "present",
-      "origin": "detected",
-      "install_origin": "system_package",
-      "path": "/usr/bin/bash",
-      "sha256": "a32f81d3023cf6a4ce8d00e6bd64574b112ab71b42818dd6448633b669c921ee",
-      "attributes": {
-        "category": "shell"
-      },
-      "evidence": [
-        {
-          "scanner": "executable",
-          "fact": "found on PATH",
-          "basis": "observed",
-          "ref": {
-            "file": "/usr/bin/bash"
-          }
-        },
-        {
-          "scanner": "executable",
-          "fact": "install origin system_package: path is in a distribution-managed directory /usr/bin/",
-          "basis": "inferred",
-          "ref": {
-            "file": "/usr/bin/bash"
           }
         }
       ]

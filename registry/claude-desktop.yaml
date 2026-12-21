@@ -22,4 +22,4 @@ coverage_notes:
     reason: "no verified process identity for the desktop app; running state is not detected"
   - scope: "claude-desktop:extensions"
     status: unavailable
-    reason: "desktop extensions (bundled MCP servers) are not parsed in Phase 1"
+    reason: "desktop extensions (bundled MCP servers) are not read yet"

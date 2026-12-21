@@ -11,8 +11,8 @@
       "path": "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/copilot",
       "sha256": "068afd320ff20d388c89496103c22e352c3af200d9523c4add84edccd6d0c283",
       "attributes": {
-        "registry_id": "vscode",
-        "category": "vscode",
+        "registry_id": "github.copilot-chat",
+        "category": "ai_agent",
         "scope": "builtin",
         "publisher": "GitHub",
         "contributes": [
@@ -128,7 +128,7 @@
       "path": "/usr/bin/git",
       "sha256": "e4e357c63a230235c5669883bad33515f7faade64270021a6be7e2dd61e1db90",
       "attributes": {
-        "category": "vcs"
+        "category": "code_hosting"
       },
       "evidence": [
         {
@@ -160,7 +160,7 @@
       "path": "/opt/homebrew/bin/node",
       "sha256": "78c1255dad28dd0797fafa8d1a400b4697f1032ef9847063058f5034a335eb8c",
       "attributes": {
-        "category": "package_manager",
+        "category": "mcp_runtime",
         "resolved_path": "/opt/homebrew/Cellar/node/23.1.0/bin/node"
       },
       "evidence": [
@@ -889,8 +889,8 @@
       "path": "/Users/alice/.vscode/extensions/openai.chatgpt-1.0.0",
       "sha256": "ecbb0495ba45925e82d56a88306eed6024a24a5b6d72b22e19a114784e40cb6c",
       "attributes": {
-        "registry_id": "codex",
-        "category": "vscode",
+        "registry_id": "openai.chatgpt",
+        "category": "ai_agent",
         "scope": "user",
         "publisher": "openai"
       },
@@ -1108,38 +1108,6 @@
           "ref": {
             "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json",
             "key": "mcpServers.slack.args"
-          }
-        }
-      ]
-    },
-    {
-      "id": "f58beb57eb41925699b19dbd38288213",
-      "kind": "executable",
-      "identity_key": "exe:/bin/zsh",
-      "name": "zsh",
-      "status": "present",
-      "origin": "detected",
-      "install_origin": "system_package",
-      "path": "/bin/zsh",
-      "sha256": "2f883bfa2ddd083e1e2f6f4b502663cba0f123b1863fa98fd95f4781e5fc0ad9",
-      "attributes": {
-        "category": "shell"
-      },
-      "evidence": [
-        {
-          "scanner": "executable",
-          "fact": "found on PATH",
-          "basis": "observed",
-          "ref": {
-            "file": "/bin/zsh"
-          }
-        },
-        {
-          "scanner": "executable",
-          "fact": "install origin system_package: path is in a system directory /bin/",
-          "basis": "inferred",
-          "ref": {
-            "file": "/bin/zsh"
           }
         }
       ]
@@ -1769,30 +1737,32 @@
     {
       "scanner": "config",
       "scope": "agent:claude-code",
-      "status": "complete"
+      "status": "complete",
+      "reason": "config found and read"
     },
     {
       "scanner": "config",
       "scope": "agent:claude-desktop",
-      "status": "complete"
+      "status": "complete",
+      "reason": "config found and read"
     },
     {
       "scanner": "config",
       "scope": "agent:codex",
       "status": "partial",
-      "reason": "1 of 4 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 1 of 4 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:copilot-cli",
       "status": "complete",
-      "reason": "no config found at any known location"
+      "reason": "not found at any known config location"
     },
     {
       "scanner": "config",
       "scope": "agent:cursor",
       "status": "partial",
-      "reason": "5 of 5 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "not found; 5 of 5 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
@@ -1804,24 +1774,25 @@
       "scanner": "config",
       "scope": "agent:github-cli",
       "status": "partial",
-      "reason": "2 of 2 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "not found; 2 of 2 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:ollama",
-      "status": "complete"
+      "status": "complete",
+      "reason": "config found and read"
     },
     {
       "scanner": "config",
       "scope": "agent:opencode",
       "status": "partial",
-      "reason": "3 of 7 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "not found; 3 of 7 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:vscode",
       "status": "partial",
-      "reason": "3 of 7 config path templates are not verified against vendor docs; installs elsewhere may be missed"
+      "reason": "config found and read; 3 of 7 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
@@ -1833,13 +1804,13 @@
       "scanner": "config",
       "scope": "claude-code:plugins",
       "status": "unavailable",
-      "reason": "MCP servers and hooks bundled in Claude Code plugins (~/.claude/plugins) are not parsed in Phase 1"
+      "reason": "MCP servers and hooks bundled in Claude Code plugins (~/.claude/plugins) are not read yet"
     },
     {
       "scanner": "config",
       "scope": "claude-desktop:extensions",
       "status": "unavailable",
-      "reason": "desktop extensions (bundled MCP servers) are not parsed in Phase 1"
+      "reason": "desktop extensions (bundled MCP servers) are not read yet"
     },
     {
       "scanner": "config",
@@ -1857,7 +1828,7 @@
       "scanner": "config",
       "scope": "gemini-cli:extensions",
       "status": "unavailable",
-      "reason": "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not parsed in Phase 1"
+      "reason": "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not read yet"
     },
     {
       "scanner": "config",
@@ -1869,13 +1840,13 @@
       "scanner": "config",
       "scope": "projects",
       "status": "partial",
-      "reason": "project-scoped configs were checked in 1 project dir(s) known from agent state or --project; other projects are not visible"
+      "reason": "project configs (.mcp.json, .vscode/mcp.json, ...) were read in 1 project folder(s) known from agent state or --project; other projects are not visible"
     },
     {
       "scanner": "credential",
       "scope": "environment",
       "status": "partial",
-      "reason": "1 credential-named variables found in the scanning user's environment; agents started elsewhere (services, other shells, IDEs) may have different environments"
+      "reason": "1 credential-named variable(s) found in your environment (names only); agents started elsewhere (services, other shells, editors) may see different ones"
     },
     {
       "scanner": "credential",
@@ -1915,6 +1886,12 @@
     },
     {
       "scanner": "process",
+      "scope": "editor-extensions",
+      "status": "partial",
+      "reason": "an editor extension is marked running only when it has a process of its own (e.g. Copilot's copilot-runtime); extensions that run entirely inside the editor's shared extension host stay 'present' even while in use"
+    },
+    {
+      "scanner": "process",
       "scope": "process-environment",
       "status": "unavailable",
       "reason": "process environments are never read (they hold secrets); credentials passed to running agents via env are not visible"
@@ -1929,7 +1906,7 @@
       "scanner": "process",
       "scope": "remote-mcp-traffic",
       "status": "unavailable",
-      "reason": "connections to remote (non-localhost) MCP servers are not attributed in Phase 1"
+      "reason": "which agent talks to which remote (non-localhost) MCP server or model API is not tracked yet; that needs the planned network proxy"
     },
     {
       "scanner": "process",

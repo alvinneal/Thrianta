@@ -137,10 +137,19 @@ func TestCoverageCommand(t *testing.T) {
 	fx := testfixture.Load(t, "linux")
 	mustRun(t, fixtureApp(t, dd, fx, nil), "scan")
 	r := mustRun(t, fixtureApp(t, dd, fx, nil), "coverage")
-	for _, want := range []string{"UNAVAILABLE", "PARTIAL", "permission denied", "mcp-tools", "process-environment", "not verified against vendor docs"} {
+	for _, want := range []string{"NOT INSPECTED", "PARTLY INSPECTED", "permission denied", "Tools inside each MCP server", "Environment of running programs",
+		"not confirmed in vendor docs", "Cursor", "Claude Code plugins", "checks were complete"} {
 		if !strings.Contains(r.out, want) {
 			t.Errorf("coverage output lacks %q", want)
 		}
+	}
+	for _, internal := range []string{"agent:", "process-environment", "mcp-tools", "Phase 1"} {
+		if strings.Contains(r.out, internal) {
+			t.Errorf("coverage output shows internal name %q", internal)
+		}
+	}
+	if r := mustRun(t, fixtureApp(t, dd, fx, nil), "coverage", "--all"); !strings.Contains(r.out, "FULLY INSPECTED") {
+		t.Error("--all must include complete checks")
 	}
 	r = mustRun(t, fixtureApp(t, dd, fx, nil), "coverage", "--json")
 	var doc struct {
@@ -152,6 +161,38 @@ func TestCoverageCommand(t *testing.T) {
 	for _, c := range doc.Coverage {
 		if c.Status != contracts.CoverageComplete && c.Reason == "" {
 			t.Errorf("non-complete coverage without a reason: %+v", c)
+		}
+	}
+}
+
+func TestInventoryListIsGroupedAndPlain(t *testing.T) {
+	dd := t.TempDir()
+	fx := testfixture.Load(t, "linux")
+	mustRun(t, fixtureApp(t, dd, fx, nil), "scan")
+	r := mustRun(t, fixtureApp(t, dd, fx, nil), "inventory", "list")
+	for _, want := range []string{"AGENTS (", "MCP SERVERS (", "CREDENTIALS (", "values are never read", "HOW FOUND", "Show them with --all", "UNPINNED"} {
+		if !strings.Contains(r.out, want) {
+			t.Errorf("list lacks %q", want)
+		}
+	}
+	for _, hidden := range []string{"PROGRAMS (", "CONFIG FILES (", "/usr/bin/git", "BASIS", "inferred"} {
+		if strings.Contains(r.out, hidden) {
+			t.Errorf("default list should not show %q", hidden)
+		}
+	}
+	all := mustRun(t, fixtureApp(t, dd, fx, nil), "inventory", "list", "--all")
+	for _, want := range []string{"PROGRAMS (", "CONFIG FILES ("} {
+		if !strings.Contains(all.out, want) {
+			t.Errorf("--all lacks %q", want)
+		}
+	}
+	if k := mustRun(t, fixtureApp(t, dd, fx, nil), "inventory", "list", "--kind", "executable"); !strings.Contains(k.out, "PROGRAMS (") || strings.Contains(k.out, "AGENTS (") {
+		t.Errorf("--kind executable: %s", k.out)
+	}
+	show := mustRun(t, fixtureApp(t, dd, fx, nil), "inventory", "show", "Claude Code")
+	for _, want := range []string{"how found:", "[seen]", "seen = observed directly"} {
+		if !strings.Contains(show.out, want) {
+			t.Errorf("show lacks %q", want)
 		}
 	}
 }

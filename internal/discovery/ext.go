@@ -24,6 +24,17 @@ const (
 // AI-related contribution points in a VS Code extension manifest.
 var aiContributions = []string{"mcpServerDefinitionProviders", "chatParticipants", "languageModelTools", "languageModelChatProviders", "chatSessions", "chatAgents"}
 
+// agentContributions make an extension an agent itself (it talks to the
+// user or drives a model). An extension with only languageModelTools or
+// mcpServerDefinitionProviders gives tools to agents but is not one.
+var agentContributions = map[string]bool{"chatParticipants": true, "languageModelChatProviders": true, "chatSessions": true, "chatAgents": true}
+
+// Extension roles, stored in Attributes.Category.
+const (
+	ExtRoleAgent = "ai_agent"
+	ExtRoleTools = "ai_tools"
+)
+
 // ExtensionScanner reads VS Code / Cursor extension manifests and reports
 // extensions that embed an agent or expose MCP servers.
 type ExtensionScanner struct{}
@@ -118,8 +129,18 @@ func (ExtensionScanner) Scan(ctx context.Context, in *Input, _ *Result) (*Result
 			ext.SHA256 = hex.EncodeToString(sum[:])
 			ext.Attributes.Publisher = m.Publisher
 			ext.Attributes.Contributes = contrib
-			ext.Attributes.RegistryID = known.Agent
-			ext.Attributes.Category = d.Product
+			if isKnown {
+				ext.Attributes.RegistryID = known.ID
+			}
+			ext.Attributes.Category = ExtRoleTools
+			if isKnown {
+				ext.Attributes.Category = ExtRoleAgent
+			}
+			for _, c := range contrib {
+				if agentContributions[c] {
+					ext.Attributes.Category = ExtRoleAgent
+				}
+			}
 			if d.Builtin {
 				ext.Attributes.Scope = "builtin"
 			} else {

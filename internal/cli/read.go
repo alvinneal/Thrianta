@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/alvinneal/Thrianta/internal/contracts"
 	"github.com/alvinneal/Thrianta/internal/inventory"
@@ -15,6 +14,7 @@ import (
 func (a *App) cmdCoverage(args []string) error {
 	fs := a.flags("coverage")
 	scanID := fs.String("scan", "", "scan id (default: latest)")
+	all := fs.Bool("all", false, "also list the checks that were complete")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -38,25 +38,7 @@ func (a *App) cmdCoverage(args []string) error {
 	if a.json {
 		return a.printJSON(map[string]any{"scan_id": id, "coverage": cov})
 	}
-	counts := map[contracts.CoverageStatus]int{}
-	for _, c := range cov {
-		counts[c.Status]++
-	}
-	fmt.Fprintf(a.Out, "Coverage for %s: %d complete, %d partial, %d unavailable\n\n", id, counts[contracts.CoverageComplete], counts[contracts.CoveragePartial], counts[contracts.CoverageUnavailable])
-	for _, st := range []contracts.CoverageStatus{contracts.CoverageUnavailable, contracts.CoveragePartial, contracts.CoverageComplete} {
-		if counts[st] == 0 {
-			continue
-		}
-		fmt.Fprintf(a.Out, "%s:\n", strings.ToUpper(string(st)))
-		tw := tabwriter.NewWriter(a.Out, 2, 4, 2, ' ', 0)
-		for _, c := range cov {
-			if c.Status == st {
-				fmt.Fprintf(tw, "  %s\t%s\t%s\n", c.Scanner, c.Scope, c.Reason)
-			}
-		}
-		tw.Flush()
-		fmt.Fprintln(a.Out)
-	}
+	renderCoverage(a.Out, id, cov, *all)
 	return nil
 }
 

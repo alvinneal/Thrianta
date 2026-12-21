@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/alvinneal/Thrianta/internal/contracts"
 )
@@ -68,6 +67,7 @@ func resolve(inv contracts.Inventory, ref string) (contracts.Entity, error) {
 func (a *App) invList(args []string) error {
 	fs := a.flags("inventory list")
 	kind := fs.String("kind", "", "filter by kind")
+	all := fs.Bool("all", false, "also show programs, config files and AI tool extensions")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -104,38 +104,14 @@ func (a *App) invList(args []string) error {
 		return a.printJSON(map[string]any{"schema_version": contracts.SchemaVersion, "scan_id": inv.ScanID, "entities": list})
 	}
 	if len(list) == 0 {
-		fmt.Fprintln(a.Out, "Inventory is empty. Run 'thrianta scan' or 'thrianta inventory add'.")
+		fmt.Fprintln(a.Out, "Nothing found. Run 'thrianta scan' or 'thrianta inventory add'.")
 		return nil
 	}
-	tw := tabwriter.NewWriter(a.Out, 2, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tKIND\tNAME\tVERSION\tSTATUS\tORIGIN\tBASIS\tPATH")
-	for _, e := range list {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.ID[:12], e.Kind, e.Name, orDash(e.Version), e.Status, e.Origin, bases(e.Evidence), orDash(e.Path))
-	}
-	tw.Flush()
-	fmt.Fprintf(a.Out, "\n%d entities", len(list))
 	if inv.ScanID != "" {
-		fmt.Fprintf(a.Out, " (last scan %s)", inv.ScanID)
+		fmt.Fprintf(a.Out, "Inventory from %s\n\n", inv.ScanID)
 	}
-	fmt.Fprintln(a.Out)
+	newView(inv).renderList(a.Out, list, *all || *kind != "")
 	return nil
-}
-
-func bases(ev []contracts.Evidence) string {
-	seen := map[contracts.Basis]bool{}
-	for _, e := range ev {
-		seen[e.Basis] = true
-	}
-	var out []string
-	for _, b := range []contracts.Basis{contracts.BasisObserved, contracts.BasisDeclared, contracts.BasisInferred} {
-		if seen[b] {
-			out = append(out, string(b))
-		}
-	}
-	if len(out) == 0 {
-		return "-"
-	}
-	return strings.Join(out, ",")
 }
 
 func (a *App) invShow(args []string) error {
@@ -181,14 +157,14 @@ func (a *App) invShow(args []string) error {
 		return a.printJSON(map[string]any{"entity": e, "edges_out": out, "edges_in": in})
 	}
 	w := a.Out
+	v := newView(inv)
 	fmt.Fprintf(w, "%s  (%s)\n", e.Name, e.Kind)
 	row := func(k, v string) {
 		if v != "" {
 			fmt.Fprintf(w, "  %-15s %s\n", k+":", v)
 		}
 	}
-	row("id", e.ID)
-	row("identity key", e.IdentityKey)
+	row("how found", v.howFound(e))
 	row("status", string(e.Status))
 	row("origin", string(e.Origin))
 	row("version", e.Version)
@@ -199,6 +175,8 @@ func (a *App) invShow(args []string) error {
 		row("first seen", e.FirstSeen.Format("2006-01-02 15:04:05Z07:00"))
 		row("last seen", e.LastSeen.Format("2006-01-02 15:04:05Z07:00"))
 	}
+	row("id", e.ID)
+	row("identity key", e.IdentityKey)
 	row("tags", strings.Join(e.Tags, ", "))
 	row("notes", e.Notes)
 	at := e.Attributes
@@ -251,7 +229,7 @@ func (a *App) invShow(args []string) error {
 	}
 	fmt.Fprintln(w, "  evidence:")
 	for _, ev := range e.Evidence {
-		fmt.Fprintf(w, "    [%s] %s: %s%s\n", ev.Basis, ev.Scanner, ev.Fact, refString(ev.Ref))
+		fmt.Fprintf(w, "    [%s] %s%s  (%s scanner)\n", basisWord(ev.Basis), ev.Fact, refString(ev.Ref), ev.Scanner)
 	}
 	edgeSec := func(title string, es []contracts.Edge, other func(contracts.Edge) string, arrow func(contracts.Edge) string) {
 		if len(es) == 0 {
@@ -259,12 +237,25 @@ func (a *App) invShow(args []string) error {
 		}
 		fmt.Fprintf(w, "  %s:\n", title)
 		for _, ed := range es {
-			fmt.Fprintf(w, "    %s %s  (%s)\n", arrow(ed), names[other(ed)], ed.State)
+			fmt.Fprintf(w, "    %s %s  (%s)\n", arrow(ed), names[other(ed)], edgeStateWords(ed.State))
 		}
 	}
-	edgeSec("edges out", out, func(x contracts.Edge) string { return x.To }, func(x contracts.Edge) string { return "--" + string(x.Relation) + "-->" })
-	edgeSec("edges in", in, func(x contracts.Edge) string { return x.From }, func(x contracts.Edge) string { return "<--" + string(x.Relation) + "--" })
+	edgeSec("links out", out, func(x contracts.Edge) string { return x.To }, func(x contracts.Edge) string { return "--" + string(x.Relation) + "-->" })
+	edgeSec("links in", in, func(x contracts.Edge) string { return x.From }, func(x contracts.Edge) string { return "<--" + string(x.Relation) + "--" })
+	fmt.Fprintf(w, "\n  [%s]\n", basisLegend)
 	return nil
+}
+
+func edgeStateWords(s contracts.EdgeState) string {
+	switch s {
+	case contracts.EdgeConfigured:
+		return "configured"
+	case contracts.EdgeObserved:
+		return "seen running"
+	case contracts.EdgeBoth:
+		return "configured and seen running"
+	}
+	return string(s)
 }
 
 func refString(r contracts.Ref) string {

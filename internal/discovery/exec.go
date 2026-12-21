@@ -286,9 +286,21 @@ var versionRE = regexp.MustCompile(`\bv?(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.\-]
 
 // inferVersion reads a version without executing anything: from a vendor
 // versions directory name or an npm package.json next to the binary.
+var leadingSemverRE = regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)(?:$|[-+_])`)
+
 func inferVersion(in *Input, resolved string) (string, contracts.Basis, string) {
 	if base := fsview.Base(resolved); exactSemverRE.MatchString(base) && strings.Contains(fsview.Dir(resolved), "version") {
 		return strings.TrimPrefix(base, "v"), contracts.BasisInferred, "versioned install directory name"
+	}
+	// .../releases/0.179.0-x86_64-unknown-linux-musl/bin/codex,
+	// .../versions/2.1.300/... : a release directory below the binary
+	segs := strings.Split(resolved, "/")
+	for i := 1; i < len(segs)-1; i++ {
+		if d := strings.ToLower(segs[i-1]); d == "releases" || d == "versions" {
+			if m := leadingSemverRE.FindStringSubmatch(segs[i]); m != nil {
+				return m[1], contracts.BasisInferred, "release directory name in the install path"
+			}
+		}
 	}
 	if i := strings.Index(resolved, "/node_modules/"); i >= 0 {
 		rest := resolved[i+len("/node_modules/"):]

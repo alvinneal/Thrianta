@@ -73,7 +73,7 @@ configs:
 coverage_notes:
   - scope: "claude-code:plugins"
     status: unavailable
-    reason: "MCP servers and hooks bundled in Claude Code plugins (~/.claude/plugins) are not parsed in Phase 1"
+    reason: "MCP servers and hooks bundled in Claude Code plugins (~/.claude/plugins) are not read yet"
   - scope: "claude-code:credentials:darwin-keychain"
     status: unavailable
     reason: "on macOS credentials are kept in the Keychain, which discovery does not inspect"

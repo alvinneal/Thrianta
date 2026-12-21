@@ -37,7 +37,7 @@
       "path": "/usr/bin/git",
       "sha256": "e4e357c63a230235c5669883bad33515f7faade64270021a6be7e2dd61e1db90",
       "attributes": {
-        "category": "vcs"
+        "category": "code_hosting"
       },
       "evidence": [
         {
@@ -69,7 +69,7 @@
       "path": "/opt/homebrew/bin/node",
       "sha256": "78c1255dad28dd0797fafa8d1a400b4697f1032ef9847063058f5034a335eb8c",
       "attributes": {
-        "category": "package_manager",
+        "category": "mcp_runtime",
         "resolved_path": "/opt/homebrew/Cellar/node/23.1.0/bin/node"
       },
       "evidence": [
@@ -245,38 +245,6 @@
           "basis": "observed",
           "ref": {
             "file": "/opt/homebrew/bin/ollama"
-          }
-        }
-      ]
-    },
-    {
-      "id": "f58beb57eb41925699b19dbd38288213",
-      "kind": "executable",
-      "identity_key": "exe:/bin/zsh",
-      "name": "zsh",
-      "status": "present",
-      "origin": "detected",
-      "install_origin": "system_package",
-      "path": "/bin/zsh",
-      "sha256": "2f883bfa2ddd083e1e2f6f4b502663cba0f123b1863fa98fd95f4781e5fc0ad9",
-      "attributes": {
-        "category": "shell"
-      },
-      "evidence": [
-        {
-          "scanner": "executable",
-          "fact": "found on PATH",
-          "basis": "observed",
-          "ref": {
-            "file": "/bin/zsh"
-          }
-        },
-        {
-          "scanner": "executable",
-          "fact": "install origin system_package: path is in a system directory /bin/",
-          "basis": "inferred",
-          "ref": {
-            "file": "/bin/zsh"
           }
         }
       ]

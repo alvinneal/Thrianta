@@ -37,7 +37,7 @@
       "path": "C:/Program Files/nodejs/node.exe",
       "sha256": "6dd72337b3f608b866164b9766365748afc108ea96f1ccbec55830dc346bc973",
       "attributes": {
-        "category": "package_manager"
+        "category": "mcp_runtime"
       },
       "evidence": [
         {
@@ -69,7 +69,7 @@
       "path": "C:/Program Files/nodejs/npx.cmd",
       "sha256": "30d7eb8b48e35acc9e9e80ff1a9dcc4a401bb26d12ef407a1143bee571414798",
       "attributes": {
-        "category": "package_manager"
+        "category": "mcp_runtime"
       },
       "evidence": [
         {
@@ -159,7 +159,7 @@
       "path": "C:/Program Files/Git/cmd/git.exe",
       "sha256": "e0e14aaf4c74d8f2558d0a46fe30070bf5e213f0234b7b62aa29235cb0c21dc6",
       "attributes": {
-        "category": "vcs"
+        "category": "code_hosting"
       },
       "evidence": [
         {

@@ -174,12 +174,16 @@ func (ConfigScanner) Scan(ctx context.Context, in *Input, _ *Result) (*Result, e
 		case len(st.problems) > 0:
 			run.b.cover(scannerConfig, scope, contracts.CoveragePartial, strings.Join(st.problems, "; "))
 		case st.unverified > 0 && !e.Manual:
+			state := "config found and read"
+			if !st.found {
+				state = "not found"
+			}
 			run.b.cover(scannerConfig, scope, contracts.CoveragePartial,
-				fmt.Sprintf("%d of %d config path templates are not verified against vendor docs; installs elsewhere may be missed", st.unverified, st.checked))
+				fmt.Sprintf("%s; %d of %d config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed", state, st.unverified, st.checked))
 		case !st.found:
-			run.b.cover(scannerConfig, scope, contracts.CoverageComplete, "no config found at any known location")
+			run.b.cover(scannerConfig, scope, contracts.CoverageComplete, "not found at any known config location")
 		default:
-			run.b.cover(scannerConfig, scope, contracts.CoverageComplete, "")
+			run.b.cover(scannerConfig, scope, contracts.CoverageComplete, "config found and read")
 		}
 		for _, n := range e.CoverageNotes {
 			if len(n.OS) > 0 && !contains(n.OS, in.OS) {
@@ -189,7 +193,7 @@ func (ConfigScanner) Scan(ctx context.Context, in *Input, _ *Result) (*Result, e
 		}
 	}
 	run.b.cover(scannerConfig, "projects", contracts.CoveragePartial,
-		fmt.Sprintf("project-scoped configs were checked in %d project dir(s) known from agent state or --project; other projects are not visible", len(projects)))
+		fmt.Sprintf("project configs (.mcp.json, .vscode/mcp.json, ...) were read in %d project folder(s) known from agent state or --project; other projects are not visible", len(projects)))
 	run.b.cover(scannerConfig, "mcp-tools", contracts.CoverageUnavailable,
 		"the tools each MCP server exposes are not enumerated: that requires starting the server, which discovery never does")
 	return run.b.result(), nil

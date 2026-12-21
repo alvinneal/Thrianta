@@ -14,9 +14,15 @@ tools:
   - {category: agent, names: [claude, codex, opencode, gemini, copilot, cursor-agent], probe: true}
   - {category: editor, names: [code, code-insiders, codium, cursor, windsurf, zed]}
   - {category: model_runtime, names: [ollama], probe: true}
-  - {category: shell, names: [bash, zsh, fish, sh, dash, ksh, nu, pwsh, powershell], probe: false}
-  - {category: vcs, names: [git, gh, glab, hg], probe: true}
-  - {category: package_manager, names: [npm, npx, pnpm, yarn, bun, deno, pip, pip3, pipx, uv, uvx, cargo, brew, dnf, rpm, apt, flatpak, snap, winget, go, node, python3, python], probe: true}
+  # Programs below are not agents. They are recorded because they decide
+  # what an agent can do or what an MCP server runs: the runtimes and
+  # package runners MCP servers launch through (an unpinned 'npx' server is
+  # linked to the npx it uses), and the tools that reach code hosting,
+  # containers, cloud accounts and databases. Shells and OS package
+  # managers (bash, rpm, dnf, apt, ...) are deliberately not listed: every
+  # machine has them, so they add noise without telling you anything.
+  - {category: mcp_runtime, names: [node, npx, bun, bunx, deno, python3, python, uv, uvx, pipx, pnpm, yarn], probe: true}
+  - {category: code_hosting, names: [git, gh, glab], probe: true}
   - {category: container, names: [docker, podman, nerdctl, kubectl, helm], probe: true}
   - {category: cloud_cli, names: [aws, gcloud, az, doctl, flyctl, vercel, terraform, heroku], probe: true}
   - {category: database_client, names: [psql, mysql, sqlite3, redis-cli, mongosh, sqlcmd], probe: true}

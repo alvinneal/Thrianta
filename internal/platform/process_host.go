@@ -52,10 +52,10 @@ func (hostLister) List(ctx context.Context) (ProcessSnapshot, error) {
 		snap.Processes = append(snap.Processes, pr)
 	}
 	if exeDenied > 0 {
-		snap.Gaps = append(snap.Gaps, fmt.Sprintf("executable path unreadable for %d processes (insufficient privilege; usually other users' processes)", exeDenied))
+		snap.Gaps = append(snap.Gaps, fmt.Sprintf("%d processes belong to other users or the system, and their program paths cannot be read without administrator rights", exeDenied))
 	}
 	if cmdDenied > 0 {
-		snap.Gaps = append(snap.Gaps, fmt.Sprintf("command line unreadable for %d processes (insufficient privilege)", cmdDenied))
+		snap.Gaps = append(snap.Gaps, fmt.Sprintf("%d processes' command lines cannot be read without administrator rights", cmdDenied))
 	}
 	listSockets(ctx, &snap)
 	sort.Slice(snap.Processes, func(i, j int) bool { return snap.Processes[i].PID < snap.Processes[j].PID })

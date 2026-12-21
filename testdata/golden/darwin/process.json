@@ -157,6 +157,12 @@
   "coverage": [
     {
       "scanner": "process",
+      "scope": "editor-extensions",
+      "status": "partial",
+      "reason": "an editor extension is marked running only when it has a process of its own (e.g. Copilot's copilot-runtime); extensions that run entirely inside the editor's shared extension host stay 'present' even while in use"
+    },
+    {
+      "scanner": "process",
       "scope": "process-environment",
       "status": "unavailable",
       "reason": "process environments are never read (they hold secrets); credentials passed to running agents via env are not visible"
@@ -171,7 +177,7 @@
       "scanner": "process",
       "scope": "remote-mcp-traffic",
       "status": "unavailable",
-      "reason": "connections to remote (non-localhost) MCP servers are not attributed in Phase 1"
+      "reason": "which agent talks to which remote (non-localhost) MCP server or model API is not tracked yet; that needs the planned network proxy"
     },
     {
       "scanner": "process",
