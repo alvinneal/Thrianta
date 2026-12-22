@@ -1,6 +1,6 @@
 # Thrianta architecture (Phase 1: discovery and inventory)
 
-This document explains exactly how Thrianta finds AI agents on a machine, what it reads to do so, what it refuses to do, and how the results are stored. It describes the code as it is; where a behaviour is a heuristic or has a known blind spot, it says so.
+This document explains exactly how Thrianta finds AI agents on a machine, what it reads to do so, what it refuses to do, and how the results are stored. It describes the code as it is; where a behaviour is a heuristic or has a known blind spot, it says so. What is specific to macOS is in [MACOS.md](MACOS.md).
 
 - [Tech stack](#tech-stack)
 - [Code map](#code-map)
@@ -104,7 +104,7 @@ MCP server providers become `mcp_server` entities with an `exposes` edge. Whethe
 
 ### 3. Executable scanner (`exec.go`)
 
-Looks for the binaries named in the registry and `registry/tools.yaml` on `PATH` and known bin dirs, honouring `PATHEXT` on Windows. For each: path, symlink target, SHA-256, install origin inferred from the path (`vendor_installer`, `npm`, `pip`, `cargo`, `brew`, `system_package`), and version from the install path or package manifest. On macOS it also looks for the registry's applications in `/Applications` and `~/Applications` and reads their version from `Info.plist`. With `--probe-versions` only, allowlisted programs are run as `<absolute path> --version` (see [Security model](#security-model)).
+Looks for the binaries named in the registry and `registry/tools.yaml` on `PATH` and known bin dirs, honouring `PATHEXT` on Windows. For each: path, symlink target, SHA-256, install origin inferred from the path (`vendor_installer`, `npm`, `pip`, `cargo`, `brew`, `system_package`), and version from the install path or package manifest. On macOS it also looks for the registry's applications in `/Applications` and `~/Applications` and reads their bundle identifier and version from `Info.plist`. With `--probe-versions` only, allowlisted programs are run as `<absolute path> --version` (see [Security model](#security-model)).
 
 Besides agent CLIs, it records the programs that decide what an agent with shell access can reach: code hosting (`git`, `gh`, `glab`), containers (`docker`, `podman`, `kubectl`, `helm`), cloud CLIs, database clients, and the runtimes MCP servers launch through (`node`, `npx`, `python`, `uv`, `uvx`, `pipx`, ...), which is how an unpinned `npx` server is linked to the `npx` it runs. Shells and OS package managers are deliberately not recorded: every machine has them. These programs are hidden from the default `inventory list`.
 
@@ -117,7 +117,7 @@ Checks the scanning user's environment for credential-named variables (`*_API_KE
 Takes one snapshot of the process table: PID, parent PID, name, executable path, command line (redacted immediately), user; plus TCP listeners and localhost connections (Linux: `/proc`; Windows: iphlpapi; macOS: libproc). It never reads process environments or memory. Then:
 
 1. **Known agents:** a process whose name, executable or script (`node .../codex.js`, `python -m aider`) matches a registry entry, a manual entry or a `tools.yaml` agent name marks that agent `running`, with its PIDs. A running binary that differs from the one on `PATH` (e.g. an old version still running after an auto-update) becomes its own executable entity.
-   On macOS a desktop application is recognized by its application folder (`mac_apps` in the registry), compared exactly. `Claude.app` is Claude Desktop even though its program is called `Claude`; any other application that differs from an agent's program name only in case (`Codex.app` runs `Codex`) is not counted as that agent and is named in coverage.
+   On macOS a desktop application is recognized by its bundle identifier (`mac_bundle_ids` in the registry), or else by its folder name (`mac_apps`), compared exactly. `Claude.app` is Claude Desktop even though its program is called `Claude`; any other application that differs from an agent's program name only in case (`Codex.app` runs `Codex`) is not counted as that agent and is named in coverage.
 2. **Editor extensions:** below a running editor process, a process that runs code from an extension's directory, or that has a helper name listed for the extension in `registry/extensions.yaml` (GitHub Copilot: `copilot-runtime`, `copilot-language-server`), marks that extension `running`. The same helper name outside the editor does not count.
 3. **Unknown agents:** see the next section.
 4. **MCP servers:** descendants of each agent process (up to depth 5) are matched against that agent's configured stdio servers (by package name, command and first argument). A match marks the server `running` and adds an `observed` launches edge. An MCP-looking descendant with no config entry becomes an observed-only `mcp_server`.
@@ -229,7 +229,7 @@ Honest coverage means stating these; each also appears in `thrianta coverage`.
 - **Extensions without their own process:** an editor extension is marked running only when it has a process of its own (Copilot does). One that runs entirely inside the editor's shared extension host (Cline, for example) shows as `present` even while in use.
 - **Remote traffic is not attributed** (which process talks to which remote MCP server or model API). That needs the egress proxy (Phase 3).
 - **macOS sockets:** macOS shows a process's connections only to its own user and to root, so servers run by other users are not seen; the number of such processes is reported.
-- **macOS applications:** they are recognized by folder name (`Claude.app`), so a renamed application is missed.
+- **macOS applications:** they are recognized by bundle identifier or folder name; see [MACOS.md](MACOS.md#known-limits).
 - **Other users' processes:** without privileges, their executable paths and command lines are unreadable; this is counted and reported.
 - **Not parsed yet:** OS keychains, Claude Code plugins, Claude Desktop extensions, Gemini CLI extensions, and the tools each MCP server exposes (which would require starting the server).
 - **Registry accuracy:** locations marked `verified: false` (Cursor, some VS Code and OpenCode paths) are checked but may be incomplete.

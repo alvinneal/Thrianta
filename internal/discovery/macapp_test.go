@@ -2,10 +2,13 @@ package discovery
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/alvinneal/Thrianta/internal/contracts"
+	"github.com/alvinneal/Thrianta/internal/fsview"
 	"github.com/alvinneal/Thrianta/internal/platform"
 	"github.com/alvinneal/Thrianta/internal/runner"
 )
@@ -32,8 +35,8 @@ func TestMacAppsInstalled(t *testing.T) {
 	if e := a["Visual Studio Code"]; e.Path != vscodeApp || e.Version != "1.110.0" {
 		t.Errorf("VS Code: %+v", e)
 	}
-	if _, ok := a["Cursor"]; ok {
-		t.Error("Cursor is not installed")
+	if e := a["Cursor"]; e.Path != "/Users/alice/Applications/Renamed Editor.app" || e.Status != contracts.StatusPresent {
+		t.Errorf("Cursor in a renamed folder: %+v", e)
 	}
 }
 
@@ -146,16 +149,71 @@ func TestMacProbeSkipsXcodeStubs(t *testing.T) {
 	}
 }
 
-func TestPlistVersion(t *testing.T) {
+// Vendors rename applications: Cursor 3.x ships as "Grok Build.app", whose
+// program and bundle identifier are still Cursor's.
+func TestMacAppRecognizedByBundleID(t *testing.T) {
+	const app = "/Users/alice/Applications/Renamed Editor.app"
+	r := runMac(t, platform.ProcessSnapshot{Processes: []platform.Process{
+		proc(1, 0, "/sbin/launchd", "/sbin/launchd"),
+		proc(10, 1, app+"/Contents/MacOS/Cursor", app+"/Contents/MacOS/Cursor"),
+	}})
+	e := agentsByCategory(r)["Cursor"]
+	if e.Status != contracts.StatusRunning || e.Path != app || e.Version != "3.35.11" {
+		t.Errorf("Cursor: %+v", e)
+	}
+}
+
+func TestMacInstallLayouts(t *testing.T) {
+	r := runMac(t, platform.ProcessSnapshot{})
+	for name, want := range map[string]struct {
+		version string
+		origin  contracts.InstallOrigin
+	}{
+		"aider":    {"0.86.1", contracts.InstallPip},
+		"amp":      {"", contracts.InstallUnknown}, // curl installer, ~/.amp/bin
+		"droid":    {"", contracts.InstallUnknown}, // curl installer, confirmed by ~/.factory
+		"OpenCode": {"", contracts.InstallVendorInstaller},
+		"crush":    {"1.1.0", contracts.InstallBrew},
+	} {
+		e, ok := agentsByCategory(r)[name]
+		if !ok || e.Version != want.version || e.InstallOrigin != want.origin {
+			t.Errorf("%s: found=%v version=%q origin=%q", name, ok, e.Version, e.InstallOrigin)
+		}
+	}
+	if e := find(r, contracts.KindExecutable, "ollama"); e == nil || e.Version != "0.9.0" {
+		t.Errorf("Homebrew version: %+v", e)
+	}
+}
+
+func TestReadAppInfoRejectsOddValues(t *testing.T) {
+	for v, want := range map[string]string{"1.2.3": "1.2.3", "1.2 \x1b[31m": "", "latest": "", "": ""} {
+		root := t.TempDir()
+		dir := filepath.Join(root, "Applications", "A.app", "Contents")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := "<plist><dict><key>CFBundleIdentifier</key><string>bad id\n</string><key>CFBundleShortVersionString</key><string>" + v + "</string></dict></plist>"
+		if err := os.WriteFile(filepath.Join(dir, "Info.plist"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		info, ok := readAppInfo(&Input{FS: &fsview.Rooted{Root: root}}, "/Applications/A.app")
+		if !ok || info.version != want || info.bundleID != "" {
+			t.Errorf("version %q: %+v %v, want %q", v, info, ok, want)
+		}
+	}
+}
+
+func TestPlistStrings(t *testing.T) {
 	const k = "<plist><dict><key>CFBundleShortVersionString</key>"
 	for in, want := range map[string]string{
-		k + "<string>1.2.3</string></dict></plist>":        "1.2.3",
-		k + "<string>1.2 \x1b[31m</string></dict></plist>": "",
-		k + "<string>latest</string></dict></plist>":       "",
-		"bplist00\xd4\x01\x02":                             "", "": "", k: "",
+		k + "<string>1.2.3</string></dict></plist>": "1.2.3",
+		// a non-string value must not pair the key with a later string
+		k + "<integer>1</integer><string>9</string></dict></plist>":                                                               "",
+		"<plist><dict><key>Other</key><array><string>7</string></array><key>CFBundleShortVersionString</key><string>2.0</string>": "2.0",
+		"bplist00\xd4\x01\x02": "", "": "", k: "",
 	} {
-		if got := plistVersion([]byte(in)); got != want {
-			t.Errorf("plistVersion(%q) = %q, want %q", in, got, want)
+		if got := plistStrings([]byte(in), "CFBundleShortVersionString")["CFBundleShortVersionString"]; got != want {
+			t.Errorf("plistStrings(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

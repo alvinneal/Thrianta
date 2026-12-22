@@ -4,7 +4,8 @@ kind: integration
 binaries: [ollama]
 process_names: [ollama]
 mac_apps: ["Ollama.app"]
-mac_apps_source: "standard macOS application folder; not confirmed on a Mac"
+mac_bundle_ids: [com.electron.ollama]
+mac_apps_source: "Info.plist of the official Ollama-darwin.zip 0.40.25, checked 2026-12-22"
 supports_hooks: "false"
 hook_mechanism: "local model runtime; no agent hooks"
 verified: true

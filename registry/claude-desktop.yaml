@@ -3,7 +3,8 @@ name: Claude Desktop
 kind: agent
 binaries: []
 mac_apps: ["Claude.app"]
-mac_apps_source: "standard macOS application folder; not confirmed on a Mac"
+mac_bundle_ids: [com.anthropic.claudefordesktop]
+mac_apps_source: "commonly documented name and identifier; not confirmed against a download"
 supports_hooks: unknown
 hook_mechanism: "not documented on the MCP connection page checked"
 verified: true

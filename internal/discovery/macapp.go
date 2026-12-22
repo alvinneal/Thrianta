@@ -1,9 +1,11 @@
 package discovery
 
 import (
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"io/fs"
+	"regexp"
 	"strings"
 
 	"github.com/alvinneal/Thrianta/internal/contracts"
@@ -17,88 +19,129 @@ import (
 
 const macAppMain = ".app/Contents/MacOS/"
 
-// scanMacApps lists registry entries whose application folder is installed,
-// for all users or for this user only.
+// scanMacApps lists registry entries whose application is installed, for
+// all users or for this user only.
 func scanMacApps(in *Input, b *builder) (problems []string) {
 	if in.OS != platform.Darwin {
 		return nil
 	}
-	for _, e := range in.Registry.Entries {
-		for _, app := range e.MacApps {
-			for _, dir := range platform.MacAppDirs(in.Paths) {
-				p := fsview.Join(dir, app)
-				plist := p + "/Contents/Info.plist" // every application has one
-				if _, err := in.FS.Stat(plist); err != nil {
-					if errors.Is(err, fs.ErrPermission) {
-						problems = append(problems, p+": permission denied")
-					}
-					continue
-				}
-				ent := agentEntity(e)
-				ent.Path = p
-				ent.Evidence = []contracts.Evidence{ev(scannerExec, "application "+app+" installed", contracts.BasisObserved, p, "")}
-				if data, err := fsview.ReadFile(in.FS, plist, 1<<20); err == nil {
-					if v := plistVersion(data); v != "" {
-						ent.Version = v
-						ent.Evidence = append(ent.Evidence, ev(scannerExec, "version "+v+" from the application's Info.plist", contracts.BasisDeclared, plist, "CFBundleShortVersionString"))
-					}
-				}
-				b.entity(ent)
+	for _, dir := range platform.MacAppDirs(in.Paths) {
+		apps, err := in.FS.ReadDir(dir)
+		if err != nil {
+			if errors.Is(err, fs.ErrPermission) {
+				problems = append(problems, dir+": permission denied")
 			}
+			continue
+		}
+		for _, a := range apps {
+			if !strings.HasSuffix(a.Name(), ".app") {
+				continue
+			}
+			p := fsview.Join(dir, a.Name())
+			info, ok := readAppInfo(in, p)
+			e := macAppEntry(in.Registry.Entries, p, info)
+			if e == nil || !ok {
+				continue
+			}
+			ent := agentEntity(*e)
+			ent.Path = p
+			fact := "application " + a.Name() + " installed"
+			if info.bundleID != "" {
+				fact += " (bundle identifier " + info.bundleID + ")"
+			}
+			ent.Evidence = []contracts.Evidence{ev(scannerExec, fact, contracts.BasisObserved, p, "")}
+			if info.version != "" {
+				ent.Version = info.version
+				ent.Evidence = append(ent.Evidence, ev(scannerExec, "version "+info.version+" from the application's Info.plist", contracts.BasisDeclared, p+appInfoPlist, "CFBundleShortVersionString"))
+			}
+			b.entity(ent)
 		}
 	}
 	return problems
 }
 
-// plistVersion reads CFBundleShortVersionString from an XML property list.
-// It returns "" for the binary format and for anything that is not a version.
-func plistVersion(data []byte) string {
-	d := xml.NewDecoder(strings.NewReader(string(data)))
+const appInfoPlist = "/Contents/Info.plist"
+
+type appInfo struct{ bundleID, version string }
+
+var bundleIDRE = regexp.MustCompile(`^[A-Za-z0-9.\-]{1,155}$`)
+
+// readAppInfo reads an application folder's Info.plist. ok is false if there
+// is none, so the folder is not an application.
+func readAppInfo(in *Input, app string) (info appInfo, ok bool) {
+	data, err := fsview.ReadFile(in.FS, app+appInfoPlist, 1<<20)
+	if err != nil {
+		return info, false
+	}
+	kv := plistStrings(data, "CFBundleIdentifier", "CFBundleShortVersionString")
+	if v := kv["CFBundleIdentifier"]; bundleIDRE.MatchString(v) {
+		info.bundleID = v
+	}
+	if v := kv["CFBundleShortVersionString"]; len(v) <= maxVersionLen && versionRE.FindString(v) == v {
+		info.version = v
+	}
+	return info, true
+}
+
+// plistStrings reads string values from an XML property list. The binary
+// format gives none: the application is then matched by folder name only.
+func plistStrings(data []byte, keys ...string) map[string]string {
+	out := map[string]string{}
+	d := xml.NewDecoder(bytes.NewReader(data))
 	d.Strict = false
-	want := false
+	key := ""
 	for {
 		tok, err := d.Token()
 		if err != nil {
-			return ""
+			return out
 		}
 		se, ok := tok.(xml.StartElement)
-		if !ok || (se.Name.Local != "key" && se.Name.Local != "string") {
+		if !ok || se.Name.Local == "plist" || se.Name.Local == "dict" || se.Name.Local == "array" {
 			continue
 		}
 		var s string
 		if err := d.DecodeElement(&s, &se); err != nil {
-			return ""
+			return out
 		}
-		s = strings.TrimSpace(s)
-		if want {
-			if len(s) <= maxVersionLen && versionRE.FindString(s) == s {
-				return s
-			}
-			return ""
+		if se.Name.Local == "string" && contains(keys, key) && out[key] == "" {
+			out[key] = strings.TrimSpace(s)
 		}
-		want = se.Name.Local == "key" && s == "CFBundleShortVersionString"
+		key = ""
+		if se.Name.Local == "key" {
+			key = strings.TrimSpace(s)
+		}
 	}
 }
 
-// macAppOf returns the registry entry whose application's main program this
-// executable is, and the application folder. The folder name is compared
-// exactly: Claude Desktop is Claude.app, while a "claude" program elsewhere
-// is Claude Code.
-func macAppOf(in *Input, entries []registry.Entry, exe string) (*registry.Entry, string) {
-	if in.OS != platform.Darwin {
-		return nil, ""
-	}
-	i := strings.LastIndex(exe, macAppMain)
-	if i < 0 {
-		return nil, ""
-	}
-	folder := exe[:i+len(".app")]
-	for j := range entries {
-		for _, app := range entries[j].MacApps {
-			if fsview.Base(folder) == app {
-				return &entries[j], folder
-			}
+// macAppEntry returns the registry entry of an application. The bundle
+// identifier decides first, because vendors rename applications (Cursor
+// ships as "Grok Build.app"). The folder name is compared exactly: Claude
+// Desktop is Claude.app, while a "claude" program elsewhere is Claude Code.
+func macAppEntry(entries []registry.Entry, app string, info appInfo) *registry.Entry {
+	for i := range entries {
+		if info.bundleID != "" && contains(entries[i].MacBundleIDs, info.bundleID) {
+			return &entries[i]
 		}
+	}
+	for i := range entries {
+		if contains(entries[i].MacApps, fsview.Base(app)) {
+			return &entries[i]
+		}
+	}
+	return nil
+}
+
+// macAppOf returns the registry entry whose application's main program this
+// executable is, and the application folder.
+func macAppOf(in *Input, entries []registry.Entry, exe string) (*registry.Entry, string) {
+	i := strings.LastIndex(exe, macAppMain)
+	if in.OS != platform.Darwin || i < 0 {
+		return nil, ""
+	}
+	app := exe[:i+len(".app")]
+	info, _ := readAppInfo(in, app)
+	if e := macAppEntry(entries, app, info); e != nil {
+		return e, app
 	}
 	return nil, ""
 }

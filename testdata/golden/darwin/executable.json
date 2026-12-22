@@ -1,10 +1,43 @@
 {
   "entities": [
     {
+      "id": "1c08906f0c877988d368bdff0680be46",
+      "kind": "agent",
+      "identity_key": "aider",
+      "name": "aider",
+      "version": "0.86.1",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "pip",
+      "path": "/Users/alice/.local/bin/aider",
+      "attributes": {
+        "supports_hooks": "unknown"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "binary name matches a known agent CLI (no registry entry)",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.local/bin/aider"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program aider confirmed: installed from Python package aider-chat",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/aider"
+          }
+        }
+      ]
+    },
+    {
       "id": "1c9d5bc8f47d3a18d97abee78f150e50",
       "kind": "integration",
       "identity_key": "ollama",
       "name": "Ollama",
+      "version": "0.9.0",
       "status": "present",
       "origin": "detected",
       "install_origin": "brew",
@@ -63,6 +96,7 @@
       "kind": "executable",
       "identity_key": "exe:/opt/homebrew/bin/node",
       "name": "node",
+      "version": "23.1.0",
       "status": "present",
       "origin": "detected",
       "install_origin": "brew",
@@ -83,6 +117,14 @@
         },
         {
           "scanner": "executable",
+          "fact": "version 23.1.0 from Homebrew directory name in the install path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/opt/homebrew/Cellar/node/23.1.0/bin/node"
+          }
+        },
+        {
+          "scanner": "executable",
           "fact": "found on PATH",
           "basis": "observed",
           "ref": {
@@ -95,6 +137,144 @@
           "basis": "observed",
           "ref": {
             "file": "/opt/homebrew/bin/node"
+          }
+        }
+      ]
+    },
+    {
+      "id": "3bd8d2443cd9ec391214c3de420d5873",
+      "kind": "executable",
+      "identity_key": "exe:/Users/alice/.local/bin/aider",
+      "name": "aider",
+      "version": "0.86.1",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "pip",
+      "path": "/Users/alice/.local/bin/aider",
+      "sha256": "fbe6327c47d53c8ff3eb6d2581cff17cf5c47265f8f9340e9175ba4db2d1cf3d",
+      "attributes": {
+        "category": "agent",
+        "resolved_path": "/Users/alice/.local/share/uv/tools/aider-chat/bin/aider"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found in known bin dir",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/aider"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "symlink resolves to /Users/alice/.local/share/uv/tools/aider-chat/bin/aider",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/aider"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "confirmed as aider: installed from Python package aider-chat",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/share/uv/tools/aider-chat/bin/aider"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin pip: path is inside a uv tool environment",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.local/share/uv/tools/aider-chat/bin/aider"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "version 0.86.1 from Python package metadata /Users/alice/.local/share/uv/tools/aider-chat/lib/python3.13/site-packages/aider_chat-0.86.1.dist-info",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/.local/share/uv/tools/aider-chat/bin/aider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "460d94513bb5a325503c62a665dfdda8",
+      "kind": "agent",
+      "identity_key": "droid",
+      "name": "droid",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "/Users/alice/.local/bin/droid",
+      "attributes": {
+        "supports_hooks": "unknown"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "binary name matches a known agent CLI (no registry entry)",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.local/bin/droid"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program droid confirmed: its config directory /Users/alice/.factory exists",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/droid"
+          }
+        }
+      ]
+    },
+    {
+      "id": "4d608f76219b0fe670f167c40ff0bfe1",
+      "kind": "executable",
+      "identity_key": "exe:/Users/alice/.local/bin/amp",
+      "name": "amp",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "/Users/alice/.local/bin/amp",
+      "sha256": "e5f801d9bf8326214d5f9b102f5814e49a2a42b8186805266454d91694734fd2",
+      "attributes": {
+        "category": "agent",
+        "resolved_path": "/Users/alice/.amp/bin/amp"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "confirmed as amp: installed in its own install directory /Users/alice/.amp/bin",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.amp/bin/amp"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin unknown: no install-origin rule matched",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.amp/bin/amp"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "found in known bin dir",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/amp"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "symlink resolves to /Users/alice/.amp/bin/amp",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/amp"
           }
         }
       ]
@@ -165,6 +345,162 @@
           "basis": "declared",
           "ref": {
             "file": "/Applications/Visual Studio Code.app/Contents/Info.plist",
+            "key": "CFBundleShortVersionString"
+          }
+        }
+      ]
+    },
+    {
+      "id": "8e13483f483643c5243c604a8111da7c",
+      "kind": "executable",
+      "identity_key": "exe:/Users/alice/.local/bin/droid",
+      "name": "droid",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "/Users/alice/.local/bin/droid",
+      "sha256": "f0370569e7a666f4d75dc82b2227696edd6cf69820907f16fba58c526f95f435",
+      "attributes": {
+        "category": "agent"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "confirmed as droid: its config directory /Users/alice/.factory exists",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/droid"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "found in known bin dir",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/droid"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin unknown: no install-origin rule matched",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.local/bin/droid"
+          }
+        }
+      ]
+    },
+    {
+      "id": "8eca4a039e98b26566a47505e290b331",
+      "kind": "executable",
+      "identity_key": "exe:/opt/homebrew/bin/crush",
+      "name": "crush",
+      "version": "1.1.0",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "brew",
+      "path": "/opt/homebrew/bin/crush",
+      "sha256": "ca6671f631c3cd44cf62d6a9c4d1f929e29fd15e681f2f7d6b8a62c28db39d5c",
+      "attributes": {
+        "category": "agent",
+        "resolved_path": "/opt/homebrew/Cellar/crush/1.1.0/bin/crush"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "install origin brew: path is inside a Homebrew prefix",
+          "basis": "inferred",
+          "ref": {
+            "file": "/opt/homebrew/Cellar/crush/1.1.0/bin/crush"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "version 1.1.0 from Homebrew directory name in the install path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/opt/homebrew/Cellar/crush/1.1.0/bin/crush"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "found on PATH",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/bin/crush"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "symlink resolves to /opt/homebrew/Cellar/crush/1.1.0/bin/crush",
+          "basis": "observed",
+          "ref": {
+            "file": "/opt/homebrew/bin/crush"
+          }
+        }
+      ]
+    },
+    {
+      "id": "9f76a4d6bedfd832b9123278ddd4e782",
+      "kind": "agent",
+      "identity_key": "amp",
+      "name": "amp",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "unknown",
+      "path": "/Users/alice/.local/bin/amp",
+      "attributes": {
+        "supports_hooks": "unknown"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "binary name matches a known agent CLI (no registry entry)",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.local/bin/amp"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program amp confirmed: installed in its own install directory /Users/alice/.amp/bin",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.local/bin/amp"
+          }
+        }
+      ]
+    },
+    {
+      "id": "b0588bc450ab064371ffa6669cb3114e",
+      "kind": "agent",
+      "identity_key": "cursor",
+      "name": "Cursor",
+      "version": "3.35.11",
+      "status": "present",
+      "origin": "detected",
+      "path": "/Users/alice/Applications/Renamed Editor.app",
+      "attributes": {
+        "registry_id": "cursor",
+        "registry_verified": false,
+        "supports_hooks": "unknown",
+        "hook_mechanism": "hooks.json (not verified: vendor docs could not be checked)"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "application Renamed Editor.app installed (bundle identifier com.todesktop.230313mzl4w4u92)",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/Applications/Renamed Editor.app"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "version 3.35.11 from the application's Info.plist",
+          "basis": "declared",
+          "ref": {
+            "file": "/Users/alice/Applications/Renamed Editor.app/Contents/Info.plist",
             "key": "CFBundleShortVersionString"
           }
         }
@@ -261,10 +597,45 @@
       ]
     },
     {
+      "id": "cc732524801d0c58e3ab57eb06f9c66b",
+      "kind": "agent",
+      "identity_key": "opencode",
+      "name": "OpenCode",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "vendor_installer",
+      "path": "/Users/alice/.opencode/bin/opencode",
+      "attributes": {
+        "registry_id": "opencode",
+        "registry_verified": true,
+        "supports_hooks": "unknown",
+        "hook_mechanism": "plugins (config \"plugins\" array); lifecycle hooks not confirmed in the docs checked"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "agent executable opencode present",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.opencode/bin/opencode"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program opencode identified by its name (no package information to check)",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.opencode/bin/opencode"
+          }
+        }
+      ]
+    },
+    {
       "id": "ea9f766bf40bd5f57b586d70f5a3aa1f",
       "kind": "executable",
       "identity_key": "exe:/opt/homebrew/bin/ollama",
       "name": "ollama",
+      "version": "0.9.0",
       "status": "present",
       "origin": "detected",
       "install_origin": "brew",
@@ -285,6 +656,14 @@
         },
         {
           "scanner": "executable",
+          "fact": "version 0.9.0 from Homebrew directory name in the install path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/opt/homebrew/Cellar/ollama/0.9.0/bin/ollama"
+          }
+        },
+        {
+          "scanner": "executable",
           "fact": "found on PATH",
           "basis": "observed",
           "ref": {
@@ -297,6 +676,38 @@
           "basis": "observed",
           "ref": {
             "file": "/opt/homebrew/bin/ollama"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ec745d8eeaeac875c73be9409e19b201",
+      "kind": "executable",
+      "identity_key": "exe:/Users/alice/.opencode/bin/opencode",
+      "name": "opencode",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "vendor_installer",
+      "path": "/Users/alice/.opencode/bin/opencode",
+      "sha256": "3a9b98d2da0c39423bf32b4345a88792461b95bdae1f29d1c2c2a133431fbf6c",
+      "attributes": {
+        "category": "agent"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "found in known bin dir",
+          "basis": "observed",
+          "ref": {
+            "file": "/Users/alice/.opencode/bin/opencode"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "install origin vendor_installer: path is inside OpenCode vendor install dir /Users/alice/.opencode/bin",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.opencode/bin/opencode"
           }
         }
       ]
@@ -369,9 +780,58 @@
           }
         }
       ]
+    },
+    {
+      "id": "fe5e778a9163290a9be3e1f097b5e177",
+      "kind": "agent",
+      "identity_key": "crush",
+      "name": "crush",
+      "version": "1.1.0",
+      "status": "present",
+      "origin": "detected",
+      "install_origin": "brew",
+      "path": "/opt/homebrew/bin/crush",
+      "attributes": {
+        "supports_hooks": "unknown"
+      },
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "binary name matches a known agent CLI (no registry entry)",
+          "basis": "inferred",
+          "ref": {
+            "file": "/opt/homebrew/bin/crush"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "program crush identified by its name (no package information to check)",
+          "basis": "inferred",
+          "ref": {
+            "file": "/opt/homebrew/bin/crush"
+          }
+        }
+      ]
     }
   ],
   "edges": [
+    {
+      "id": "15f61bf7c49007d666571f93aa1102c6",
+      "from": "ec745d8eeaeac875c73be9409e19b201",
+      "to": "cc732524801d0c58e3ab57eb06f9c66b",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first opencode on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.opencode/bin/opencode"
+          }
+        }
+      ]
+    },
     {
       "id": "25930fc97cdba68a9382ca85d19480db",
       "from": "c9f754aa996a1c0446528dd601888db2",
@@ -407,6 +867,40 @@
       ]
     },
     {
+      "id": "62078a6d36b0f16da7aa5fa8ae6f9a85",
+      "from": "8eca4a039e98b26566a47505e290b331",
+      "to": "fe5e778a9163290a9be3e1f097b5e177",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first crush on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/opt/homebrew/bin/crush"
+          }
+        }
+      ]
+    },
+    {
+      "id": "718422fd6dda809340987f5ac39933c2",
+      "from": "3bd8d2443cd9ec391214c3de420d5873",
+      "to": "1c08906f0c877988d368bdff0680be46",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first aider on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.local/bin/aider"
+          }
+        }
+      ]
+    },
+    {
       "id": "c5a6b81662a55a63640e4909cc80240d",
       "from": "ea9f766bf40bd5f57b586d70f5a3aa1f",
       "to": "1c9d5bc8f47d3a18d97abee78f150e50",
@@ -422,14 +916,72 @@
           }
         }
       ]
+    },
+    {
+      "id": "fbbb398a6a30a5a663b1737aaf77444f",
+      "from": "8e13483f483643c5243c604a8111da7c",
+      "to": "460d94513bb5a325503c62a665dfdda8",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first droid on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.local/bin/droid"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fe9f864bd537bc5198d8b02a3d0d47b8",
+      "from": "4d608f76219b0fe670f167c40ff0bfe1",
+      "to": "9f76a4d6bedfd832b9123278ddd4e782",
+      "relation": "launches",
+      "state": "configured",
+      "evidence": [
+        {
+          "scanner": "executable",
+          "fact": "first amp on the search path",
+          "basis": "inferred",
+          "ref": {
+            "file": "/Users/alice/.local/bin/amp"
+          }
+        }
+      ]
     }
   ],
   "coverage": [
     {
       "scanner": "executable",
+      "scope": "agent:aider",
+      "status": "partial",
+      "reason": "known only by its program name: its config files, MCP servers and credentials are not parsed (no verified config locations in the registry); register it with 'thrianta inventory add --config ...' to include them"
+    },
+    {
+      "scanner": "executable",
+      "scope": "agent:amp",
+      "status": "partial",
+      "reason": "known only by its program name: its config files, MCP servers and credentials are not parsed (no verified config locations in the registry); register it with 'thrianta inventory add --config ...' to include them"
+    },
+    {
+      "scanner": "executable",
+      "scope": "agent:crush",
+      "status": "partial",
+      "reason": "known only by its program name: its config files, MCP servers and credentials are not parsed (no verified config locations in the registry); register it with 'thrianta inventory add --config ...' to include them"
+    },
+    {
+      "scanner": "executable",
+      "scope": "agent:droid",
+      "status": "partial",
+      "reason": "known only by its program name: its config files, MCP servers and credentials are not parsed (no verified config locations in the registry); register it with 'thrianta inventory add --config ...' to include them"
+    },
+    {
+      "scanner": "executable",
       "scope": "path",
       "status": "complete",
-      "reason": "15 directories searched (PATH and known bin dirs)"
+      "reason": "16 directories searched (PATH and known bin dirs)"
     },
     {
       "scanner": "executable",

@@ -13,7 +13,7 @@ func KnownBinDirs(r PathResolver) []string {
 		dirs = []string{h + "/.local/bin", h + "/bin", h + "/.cargo/bin", h + "/go/bin", h + "/.npm-global/bin", h + "/.bun/bin", h + "/.deno/bin",
 			"/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/snap/bin", "/home/linuxbrew/.linuxbrew/bin", "/var/lib/flatpak/exports/bin", h + "/.local/share/flatpak/exports/bin"}
 	case Darwin:
-		dirs = []string{h + "/.local/bin", h + "/bin", h + "/.cargo/bin", h + "/go/bin", h + "/.npm-global/bin", h + "/.bun/bin", h + "/.deno/bin", h + "/Library/pnpm", h + "/.docker/bin",
+		dirs = []string{h + "/.local/bin", h + "/bin", h + "/.cargo/bin", h + "/go/bin", h + "/.npm-global/bin", h + "/.bun/bin", h + "/.deno/bin", h + "/Library/pnpm", h + "/.docker/bin", h + "/.opencode/bin",
 			"/opt/homebrew/bin", "/opt/local/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin"}
 	case Windows:
 		la := r.DataDir()
@@ -77,6 +77,7 @@ func (extLocator) Dirs(r PathResolver) []ExtensionDir {
 				ExtensionDir{"vscode", a + "/Visual Studio Code.app/Contents/Resources/app/extensions", true},
 				ExtensionDir{"vscode-insiders", a + "/Visual Studio Code - Insiders.app/Contents/Resources/app/extensions", true},
 				ExtensionDir{"vscodium", a + "/VSCodium.app/Contents/Resources/app/extensions", true},
+				ExtensionDir{"cursor", a + "/Grok Build.app/Contents/Resources/app/extensions", true}, // Cursor since 3.x
 				ExtensionDir{"cursor", a + "/Cursor.app/Contents/Resources/app/extensions", true},
 			)
 		}

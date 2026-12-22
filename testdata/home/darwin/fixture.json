@@ -9,7 +9,10 @@
   "links": {
     "/opt/homebrew/bin/ollama": "/opt/homebrew/Cellar/ollama/0.9.0/bin/ollama",
     "/opt/homebrew/bin/node": "/opt/homebrew/Cellar/node/23.1.0/bin/node",
-    "/opt/homebrew/bin/codex": "../lib/node_modules/@openai/codex/bin/codex.js"
+    "/opt/homebrew/bin/codex": "../lib/node_modules/@openai/codex/bin/codex.js",
+    "/Users/alice/.local/bin/aider": "/Users/alice/.local/share/uv/tools/aider-chat/bin/aider",
+    "/Users/alice/.local/bin/amp": "/Users/alice/.amp/bin/amp",
+    "/opt/homebrew/bin/crush": "/opt/homebrew/Cellar/crush/1.1.0/bin/crush"
   },
   "unreadable": [
     "/Users/alice/.gemini"

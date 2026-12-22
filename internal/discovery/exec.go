@@ -291,9 +291,11 @@ func inferInstallOrigin(in *Input, resolved, orig string) (contracts.InstallOrig
 			return contracts.InstallNPM, "path is inside an npm prefix or node_modules"
 		case strings.Contains(lp, "/pipx/venvs/") || strings.Contains(lp, "/site-packages/") || strings.Contains(lp, "/.venv/") || strings.Contains(lp, "/pipx/"):
 			return contracts.InstallPip, "path is inside a Python virtualenv or pipx venv"
+		case strings.Contains(lp, "/uv/tools/"):
+			return contracts.InstallPip, "path is inside a uv tool environment"
 		case strings.Contains(lp, "/.cargo/bin/"):
 			return contracts.InstallCargo, "path is inside ~/.cargo/bin"
-		case strings.HasPrefix(lp, "/opt/homebrew/") || strings.HasPrefix(lp, "/usr/local/cellar/") || strings.HasPrefix(lp, "/home/linuxbrew/") || strings.HasPrefix(lp, "/usr/local/opt/"):
+		case strings.HasPrefix(lp, "/opt/homebrew/") || strings.HasPrefix(lp, "/usr/local/cellar/") || strings.HasPrefix(lp, "/usr/local/caskroom/") || strings.HasPrefix(lp, "/home/linuxbrew/") || strings.HasPrefix(lp, "/usr/local/opt/"):
 			return contracts.InstallBrew, "path is inside a Homebrew prefix"
 		}
 	}
@@ -323,6 +325,10 @@ var versionRE = regexp.MustCompile(`\bv?(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.\-]
 
 // inferVersion reads a version without executing anything: from a vendor
 // versions directory name or an npm package.json next to the binary.
+var pyToolRE = regexp.MustCompile(`^(.*/(?:pipx/venvs|uv/tools)/([^/]+))/bin/[^/]+$`)
+
+var brewVersionRE = regexp.MustCompile(`^([0-9]+\.[0-9]+(?:\.[0-9]+)*)(?:$|[_,])`)
+
 var leadingSemverRE = regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)(?:$|[-+_])`)
 
 func inferVersion(in *Input, resolved string) (string, contracts.Basis, string) {
@@ -338,6 +344,17 @@ func inferVersion(in *Input, resolved string) (string, contracts.Basis, string) 
 				return m[1], contracts.BasisInferred, "release directory name in the install path"
 			}
 		}
+	}
+	// Homebrew: .../Cellar/<formula>/<version>/..., .../Caskroom/<cask>/<version>/...
+	for i := 2; i < len(segs)-1; i++ {
+		if d := segs[i-2]; d == "Cellar" || d == "Caskroom" {
+			if m := brewVersionRE.FindStringSubmatch(segs[i]); m != nil {
+				return m[1], contracts.BasisInferred, "Homebrew directory name in the install path"
+			}
+		}
+	}
+	if v, dir := pythonToolVersion(in, resolved); v != "" {
+		return v, contracts.BasisDeclared, "Python package metadata " + dir
 	}
 	if i := strings.Index(resolved, "/node_modules/"); i >= 0 {
 		rest := resolved[i+len("/node_modules/"):]
@@ -357,6 +374,34 @@ func inferVersion(in *Input, resolved string) (string, contracts.Basis, string) 
 		}
 	}
 	return "", "", ""
+}
+
+// pythonToolVersion reads the version of a program in a pipx or uv tool venv
+// (.../uv/tools/<package>/bin/<program>) from the name of the package's
+// metadata folder: lib/python3.13/site-packages/aider_chat-0.86.1.dist-info.
+func pythonToolVersion(in *Input, resolved string) (version, dir string) {
+	m := pyToolRE.FindStringSubmatch(resolved)
+	if m == nil {
+		return "", ""
+	}
+	libs, err := in.FS.ReadDir(m[1] + "/lib")
+	if err != nil {
+		return "", ""
+	}
+	for _, l := range libs {
+		sp := m[1] + "/lib/" + l.Name() + "/site-packages"
+		pkgs, err := in.FS.ReadDir(sp)
+		if err != nil {
+			continue
+		}
+		for _, p := range pkgs {
+			name, ver, ok := strings.Cut(strings.TrimSuffix(p.Name(), ".dist-info"), "-")
+			if ok && strings.HasSuffix(p.Name(), ".dist-info") && eqPy(name, m[2]) && len(ver) <= maxVersionLen && versionRE.FindString(ver) == ver {
+				return ver, sp + "/" + p.Name()
+			}
+		}
+	}
+	return "", ""
 }
 
 func probeVersion(ctx context.Context, in *Input, exe *contracts.Entity, p string) {

@@ -38,13 +38,16 @@ identities:
     collides_with: "the goose database migration tool (github.com/pressly/goose) installs 'goose'"
     verified: true
     source: "config locations from block/goose documentation/docs/guides/config-files.md, checked 2026-12-21"
-  - {name: amp, npm: ["@sourcegraph/amp"], collides: true, collides_with: "short generic name", verified: true, source: "npm bin map"}
+  - {name: amp, npm: ["@ampcode/cli", "@sourcegraph/amp"], paths: ["~/.amp/bin/"], collides: true, collides_with: "short generic name", verified: true,
+     source: "npm bin map (@sourcegraph/amp was renamed to @ampcode/cli); ampcode.com/install.sh, checked 2026-12-22"}
   - {name: crush, npm: ["@charmland/crush"], go: [github.com/charmbracelet/crush], verified: true, source: "npm bin map; Go module"}
   - {name: qwen, npm: ["@qwen-code/qwen-code"], verified: true, source: "npm bin map"}
   - {name: cline, npm: [cline], verified: true, source: "npm bin map"}
   - {name: auggie, npm: ["@augmentcode/auggie"], verified: true, source: "npm bin map"}
-  - {name: droid, npm: ["@factory/cli"], collides: true, collides_with: "generic name", verified: true, source: "npm bin map"}
-  - {name: jules, npm: ["@google/jules"], collides: true, collides_with: "generic name", verified: true, source: "npm bin map"}
+  - {name: droid, npm: ["@factory/cli"], confirm_dirs: {all: ["~/.factory"]}, collides: true, collides_with: "generic name", verified: true,
+     source: "npm bin map; ~/.factory/settings.json named in the droid 1.39.0 program, checked 2026-12-22 (the folder exists after the first run)"}
+  - {name: jules, npm: ["@google/jules"], go: [jules-cli], collides: true, collides_with: "generic name", verified: true,
+     source: "npm bin map; the package installs a Go program with main module jules-cli, checked 2026-12-22"}
   - {name: kimi, python: [kimi-cli, kimi_cli], collides: true, collides_with: "generic name", verified: true, source: "PyPI kimi-cli entry point kimi = kimi_cli.__main__:main"}
   - {name: codebuff, npm: [codebuff], verified: true, source: "npm bin map"}
   - {name: plandex, go: [github.com/plandex-ai/plandex], verified: true, source: "Go module"}

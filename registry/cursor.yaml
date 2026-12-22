@@ -3,8 +3,12 @@ name: Cursor
 kind: agent
 binaries: [cursor, cursor-agent]
 process_names: [cursor-agent]
-mac_apps: ["Cursor.app"]
-mac_apps_source: "standard macOS application folder; not confirmed on a Mac"
+mac_apps: ["Cursor.app", "Grok Build.app"]
+mac_bundle_ids: [com.todesktop.230313mzl4w4u92]
+mac_apps_source: "Info.plist of the official macOS download 3.35.11, checked 2026-12-22: the folder is Grok Build.app, the program and name are still Cursor. Cursor.app is the earlier folder name"
+vendor_install_dirs:
+  all: ["~/.local/share/cursor-agent"]
+vendor_install_source: "cursor.com/install script, checked 2026-12-22"
 supports_hooks: unknown
 hook_mechanism: "hooks.json (not verified: vendor docs could not be checked)"
 verified: false
