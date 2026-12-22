@@ -133,6 +133,8 @@ Results are grouped, and each group says what it holds:
 
 Every command accepts `--json` (machine-readable output) and `--data-dir DIR`.
 
+**On a Mac:** [docs/MACOS.md](docs/MACOS.md) covers setup, what is searched, permissions and troubleshooting.
+
 **Data location:** `~/.local/share/thrianta` (Linux), `~/Library/Application Support/Thrianta` (macOS), `%LOCALAPPDATA%\Thrianta` (Windows), or `$THRIANTA_HOME`. It must be outside any project directory. It contains `thrianta.db` (SQLite) and `audit.jsonl` (hash-chained log), both readable by you only.
 
 ## Tech stack
