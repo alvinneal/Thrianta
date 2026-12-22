@@ -1208,12 +1208,6 @@
     },
     {
       "scanner": "config",
-      "scope": "claude-desktop:running",
-      "status": "unavailable",
-      "reason": "no verified process identity for the desktop app; running state is not detected"
-    },
-    {
-      "scanner": "config",
       "scope": "copilot-cli:credentials",
       "status": "unavailable",
       "reason": "Copilot CLI login token storage location is not documented in the pages checked; not inspected"

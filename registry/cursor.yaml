@@ -3,6 +3,8 @@ name: Cursor
 kind: agent
 binaries: [cursor, cursor-agent]
 process_names: [cursor-agent]
+mac_apps: ["Cursor.app"]
+mac_apps_source: "standard macOS application folder; not confirmed on a Mac"
 supports_hooks: unknown
 hook_mechanism: "hooks.json (not verified: vendor docs could not be checked)"
 verified: false

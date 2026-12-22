@@ -141,3 +141,8 @@ Registry and name matching cannot find custom agents (scripts, framework apps). 
 - Local-model clients exclude browsers, network tools, proxies and dev tools.
 - VS Code gets `role: editor`: it is shown as an editor hosting AI extensions, the extensions are the agents.
 - Text output groups results with a one-line description per group and uses installed / configured / not found for the stored present / missing.
+
+## 2026-12-22 macOS: sockets through libproc, applications by folder
+- TCP sockets are read with `proc_pidinfo`/`proc_pidfdinfo`, the interface `lsof` uses, so nothing is executed. This replaces the coverage gap from 2026-12-19. `github.com/ebitengine/purego` becomes a direct dependency for it; gopsutil already needed it on macOS, so nothing new is downloaded. The `socket_fdinfo` decoder has no build tag and is tested on every OS; a live test reads the test's own sockets on each CI runner.
+- Desktop applications are matched by exact folder name (`mac_apps`). Program names are compared without case, so Claude Desktop (`Claude`) used to count as Claude Code (`claude`).
+- `/usr/bin/git` and `/usr/bin/python3` are not probed when the Xcode command line tools are missing: they are placeholders that open an install dialog.

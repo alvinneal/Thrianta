@@ -198,8 +198,11 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 	for _, pid := range pids {
 		p := procs[pid]
 		names := procNameSources(*p)
-		var hit *registry.Entry
+		hit, app := macAppOf(in, entries, p.Exe)
 		for i := range entries {
+			if hit != nil {
+				break
+			}
 			e := &entries[i]
 			manual := i >= nReg && i < nReg+nManual
 			cands := append(append([]string{}, e.ProcessNames...), e.Binaries...)
@@ -208,15 +211,16 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 					if !strings.EqualFold(c, n.name) {
 						continue
 					}
+					if !manual && !n.script && isOtherMacApp(in, p.Exe, c) {
+						skippedProcs = append(skippedProcs, fmt.Sprintf("desktop application %q (pid %d) is not counted as the %s program", p.Exe, pid, c))
+						continue
+					}
 					if manual || procIsAgent(in, c, *p, n.script) {
 						hit = e
 					} else {
 						skippedProcs = append(skippedProcs, fmt.Sprintf("running process %q (pid %d) is not counted as %s", firstOr(p.Cmdline, p.Name), pid, c))
 					}
 				}
-			}
-			if hit != nil {
-				break
 			}
 		}
 		// exe path that a known executable resolves to
@@ -240,7 +244,7 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 			continue
 		}
 		id := AgentEntityID(*hit)
-		if exePath := strings.TrimSuffix(fsview.Clean(p.Exe), " (deleted)"); p.Exe != "" && exeByPath[exePath] == nil && fsview.IsAbs(exePath) && !isInterpreter(strings.ToLower(stripScriptExt(fsview.Base(exePath)))) {
+		if exePath := strings.TrimSuffix(fsview.Clean(p.Exe), " (deleted)"); app == "" && p.Exe != "" && exeByPath[exePath] == nil && fsview.IsAbs(exePath) && !isInterpreter(strings.ToLower(stripScriptExt(fsview.Base(exePath)))) {
 			// the agent runs a binary that is not the one on the search path
 			// (e.g. an older version still running after an auto-update)
 			var problems []string
@@ -283,6 +287,10 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 		ent.Status = contracts.StatusRunning
 		ent.Attributes.PIDs = []int32{pid}
 		ent.Evidence = []contracts.Evidence{pev(scannerProc, "process running", contracts.BasisObserved, pid)}
+		if app != "" {
+			ent.Path = app
+			ent.Evidence = append(ent.Evidence, pev(scannerProc, "main program of the application "+app, contracts.BasisObserved, pid))
+		}
 		b.entity(ent)
 	}
 

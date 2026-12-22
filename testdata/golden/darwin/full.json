@@ -352,8 +352,10 @@
       "kind": "agent",
       "identity_key": "vscode",
       "name": "Visual Studio Code",
+      "version": "1.110.0",
       "status": "present",
       "origin": "detected",
+      "path": "/Applications/Visual Studio Code.app",
       "attributes": {
         "registry_id": "vscode",
         "registry_verified": false,
@@ -376,6 +378,23 @@
           "basis": "observed",
           "ref": {
             "file": "/Users/alice/Library/Application Support/Code/User/mcp.json"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "application Visual Studio Code.app installed",
+          "basis": "observed",
+          "ref": {
+            "file": "/Applications/Visual Studio Code.app"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "version 1.110.0 from the application's Info.plist",
+          "basis": "declared",
+          "ref": {
+            "file": "/Applications/Visual Studio Code.app/Contents/Info.plist",
+            "key": "CFBundleShortVersionString"
           }
         },
         {
@@ -1028,8 +1047,10 @@
       "kind": "agent",
       "identity_key": "claude-desktop",
       "name": "Claude Desktop",
+      "version": "1.2.3",
       "status": "present",
       "origin": "detected",
+      "path": "/Applications/Claude.app",
       "attributes": {
         "registry_id": "claude-desktop",
         "registry_verified": true,
@@ -1043,6 +1064,23 @@
           "basis": "observed",
           "ref": {
             "file": "/Users/alice/Library/Application Support/Claude/claude_desktop_config.json"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "application Claude.app installed",
+          "basis": "observed",
+          "ref": {
+            "file": "/Applications/Claude.app"
+          }
+        },
+        {
+          "scanner": "executable",
+          "fact": "version 1.2.3 from the application's Info.plist",
+          "basis": "declared",
+          "ref": {
+            "file": "/Applications/Claude.app/Contents/Info.plist",
+            "key": "CFBundleShortVersionString"
           }
         }
       ]
@@ -1815,12 +1853,6 @@
     },
     {
       "scanner": "config",
-      "scope": "claude-desktop:running",
-      "status": "unavailable",
-      "reason": "no verified process identity for the desktop app; running state is not detected"
-    },
-    {
-      "scanner": "config",
       "scope": "copilot-cli:credentials",
       "status": "unavailable",
       "reason": "Copilot CLI login token storage location is not documented in the pages checked; not inspected"
@@ -1865,7 +1897,7 @@
       "scanner": "executable",
       "scope": "path",
       "status": "complete",
-      "reason": "11 directories searched (PATH and known bin dirs)"
+      "reason": "15 directories searched (PATH and known bin dirs)"
     },
     {
       "scanner": "executable",

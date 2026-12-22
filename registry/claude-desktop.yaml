@@ -2,6 +2,8 @@ id: claude-desktop
 name: Claude Desktop
 kind: agent
 binaries: []
+mac_apps: ["Claude.app"]
+mac_apps_source: "standard macOS application folder; not confirmed on a Mac"
 supports_hooks: unknown
 hook_mechanism: "not documented on the MCP connection page checked"
 verified: true
@@ -20,6 +22,7 @@ coverage_notes:
   - scope: "claude-desktop:running"
     status: unavailable
     reason: "no verified process identity for the desktop app; running state is not detected"
+    os: [linux, windows]
   - scope: "claude-desktop:extensions"
     status: unavailable
     reason: "desktop extensions (bundled MCP servers) are not read yet"

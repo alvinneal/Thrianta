@@ -147,7 +147,7 @@ Every command accepts `--json` (machine-readable output) and `--data-dir DIR`.
 | Schemas | JSON Schema 2020-12 generated from the Go types |
 | CI | GitHub Actions on Linux, macOS, Windows: build, vet, tests, race detector, gofmt, staticcheck, govulncheck, fuzzing, cross-compilation |
 
-Four direct dependencies, each justified in [docs/decisions.md](docs/decisions.md).
+Five direct dependencies, each justified in [docs/decisions.md](docs/decisions.md).
 
 ## What it recognizes
 

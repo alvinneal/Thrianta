@@ -3,6 +3,8 @@ name: Ollama
 kind: integration
 binaries: [ollama]
 process_names: [ollama]
+mac_apps: ["Ollama.app"]
+mac_apps_source: "standard macOS application folder; not confirmed on a Mac"
 supports_hooks: "false"
 hook_mechanism: "local model runtime; no agent hooks"
 verified: true

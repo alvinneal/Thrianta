@@ -47,6 +47,8 @@ type Entry struct {
 	Binaries            []string       `yaml:"binaries"`
 	ProcessNames        []string       `yaml:"process_names"`
 	ExtensionIDs        []string       `yaml:"extension_ids"`
+	MacApps             []string       `yaml:"mac_apps"` // macOS application folder names, e.g. Claude.app
+	MacAppsSource       string         `yaml:"mac_apps_source"`
 	SupportsHooks       string         `yaml:"supports_hooks"`
 	HookMechanism       string         `yaml:"hook_mechanism"`
 	Verified            *bool          `yaml:"verified"`
@@ -306,6 +308,14 @@ func validate(file string, e *Entry) []string {
 	}
 	if len(e.VendorInstallDirs) > 0 && e.VendorInstallSource == "" {
 		add("vendor_install_source is required when vendor_install_dirs is set")
+	}
+	for _, a := range e.MacApps {
+		if !strings.HasSuffix(a, ".app") || strings.Contains(a, "/") {
+			add("mac_apps: %q must be an application folder name ending in .app", a)
+		}
+	}
+	if len(e.MacApps) > 0 && e.MacAppsSource == "" {
+		add("mac_apps_source is required when mac_apps is set")
 	}
 	for _, n := range e.CoverageNotes {
 		if n.Status != "partial" && n.Status != "unavailable" && n.Status != "complete" {

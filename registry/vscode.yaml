@@ -4,6 +4,8 @@ kind: agent
 role: editor  # hosts Copilot and other AI extensions; they are listed as the agents
 binaries: [code, code-insiders]
 process_names: []
+mac_apps: ["Visual Studio Code.app", "Visual Studio Code - Insiders.app"]
+mac_apps_source: "standard macOS application folder; not confirmed on a Mac"
 extension_ids: [github.copilot, github.copilot-chat]
 supports_hooks: "true"
 hook_mechanism: "Copilot agent hooks (Preview): ~/.copilot/hooks/, .github/hooks/*.json, inline hooks in .github/copilot/settings.json"

@@ -150,7 +150,9 @@ func (ExecutableScanner) Scan(ctx context.Context, in *Input, _ *Result) (*Resul
 				if verdict.state == identConfirmed {
 					exe.Evidence = append(exe.Evidence, ev(scannerExec, "confirmed as "+w.name+": "+verdict.why, contracts.BasisObserved, resolved, ""))
 				}
-				if in.ProbeVersions && probeAllow[strings.ToLower(w.name)] {
+				if in.ProbeVersions && isXcodeStub(in, resolved) {
+					exe.Evidence = append(exe.Evidence, ev(scannerExec, "version not asked: a placeholder for the Xcode command line tools, which are not installed", contracts.BasisInferred, p, ""))
+				} else if in.ProbeVersions && probeAllow[strings.ToLower(w.name)] {
 					probeVersion(ctx, in, &exe, p)
 				}
 				b.entity(exe)
@@ -161,6 +163,7 @@ func (ExecutableScanner) Scan(ctx context.Context, in *Input, _ *Result) (*Resul
 			}
 		}
 	}
+	problems = append(problems, scanMacApps(in, b)...)
 	// manual entries with a declared executable
 	for _, m := range in.Manual {
 		if m.Executable == "" {
