@@ -149,3 +149,8 @@ Registry and name matching cannot find custom agents (scripts, framework apps). 
 - Applications are identified by bundle identifier first. Cursor 3.35.11 is downloaded as `Grok Build.app`, with the program, name and identifier unchanged, so matching the folder name alone missed it.
 - Installer layouts were checked with the vendors' macOS builds (npm, curl installers, zip downloads) on 2026-12-22. `amp` moved to the npm package `@ampcode/cli`; `jules` installs a Go program with main module `jules-cli`; the curl installer of `droid` leaves nothing that identifies it, so it is confirmed by `~/.factory`, which exists after its first run.
 - Versions of pipx, uv and Homebrew programs are read from the name of the package's metadata or version folder, so `--probe-versions` is not needed for them.
+
+## 2026-12-22 Picture of a scan
+- `thrianta picture` writes one self-contained HTML file to the data dir (0600, replaced by rename so a planted symlink is not followed). It does not open a browser: starting programs stays limited to version probes.
+- The page receives names and plain-language sentences only. Paths, commands, URLs and config details are left out, control and bidi characters are dropped from names, and a content security policy blocks every network request.
+- It shows recorded connections, not everything an agent could do: an agent with shell access can use any program. Editors, tool-only extensions and credentials that no agent is linked to are not drawn unless they changed.

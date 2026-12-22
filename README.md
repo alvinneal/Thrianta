@@ -126,6 +126,7 @@ Results are grouped, and each group says what it holds:
 | `inventory edit \| tag \| disable \| remove <id\|name>` | Manage entries. Tags and disable also work on detected entities. |
 | `inventory export` | The full inventory as schema-versioned JSON. |
 | `graph [--format text\|json\|dot]` | Relationships. `dot` renders with Graphviz: configured edges dashed, observed solid, both bold. |
+| `picture` | Draws the latest scan as `picture.html` in the data dir: a line drawing that bends around each agent and what it is connected to, with changes in red. Point at a form to see its name. Contains names only, no paths or settings, and loads nothing from the network. |
 | `changes [--since <scan-id>] [--all]` | Differences between scans. `--all` includes process start/stop. |
 | `coverage [--all] [--scan <scan-id>]` | What the scan could not see, most serious first. `--all` also lists the checks that were complete. |
 | `schema [<name>]` | The data contracts: list, field table, or JSON Schema with `--json`. |
@@ -135,7 +136,7 @@ Every command accepts `--json` (machine-readable output) and `--data-dir DIR`.
 
 **On a Mac:** [docs/MACOS.md](docs/MACOS.md) covers setup, what is searched, permissions and troubleshooting.
 
-**Data location:** `~/.local/share/thrianta` (Linux), `~/Library/Application Support/Thrianta` (macOS), `%LOCALAPPDATA%\Thrianta` (Windows), or `$THRIANTA_HOME`. It must be outside any project directory. It contains `thrianta.db` (SQLite) and `audit.jsonl` (hash-chained log), both readable by you only.
+**Data location:** `~/.local/share/thrianta` (Linux), `~/Library/Application Support/Thrianta` (macOS), `%LOCALAPPDATA%\Thrianta` (Windows), or `$THRIANTA_HOME`. It must be outside any project directory. It contains `thrianta.db` (SQLite), `audit.jsonl` (hash-chained log) and, once you run `picture`, `picture.html`. All are readable by you only.
 
 ## Tech stack
 

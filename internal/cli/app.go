@@ -59,6 +59,7 @@ Usage:
   thrianta inventory remove <id|name>
   thrianta inventory export [--json]
   thrianta graph [--format text|json|dot]
+  thrianta picture                      draw the latest scan as a private web page you can open
   thrianta changes [--since <scan-id>] [--all] [--json]
   thrianta coverage [--scan <scan-id>] [--json]
   thrianta audit verify [--json]
@@ -112,6 +113,8 @@ func (a *App) dispatch(args []string) error {
 		return a.cmdInventory(rest[0], rest[1:])
 	case "graph":
 		return a.cmdGraph(rest)
+	case "picture":
+		return a.cmdPicture(rest)
 	case "changes":
 		return a.cmdChanges(rest)
 	case "coverage":
