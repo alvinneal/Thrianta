@@ -160,6 +160,7 @@ func summarize(sc contracts.Scan, inv contracts.Inventory, changes []contracts.C
 }
 
 func (a *App) printScanSummary(s scanSummary, inv contracts.Inventory) {
+	oneLine(&inv)
 	w := a.Out
 	fmt.Fprintf(w, "Scan %s finished in %s\n\n", s.Scan.ID, s.Scan.Finished.Sub(s.Scan.Started).Round(time.Millisecond))
 	newView(inv).renderSummary(w, inv.Entities)
@@ -204,11 +205,4 @@ func absPath(cwd, p string) (string, error) {
 		return "", fmt.Errorf("relative path %q needs a working directory", p)
 	}
 	return fsview.Join(fsview.Clean(cwd), p), nil
-}
-
-func plural(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
 }

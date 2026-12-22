@@ -38,6 +38,7 @@ func (a *App) cmdCoverage(args []string) error {
 	if a.json {
 		return a.printJSON(map[string]any{"scan_id": id, "coverage": cov})
 	}
+	oneLine(&cov)
 	renderCoverage(a.Out, id, cov, *all)
 	return nil
 }
@@ -86,7 +87,9 @@ func (a *App) cmdChanges(args []string) error {
 	return nil
 }
 
-func describeChange(c contracts.ChangeEvent) string {
+func describeChange(c contracts.ChangeEvent) string { return lineBreaks.Replace(changeText(c)) }
+
+func changeText(c contracts.ChangeEvent) string {
 	label := fmt.Sprintf("%s %q (%s)", c.Kind, c.Name, c.EntityID[:min(12, len(c.EntityID))])
 	switch c.Type {
 	case contracts.ChangeAdded:
@@ -154,6 +157,7 @@ func (a *App) cmdGraph(args []string) error {
 	case "dot":
 		inventory.WriteDOT(a.Out, g)
 	case "text":
+		oneLine(&g)
 		inventory.WriteText(a.Out, g)
 	default:
 		return usageError{"graph: --format must be text, json or dot"}

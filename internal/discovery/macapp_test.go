@@ -84,11 +84,46 @@ func TestMacDesktopAppsRunning(t *testing.T) {
 // also an application folder.
 func TestMacClaudeCodeInsideAppFolder(t *testing.T) {
 	exe := "/Users/alice/Library/Application Support/Claude/claude-code/2.1.300/claude.app/Contents/MacOS/claude"
-	a := agentsByCategory(runMac(t, platform.ProcessSnapshot{Processes: []platform.Process{
+	snap := platform.ProcessSnapshot{Processes: []platform.Process{
 		proc(1, 0, "/sbin/launchd", "/sbin/launchd"), proc(10, 1, exe, exe),
-	}}))
+	}}
+	r := runMac(t, snap)
+	a := agentsByCategory(r)
 	if a["Claude Code"].Status != contracts.StatusRunning || a["Claude Desktop"].Status == contracts.StatusRunning {
 		t.Errorf("code %q, desktop %q", a["Claude Code"].Status, a["Claude Desktop"].Status)
+	}
+	// the version is the application's, not that of the installed program
+	copied := false
+	for _, e := range r.Entities {
+		copied = copied || (e.Kind == contracts.KindExecutable && e.Path == exe && e.Version == "2.1.354")
+	}
+	if !copied {
+		t.Error("the running copy must be listed with the version in its Info.plist")
+	}
+	if e := a["Claude Code"]; e.Path != "/Users/alice/.local/bin/claude" {
+		t.Errorf("an installed Claude Code keeps its path, got %q", e.Path)
+	}
+
+	// without an installed program, the copy is the agent's program
+	in, _ := fixtureInput(t, "darwin")
+	in.Procs = platform.StaticProcessLister{Snapshot: snap}
+	only := agentsByCategory(scanOne(t, ProcessScanner{}, in, &Result{}))["Claude Code"]
+	if only.Path != exe || only.Version != "2.1.354" {
+		t.Errorf("only copy: path %q, version %q", only.Path, only.Version)
+	}
+}
+
+// Dia is a browser with its own agent. Bundle identifier as on a real Mac.
+func TestMacDia(t *testing.T) {
+	const dia = "/Applications/Dia.app/Contents/"
+	server := dia + "Resources/agent-server-resources/dist/agent-server"
+	a := agentsByCategory(runMac(t, platform.ProcessSnapshot{Processes: []platform.Process{
+		proc(1, 0, "/sbin/launchd", "/sbin/launchd"),
+		proc(10, 1, dia+"MacOS/Dia", dia+"MacOS/Dia"),
+		proc(11, 10, server, server, "--app-name", "Dia"),
+	}}))
+	if e := a["Dia"]; e.Status != contracts.StatusRunning || e.Path != "/Applications/Dia.app" || len(e.Attributes.PIDs) != 1 {
+		t.Errorf("Dia: %+v", e)
 	}
 }
 

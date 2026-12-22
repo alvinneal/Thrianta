@@ -267,6 +267,12 @@ func (ProcessScanner) Scan(ctx context.Context, in *Input, prior *Result) (*Resu
 				fact += " (running version " + x.Version + ")"
 			}
 			ag.Evidence = []contracts.Evidence{pev(scannerProc, fact, contracts.BasisObserved, pid)}
+			if in.OS == platform.Darwin && strings.Contains(exePath, macAppMain) {
+				// a copy that an application brings along (Claude Desktop has its
+				// own Claude Code) can be the only one; an installed program
+				// found by an earlier scanner keeps its path and version
+				ag.Path, ag.Version = exePath, x.Version
+			}
 			b.entity(ag)
 		}
 		m := matches[id]

@@ -22,11 +22,12 @@ var (
 	nonSecretSuffixes = []string{"_path", "-path", "path", "_file", "-file", "_dir", "_url", "-url", "_uri", "_id", "-id", "_name", "_helper",
 		"_env_var", "envvar", "_sock", "_socket", "_type", "_mode", "_endpoint", "_host", "_region", "_expiry", "_expires", "expiresat", "_ttl", "_count", "_length", "_header"}
 	secretSubstrings = []string{"secret", "password", "passwd", "passphrase", "privatekey", "apikey", "accesstoken", "refreshtoken", "authtoken",
-		"idtoken", "sessiontoken", "bearer", "credential", "accesskey", "oauthtoken"}
-	secretSuffixes = []string{"token", "key", "pat", "pwd", "pass", "auth", "cookie", "signature", "authorization"}
-	nonSecretNames = map[string]bool{"ssh_auth_sock": true, "gpg_agent_info": true, "xauthority": true, "keyboard": true, "keymap": true,
+		"idtoken", "sessiontoken", "bearer", "credential", "accesskey", "oauthtoken", "passcode"}
+	secretSuffixes   = []string{"token", "key", "pat", "pwd", "pass", "auth", "cookie", "signature", "authorization", "jwt"}
+	exactSecretNames = map[string]bool{"pin": true, "otp": true, "secretid": true} // secret_id: Vault AppRole
+	nonSecretNames   = map[string]bool{"ssh_auth_sock": true, "gpg_agent_info": true, "xauthority": true, "keyboard": true, "keymap": true,
 		"monkey": true, "hotkey": true, "sortkey": true, "primarykey": true, "partitionkey": true, "oauth": true, "noauth": true, "no-auth": true,
-		"skip-auth": true, "use-auth": true, "compat": true, "bypass": true, "pwd": true, "oldpwd": true, "pwd_old": true,
+		"skip-auth": true, "use-auth": true, "compat": true, "with-token": true, "bypass": true, "pwd": true, "oldpwd": true, "pwd_old": true,
 		// these name a password-prompt program, not a password
 		"git_askpass": true, "ssh_askpass": true, "sudo_askpass": true}
 )
@@ -39,6 +40,11 @@ func IsSecretName(name string) bool {
 	if n == "" || nonSecretNames[n] {
 		return false
 	}
+	if exactSecretNames[strings.NewReplacer("_", "", "-", "").Replace(n)] {
+		return true
+	}
+	// API_KEY_VALUE names the same thing as API_KEY
+	n = strings.TrimSuffix(strings.TrimSuffix(n, "_value"), "-value")
 	for _, suf := range nonSecretSuffixes {
 		if strings.HasSuffix(n, suf) {
 			return false
@@ -86,7 +92,7 @@ func IsStrongSecretName(name string) bool {
 	return strings.HasSuffix(compact, "token") && !strings.HasSuffix(compact, "maxtoken")
 }
 
-var knownPrefixRE = regexp.MustCompile(`^(sk-[A-Za-z0-9_\-]{8,}|sk_(live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9\-]{8,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{20,}|glpat-[A-Za-z0-9_\-]{16,}|ya29\.[A-Za-z0-9_\-]{16,}|eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*|hf_[A-Za-z0-9]{16,}|npm_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_\-]{16,}|tcanary_[A-Za-z0-9_]+)`)
+var knownPrefixRE = regexp.MustCompile(`^(?:` + tokenPrefixes + `)`)
 
 var tokenCharsRE = regexp.MustCompile(`^[A-Za-z0-9_\-+=/.~]+$`)
 
@@ -104,18 +110,33 @@ func LooksLikeSecretValue(v string) bool {
 	if knownPrefixRE.MatchString(v) {
 		return true
 	}
+	if hexTokenRE.MatchString(v) || (len(v) == 40 && base64RE.MatchString(v) && charClasses(v) == 3) {
+		return true
+	}
 	if len(v) >= 24 && tokenCharsRE.MatchString(v) && !looksLikePath(v) && hasRandomSegment(v) {
-		classes := 0
-		for _, re := range []string{"abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789"} {
-			if strings.ContainsAny(v, re) {
-				classes++
-			}
-		}
-		if classes >= 2 && entropy(v) >= 3.6 {
+		if charClasses(v) >= 2 && entropy(v) >= 3.6 {
 			return true
 		}
 	}
 	return false
+}
+
+var (
+	hexTokenRE  = regexp.MustCompile(`^(?:[0-9a-fA-F]{32,}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$`)
+	base64RE    = regexp.MustCompile(`^[A-Za-z0-9+/]+$`) // AWS secret keys: 40 characters, may contain '/'
+	hostPathRE  = regexp.MustCompile(`^[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+(?::[0-9]+)?/`)
+	shellFlagRE = regexp.MustCompile(`^(?:-[a-z]*c|(?i:/c|/k|-command))$`)
+)
+
+// charClasses counts which of lower case, upper case and digits v has.
+func charClasses(v string) int {
+	n := 0
+	for _, set := range []string{"abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789"} {
+		if strings.ContainsAny(v, set) {
+			n++
+		}
+	}
+	return n
 }
 
 // hasRandomSegment reports whether some separator-delimited segment mixes
@@ -164,7 +185,7 @@ func entropy(s string) float64 {
 	return h
 }
 
-var envAssignRE = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
+var envAssignRE = regexp.MustCompile(`(?s)^([\p{L}_][\p{L}\p{N}_]*)=(.*)$`)
 
 // Finding records what was removed (never the value itself).
 type Finding struct {
@@ -183,12 +204,19 @@ type Finding struct {
 //
 // progPasswordFlag maps programs to the short flag that carries a password.
 // Generic short flags (-p is usually a port) are only treated as secret for
-// these programs. mysql's "-p VALUE" (with a space) prompts, so for the mysql
-// family only the attached form is redacted.
+// these programs.
 var progPasswordFlag = map[string]string{
 	"mysql": "p", "mariadb": "p", "mysqldump": "p", "mysqladmin": "p", "mysqlsh": "p", "mariadb-dump": "p",
 	"sshpass": "p", "redis-cli": "a", "valkey-cli": "a", "keydb-cli": "a",
+	"mongo": "p", "mongosh": "p", "mongodump": "p", "mongorestore": "p", "mongoexport": "p", "mongoimport": "p",
+	"sqlcmd": "P", "bcp": "P",
 }
+
+// attachedOnly are the programs whose "-p VALUE" (with a space) is not a password.
+var attachedOnly = map[string]bool{"mysql": true, "mariadb": true, "mysqldump": true, "mysqladmin": true, "mysqlsh": true, "mariadb-dump": true}
+
+// loginPrograms take the password as "login -p VALUE"; elsewhere their -p is a port.
+var loginPrograms = map[string]bool{"docker": true, "podman": true, "nerdctl": true, "buildah": true, "skopeo": true, "helm": true, "oras": true, "crane": true, "az": true, "oc": true}
 
 func programName(a string) string {
 	if strings.HasPrefix(a, "-") {
@@ -199,14 +227,7 @@ func programName(a string) string {
 		b = b[i+1:]
 	}
 	b = strings.TrimSuffix(b, ".exe")
-	switch b {
-	case "mariadb", "mysqldump", "mysqladmin", "mysqlsh", "mariadb-dump":
-		return b
-	}
-	if progPasswordFlag[b] != "" {
-		if b == "mariadb" || strings.HasPrefix(b, "mysql") {
-			return "mysql"
-		}
+	if progPasswordFlag[b] != "" || loginPrograms[b] {
 		return b
 	}
 	return ""
@@ -219,15 +240,20 @@ func Args(args []string) ([]string, []Finding) {
 func argsDepth(args []string, depth int) ([]string, []Finding) {
 	out := make([]string, len(args))
 	var finds []Finding
-	nextSecret, nextEnv, nextHeader := "", false, false
-	prog := ""
+	nextSecret, nextEnv, nextHeader, nextUser := "", false, false, false
+	prog, login := "", false
 	for i, a := range args {
-		if p := programName(a); progPasswordFlag[p] != "" {
-			prog = p
+		if p := programName(a); p != "" {
+			prog, login = p, false
 		}
-		if pf := progPasswordFlag[prog]; pf != "" && nextSecret == "" && !nextEnv && !nextHeader {
+		login = login || (loginPrograms[prog] && a == "login")
+		pf := progPasswordFlag[prog]
+		if login {
+			pf = "p"
+		}
+		if pf != "" && nextSecret == "" && !nextEnv && !nextHeader {
 			// program-specific short password flags: mysql -pSECRET, sshpass -p SECRET, redis-cli -a SECRET
-			if a == "-"+pf && pf != "p" || a == "-"+pf && prog == "sshpass" {
+			if a == "-"+pf && !attachedOnly[prog] {
 				out[i] = a
 				nextSecret = "-" + pf
 				continue
@@ -238,8 +264,25 @@ func argsDepth(args []string, depth int) ([]string, []Finding) {
 				continue
 			}
 		}
+		if nextUser {
+			nextUser = false
+			if v, ok := userPass(a); ok && !strings.HasPrefix(a, "-") {
+				out[i] = v
+				finds = append(finds, Finding{i, "user", "arg"})
+				continue
+			}
+		}
+		// Authorization: Bearer x, written as separate arguments
+		if a == "Bearer" || a == "Basic" || a == "bearer" || (nextSecret != "" && strings.EqualFold(a, "basic")) {
+			out[i], nextSecret = a, a
+			continue
+		}
+		if nextSecret == "" && !nextEnv && !nextHeader && !strings.HasPrefix(a, "-") && strings.HasSuffix(a, ":") && IsSecretName(a[:len(a)-1]) {
+			out[i], nextSecret = a, a
+			continue
+		}
 		switch {
-		case nextSecret != "" && strings.HasPrefix(a, "-") && len(a) > 1:
+		case nextSecret != "" && strings.HasPrefix(a, "-") && len(a) > 1 && !(strings.HasPrefix(nextSecret, "--") && len(a) > 2 && a[1] != '-'):
 			nextSecret = "" // the flag was boolean; process this one normally
 		case nextSecret != "":
 			out[i] = Marker
@@ -282,7 +325,7 @@ func argsDepth(args []string, depth int) ([]string, []Finding) {
 					nextEnv = true
 				}
 				continue
-			case fl == "h" || fl == "header":
+			case fl == "h" || fl == "header" || fl == "headers":
 				if hasVal {
 					var h string
 					h, finds = header(val, i, finds)
@@ -291,6 +334,33 @@ func argsDepth(args []string, depth int) ([]string, []Finding) {
 					out[i] = a
 					nextHeader = true
 				}
+				continue
+			case userFlags[fl]:
+				if hasVal {
+					if v, ok := userPass(val); ok {
+						out[i] = flag + "=" + v
+						finds = append(finds, Finding{i, flag, "arg"})
+						continue
+					}
+				} else {
+					out[i] = a
+					nextUser = true
+					continue
+				}
+			case strings.HasPrefix(a, "-e") && envAssignRE.MatchString(a[2:]): // docker run -eNAME=value
+				out[i] = flag + "=" + Marker
+				finds = append(finds, Finding{i, flag[2:], "env_assign"})
+				continue
+			case len(a) > 2 && (a[:2] == "-u" || a[:2] == "-U"): // curl -uuser:password
+				if v, ok := userPass(a[2:]); ok {
+					out[i] = a[:2] + v
+					finds = append(finds, Finding{i, a[:2], "arg"})
+					continue
+				}
+			case strings.HasPrefix(a, "-H") && strings.Contains(a, ":"): // curl -H"Name: value"
+				var h string
+				h, finds = header(a[2:], i, finds)
+				out[i] = "-H" + h
 				continue
 			case IsSecretName(fl):
 				if hasVal {
@@ -328,13 +398,14 @@ func argsDepth(args []string, depth int) ([]string, []Finding) {
 			redacted[f.Index] = true
 		}
 		for k := range out {
-			if !strings.ContainsAny(args[k], " \t") {
+			if !strings.ContainsAny(args[k], " \t\r\n") {
 				continue // not a command string
 			}
 			// Prefer the single-argument result when it already redacted
-			// something (e.g. a header value), except for "NAME=secret cmd
-			// ..." where it swallows the whole command after the '='.
-			if redacted[k] && !leadingAssignRE.MatchString(args[k]) {
+			// something (e.g. a header value), except for the command of a
+			// shell, "sh -c 'NAME=secret cmd ...'", where it swallows the
+			// whole command after the '='.
+			if redacted[k] && !(k > 0 && shellFlagRE.MatchString(args[k-1]) && leadingAssignRE.MatchString(args[k])) {
 				continue
 			}
 			// pass 1: shell-aware words (keeps quoted header values together);
@@ -356,6 +427,15 @@ func argsDepth(args []string, depth int) ([]string, []Finding) {
 				for _, x := range shellFinds {
 					finds = append(finds, Finding{k, x.Name, "shell_" + x.Source})
 				}
+			}
+		}
+	}
+	if depth == 0 {
+		for k := range out {
+			var names []string
+			out[k], names = text(out[k])
+			for _, n := range names {
+				finds = append(finds, Finding{k, n, "text"})
 			}
 		}
 	}
@@ -388,11 +468,29 @@ func value(v string, i int) (string, []Finding) {
 	if LooksLikeSecretValue(v) {
 		return Marker, []Finding{{i, "value", "value"}}
 	}
+	if hostPathRE.MatchString(v) { // a URL without its scheme
+		if p, changed := pathTokens(v); changed {
+			return p, []Finding{{i, "path", "value"}}
+		}
+	}
 	return v, nil
 }
 
+// pathTokens redacts the segments of a URL path that look like tokens, or
+// that follow a segment naming one (/token/abc123).
+func pathTokens(p string) (string, bool) {
+	segs := strings.Split(p, "/")
+	changed := false
+	for k, s := range segs {
+		if LooksLikeSecretValue(s) || (k > 0 && s != "REDACTED" && strings.ContainsAny(s, "0123456789") && IsSecretName(segs[k-1])) {
+			segs[k], changed = "REDACTED", true
+		}
+	}
+	return strings.Join(segs, "/"), changed
+}
+
 // Value redacts a single free-standing string value.
-func Value(v string) string { r, _ := value(v, -1); return r }
+func Value(v string) string { r, _ := value(v, -1); r, _ = text(r); return r }
 
 // URL strips userinfo and all query and fragment values from a URL, keeping
 // the scheme, host, port, path and query key names. Path segments that look
@@ -449,25 +547,22 @@ func URL(raw string) (string, []Finding) {
 		u.RawFragment = ""
 		finds = append(finds, Finding{-1, "fragment", "url_query"})
 	}
-	segs := strings.Split(u.Path, "/")
-	changed := false
-	for k, s := range segs {
-		if LooksLikeSecretValue(s) {
-			segs[k] = "REDACTED"
-			changed = true
-		}
-	}
-	if changed {
-		u.Path = strings.Join(segs, "/")
+	if p, changed := pathTokens(u.Path); changed {
+		u.Path = p
 		u.RawPath = ""
 		finds = append(finds, Finding{-1, "path", "value"})
 	}
-	return strings.ReplaceAll(u.String(), "%3Credacted%3E", Marker), finds
+	s, names := text(strings.ReplaceAll(u.String(), "%3Credacted%3E", Marker))
+	for _, n := range names { // e.g. "https://host/db;password=x"
+		finds = append(finds, Finding{-1, n, "value"})
+	}
+	return s, finds
 }
 
 // ValueRef returns the name of the variable a config value refers to, if the
 // value is purely a reference such as ${VAR}, $VAR, ${env:VAR} or
-// ${input:id}. Such references carry no secret themselves.
+// ${input:id}. Such references carry no secret themselves. The forms without
+// braces must be upper case: "$hunter2" is a password that starts with "$".
 func ValueRef(v string) string {
 	if m := refRE.FindStringSubmatch(strings.TrimSpace(v)); m != nil {
 		for _, g := range m[1:] {
@@ -479,7 +574,7 @@ func ValueRef(v string) string {
 	return ""
 }
 
-var refRE = regexp.MustCompile(`^(?:\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|\$\{(input:[A-Za-z0-9_.\-]+)\}|%([A-Za-z_][A-Za-z0-9_]*)%|\{env:([A-Za-z_][A-Za-z0-9_]*)\})$`)
+var refRE = regexp.MustCompile(`^(?:\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Z_][A-Z0-9_]*)|\$\{(input:[A-Za-z0-9_.\-]+)\}|%([A-Z_][A-Z0-9_]*)%|\{env:([A-Za-z_][A-Za-z0-9_]*)\})$`)
 
 // queryKeyRE matches plausible URL query parameter names.
 var queryKeyRE = regexp.MustCompile(`^[A-Za-z0-9_.\-\[\]]{1,64}$`)

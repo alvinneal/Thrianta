@@ -188,9 +188,11 @@ The rule: no secret value may exist in any struct, log, event, database row or t
    - env assignments (`-e NAME=value`, `NAME=value`);
    - HTTP headers (`-H "Authorization: ..."`);
    - URLs: userinfo removed, query **values** and fragments removed, token-like path segments replaced;
-   - program-specific password flags (`mysql -p...`, `sshpass -p`, `redis-cli -a`);
+   - program-specific password flags (`mysql -p...`, `sshpass -p`, `redis-cli -a`, `mongosh -p`, `docker login -p`) and `user:password` (`curl -u`);
+   - secrets inside a longer argument: JSON, connection strings (`Password=...;`), `user:password@host`, code, `Bearer ...`, `echo ... | login`;
    - shell strings (`sh -c "..."`, `cmd /c "..."`) split into words and redacted twice, shell-aware and whitespace-split;
-   - any value that looks like a token (known prefixes such as `sk-`, `ghp_`, `AKIA`, `xox`, or high entropy).
+   - any value that looks like a token (known prefixes such as `sk-`, `ghp_`, `AKIA`, `xox`, 32 or more hex digits, a UUID, or high entropy).
+   What no rule can recognize: a short secret with nothing around it that says so, such as `server hunter2` or `https://host/s/hunter2`. Names (servers, files, models) are not redacted.
 3. **Process environments are never read.**
 4. **Errors never quote file content:** parser errors are reduced to line/column and type.
 5. **Tests prove it:** fixture homes for all three OSes contain planted fake secrets (`tcanary_...`) in configs, env vars and process command lines; tests assert none appears in any scanner output, CLI output, database file or audit log, and that every file holding a planted secret was actually read. Fuzz tests throw millions of generated inputs at the redactor and the config parsers; every leak they found is kept as a permanent regression input in `internal/discovery/testdata/fuzz/`.

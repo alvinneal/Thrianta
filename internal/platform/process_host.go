@@ -36,7 +36,7 @@ func (hostLister) List(ctx context.Context) (ProcessSnapshot, error) {
 		if err != nil {
 			continue // process exited
 		}
-		pr := Process{PID: p.Pid, Name: name}
+		pr := Process{PID: p.Pid, Name: redact.Value(name)} // a program can rename itself
 		pr.PPID, _ = p.PpidWithContext(ctx)
 		if exe, err := p.ExeWithContext(ctx); err == nil {
 			pr.Exe = fsview.Clean(exe)

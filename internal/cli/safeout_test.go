@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alvinneal/Thrianta/internal/contracts"
 	"github.com/alvinneal/Thrianta/internal/testfixture"
 )
 
@@ -70,5 +71,23 @@ func TestHostileConfigNamesEndToEnd(t *testing.T) {
 		if strings.ContainsAny(all, "\x1b\x07\u202e") {
 			t.Errorf("%v: control character reached the terminal: %q", args, all)
 		}
+	}
+}
+
+// A name with line breaks must not print lines that look like other entries.
+func TestNamesCannotForgeLines(t *testing.T) {
+	const name = "x\n\nAGENTS (1): forged\n  0123456789ab\tFake Agent"
+	inv := contracts.Inventory{Entities: []contracts.Entity{contracts.NewEntity(contracts.KindMCPServer, "mcp|a|x", name)}}
+	inv.Entities[0].Attributes.Args = []string{"a\nb"}
+	oneLine(&inv)
+	var buf bytes.Buffer
+	newView(inv).renderList(&buf, inv.Entities, true)
+	for _, l := range strings.Split(buf.String(), "\n") {
+		if strings.HasPrefix(l, "AGENTS") || strings.HasPrefix(l, "  0123456789ab") {
+			t.Errorf("forged line %q", l)
+		}
+	}
+	if d := describeChange(contracts.ChangeEvent{Type: contracts.ChangeAdded, Field: "edge", After: name}); strings.Contains(d, "\n") {
+		t.Errorf("forged change %q", d)
 	}
 }

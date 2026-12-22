@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -200,7 +201,12 @@ func asStrings(v any) []string {
 	case []any:
 		out := make([]string, 0, len(x))
 		for _, e := range x {
-			out = append(out, asString(e))
+			switch e.(type) {
+			case map[string]any, []any: // not an argument; may hold secrets
+				out = append(out, redact.Marker)
+			default:
+				out = append(out, asString(e))
+			}
 		}
 		return out
 	case []string:
@@ -334,18 +340,24 @@ func extractServer(name string, m map[string]any, keyPath, format string) Parsed
 	args := asStrings(m["args"])
 	if len(cmd) == 1 && strings.ContainsAny(strings.TrimSpace(cmd[0]), " \t") && len(args) == 0 {
 		// whole command line in one string: split for redaction and launcher analysis
-		cmd = strings.Fields(cmd[0])
+		cmd = redact.Words(cmd[0])
 	}
-	if len(cmd) > 0 {
-		s.Command = redact.Value(cmd[0])
-		args = append(cmd[1:], args...)
+	if len(cmd) == 0 {
+		cmd = []string{""}
 	}
-	if len(args) > 0 {
-		red, finds := redact.Args(args)
-		s.Args = red
-		for _, f := range finds {
-			s.Creds = append(s.Creds, CredFinding{Name: f.Name, Source: "mcp_arg", KeyPath: fmt.Sprintf("%s.args[%d]", keyPath, f.Index), Present: true})
+	// redacted together: what a flag means depends on the program, and the
+	// first word can be an assignment ("TOKEN=x npx server")
+	red, finds := redact.Args(append(append([]string{}, cmd...), args...))
+	s.Command = red[0]
+	if len(red) > 1 {
+		s.Args = red[1:]
+	}
+	for _, f := range finds {
+		kp := keyPath + ".command"
+		if f.Index > 0 {
+			kp = fmt.Sprintf("%s.args[%d]", keyPath, f.Index-1)
 		}
+		s.Creds = append(s.Creds, CredFinding{Name: f.Name, Source: "mcp_arg", KeyPath: kp, Present: true})
 	}
 	// URL
 	rawURL := ""
@@ -400,6 +412,9 @@ func extractServer(name string, m map[string]any, keyPath, format string) Parsed
 		}
 	}
 	for _, name := range asStrings(m["env_vars"]) { // codex: passthrough names
+		if name = envName(name); name == "" {
+			continue
+		}
 		s.Env = append(s.Env, KeyInfo{Name: name, Ref: name, Secret: redact.IsSecretName(name)})
 		s.EnvVarRefs = append(s.EnvVarRefs, name)
 	}
@@ -423,15 +438,15 @@ func extractServer(name string, m map[string]any, keyPath, format string) Parsed
 	}
 	if hm, ok := asMap(m["env_http_headers"]); ok { // codex: header -> env var name
 		for _, name := range sortedMapKeys(hm) {
-			v := asString(hm[name])
-			s.Headers = append(s.Headers, KeyInfo{Name: name, Present: v != "", Ref: v, Secret: true})
+			v := envName(asString(hm[name]))
+			s.Headers = append(s.Headers, KeyInfo{Name: name, Present: asString(hm[name]) != "", Ref: v, Secret: true})
 			if v != "" {
 				s.EnvVarRefs = append(s.EnvVarRefs, v)
 				s.Creds = append(s.Creds, CredFinding{Name: name, Source: "mcp_header", KeyPath: keyPath + ".env_http_headers." + name, Present: true, Ref: v})
 			}
 		}
 	}
-	if v := asString(m["bearer_token_env_var"]); v != "" {
+	if v := envName(asString(m["bearer_token_env_var"])); v != "" {
 		s.EnvVarRefs = append(s.EnvVarRefs, v)
 	}
 	// any other secret-named key with a value, at any depth (e.g. oauth.client_secret, apiKey)
@@ -462,6 +477,17 @@ func extractServer(name string, m map[string]any, keyPath, format string) Parsed
 	}
 	walk(keyPath, m)
 	return s
+}
+
+var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// envName returns v if it can be the name of an environment variable, else
+// "": people paste the token itself where a config asks for the name.
+func envName(v string) string {
+	if !envNameRE.MatchString(v) || redact.LooksLikeSecretValue(v) {
+		return ""
+	}
+	return v
 }
 
 func keyInfo(name, value string) KeyInfo {

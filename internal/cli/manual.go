@@ -89,10 +89,10 @@ func scrubText(s string) string {
 			words[i], changed = v, true
 		}
 	}
-	if !changed {
-		return strings.TrimSpace(s)
+	if changed {
+		s = strings.Join(words, " ")
 	}
-	return strings.Join(words, " ")
+	return redact.Value(s) // "password: x" spans words
 }
 
 func (a *App) normalizeManual(m *contracts.ManualEntry, launch string, launchSet bool) error {
@@ -148,8 +148,7 @@ func (a *App) normalizeManual(m *contracts.ManualEntry, launch string, launchSet
 			return usageError{err.Error()}
 		}
 		if len(args) > 0 {
-			red, _ := redact.Args(args[1:])
-			m.LaunchCommand = append([]string{redact.Value(args[0])}, red...)
+			m.LaunchCommand, _ = redact.Args(args)
 		} else {
 			m.LaunchCommand = nil
 		}

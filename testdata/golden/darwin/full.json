@@ -2387,6 +2387,12 @@
     },
     {
       "scanner": "config",
+      "scope": "dia:config",
+      "status": "unavailable",
+      "reason": "where Dia keeps its agent settings and MCP servers is not known; they are not read"
+    },
+    {
+      "scanner": "config",
       "scope": "folder-only-agents",
       "status": "partial",
       "reason": "only the config folder exists (the program is not installed or running, and the folder held no config for it), so these are not listed as agents. Gemini CLI (/Users/alice/.gemini)"

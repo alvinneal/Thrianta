@@ -34,6 +34,7 @@ var scopeLabels = map[string]string{
 
 var topicLabels = map[string]string{
 	"plugins": "plugins", "extensions": "extensions", "running": "running state", "credentials": "login tokens",
+	"config": "config files", "credentials:darwin-keychain": "login in the macOS Keychain",
 }
 
 func scopeLabel(scope string, reg *registry.Registry) string {

@@ -176,6 +176,7 @@ func (ConfigScanner) Scan(ctx context.Context, in *Input, _ *Result) (*Result, e
 			run.b.entity(ent)
 		}
 		switch {
+		case st.checked == 0 && !e.Manual: // no known location, so nothing was inspected
 		case len(st.problems) > 0:
 			run.b.cover(scannerConfig, scope, contracts.CoveragePartial, strings.Join(st.problems, "; "))
 		case st.unverified > 0 && !e.Manual:

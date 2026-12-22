@@ -4,7 +4,7 @@ kind: agent
 binaries: []
 mac_apps: ["Claude.app"]
 mac_bundle_ids: [com.anthropic.claudefordesktop]
-mac_apps_source: "commonly documented name and identifier; not confirmed against a download"
+mac_apps_source: "Info.plist of Claude Desktop 19.39161.7 installed on a Mac, checked 2026-12-22"
 supports_hooks: unknown
 hook_mechanism: "not documented on the MCP connection page checked"
 verified: true

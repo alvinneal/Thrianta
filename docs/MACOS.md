@@ -111,6 +111,8 @@ Nothing that is found is run. A name alone is never enough when other software u
 | Amp installer | `~/.amp/bin` | not available |
 | Droid installer | `~/.local/bin/droid`, confirmed by `~/.factory` | not available |
 
+An application's main program (`<name>.app/Contents/MacOS/...`) takes its version from the application's `Info.plist`. This is how the copy of Claude Code that Claude Desktop keeps in `~/Library/Application Support/Claude` gets its version. If the running copy is not the installed one, both versions are shown: `2.1.335 (running: 2.1.354)`.
+
 Credentials are recorded as something an agent uses, by name and place, never by value. They do not prove that an agent is installed.
 
 ## Running processes and connections
@@ -133,7 +135,10 @@ Credentials are recorded as something an agent uses, by name and place, never by
 - If `Info.plist` is in the binary format, the bundle identifier and version are not read, and only the folder name is used.
 - Droid from its own installer is not listed until it has been started once, because nothing identifies it before that. Coverage names the program.
 - A login file left behind by a removed agent, such as `~/.codex/auth.json`, still makes that agent appear as "installed / configured, program not found".
-- The names and identifiers of Claude Desktop and VS Code are the commonly documented ones and were not compared with a download.
+- The copy of Claude Code inside Claude Desktop is listed only while it runs.
+- Dia is recognized as an application; its agent settings, MCP servers and the copy of Claude Code inside it are not read.
+- Docker Desktop's AI programs (`docker-ai`, `docker-agent`, `docker-mcp`, `docker-model`, in `~/.docker/cli-plugins`) are not recognized. Docker starts them as plug-ins, so they are not on `PATH`.
+- The identifier of VS Code Insiders is the commonly documented one and was not compared with an installation.
 
 ## What has been tested
 
@@ -146,7 +151,17 @@ On 2026-12-22, macOS (arm64) builds were downloaded from the vendors and laid ou
 | Applications (2) | Cursor (`Grok Build.app`), Ollama |
 | uv (5) | Aider, Kimi, LLM, Open Interpreter, ShellGPT (Linux packages in the same layout) |
 
-**Not yet tested on a real Mac:** a full scan, socket reading on a live system, Gatekeeper, and folder prompts. The automated tests include one that reads the test's own sockets; it runs on GitHub's macOS computers once the code is in a pull request or on `dev`.
+**On a real Mac** (Apple silicon, Darwin 27.0.0, 2026-12-22, without `sudo`): all tests, a full scan and `coverage --all`.
+
+| Checked | Result |
+|---|---|
+| Claude Desktop 19.39161.7, VS Code 1.148.0, Dia 1.62.2 | `running`, right version; bundle identifiers match the registry |
+| Claude Code | Installed 2.1.335 and the running copy inside Claude Desktop, 2.1.354 |
+| Copilot Chat 0.76.0 (built into VS Code) | `running` |
+| A PDF MCP server started by Claude Desktop and by Claude Code | Both found, each under its agent |
+| Sockets | Own sockets read; 179 processes of other users refused, and coverage gives the number |
+
+**Not yet tested on a real Mac:** Intel, Gatekeeper, folder prompts, and a local model client over a live connection.
 
 ## Checking a real Mac
 

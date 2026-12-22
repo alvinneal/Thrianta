@@ -103,6 +103,8 @@ func (a *App) invList(args []string) error {
 		}
 		return a.printJSON(map[string]any{"schema_version": contracts.SchemaVersion, "scan_id": inv.ScanID, "entities": list})
 	}
+	oneLine(&inv)
+	oneLine(&list)
 	if len(list) == 0 {
 		fmt.Fprintln(a.Out, "Nothing found. Run 'thrianta scan' or 'thrianta inventory add'.")
 		return nil
@@ -155,6 +157,11 @@ func (a *App) invShow(args []string) error {
 			in = []contracts.Edge{}
 		}
 		return a.printJSON(map[string]any{"entity": e, "edges_out": out, "edges_in": in})
+	}
+	oneLine(&inv)
+	oneLine(&e)
+	for id, n := range names {
+		names[id] = lineBreaks.Replace(n)
 	}
 	w := a.Out
 	v := newView(inv)

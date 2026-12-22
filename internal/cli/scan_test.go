@@ -118,6 +118,9 @@ func TestScanAllOSFixturesViaCLI(t *testing.T) {
 			for _, args := range [][]string{{"inventory", "list"}, {"graph", "--format", "dot"}, {"coverage"}, {"inventory", "export"}, {"audit", "verify"}} {
 				mustRun(t, fixtureApp(t, dd, fx, nil), args...)
 			}
+			if out := mustRun(t, fixtureApp(t, dd, fx, nil), "coverage").out; strings.Contains(out, ":darwin-keychain") || strings.Contains(out, "dia:") {
+				t.Errorf("internal name in the coverage text:\n%s", out)
+			}
 			assertNoCanaryInDir(t, dd)
 		})
 	}

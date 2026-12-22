@@ -6,7 +6,7 @@ binaries: [code, code-insiders]
 process_names: []
 mac_apps: ["Visual Studio Code.app", "Visual Studio Code - Insiders.app"]
 mac_bundle_ids: [com.microsoft.VSCode, com.microsoft.VSCodeInsiders]
-mac_apps_source: "commonly documented names and identifiers; not confirmed against a download"
+mac_apps_source: "Visual Studio Code: Info.plist of 1.148.0 installed on a Mac, checked 2026-12-22. Insiders: commonly documented name and identifier, not confirmed"
 extension_ids: [github.copilot, github.copilot-chat]
 supports_hooks: "true"
 hook_mechanism: "Copilot agent hooks (Preview): ~/.copilot/hooks/, .github/hooks/*.json, inline hooks in .github/copilot/settings.json"

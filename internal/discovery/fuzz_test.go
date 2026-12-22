@@ -77,6 +77,17 @@ func FuzzRedactArgs(f *testing.F) {
 				t.Fatalf("secret survived: %q -> %q", c, out)
 			}
 		}
+		// a short secret without a known prefix, inside a longer argument
+		const short = "Zq7hunter2"
+		for _, a := range []string{
+			`{"token":"` + short + `"}`, "Server=h;Password=" + short + ";x=1", "bob:" + short + "@db:5432/x", "Authorization: Bearer " + short,
+		} {
+			c := append(append([]string{}, pre...), a)
+			out, _ := redact.Args(c)
+			if strings.Contains(strings.Join(out, " "), short) {
+				t.Fatalf("secret survived: %q -> %q", c, out)
+			}
+		}
 	})
 }
 

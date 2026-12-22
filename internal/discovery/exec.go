@@ -373,6 +373,12 @@ func inferVersion(in *Input, resolved string) (string, contracts.Basis, string) 
 			}
 		}
 	}
+	if i := strings.LastIndex(resolved, macAppMain); in.OS == platform.Darwin && i >= 0 {
+		app := resolved[:i+len(".app")]
+		if info, _ := readAppInfo(in, app); info.version != "" {
+			return info.version, contracts.BasisDeclared, "the application's Info.plist " + app + appInfoPlist
+		}
+	}
 	return "", "", ""
 }
 

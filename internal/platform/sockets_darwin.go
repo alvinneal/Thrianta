@@ -80,7 +80,8 @@ func listFDs(pidInfo uintptr, pid int32) ([]byte, syscall.Errno) {
 		r, _, errno := purego.SyscallN(pidInfo, uintptr(pid), procPIDListFDs, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 		n := int(int32(r))
 		if n <= 0 {
-			return nil, syscall.Errno(errno)
+			// errno is a C int; the upper half of the register is undefined
+			return nil, syscall.Errno(uint32(errno))
 		}
 		// a full buffer may have been cut short; the cap bounds memory
 		if n < size || size >= 1<<20*fdInfoSize {

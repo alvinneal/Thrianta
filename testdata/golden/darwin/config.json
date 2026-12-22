@@ -1214,6 +1214,12 @@
     },
     {
       "scanner": "config",
+      "scope": "dia:config",
+      "status": "unavailable",
+      "reason": "where Dia keeps its agent settings and MCP servers is not known; they are not read"
+    },
+    {
+      "scanner": "config",
       "scope": "gemini-cli:extensions",
       "status": "unavailable",
       "reason": "MCP servers bundled in Gemini CLI extensions (~/.gemini/extensions) are not read yet"

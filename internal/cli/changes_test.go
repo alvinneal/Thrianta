@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -170,10 +171,13 @@ func TestInventoryListIsGroupedAndPlain(t *testing.T) {
 	fx := testfixture.Load(t, "linux")
 	mustRun(t, fixtureApp(t, dd, fx, nil), "scan")
 	r := mustRun(t, fixtureApp(t, dd, fx, nil), "inventory", "list")
-	for _, want := range []string{"AGENTS (", "MCP SERVERS (", "CREDENTIALS (", "values are never read", "HOW FOUND", "Show them with --all", "UNPINNED"} {
+	for _, want := range []string{"AGENTS (", "MCP SERVERS (", "CREDENTIALS (", "values are never read", "HOW FOUND", "Show them with --all", "UNPINNED", "(running: 2.1.299)"} {
 		if !strings.Contains(r.out, want) {
 			t.Errorf("list lacks %q", want)
 		}
+	}
+	if !regexp.MustCompile(`(?m)environment variable +empty$`).MatchString(r.out) {
+		t.Error("a variable without a value must be marked empty")
 	}
 	for _, hidden := range []string{"PROGRAMS (", "CONFIG FILES (", "/usr/bin/git", "BASIS", "inferred"} {
 		if strings.Contains(r.out, hidden) {

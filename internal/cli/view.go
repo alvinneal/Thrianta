@@ -208,6 +208,25 @@ func (v *view) where(e contracts.Entity) string {
 	return "-"
 }
 
+// version is the version of an entity. If an agent runs from another copy than
+// the installed one (an old version after an update, or the copy inside a
+// desktop application), the running version is added.
+func (v *view) version(e contracts.Entity) string {
+	var running []string
+	for _, ed := range v.in[e.ID] {
+		x := v.byID[ed.From]
+		if e.Kind == contracts.KindAgent && ed.Relation == contracts.RelLaunches && x.Kind == contracts.KindExecutable &&
+			x.Status == contracts.StatusRunning && x.Version != "" && x.Version != e.Version {
+			running = appendOnce(running, x.Version)
+		}
+	}
+	if len(running) == 0 {
+		return e.Version
+	}
+	sort.Strings(running)
+	return strings.TrimSpace(e.Version + " (running: " + strings.Join(running, ", ") + ")")
+}
+
 // usedBy lists the agents (or extensions) that start, expose or connect to e.
 func (v *view) usedBy(e contracts.Entity) string {
 	var names []string
@@ -295,7 +314,7 @@ func (v *view) renderList(w io.Writer, entities []contracts.Entity, all bool) {
 		case "AGENTS":
 			fmt.Fprintln(tw, "  ID\tNAME\tSTATUS\tVERSION\tHOW FOUND\tWHERE")
 			for _, e := range list {
-				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", e.ID[:12], e.Name, statusWord(e), orDash(e.Version), v.howFound(e), v.where(e))
+				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", e.ID[:12], e.Name, statusWord(e), orDash(v.version(e)), v.howFound(e), v.where(e))
 			}
 		case "MCP SERVERS":
 			fmt.Fprintln(tw, "  ID\tNAME\tSTATUS\tUSED BY\tRUNS\tNOTE")
@@ -303,9 +322,9 @@ func (v *view) renderList(w io.Writer, entities []contracts.Entity, all bool) {
 				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", e.ID[:12], e.Name, statusWord(e), v.usedBy(e), v.where(e), v.notes(e))
 			}
 		case "CREDENTIALS":
-			fmt.Fprintln(tw, "  ID\tNAME\tUSED BY\tWHERE")
+			fmt.Fprintln(tw, "  ID\tNAME\tUSED BY\tWHERE\tNOTE")
 			for _, e := range list {
-				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", e.ID[:12], e.Name, v.usedBy(e), v.where(e))
+				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", e.ID[:12], e.Name, v.usedBy(e), v.where(e), v.notes(e))
 			}
 		case "PROGRAMS":
 			fmt.Fprintln(tw, "  ID\tNAME\tSTATUS\tVERSION\tTYPE\tPATH")
@@ -369,7 +388,7 @@ func (v *view) renderSummary(w io.Writer, entities []contracts.Entity) {
 		for _, e := range list {
 			ver := ""
 			if e.Version != "" {
-				ver = "v" + e.Version
+				ver = "v" + v.version(e)
 			}
 			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", e.Name, statusWord(e), ver, v.summaryDetail(e))
 		}

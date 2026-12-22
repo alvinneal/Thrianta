@@ -182,3 +182,17 @@ func TestManualFileErrorsDoNotEchoValues(t *testing.T) {
 		t.Fatalf("oversized manual file accepted: %+v", r)
 	}
 }
+
+func TestManualEntryRedactsWholeCommandAndNotes(t *testing.T) {
+	dd := t.TempDir()
+	fx := testfixture.Load(t, "darwin")
+	mustRun(t, fixtureApp(t, dd, fx, nil), "inventory", "add", "--name", "Mine", "--launch", "API_TOKEN=hunter2 mysql -phunter2 db", "--notes", "the password: hunter2")
+	out := mustRun(t, fixtureApp(t, dd, fx, nil), "inventory", "export").out
+	log, err := os.ReadFile(filepath.Join(dd, "audit.jsonl"))
+	if err != nil || !strings.Contains(out, "Mine") {
+		t.Fatal(err, out)
+	}
+	if strings.Contains(out+string(log), "hunter2") {
+		t.Errorf("secret kept: %s", out)
+	}
+}
