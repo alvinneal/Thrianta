@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/alvinneal/Thrianta/internal/contracts"
@@ -69,4 +70,20 @@ func TestConfigScannerLinux(t *testing.T) {
 	if cov["mcp-tools"].Status != contracts.CoverageUnavailable {
 		t.Error("mcp tool enumeration must be reported unavailable")
 	}
+}
+
+// The config scanner only knows about config files. An agent or integration
+// can be installed without one, so its coverage must not say "not found".
+func TestCoverageWithoutConfigNamesTheConfig(t *testing.T) {
+	in, _ := fixtureInput(t, "darwin")
+	r := scanOne(t, ConfigScanner{}, in, &Result{})
+	for _, c := range r.Coverage {
+		if c.Scope == "agent:github-cli" {
+			if !strings.HasPrefix(c.Reason, "no config found") {
+				t.Errorf("reason must be about the config, got %q", c.Reason)
+			}
+			return
+		}
+	}
+	t.Error("no coverage entry for the GitHub CLI")
 }

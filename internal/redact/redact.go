@@ -26,7 +26,9 @@ var (
 	secretSuffixes = []string{"token", "key", "pat", "pwd", "pass", "auth", "cookie", "signature", "authorization"}
 	nonSecretNames = map[string]bool{"ssh_auth_sock": true, "gpg_agent_info": true, "xauthority": true, "keyboard": true, "keymap": true,
 		"monkey": true, "hotkey": true, "sortkey": true, "primarykey": true, "partitionkey": true, "oauth": true, "noauth": true, "no-auth": true,
-		"skip-auth": true, "use-auth": true, "compat": true, "bypass": true, "pwd": true, "oldpwd": true, "pwd_old": true}
+		"skip-auth": true, "use-auth": true, "compat": true, "bypass": true, "pwd": true, "oldpwd": true, "pwd_old": true,
+		// these name a password-prompt program, not a password
+		"git_askpass": true, "ssh_askpass": true, "sudo_askpass": true}
 )
 
 // IsSecretName reports whether a key/flag/env-var name looks like it names a

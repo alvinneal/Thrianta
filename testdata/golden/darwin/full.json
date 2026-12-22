@@ -1757,13 +1757,13 @@
       "scanner": "config",
       "scope": "agent:copilot-cli",
       "status": "complete",
-      "reason": "not found at any known config location"
+      "reason": "no config found at any known location"
     },
     {
       "scanner": "config",
       "scope": "agent:cursor",
       "status": "partial",
-      "reason": "not found; 5 of 5 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
+      "reason": "no config found at any known location; 5 of 5 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
@@ -1775,7 +1775,7 @@
       "scanner": "config",
       "scope": "agent:github-cli",
       "status": "partial",
-      "reason": "not found; 2 of 2 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
+      "reason": "no config found at any known location; 2 of 2 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
@@ -1787,7 +1787,7 @@
       "scanner": "config",
       "scope": "agent:opencode",
       "status": "partial",
-      "reason": "not found; 3 of 7 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
+      "reason": "no config found at any known location; 3 of 7 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
