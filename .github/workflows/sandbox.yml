@@ -1,0 +1,32 @@
+name: sandbox
+
+on:
+  push:
+    branches: [main, dev]
+    paths: ["sandbox/**", ".github/workflows/sandbox.yml"]
+  pull_request:
+    paths: ["sandbox/**", ".github/workflows/sandbox.yml"]
+
+permissions:
+  contents: read
+
+# The same containers and VMs as on a developer machine; see sandbox/README.md.
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: sandbox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Allow KVM for the test VMs
+        run: sudo chmod 0666 /dev/kvm
+      - run: make images
+      - run: make fetch
+      - run: make fmt clippy test
+      - run: make deny audit
+      - run: make vm-test
+      - run: make fuzz-smoke

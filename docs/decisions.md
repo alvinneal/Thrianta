@@ -141,3 +141,6 @@ Registry and name matching cannot find custom agents (scripts, framework apps). 
 - Local-model clients exclude browsers, network tools, proxies and dev tools.
 - VS Code gets `role: editor`: it is shown as an editor hosting AI extensions, the extensions are the agents.
 - Text output groups results with a one-line description per group and uses installed / configured / not found for the stored present / missing.
+
+## 2026-12-24 The sandbox is a Rust workspace with its own specification
+Managed workspaces are built in `sandbox/` following `sandbox/docs/SANDBOX_SPEC.md`: Rust and BPF LSM instead of Go and gVisor (gVisor moves to that spec's last phase). The root daemon parses untrusted input and BPF tooling is best supported there. The Go module is unaffected, and the sandbox command is named `thrianta-sandbox` to avoid a clash with this CLI. Sandbox decisions are recorded in `sandbox/docs/DECISIONS.md`.
