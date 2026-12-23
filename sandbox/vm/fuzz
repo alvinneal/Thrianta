@@ -1,0 +1,20 @@
+#!/bin/sh
+# Runs inside vm/box: every fuzz target in parallel for $1 seconds each.
+# No sanitizer: the fuzzed crates forbid unsafe code, so what matters is
+# panics, overflows and failed assertions, which need none.
+set -u
+cd /src/fuzz
+export CARGO_NET_OFFLINE=true
+cargo fuzz build --sanitizer none --target-dir /target/fuzz || exit 1
+bad=0 pids=
+for t in grant ipc escape; do
+  mkdir -p "/target/corpus/$t" "/target/artifacts/$t"
+  /target/fuzz/x86_64-unknown-linux-gnu/release/$t "/target/corpus/$t" -max_total_time="$1" \
+    -artifact_prefix="/target/artifacts/$t/" -max_len=4096 >"/tmp/$t.log" 2>&1 &
+  pids="$pids $t:$!"
+done
+for p in $pids; do
+  t=${p%%:*}
+  if wait "${p#*:}"; then echo "ok   $t: $(tail -n 1 "/tmp/$t.log")"; else echo "FAIL $t"; tail -n 30 "/tmp/$t.log"; bad=1; fi
+done
+exit $bad

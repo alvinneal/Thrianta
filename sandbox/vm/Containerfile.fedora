@@ -1,0 +1,17 @@
+# Development and VM-test image: Fedora toolchain plus a Fedora kernel.
+# Nothing here is installed on the host. Base image pinned by digest.
+FROM registry.fedoraproject.org/fedora@sha256:278bbb8021a5529d295f10999b12253c788bd9c51552637ce1e66386a9669ca0
+RUN dnf -y --setopt=install_weak_deps=False install \
+      rust cargo clippy rustfmt rust-src cargo-deny \
+      clang llvm bpftool gcc make pkgconf-pkg-config \
+      elfutils-libelf-devel zlib-devel \
+      virtme-ng qemu-system-x86-core virtiofsd busybox bpftrace \
+      kernel-core kernel-modules-core kernel-modules \
+      btrfs-progs e2fsprogs xfsprogs iproute kmod procps-ng util-linux libcap python3 \
+  && dnf clean all
+RUN dnf -y --setopt=install_weak_deps=False install file util-linux-script gcc-c++ git-core && dnf clean all
+# Not packaged by Fedora. Exact versions, built from their own lock files.
+RUN CARGO_BUILD_JOBS=8 CARGO_HOME=/tmp/c cargo install --locked --root /usr/local \
+      cargo-audit@0.23.0 cargo-fuzz@0.13.2 && rm -rf /tmp/c
+ENV CARGO_HOME=/cargo CARGO_TARGET_DIR=/target
+WORKDIR /src

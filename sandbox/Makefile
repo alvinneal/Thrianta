@@ -1,0 +1,37 @@
+# Everything runs in rootless podman containers without capabilities, and
+# privileged tests run in VMs inside those. Nothing is installed on the host
+# and nothing needs sudo. Only `images`, `fetch`, `deny` and `audit` use the
+# network.
+CARGO := cargo --offline --locked
+BOX   := vm/box fedora
+
+.PHONY: check images fetch fmt fmt-fix clippy test deny audit vm-test fuzz-smoke
+check: fmt clippy test deny audit vm-test fuzz-smoke
+
+images:
+	podman build -t thrianta-sbx-dev:fedora -f vm/Containerfile.fedora vm
+	podman build -t thrianta-sbx-dev:ubuntu -f vm/Containerfile.ubuntu vm
+	podman build -t thrianta-sbx-dev:k61 -f vm/Containerfile.k61 vm
+
+fetch:
+	THR_NET=1 $(BOX) sh -c 'cargo fetch --locked && cargo fetch --locked --manifest-path fuzz/Cargo.toml'
+
+fmt:
+	$(BOX) cargo fmt --all --check
+fmt-fix:
+	THR_RW=1 $(BOX) cargo fmt --all
+clippy:
+	$(BOX) $(CARGO) clippy --workspace --all-targets -- -D warnings
+test:
+	$(BOX) $(CARGO) test --workspace
+deny:
+	THR_NET=1 $(BOX) cargo deny --locked check
+audit:
+	THR_NET=1 $(BOX) cargo audit
+
+# Every kernel in parallel. One: make vm-test IMAGES=k61
+vm-test:
+	vm/test $(IMAGES)
+
+fuzz-smoke:
+	$(BOX) sh vm/fuzz 60

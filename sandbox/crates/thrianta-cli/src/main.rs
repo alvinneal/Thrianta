@@ -1,0 +1,83 @@
+//! `thrianta-sandbox`: the sandbox command line. Phase 0 provides `doctor`.
+
+#![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
+
+mod doctor;
+
+use std::{ffi::OsString, io::Write as _, path::PathBuf, process::ExitCode};
+
+const USAGE: &str = "\
+Usage: thrianta-sandbox doctor [--json] [--project DIR]
+       thrianta-sandbox doctor --probe-bpf [--json]
+       thrianta-sandbox doctor --unload
+
+  doctor        Check whether this machine can run the sandbox. Run it as your
+                normal user. It needs no privileges and changes no settings; it
+                creates one temporary directory and removes it again.
+  --project     Project directory to check (default: current directory).
+  --json        Print the report as JSON.
+  --probe-bpf   Root only. Briefly loads harmless BPF programs and creates one
+                empty cgroup to measure what the kernel supports, then removes
+                them.
+  --unload      Root only. Removes all Thrianta BPF programs and maps. Live
+                sandboxes lose enforcement; this is for development.
+
+Exit status: 0 full, 3 fallback, 4 unsupported, 1 error, 2 wrong usage.
+";
+
+fn main() -> ExitCode {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let words: Vec<&str> = args
+        .iter()
+        .map(|a| a.to_str().unwrap_or("\u{fffd}"))
+        .collect();
+    let result = match words.as_slice() {
+        // Internal: `doctor` runs itself again to test in a throwaway process.
+        ["__probe-userns"] => return doctor::userns::child(),
+        ["__probe-caps", mask, tracepoints] => return doctor::bpf::child(mask, tracepoints),
+        ["doctor", "--unload"] => doctor::bpf::unload(),
+        ["doctor", "--probe-bpf"] => doctor::bpf::run(false),
+        ["doctor", "--probe-bpf", "--json"] | ["doctor", "--json", "--probe-bpf"] => {
+            doctor::bpf::run(true)
+        }
+        ["doctor", ..] => match doctor_args(args.get(1..).unwrap_or_default()) {
+            Some((json, project)) => doctor::run(json, project),
+            None => return usage(),
+        },
+        ["--help" | "-h" | "help"] => {
+            print(USAGE);
+            return ExitCode::SUCCESS;
+        }
+        _ => return usage(),
+    };
+    result.unwrap_or_else(|e| {
+        eprintln!(
+            "thrianta-sandbox: {}",
+            thrianta_common::escape::escape_str(&e)
+        );
+        ExitCode::FAILURE
+    })
+}
+
+fn doctor_args(args: &[OsString]) -> Option<(bool, PathBuf)> {
+    let (mut json, mut project) = (false, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.to_str() {
+            Some("--json") if !json => json = true,
+            Some("--project") if project.is_none() => project = Some(PathBuf::from(it.next()?)),
+            _ => return None,
+        }
+    }
+    Some((json, project.unwrap_or_else(|| PathBuf::from("."))))
+}
+
+fn usage() -> ExitCode {
+    eprint!("{USAGE}");
+    ExitCode::from(2)
+}
+
+/// A closed pipe is not worth a panic.
+fn print(s: &str) {
+    let _ = std::io::stdout().lock().write_all(s.as_bytes());
+}

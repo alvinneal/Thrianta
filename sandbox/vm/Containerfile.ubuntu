@@ -1,0 +1,14 @@
+# VM-test image: Ubuntu 26.04 userspace, toolchain and kernel.
+# Nothing here is installed on the host. Base image pinned by digest.
+FROM docker.io/library/ubuntu@sha256:59ece4bf6b7ecc5850550e13c2703fd252715fa4b0108bddb402651f68274c4c
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      rustc cargo clang llvm gcc make pkg-config libelf-dev zlib1g-dev \
+      virtme-ng qemu-system-x86 virtiofsd busybox-static \
+      linux-image-virtual apparmor \
+      btrfs-progs e2fsprogs iproute2 kmod procps util-linux libcap2-bin python3 udev \
+  && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends file zstd && rm -rf /var/lib/apt/lists/* \
+  && for v in /boot/vmlinuz-*; do cp "$v" "/usr/lib/modules/${v#/boot/vmlinuz-}/vmlinuz"; done
+ENV CARGO_HOME=/cargo CARGO_TARGET_DIR=/target
+WORKDIR /src

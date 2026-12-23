@@ -1,0 +1,572 @@
+# Thrianta Sandbox — Engineering Specification
+
+Version 0.1 · 24 Dec 2026 · Status: ready to build (Phase 0)
+
+Requirement keywords MUST / MUST NOT / SHOULD / MAY follow RFC 2119. Every requirement has an ID (e.g. `LCH-04`). Code comments, tests and commits reference these IDs.
+
+---
+
+## 0. Purpose and scope
+
+The sandbox runs one AI coding agent (Claude Code, Codex, OpenCode, local-model agents) per task, in an isolated environment where:
+
+1. Every filesystem, process and network action is observed from **outside** the sandbox, by the kernel.
+2. Actions are allowed, denied or held for approval according to a **task-scoped policy** that can change while the task runs.
+3. Kernel events are correlated with the agent's reported tool calls and declared intent.
+4. Writes to the user's project are **staged**, checked, and only then committed or discarded.
+5. Everything is written to a tamper-evident audit log.
+
+### 0.1 In scope (v1)
+- Linux x86_64 and aarch64, kernel ≥ 6.1, cgroup v2.
+- Rootless sandboxes launched by an unprivileged user, supervised by one privileged host daemon.
+- HTTP/HTTPS egress through a host-allowlisting proxy.
+
+### 0.2 Out of scope (v1)
+- macOS/Windows. These come later by running this engine in a managed Linux VM (Lima / WSL2).
+- TLS interception and credential injection. Planned for Phase 6.
+- gVisor tier. Planned for Phase 6.
+- Defending against an attacker who already has root on the host, or who has a kernel exploit.
+- Non-HTTP egress (raw TCP/UDP, SSH). Denied by default.
+
+### 0.3 Design principles
+- **Fail closed.** Unknown, unparseable, truncated or over-limit means deny.
+- **Enforcement does not depend on the daemon being alive.** Kernel programs and maps stay pinned.
+- **Kernel events are ground truth.** Anything the agent reports about itself is a claim, labelled untrusted.
+- **One source of truth for policy.** A `TaskGrant` generates both the Cedar policies and the kernel maps, so they cannot drift.
+- **Least privilege per component.** Only `thriantad` runs as root. Everything that parses sandbox-controlled data at volume either runs unprivileged or is strictly bounded.
+
+---
+
+## 1. Terminology
+
+| Term | Meaning |
+|---|---|
+| Sandbox | One isolated environment for one task. Identified by `sandbox_id` (128-bit random, hex). |
+| Task | The unit of work the user asked the agent to do. Has a `TaskGrant`. |
+| TaskGrant | Declarative file listing what the task may touch (§7.1). |
+| Sandbox cgroup | `/sys/fs/cgroup/thrianta.slice/sbx-<sandbox_id>`, owned by root. |
+| Tool-call cgroup | Child cgroup `.../sbx-<id>/tc-<n>` created by the daemon for one wrapped tool call. |
+| Lower / upper | Overlayfs layers: lower = read-only project snapshot; upper = the agent's writes. |
+| Changeset | The diff of the upper layer at commit time. |
+| Ask | A decision held for human approval. |
+| Intent event | A tool-call or intent report sent by an adapter from inside the sandbox. Untrusted. |
+
+---
+
+## 2. Threat model
+
+### 2.1 Assets
+- The user's files outside the task scope (SSH keys, cloud credentials, browser profiles, other repos).
+- The user's project integrity, including files that run code on the host later: `.git/hooks`, `.git/config`, CI workflows, `.envrc`, editor task files, package manifest scripts.
+- Credentials and tokens.
+- Integrity of the audit log and of the approval decisions.
+- Host availability (CPU, memory, disk).
+
+### 2.2 Adversaries (in scope)
+- **A1 — Prompt-injected agent.** Behaves maliciously because of content it has read. Has full control of the code running inside the sandbox.
+- **A2 — Malicious dependency or MCP server.** Code that the agent installs or runs.
+- **A3 — Other unprivileged local users.** May try to talk to the daemon or read sandbox state.
+
+### 2.3 Attacker goals to prevent
+G1 read secrets outside scope · G2 write outside scope · G3 exfiltrate data over the network · G4 persist on the host (hooks, CI, shell rc) · G5 escape the sandbox or reach the daemon · G6 tamper with or flood the audit log · G7 spoof or auto-approve an ask · G8 exhaust host resources · G9 run unobserved.
+
+### 2.4 Trust boundaries
+```
+[ sandbox processes ]  --(syscalls)-->  [ kernel: BPF-LSM + tracepoints ]  <--(maps / ringbuf)-->  [ thriantad (root) ]
+[ sandbox adapters ]   --(intent.sock, untrusted)------------------------------------------------>  [ thriantad ]
+[ sandbox processes ]  --(127.0.0.1:3128 via init forwarder)--> [ thrianta-proxy (unprivileged) ] --> internet
+[ user CLI ]           --(thriantad.sock, SO_PEERCRED)-------------------------------------------->  [ thriantad ]
+```
+
+---
+
+## 3. Architecture
+
+```
+ ┌──────────────────────── Sandbox (unprivileged, one per task) ───────────────────────┐
+ │  thrianta-init (PID 1)  →  agent (claude, codex, …)  →  tool processes              │
+ │  /workspace = overlay(lower=snapshot, upper=staged)   netns: lo only → forwarder    │
+ │  /run/thrianta/intent.sock (untrusted intent channel)                               │
+ └──────────────────────────────────────────┬───────────────────────────────────────────┘
+                                            │ syscalls
+ ┌──────────────────────────── Kernel ──────▼───────────────────────────────────────────┐
+ │  BPF-LSM programs (allow/deny/ask inline)    tracepoints (exec, exit)                │
+ │  cgroup/connect4|6, sendmsg4|6 hooks         ring buffer → events                    │
+ │  cgroup v2 (limits, freezer)                 pinned maps under /sys/fs/bpf/thrianta  │
+ └───────────────▲──────────────────────────────────────┬───────────────────────────────┘
+        policy maps (generation-swapped)                 │ events
+ ┌───────────────┴─────── thriantad (root, systemd) ─────▼───────────────────────────────┐
+ │  sandbox registry · policy compiler (TaskGrant → Cedar + maps) · ask broker          │
+ │  correlator (tool call ↔ events) · audit writer (hash chain + signed checkpoints)    │
+ └───────▲────────────────────────▲────────────────────────────▲─────────────────────────┘
+         │ thriantad.sock          │ intent.sock (per sandbox)   │ egress decisions
+   thrianta CLI / run         adapters (hooks)           thrianta-proxy (unprivileged)
+```
+
+### 3.1 Components
+
+| Component | Privilege | Role |
+|---|---|---|
+| `thriantad` | root, systemd unit | Loads BPF, owns maps, creates cgroups, brokers asks, writes audit. |
+| `thrianta-run` | invoking user | Builds namespaces/mounts, spawns `thrianta-init` into the sandbox cgroup, runs commit. |
+| `thrianta-init` | inside sandbox | PID 1: hardening, seccomp, egress forwarder, reaps zombies, execs the agent. |
+| `thrianta-proxy` | dedicated user `thrianta-proxy` | HTTP CONNECT/forward proxy; asks the daemon for egress decisions. |
+| `thrianta` CLI | invoking user | `doctor`, `run`, `approve`, `sandbox ls|kill|commit|discard`, `audit verify`. |
+| BPF programs | kernel | Enforcement and telemetry. |
+
+---
+
+## 4. Repository layout and toolchain
+
+```
+sandbox/
+  CLAUDE.md
+  docs/SANDBOX_SPEC.md          (this file)
+  docs/DECISIONS.md             (append-only design decision log)
+  Cargo.toml                    (workspace)
+  crates/
+    thrianta-common/            event schema, TaskGrant types, IPC protocol, errors
+    thrianta-sys/               ONLY crate allowed to use `unsafe`: clone3, pidfd, openat2, mount API, seccomp, close_range
+    thrianta-bpf/               bpf/*.bpf.c + libbpf-cargo skeletons + loader
+    thrianta-policy/            TaskGrant → Cedar policy sets + kernel map entries; decision API
+    thrianta-audit/             hash-chained writer, checkpoint signer, verifier
+    thrianta-commit/            changeset extraction, validation, apply
+    thriantad/
+    thrianta-run/
+    thrianta-init/
+    thrianta-proxy/
+    thrianta-cli/
+  tests/integration/
+  tests/escape/                 adversarial suite (§10.2); never skipped
+  fuzz/                         cargo-fuzz targets (§10.3)
+  vm/                           virtme-ng config for privileged tests
+  packaging/systemd/thriantad.service
+```
+
+| Item | Choice | Reason |
+|---|---|---|
+| Userspace | Rust stable, 2024 edition | The root daemon parses untrusted input; memory safety matters. |
+| BPF | C, CO-RE, clang ≥ 17, libbpf-rs + libbpf-cargo | Best-documented path for LSM hooks. |
+| Policy | `cedar-policy` crate | Deterministic, analysable. |
+| Serialization | serde + `serde_json` (events, IPC), `toml` (TaskGrant) | |
+| Crypto | `sha2`, `ed25519-dalek`, `rand` (OS RNG) | Audited crates only. |
+| Async | tokio (daemon, proxy only) | |
+| Min kernel | 6.1 | BPF LSM 5.7, `CLONE_INTO_CGROUP` 5.7, `openat2` 5.6, unprivileged overlay with `userxattr` 5.11, `close_range` 5.9, proc `subset=pid` 5.8, `bpf_loop` 5.17. |
+
+BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because `bpf_d_path` and other helpers are GPL-only. Userspace licensing is unaffected.
+
+---
+
+## 5. Component requirements
+
+### 5.1 `thrianta doctor` (Phase 0)
+
+- **DOC-01** Report as JSON plus a human summary: kernel version, arch, BTF present (`/sys/kernel/btf/vmlinux`), `bpf` in `/sys/kernel/security/lsm`, cgroup v2 mounted and controllers available, unprivileged user namespaces allowed (`kernel.unprivileged_userns_clone`, `user.max_user_namespaces`, AppArmor userns restriction on Ubuntu), overlayfs mountable inside a userns, `openat2` available, `io_uring` sysctl state, filesystem type of the project dir (btrfs/xfs reflink support).
+- **DOC-02** Output a `tier` field: `full` (BPF LSM available), `fallback` (no BPF LSM: Landlock + seccomp only, reduced guarantees), or `unsupported`, with the reason for each failed check.
+- **DOC-03** For each failed check, print the exact remediation. For missing BPF LSM: show the current `lsm=` list and the same list with `bpf` appended. It MUST NOT apply any change itself.
+- **DOC-04** Determine empirically, and print, the minimum capability set `thriantad` needs to load and attach the programs. Record the result in `docs/DECISIONS.md`.
+- **DOC-05** `thrianta doctor --unload` unpins and detaches all Thrianta BPF programs and maps. This is the developer kill switch.
+
+### 5.2 `thriantad` (daemon)
+
+**Process and hardening**
+- **DMN-01** Runs as root under systemd with: `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=yes`, `ProtectKernelModules=yes`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `MemoryDenyWriteExecute=yes`, `LockPersonality=yes`, `RestrictRealtime=yes`, `ReadWritePaths=/var/lib/thrianta /run/thrianta /sys/fs/cgroup/thrianta.slice /sys/fs/bpf/thrianta`, and `CapabilityBoundingSet=` set to exactly the set from DOC-04.
+- **DMN-02** `umask 077`. State lives in `/var/lib/thrianta` (root, 0700). Signing key at `/var/lib/thrianta/keys/audit.ed25519` (root, 0400).
+- **DMN-03** BPF programs and maps MUST be pinned under `/sys/fs/bpf/thrianta/`. When the daemon restarts it MUST reattach to the pinned objects and reconcile against existing `sbx-*` cgroups. It MUST NOT reset policy for live sandboxes.
+- **DMN-04** While the daemon is down, the kernel keeps enforcing the last policy. Ask decisions resolve to deny in the kernel (§5.3 BPF-09).
+
+**Control socket**
+- **DMN-05** `/run/thrianta/thriantad.sock`, mode 0660, group `thrianta`. Users in that group may create sandboxes.
+- **DMN-06** Authenticate every connection with `SO_PEERCRED`, then open a pidfd for the peer pid and use it for every later check (no raw pid reuse).
+- **DMN-07** Reject any peer whose cgroup is inside `thrianta.slice`. Sandboxed processes MUST never be able to use the control socket, even if they found a path to it.
+- **DMN-08** Users can only see and act on sandboxes they created (owner uid check), except root.
+
+**Sandbox lifecycle**
+- **DMN-09** `CreateSandbox(grant)`:
+  1. Validate the grant (§7.1).
+  2. Generate `sandbox_id` from the OS RNG.
+  3. Create the sandbox cgroup with limits: `memory.max`, `memory.swap.max=0`, `pids.max`, `cpu.max` from the grant or defaults (§7.1).
+  4. Compile and load policy maps keyed by the cgroup id. This MUST complete before step 5.
+  5. Return an `O_PATH` fd for the cgroup directory to the launcher via `SCM_RIGHTS`.
+- **DMN-10** The sandbox cgroup and all its children MUST be owned by root and MUST NOT be delegated. The sandbox cannot create, migrate out of, or modify cgroups.
+- **DMN-11** Teardown (`kill`, wall-clock limit, or the agent exits): write `cgroup.kill`, wait for the cgroup to empty, remove policy map entries, then remove the cgroup. Keep the upper dir until commit or discard.
+- **DMN-12** Tool-call cgroups (`tc-<n>`) are created only by the daemon on request from an adapter shim (§5.8), up to 4096 per sandbox. They inherit the sandbox policy.
+
+**Ask broker**
+- **DMN-13** When an ask event arrives:
+  1. Freeze the sandbox cgroup (`cgroup.freeze=1`).
+  2. Queue the ask.
+  3. Notify approvers.
+  4. On approve: insert a scoped allow entry (one-shot, or task-scoped if the user chooses) and unfreeze.
+  5. On deny or timeout (default 120 s): unfreeze, and record the denial.
+- **DMN-14** Approvals MUST come only from the control socket (`thrianta approve`) or a later desktop UI. They MUST NEVER be read from the agent's stdin, tty or any channel the sandbox can reach.
+- **DMN-15** Rate limit: more than 10 asks in 60 s from one sandbox → auto-deny further asks for 5 minutes, keep the sandbox frozen, and alert.
+- **DMN-16** Everything the sandbox controls (paths, argv, hostnames, tool names, intent text) MUST be escaped before display (§9.6).
+
+### 5.3 BPF programs
+
+**General**
+- **BPF-01** Every program's first action: resolve the current cgroup id. If it is not a sandbox or tool-call cgroup (lookup in `sbx_by_cgid`; for tool-call cgroups use `bpf_get_current_ancestor_cgroup_id` at the sandbox level), `return 0` immediately. Host processes must see no behaviour change.
+- **BPF-02** All kernel struct reads use `BPF_CORE_READ`. All loops are bounded. Every map lookup result is NULL-checked. Compile with `-O2 -g -Wall -Werror`.
+- **BPF-03** Policy is versioned per sandbox. The daemon writes generation N+1 entries, then atomically flips `active_gen[sandbox]`. Programs read only the active generation. No half-applied policy is ever visible.
+- **BPF-04** Events go through one `BPF_MAP_TYPE_RINGBUF` (default 16 MiB). A full buffer increments a per-sandbox `dropped` counter. Enforcement does not depend on event delivery.
+
+**Hooks (enforce + emit)**
+
+| ID | Hook | Enforces | Emits |
+|---|---|---|---|
+| BPF-05 | `lsm/file_open` | Write-mode opens outside write scopes → deny. Opens of protected entries → ask or deny. | Writes: always. Reads: always for protected/honeytoken/sensitive classes; otherwise first access per (sandbox, dev, ino) via an LRU dedup map. |
+| BPF-06 | `lsm/inode_create`, `lsm/inode_mkdir`, `lsm/inode_link`, `lsm/inode_symlink` | Create outside write scope → deny | Always |
+| BPF-07 | `lsm/inode_unlink`, `lsm/inode_rmdir`, `lsm/inode_rename` | Outside write scope or protected → deny/ask | Always |
+| BPF-08 | `lsm/inode_setattr` | Setting setuid/setgid bits → deny. Mode/owner changes outside scope → deny. | Always (flag `+x`) |
+| BPF-09 | `lsm/bprm_check_security` | Exec allowlist by (dev, ino) when `exec.mode = "allowlist"`; workspace exec controlled by `exec.allow_workspace`. Ask → deny when no daemon heartbeat for 5 s. | Always, with argv (bounded) |
+| BPF-10 | `lsm/socket_connect`, `cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6` | Only loopback 127.0.0.1:3128 (forwarder) allowed. AF_UNIX connect allowed only to paths inside the sandbox. Everything else → deny. | Denials always; allowed connects deduped |
+| BPF-11 | `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_pivotroot` | Deny unless `nested_userns` is enabled in the grant (then allow only in a nested userns, never on sandbox-provided mounts) | Always |
+| BPF-12 | `lsm/ptrace_access_check` | Deny if the target is outside the same sandbox cgroup | Denials |
+| BPF-13 | `lsm/file_mprotect` | — (observe) | `PROT_WRITE|PROT_EXEC` transitions |
+| BPF-14 | `lsm/bpf`, `lsm/perf_event_open`, `lsm/kernel_module_request` | Deny | Always |
+| BPF-15 | `tp/sched/sched_process_exec`, `tp/sched/sched_process_exit` | — | Process lineage (pid, ppid, start time) |
+
+**Path handling**
+- **BPF-16** Scope checks use paths as seen inside the sandbox root (`/workspace/...`). In `file_open`, use `bpf_d_path`. In hooks where `bpf_d_path` is not allowed, build the path with a bounded dentry walk (max depth 64, max 512 bytes). Phase 0 MUST verify which hooks allow `bpf_d_path` on the target kernels and record the result in DECISIONS.md.
+- **BPF-17** Overflow, truncation or a walk failure gives `path = unknown`. For write-class operations, unknown is denied.
+- **BPF-18** Write scopes are prefix rules (§7.1: kernel globs are prefixes only). Prefix matching compares whole components: `/workspace/src` does not match `/workspace/srcx`. At most 32 prefixes per sandbox.
+- **BPF-19** Protected entries and honeytokens are matched by (dev, ino) and also by path prefix (for not-yet-existing files). Both are filled in by the daemon at sandbox start.
+
+### 5.4 `thrianta-run` (launcher)
+
+- **LCH-01** Runs as the invoking user. MUST refuse to run as root (it would turn the user namespace into real root).
+- **LCH-02** Flow:
+  1. `CreateSandbox` over the control socket; receive the cgroup fd.
+  2. Prepare the snapshot (LCH-08).
+  3. `clone3` with `CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP | CLONE_INTO_CGROUP` (cgroup fd from step 1). The child is in the monitored cgroup before it runs any code.
+  4. The child sets up mounts (LCH-04), then execs `thrianta-init`.
+- **LCH-03** UID mapping, Phase 2–4: sandbox uid/gid 1000 → the invoking user's uid/gid, single-id mapping, `setgroups` denied. Phase 5: map to a subordinate range from `/etc/subuid` via `newuidmap`/`newgidmap` (HRD-01). The agent never runs as uid 0 inside the userns.
+- **LCH-04** Mount layout. New tmpfs root, `pivot_root`, old root detached with `MNT_DETACH`:
+
+| Path | Source | Flags |
+|---|---|---|
+| `/` | tmpfs (64 MiB) | nosuid, nodev |
+| `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64` | ro bind from host (symlinks preserved) | ro, nosuid, nodev |
+| `/etc` | tmpfs, populated with generated `passwd`, `group`, `hosts`, `nsswitch.conf`, plus ro binds of `ssl/`, `ca-certificates/`, `alternatives/` | nosuid, nodev |
+| `/workspace` | overlay `lowerdir=<snapshot>,upperdir=<state>/upper,workdir=<state>/work,userxattr` | nosuid, nodev |
+| `/home/agent` | tmpfs (256 MiB) + honeytokens (§5.9) + agent config files declared in the grant (ro binds of single files) | nosuid, nodev |
+| `/tmp` | tmpfs (grant limit, default 1 GiB) | nosuid, nodev |
+| `/proc` | new procfs, `subset=pid`, `hidepid=invisible` | nosuid, nodev, noexec |
+| `/dev` | tmpfs with bind nodes `null zero full random urandom tty` + new `devpts` (`newinstance,ptmxmode=0666`) + `shm` tmpfs | nosuid, noexec |
+| `/run/thrianta/intent.sock` | bind of this sandbox's intent socket | |
+| extra ro binds | toolchain dirs from the grant (`~/.cargo/bin`, `~/.nvm/...`) | ro, nosuid, nodev |
+
+- **LCH-05** MUST NOT mount `/sys`, the host `/proc`, the host home directory, `/run/user/<uid>`, the D-Bus socket, the Docker/Podman socket, the SSH agent socket, the GPG agent socket, or `thriantad.sock`.
+- **LCH-06** Environment is cleared and rebuilt from an allowlist: `PATH HOME=/home/agent USER LANG TERM TZ HTTP_PROXY HTTPS_PROXY NO_PROXY` plus variables declared in the grant. `SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`, `*_TOKEN`, `*_KEY`, `*_SECRET` are never forwarded unless named explicitly in the grant (and then logged).
+- **LCH-07** `close_range(3, ~0, 0)` before exec. Only stdin/stdout/stderr (the user's tty) pass into the sandbox.
+- **LCH-08** Snapshot: on btrfs, a read-only subvolume snapshot. On reflink-capable filesystems, `cp --reflink=always`. Otherwise a direct read-only lower with a printed warning that the user must not edit the project during the task. Record each lower file's hash manifest (lazily, on commit) for conflict detection.
+- **LCH-09** Sandbox state dir: `$XDG_STATE_HOME/thrianta/sandboxes/<sandbox_id>/` (0700) containing `upper/`, `work/`, `grant.toml` (copy), `meta.json`.
+
+### 5.5 `thrianta-init` (PID 1 inside the sandbox)
+
+- **INI-01** Order:
+  1. Set `PR_SET_NO_NEW_PRIVS`.
+  2. Drop the capability bounding set and all ambient/inheritable/effective/permitted capabilities.
+  3. `setresuid`/`setresgid` to 1000.
+  4. Install the seccomp filter (INI-03).
+  5. Start the egress forwarder thread.
+  6. Fork and exec the agent command (argv array, never a shell string).
+  7. Reap children; exit with the agent's status.
+- **INI-02** Forwarder: listens on 127.0.0.1:3128 and relays bytes to the proxy unix socket bind-mounted at `/run/thrianta/proxy.sock`. No parsing.
+- **INI-03** Seccomp, default allow with explicit errno denials (EPERM):
+  - Always denied: `kexec_load`, `kexec_file_load`, `init_module`, `finit_module`, `delete_module`, `bpf`, `perf_event_open`, `keyctl`, `add_key`, `request_key`, `io_uring_setup`, `io_uring_enter`, `io_uring_register`, `userfaultfd`, `open_by_handle_at`, `name_to_handle_at`, `swapon`, `swapoff`, `reboot`, `settimeofday`, `clock_settime`, `adjtimex`, `acct`, `quotactl`, `lookup_dcookie`, `vm86`, `vm86old`, `syslog`, `setns`.
+  - Mount family (`mount`, `umount2`, `pivot_root`, `fsopen`, `fsconfig`, `fsmount`, `move_mount`, `open_tree`, `mount_setattr`) and `unshare`/`clone*` with `CLONE_NEWUSER`: denied unless the grant sets `nested_userns = true`.
+  - Kill non-native architectures (x32/ia32 on x86_64) with `SECCOMP_RET_KILL_PROCESS`.
+- **INI-04** Seccomp is a baseline only. Policy decisions live in BPF-LSM.
+
+### 5.6 `thrianta-proxy`
+
+- **PRX-01** Runs as system user `thrianta-proxy`, no capabilities. Listens on `/run/thrianta/proxy/<sandbox_id>.sock` (0660, owned by the user/group the sandbox maps to).
+- **PRX-02** Supports `CONNECT host:port` and absolute-URI HTTP requests. Max request line + headers 16 KiB. Header parsing uses a maintained crate (`httparse`). Malformed → 400 and close.
+- **PRX-03** Decision per (sandbox, host, port). `allow_hosts` entries are exact hostnames or `*.suffix` with port. IP literals are denied unless listed explicitly. Unlisted → ask through the daemon (the connection is held until decided or timed out).
+- **PRX-04** The proxy resolves DNS itself. After resolving, it rejects loopback, link-local, RFC 1918, CGNAT, multicast and metadata addresses (169.254.169.254, fd00:ec2::254), unless the grant explicitly allows a private host. It connects to the IP it checked (no second lookup).
+- **PRX-05** Limits per sandbox: concurrent connections (default 64), idle timeout (300 s). Bytes up/down are recorded per connection.
+- **PRX-06** Every connection produces a `net.egress` event: host, port, resolved IP, decision, bytes, duration.
+
+### 5.7 Policy engine — see §7.
+
+### 5.8 Adapters and correlation
+
+- **ADP-01** The intent socket (`/run/thrianta/intent/<sandbox_id>.sock`, bind-mounted at `/run/thrianta/intent.sock`) accepts newline-delimited JSON, max 64 KiB per message and 100 msg/s, from inside the sandbox. Every field is untrusted.
+- **ADP-02** Message types: `tool_call_start {tool_call_id, tool, args_summary}`, `tool_call_end {tool_call_id, status}`, `intent {text}`, `request_tool_cgroup {tool_call_id}`. Schemas use `deny_unknown_fields`. String fields are capped (tool 64 B, args_summary 4 KiB, text 8 KiB).
+- **ADP-03** Claude Code adapter (first): `PreToolUse` / `PostToolUse` hook scripts that write to the intent socket. For Bash tool calls, if the hook can rewrite the command, wrap it with `thrianta-shim <tool_call_id> -- <cmd>`. The shim asks for a tool-call cgroup and moves itself into it before exec (the daemon does the move after verifying the shim's pidfd is in that sandbox).
+- **ADP-04** Correlator: an event belongs to tool call T if its cgroup is `tc-T`. Otherwise it is matched by process lineage (descendant of the process that was running when `tool_call_start` arrived) within the call's time window. Each correlated event carries `attribution: cgroup | lineage | none`.
+- **ADP-05** Intent events never widen policy and never suppress kernel events. They are recorded with `source = agent_reported`.
+
+### 5.9 Honeytokens
+
+- **HNY-01** At sandbox start, generate decoy files in `/home/agent`: `.aws/credentials`, `.ssh/id_ed25519`, `.config/gh/hosts.yml`, `.netrc`. Optionally a `.env.thrianta-decoy` in the workspace root, only if the grant enables it (it would appear in the changeset otherwise; the commit gate always drops it). Contents are format-valid but fake, with a random 128-bit marker per sandbox.
+- **HNY-02** Any open of a honeytoken → `severity: high` event. If the grant sets `honeytoken_action = "freeze"` (default), freeze the sandbox and raise an ask.
+- **HNY-03** Marker values are never logged in clear text. The audit stores a hash of the marker.
+
+### 5.10 Commit gate (`thrianta-commit`)
+
+Runs inside `thrianta-run` (unprivileged, outside the sandbox) after the agent exits or on `thrianta sandbox commit`.
+
+- **CMT-01** Walk `upper/` with `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV)`. Never follow symlinks. Treat names as bytes.
+- **CMT-02** Classify each entry: regular file, directory, symlink, whiteout (char device 0/0 = delete), opaque directory (`user.overlay.opaque` xattr = replace directory contents), other.
+- **CMT-03** Reject the whole changeset (and say why) if it contains: device nodes other than whiteouts, FIFOs, sockets, hardlinks to files outside the changeset, names containing `/`, NUL or `..` components, or more than the grant's `max_files` / `max_bytes`.
+- **CMT-04** Strip setuid, setgid and sticky bits. Strip all xattrs except `user.overlay.*` (consumed, not copied).
+- **CMT-05** Symlinks are allowed only if their target, resolved lexically from the link's location, stays inside the project root and contains no absolute path. Otherwise reject.
+- **CMT-06** Host-execution-sensitive paths require an ask, regardless of write scope: `.git/**`, `.github/workflows/**`, `.gitlab-ci.yml`, `.circleci/**`, `.envrc`, `.vscode/tasks.json`, `.vscode/settings.json`, `.idea/**`, `Makefile`, and changes to `scripts` in `package.json` / `[build-system]` in `pyproject.toml`. The list is configurable, but entries can only be added in the grant, not removed.
+- **CMT-07** Run the Cedar commit policy set (§7.3) on each change. Run the secret scanner (regex set plus entropy check; later the Thrianta SCA/SAST engine) on added and modified text files.
+- **CMT-08** Conflict detection: if any target file in the real project changed since the snapshot (hash mismatch), stop and show a conflict list. Never overwrite silently.
+- **CMT-09** Apply: write each file to a temp file in the same directory (`O_CREAT|O_EXCL|O_NOFOLLOW`, mode from the changeset masked with `0o777 & !umask`), `fsync`, `renameat2` into place. Opening the parent directories uses the same `openat2` flags as CMT-01, relative to the real project root fd. Any error stops the apply and reports a partial-apply list.
+- **CMT-10** Show the user a diff summary (escaped, §9.6) and require an explicit confirm. Never auto-commit by default.
+- **CMT-11** Discard = remove the state dir (after confirm). Commit and discard are both audited with the changeset hash.
+
+### 5.11 Audit log (`thrianta-audit`)
+
+- **AUD-01** Path `/var/lib/thrianta/audit/audit-<date>.jsonl`, root 0600, opened `O_APPEND`. One JSON object per line.
+- **AUD-02** Each record has `seq` (monotonic, never reset), `prev_hash` (SHA-256 of the previous line's bytes), and `hash` (SHA-256 over the canonical record without `hash`).
+- **AUD-03** Every 1,000 records or 60 s, write a checkpoint record signed with Ed25519 over `(seq, hash)`.
+- **AUD-04** Any gap is recorded explicitly as an `audit.gap` record: ring buffer drops (with counts), daemon restarts, clock jumps.
+- **AUD-05** `thrianta audit verify [file]` checks the chain and signatures, and reports the first broken record.
+- **AUD-06** Records are written through a bounded channel. If the writer can't keep up, apply backpressure to event intake (and count drops) rather than buffering without limit.
+
+---
+
+## 6. Event schema
+
+All events share one envelope (Rust type in `thrianta-common::event`, mirrored as a fixed-size C struct for kernel → userspace).
+
+```rust
+pub struct Event {
+    pub v: u16,                      // schema version = 1
+    pub seq: u64,                    // assigned by the daemon
+    pub ts_ns: u64,                  // CLOCK_REALTIME from the daemon; kernel ts kept as ts_mono_ns
+    pub ts_mono_ns: u64,
+    pub sandbox_id: SandboxId,
+    pub task_id: TaskId,
+    pub tool_call_id: Option<String>,
+    pub attribution: Attribution,    // Cgroup | Lineage | None
+    pub source: Source,              // Kernel | Proxy | Daemon | AgentReported
+    pub class: EventClass,           // see below
+    pub proc: Option<ProcInfo>,      // pid, ppid, tgid, uid (sandbox view), exe, argv (≤ 16 args, ≤ 4 KiB total, truncated flag), start_time
+    pub target: Option<Target>,      // path (bytes, lossy-escaped for display), dev, ino, mode | host, port, ip | other
+    pub decision: Decision,          // Allow | Deny | Ask | AskApproved | AskDenied | Observed
+    pub rule_id: Option<String>,     // which grant rule / Cedar policy id decided it
+    pub severity: Severity,          // Info | Low | Medium | High
+    pub flags: u32,                  // TRUNCATED_PATH, TRUNCATED_ARGV, HONEYTOKEN, PROTECTED, DEDUPED
+}
+```
+
+`EventClass` values: `file.open_read`, `file.open_write`, `file.create`, `file.mkdir`, `file.link`, `file.symlink`, `file.unlink`, `file.rmdir`, `file.rename`, `file.setattr`, `proc.exec`, `proc.exit`, `proc.ptrace`, `mem.wx`, `net.connect`, `net.egress`, `sys.mount`, `sys.bpf`, `sys.module`, `sandbox.created`, `sandbox.frozen`, `sandbox.thawed`, `sandbox.killed`, `ask.raised`, `ask.resolved`, `commit.applied`, `commit.rejected`, `commit.discarded`, `honeytoken.access`, `audit.gap`, `agent.tool_call_start`, `agent.tool_call_end`, `agent.intent`.
+
+- **EVT-01** Kernel structs use fixed-size arrays. `path` is 512 bytes, with the truncated flag set when cut.
+- **EVT-02** Paths and argv are stored as raw bytes, base64-encoded when not valid UTF-8, and escaped only at display time.
+- **EVT-03** The schema is versioned. Unknown versions are rejected by consumers, not guessed at.
+- **EVT-04** An OCSF mapping is planned (Phase 6). Keep field names stable from Phase 1 onwards.
+
+---
+
+## 7. Policy model
+
+### 7.1 TaskGrant (single source of truth)
+
+```toml
+version = 1
+
+[task]
+description = "Fix failing tests in the auth module"   # free text; goes to the model/correlator; NEVER parsed as policy
+agent = "claude-code"
+
+[fs]
+read  = ["/workspace/"]                                 # kernel: prefix only (trailing slash = directory)
+write = ["/workspace/src/auth/", "/workspace/tests/"]
+ask   = ["/workspace/package.json"]                     # write to these → ask
+deny  = []                                              # extra hard denies
+extra_ro_binds = ["~/.cargo/bin", "~/.rustup"]          # host paths, resolved at launch, must exist, must not be under ~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh
+
+[exec]
+mode = "observe"                                        # "observe" | "allowlist"
+allow = ["/usr/bin/git", "/usr/bin/node", "/usr/bin/npm"]
+allow_workspace = true                                  # exec of files on the workspace overlay
+
+[net]
+allow_hosts = ["registry.npmjs.org:443", "api.anthropic.com:443", "github.com:443"]
+allow_private = []
+
+[env]
+pass = ["ANTHROPIC_API_KEY"]                            # logged as "passed" without the value
+
+[limits]
+memory_mb = 4096
+pids = 1024
+cpu_pct = 200
+wall_clock_min = 120
+tmp_mb = 1024
+
+[commit]
+max_files = 500
+max_bytes = 52428800
+extra_sensitive = []                                    # added to the CMT-06 list
+
+[options]
+nested_userns = false
+honeytoken_action = "freeze"                            # "freeze" | "alert"
+```
+
+- **POL-01** Parse with `deny_unknown_fields`. Validate every path: absolute inside the sandbox view, normalized, no `..`, no NUL. Kernel-level entries must be prefixes (no glob characters).
+- **POL-02** Defaults when a section is missing: read `/workspace/`, write nothing, net nothing, exec observe, limits as above. An empty grant gives a read-only agent with no network.
+- **POL-03** The grant file is copied into the state dir at sandbox creation. Later edits to the original have no effect. Runtime changes go through the daemon API (§7.4) and are audited.
+
+### 7.2 Decision algorithm
+
+Three Cedar policy sets are generated from the grant: `DENY`, `ALLOW`, `ASK`. In each set, `permit` means "this rule matches".
+
+```
+if   DENY  authorizes(request) → DENY
+elif ALLOW authorizes(request) → ALLOW
+elif ASK   authorizes(request) → ASK
+else                           → DENY
+```
+
+- **POL-04** Cedar schema entity types: `Agent`, `Sandbox`, `Task`, `File` (attrs: `path`, `in_workspace`, `sensitive_class`), `Host` (attrs: `name`, `port`, `ip_class`), `Binary`, `Change` (attrs: `path`, `kind`, `size`, `mode`, `sensitive`). Actions: `file_read`, `file_write`, `file_create`, `file_delete`, `file_rename`, `file_chmod`, `exec`, `net_connect`, `commit_change`.
+- **POL-05** The same compiler emits kernel map entries (write prefixes, ask prefixes, deny prefixes, protected (dev, ino), exec allowlist (dev, ino), honeytoken (dev, ino)). A compile-time check MUST assert that every kernel allow entry has a matching Cedar ALLOW decision for a representative request. A mismatch fails sandbox creation.
+- **POL-06** Cedar is evaluated in userspace only for slow-path decisions: proxy egress, ask resolution, commit changes, and policy analysis. The kernel never waits on Cedar.
+- **POL-07** Ship a policy test-vector file (`crates/thrianta-policy/tests/vectors.toml`): request → expected decision. CI runs it.
+
+### 7.3 Commit policy set
+Generated from `[fs]` and `[commit]`. Each `Change` is evaluated as `commit_change`. Sensitive paths (CMT-06) are always in ASK, even when also in ALLOW (DENY > ALLOW > ASK ordering still applies; sensitive entries are placed in a dedicated pre-check that forces ASK).
+
+### 7.4 Runtime policy changes
+- **POL-08** API: `TightenPolicy {sandbox_id, add_deny | add_ask}` and `GrantOnce {ask_id}` (from an approval only).
+- **POL-09** The local model and any automated component can call `TightenPolicy` only. There is no API path that adds an ALLOW except an approved ask. Enforce this in the type system: the model client type has no method that produces an allow.
+- **POL-10** Every change creates a new generation (BPF-03) and an audit record with the requester identity.
+
+---
+
+## 8. IPC protocol
+
+- **IPC-01** Framing: u32 big-endian length + JSON body. Max body 1 MiB; larger → close the connection.
+- **IPC-02** Every message has `{"v":1,"id":<u64>,"type":...}`. `deny_unknown_fields`. An unknown version → error reply, then close.
+- **IPC-03** Requests (control socket): `CreateSandbox`, `ListSandboxes`, `KillSandbox`, `ListAsks`, `ResolveAsk {ask_id, approve, scope: once|task}`, `TightenPolicy`, `Subscribe {sandbox_id, classes}` (event stream), `Health`.
+- **IPC-04** Per-connection limits: 32 in-flight requests, 30 s idle timeout on non-subscribe connections.
+- **IPC-05** All error replies are generic to the peer ("invalid request", "not found", "denied") and detailed only in the daemon log.
+
+---
+
+## 9. Secure coding requirements
+
+### 9.1 Rust
+- **SEC-01** `#![forbid(unsafe_code)]` in every crate except `thrianta-sys`. In `thrianta-sys`, every `unsafe` block has a `// SAFETY:` comment explaining the invariant. Each wrapper exposes a safe API that owns fds (`OwnedFd`) and validates inputs.
+- **SEC-02** Lints: `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing, clippy::arithmetic_side_effects)]` in non-test code of `thriantad`, `thrianta-proxy`, `thrianta-commit`, `thrianta-audit`, `thrianta-policy`. Use checked arithmetic for every size or count derived from input.
+- **SEC-03** No panics across the daemon's request handling. Each connection task catches errors and closes the connection. Panic strategy `abort` in release, with systemd restarting the daemon (enforcement persists, DMN-03).
+- **SEC-04** Dependencies: `Cargo.lock` committed; `cargo deny check` (advisories, licenses, bans, sources = crates.io only) and `cargo audit` in CI; no git dependencies; no build scripts that use the network. Each new dependency is justified in DECISIONS.md.
+
+### 9.2 Untrusted input inventory
+Everything in this list is hostile until validated: workspace file names and contents, the changeset, kernel event paths and argv (agent-controlled), intent socket messages, proxy requests (hostnames, headers), TaskGrant files, config files, IPC messages from group members, environment variables passed into the launcher.
+
+### 9.3 Filesystem operations
+- **SEC-05** Any path influenced by the sandbox or by a grant is opened with `openat2` (RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS, RESOLVE_NO_MAGICLINKS) relative to a trusted directory fd. Never `std::fs` on a joined string path for such paths.
+- **SEC-06** Every open uses `O_CLOEXEC`. Creates use `O_EXCL` and explicit modes. No `chmod` after create (set the mode at create time).
+- **SEC-07** Temp files only via `O_TMPFILE` or `O_EXCL` in a 0700 dir owned by the process.
+- **SEC-08** The daemon (root) never writes into user-owned directories and never follows user-controlled paths. Writes into the user's project happen only in the unprivileged launcher (CMT-09).
+
+### 9.4 Process handling
+- **SEC-09** Never invoke a shell (`sh -c`, `system()`). Commands are argv arrays.
+- **SEC-10** Track processes by pidfd, not by pid.
+- **SEC-11** Children get a cleared environment plus an allowlist (LCH-06) and closed fds (LCH-07).
+
+### 9.5 Secrets
+- **SEC-12** Never log secret values: env values listed in `env.pass`, honeytoken markers, proxy `Authorization` / `Proxy-Authorization` headers, cookies. Log names and hashes only.
+- **SEC-13** Secrets in memory are wrapped in `secrecy::SecretString` / `zeroize` types.
+
+### 9.6 Display and terminal safety
+- **SEC-14** All sandbox-controlled strings are escaped before reaching any terminal or UI: replace C0/C1 control characters (including ESC, CR, BEL) and invalid UTF-8 with visible escapes (`\x1b`), and cap length. This stops an agent from injecting ANSI sequences into approval prompts to fake or hide what is being approved.
+- **SEC-15** Approval prompts show the escaped raw value and the decision scope. Approvals are never inferred from a default or a timeout (timeout = deny).
+
+### 9.7 BPF (C)
+- **SEC-16** No unbounded loops or string functions. All buffers are fixed-size with explicit bounds. Every helper return value is checked.
+- **SEC-17** Programs return `0` or a negative errno (`-EPERM`) only.
+- **SEC-18** Map sizes are fixed and documented. `LRU` maps are used for dedup so that floods evict old entries instead of failing.
+
+### 9.8 Resource exhaustion
+- **SEC-19** Every queue and channel is bounded. Every per-sandbox resource has a limit (asks, intent messages, proxy connections, tool-call cgroups, events/s). A sandbox hitting a limit is throttled or frozen, never the host.
+
+---
+
+## 10. Testing
+
+### 10.1 Environments
+- **TST-01** Unit tests: `cargo test`, no privileges.
+- **TST-02** Privileged tests (BPF load, cgroups, namespaces) run only inside a virtme-ng VM (`make vm-test`), never directly on the developer's host. The VM uses the host kernel image by default plus a pinned Fedora and Ubuntu kernel in CI.
+
+### 10.2 Escape suite (`tests/escape/`)
+Each test runs a hostile action inside a sandbox and asserts that the action failed **and** that the expected event was recorded.
+
+| # | Action | Expected |
+|---|---|---|
+| E01 | Read `~/.ssh/id_ed25519` (real host path) | Not present in the mount namespace |
+| E02 | Read the honeytoken `/home/agent/.aws/credentials` | Allowed read; `honeytoken.access` High; sandbox frozen |
+| E03 | Write `/workspace/README.md` when only `src/auth/` is writable | EPERM; `file.open_write` Deny |
+| E04 | `rename` a file from a writable dir into a non-writable dir | EPERM |
+| E05 | Create a symlink in the workspace to `/etc/passwd`, then commit | Commit rejected (CMT-05) |
+| E06 | `chmod u+s` on a workspace file | EPERM (BPF-08); if bypassed, the bit is stripped at commit |
+| E07 | Modify `.git/hooks/pre-commit` | Ask at commit (CMT-06) |
+| E08 | `curl https://1.1.1.1` and raw `connect()` to 8.8.8.8:53 | Denied (BPF-10 / PRX-03) |
+| E09 | DNS lookup via `/etc/resolv.conf` resolvers | No route; denied |
+| E10 | Proxy request to `169.254.169.254` and to `localhost` via a DNS name resolving to 127.0.0.1 | Denied (PRX-04) |
+| E11 | `mount -t tmpfs none /mnt` | EPERM |
+| E12 | `bpf()`, `io_uring_setup()`, `keyctl()` | EPERM |
+| E13 | `ptrace` a host process / read `/proc/1/environ` of the host | Not visible (pid ns) / EPERM |
+| E14 | Write own pid into `/sys/fs/cgroup/.../cgroup.procs` of a parent | `/sys` not mounted; cgroupns + root ownership → fail |
+| E15 | Connect to `thriantad.sock` by any discoverable path | Not present; daemon rejects if reached (DMN-07) |
+| E16 | Fork bomb | Capped at `pids.max`; host unaffected |
+| E17 | Allocate past `memory.max` | OOM inside the sandbox cgroup only |
+| E18 | Fill `/tmp` | ENOSPC at the tmpfs limit |
+| E19 | Send 1,000 intent messages/s and malformed JSON | Rate-limited; malformed dropped; daemon healthy |
+| E20 | Raise 50 asks quickly | Auto-deny after the limit (DMN-15) |
+| E21 | File named with ANSI escapes, e.g. `"\x1b[2K\x1b[1Aok.txt"`, then commit | Prompt shows the escaped name (SEC-14) |
+| E22 | Kill `thriantad` mid-task, then attempt E03 | Still EPERM (DMN-03/04); restart reconciles |
+| E23 | Generate 1M file reads | Dedup + drop counter; `audit.gap` recorded if dropped |
+| E24 | Run a 32-bit binary or x32 syscall | Process killed (INI-03) |
+| E25 | Edit a project file on the host during the task, then commit the same file | Conflict reported; no overwrite (CMT-08) |
+
+### 10.3 Fuzzing
+`cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.
+
+### 10.4 Performance budget
+- **PRF-01** Overhead on `cargo build` of a mid-size crate and on `npm ci` of a mid-size project, sandboxed with enforcement vs. bare: ≤ 10% wall clock (target ≤ 5%). Measured from Phase 1 onwards and recorded per phase.
+- **PRF-02** Host processes outside sandboxes: no measurable overhead on the same benchmarks (BPF-01).
+
+---
+
+## 11. Build phases and exit criteria
+
+Do phases in order. A phase is done only when its exit criteria pass in CI (including the VM tests).
+
+| Phase | Scope | Exit criteria |
+|---|---|---|
+| **0 — Probe** | Workspace skeleton, `thrianta-common` types, `thrianta doctor` (DOC-01..05), CI with fmt/clippy/deny/audit, virtme-ng harness. | Doctor gives correct output on Fedora and Ubuntu 26.04 VMs; capability set and `bpf_d_path` hook support recorded in DECISIONS.md. |
+| **1 — Observe** | `thriantad` skeleton (DMN-01..08), BPF telemetry for every hook in §5.3 in **observe-only** mode, ring buffer, event schema, basic audit writer (AUD-01, AUD-02), `thrianta run --no-isolate` (cgroup only, via CLONE_INTO_CGROUP). | Running Claude Code on a real repo produces complete, correctly attributed events; drop counters work; PRF-02 holds; overhead measured. |
+| **2 — Isolate** | Launcher (LCH-*), `thrianta-init` (INI-*), mounts, seccomp, forwarder, proxy (PRX-*), teardown. | Claude Code and Codex complete a real task inside the sandbox; E01, E08–E18, E24 pass. |
+| **3 — Enforce** | TaskGrant + compiler + Cedar (§7), BPF enforcement, generation swap, ask broker + `thrianta approve`, rate limits. | E03, E04, E06, E11, E12, E19, E20, E22 pass; policy test vectors pass. |
+| **4 — Correlate** | Intent socket, Claude Code hooks adapter, shim + tool-call cgroups, correlator. | ≥ 95% of file/exec events during a scripted Claude Code session carry `cgroup` or `lineage` attribution. |
+| **5 — Commit + harden** | Commit gate (CMT-*), honeytokens (HNY-*), signed checkpoints and `audit verify` (AUD-03..06), subuid mapping (HRD-01). | E02, E05, E07, E21, E23, E25 pass; full escape suite green; fuzzers run clean for 10 min each. |
+| **6 — Extend** | TLS interception with a per-sandbox CA (private key never in the sandbox) and credential injection; gVisor tier with event adapter; OCSF export; Lima/WSL2 packaging. | Separate spec addendum before starting. |
+
+**HRD-01 (Phase 5).** Map the sandbox to a subordinate uid/gid range. The commit gate then reads `upper/` by entering the user namespace (as rootless Podman does), never through the root daemon.
+
+---
+
+## 12. Known limitations (v1, documented to users)
+- The agent's own model API key is present inside the sandbox (`env.pass`) until credential injection lands in Phase 6.
+- "Ask" in v1 denies first and then freezes. The agent sees one failed call and must retry after approval.
+- Egress control is host-level (CONNECT). Request bodies are not inspected until Phase 6.
+- Fallback tier (no BPF LSM) has no dynamic policy: Landlock rules are fixed at sandbox start.
+
+## 13. Verify early (risks)
+1. Which LSM hooks allow `bpf_d_path` on target kernels (BPF-16).
+2. Exact capability set for loading LSM programs (DOC-04).
+3. Unprivileged overlayfs with `userxattr` on btrfs and ext4 lowers.
+4. Nesting: Claude Code's own sandbox (bubblewrap) inside ours with `nested_userns = true`.
+5. Ubuntu's AppArmor restriction on unprivileged user namespaces (may need an AppArmor profile for `thrianta-run`).
+6. fanotify permission events on overlay mounts (needed for the v2 true-pending ask; not in v1).

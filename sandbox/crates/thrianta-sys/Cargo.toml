@@ -1,0 +1,26 @@
+[package]
+name = "thrianta-sys"
+description = "The only sandbox crate that may contain unsafe code; safe wrappers over Linux system calls"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustix.workspace = true
+
+# A copy of the workspace lints with `unsafe_code` relaxed (SEC-01).
+[lints.rust]
+unsafe_code = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+undocumented_unsafe_blocks = "deny"

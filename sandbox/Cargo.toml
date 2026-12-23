@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "tests/vm"]
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+repository = "https://github.com/alvinneal/Thrianta"
+publish = false
+
+# Every external crate has a line in docs/DECISIONS.md (SEC-04).
+[workspace.dependencies]
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+libbpf-cargo = "0.28"
+libbpf-rs = "0.28"
+rustix = { version = "1.1", features = ["fs", "mount", "process", "system", "thread"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+
+thrianta-bpf = { path = "crates/thrianta-bpf" }
+thrianta-common = { path = "crates/thrianta-common" }
+thrianta-sys = { path = "crates/thrianta-sys" }
+
+# SEC-01 and SEC-02. The spec asks for the panic lints in five crates; they
+# apply to the whole workspace because the others parse hostile input too.
+# thrianta-sys repeats this table with `unsafe_code` relaxed.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+undocumented_unsafe_blocks = "deny"
+
+# SEC-03: a panic ends the process; kernel enforcement stays pinned.
+[profile.release]
+panic = "abort"
+overflow-checks = true
+lto = "thin"
+strip = "debuginfo"

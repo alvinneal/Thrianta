@@ -1,0 +1,239 @@
+//! Control-socket protocol (spec §8): framing and message types. The socket,
+//! peer checks and per-connection limits (IPC-04) belong to the daemon.
+
+use crate::{
+    event::EventClass,
+    grant::SandboxPath,
+    id::{AskId, SandboxId},
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value};
+use std::io::{self, Read, Write};
+
+/// IPC-01.
+pub const MAX_BODY: usize = 1024 * 1024;
+pub const IPC_VERSION: u64 = 1;
+
+#[derive(Debug, thiserror::Error)]
+pub enum IpcError {
+    #[error("i/o: {0}")]
+    Io(#[from] io::Error),
+    #[error("message is larger than {MAX_BODY} bytes")]
+    TooLarge,
+    #[error("connection closed inside a message")]
+    Truncated,
+    #[error("malformed message")]
+    Malformed,
+    #[error("unsupported protocol version")]
+    Version,
+}
+
+/// Reads one frame. `Ok(None)` is a clean end of stream between frames.
+/// After any error the caller must close the connection.
+pub fn read_frame(r: &mut impl Read) -> Result<Option<Vec<u8>>, IpcError> {
+    let mut header = [0u8; 4];
+    let mut first = [0u8; 1];
+    if r.read(&mut first)? == 0 {
+        return Ok(None);
+    }
+    let [a, rest @ ..] = &mut header;
+    let [b] = first;
+    *a = b;
+    r.read_exact(rest).map_err(eof)?;
+    let len = u32::from_be_bytes(header);
+    if usize::try_from(len).map_or(true, |n| n > MAX_BODY) {
+        return Err(IpcError::TooLarge);
+    }
+    // Grows with what arrives, not with what the header claims.
+    let mut body = Vec::new();
+    r.take(u64::from(len)).read_to_end(&mut body)?;
+    if u32::try_from(body.len()) != Ok(len) {
+        return Err(IpcError::Truncated);
+    }
+    Ok(Some(body))
+}
+
+fn eof(e: io::Error) -> IpcError {
+    if e.kind() == io::ErrorKind::UnexpectedEof {
+        IpcError::Truncated
+    } else {
+        e.into()
+    }
+}
+
+pub fn write_frame(w: &mut impl Write, body: &[u8]) -> Result<(), IpcError> {
+    let len = u32::try_from(body.len()).map_err(|_| IpcError::TooLarge)?;
+    if body.len() > MAX_BODY {
+        return Err(IpcError::TooLarge);
+    }
+    w.write_all(&len.to_be_bytes())?;
+    w.write_all(body)?;
+    w.flush()?;
+    Ok(())
+}
+
+/// IPC-03. Every variant has braces, also when empty: serde silently ignores
+/// unknown fields on unit variants of a tagged enum.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+pub enum Request {
+    /// The grant is sent as text and parsed by the daemon itself (DMN-09).
+    CreateSandbox {
+        grant: String,
+    },
+    ListSandboxes {},
+    KillSandbox {
+        sandbox_id: SandboxId,
+    },
+    ListAsks {},
+    ResolveAsk {
+        ask_id: AskId,
+        approve: bool,
+        scope: Scope,
+    },
+    TightenPolicy {
+        sandbox_id: SandboxId,
+        change: Tighten,
+    },
+    Subscribe {
+        sandbox_id: SandboxId,
+        classes: Vec<EventClass>,
+    },
+    Health {},
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    Once,
+    Task,
+}
+
+/// POL-09: there is no variant that allows anything.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tighten {
+    AddDeny(SandboxPath),
+    AddAsk(SandboxPath),
+}
+
+/// IPC-05: all a peer ever learns about a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PeerError {
+    #[serde(rename = "invalid request")]
+    InvalidRequest,
+    #[serde(rename = "not found")]
+    NotFound,
+    #[serde(rename = "denied")]
+    Denied,
+}
+
+/// IPC-02: decodes `{"v":1,"id":…,"type":…}` into the id and the message.
+pub fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<(u64, T), IpcError> {
+    let mut map: Map<String, Value> =
+        serde_json::from_slice(body).map_err(|_| IpcError::Malformed)?;
+    match map.remove("v").as_ref().and_then(Value::as_u64) {
+        Some(IPC_VERSION) => {}
+        Some(_) => return Err(IpcError::Version),
+        None => return Err(IpcError::Malformed),
+    }
+    let id = map
+        .remove("id")
+        .as_ref()
+        .and_then(Value::as_u64)
+        .ok_or(IpcError::Malformed)?;
+    let msg = serde_json::from_value(Value::Object(map)).map_err(|_| IpcError::Malformed)?;
+    Ok((id, msg))
+}
+
+pub fn encode<T: Serialize>(id: u64, msg: &T) -> Result<Vec<u8>, IpcError> {
+    let Ok(Value::Object(mut map)) = serde_json::to_value(msg) else {
+        return Err(IpcError::Malformed);
+    };
+    map.insert("v".into(), IPC_VERSION.into());
+    map.insert("id".into(), id.into());
+    let body = serde_json::to_vec(&map).map_err(|_| IpcError::Malformed)?;
+    if body.len() > MAX_BODY {
+        Err(IpcError::TooLarge)
+    } else {
+        Ok(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ipc01_frames() {
+        let mut buf = Vec::new();
+        write_frame(&mut buf, b"{}").unwrap();
+        write_frame(&mut buf, b"").unwrap();
+        let mut r = &buf[..];
+        assert_eq!(read_frame(&mut r).unwrap().unwrap(), b"{}");
+        assert_eq!(read_frame(&mut r).unwrap().unwrap(), b"");
+        assert!(read_frame(&mut r).unwrap().is_none());
+
+        let over = u32::try_from(MAX_BODY + 1).unwrap().to_be_bytes();
+        assert!(matches!(
+            read_frame(&mut &over[..]),
+            Err(IpcError::TooLarge)
+        ));
+        assert!(matches!(
+            read_frame(&mut &[0u8, 0][..]),
+            Err(IpcError::Truncated)
+        ));
+        assert!(matches!(
+            read_frame(&mut &[0u8, 0, 0, 9, b'x'][..]),
+            Err(IpcError::Truncated)
+        ));
+        assert!(matches!(
+            write_frame(&mut Vec::new(), &vec![0; MAX_BODY + 1]),
+            Err(IpcError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn ipc02_round_trip() {
+        let id = SandboxId::from_random_bytes([7; 16]);
+        let path = SandboxPath::try_from("/workspace/a/".to_owned()).unwrap();
+        for m in [
+            Request::Health {},
+            Request::CreateSandbox {
+                grant: "version = 1".into(),
+            },
+            Request::TightenPolicy {
+                sandbox_id: id,
+                change: Tighten::AddDeny(path),
+            },
+            Request::Subscribe {
+                sandbox_id: id,
+                classes: vec![EventClass::ProcExec],
+            },
+        ] {
+            assert_eq!(decode::<Request>(&encode(9, &m).unwrap()).unwrap(), (9, m));
+        }
+    }
+
+    #[test]
+    fn ipc02_unknown_input_rejected() {
+        for bad in [
+            &br#"{"v":1,"id":1,"type":"Health","x":1}"#[..],
+            br#"{"v":1,"id":1,"type":"ListAsks","x":1}"#,
+            br#"{"v":1,"id":1,"type":"AllowPolicy"}"#,
+            br#"{"v":1,"id":-1,"type":"Health"}"#,
+            br#"{"v":1,"type":"Health"}"#,
+            br#"{"id":1,"type":"Health"}"#,
+            br#"[1]"#,
+            b"\xff",
+            br#"{"v":1,"id":1,"type":"TightenPolicy","sandbox_id":"00000000000000000000000000000000","change":{"add_allow":"/a"}}"#,
+        ] {
+            assert!(matches!(decode::<Request>(bad), Err(IpcError::Malformed)), "{}", String::from_utf8_lossy(bad));
+        }
+        assert!(matches!(
+            decode::<Request>(br#"{"v":2,"id":1,"type":"Health"}"#),
+            Err(IpcError::Version)
+        ));
+        assert!(decode::<Request>("[".repeat(100_000).as_bytes()).is_err());
+    }
+}

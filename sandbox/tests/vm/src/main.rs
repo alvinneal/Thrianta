@@ -1,0 +1,320 @@
+//! TST-02: tests that need root and a real kernel. `make vm-test` runs this
+//! binary as root inside a VM. It refuses to run anywhere else.
+
+use libbpf_rs::MapCore as _;
+use serde_json::Value;
+use std::{
+    fs,
+    path::Path,
+    process::{Command, ExitCode, Output},
+};
+
+const MARKER: &str = "thrianta.vmtest=1";
+const USER: &str = "1000";
+
+fn main() -> ExitCode {
+    let cmdline = fs::read_to_string("/proc/cmdline").unwrap_or_default();
+    if !cmdline.split_whitespace().any(|w| w == MARKER) {
+        eprintln!("refusing to run: this is not a Thrianta test VM");
+        return ExitCode::from(2);
+    }
+    let cli = std::env::args().nth(1).expect("path of thrianta-sandbox");
+    prepare(&cli);
+
+    let bpf_lsm = fs::read_to_string("/sys/kernel/security/lsm")
+        .unwrap()
+        .split(',')
+        .any(|l| l == "bpf");
+    let full: &[(&str, fn())] = &[
+        ("doc01_doctor_as_user", doc01_doctor_as_user),
+        ("doc02_state_dir_file_systems", doc02_state_dir_file_systems),
+        ("doc04_capabilities_and_hooks", doc04_capabilities_and_hooks),
+        ("doc05_unload", doc05_unload),
+        (
+            "doc05_unload_reports_held_programs",
+            doc05_unload_reports_held_programs,
+        ),
+        (
+            "doc_root_only_modes_refuse_users",
+            doc_root_only_modes_refuse_users,
+        ),
+    ];
+    let tests = if bpf_lsm {
+        full
+    } else {
+        &[("doc02_without_bpf_lsm", doc02_without_bpf_lsm as fn())]
+    };
+    let mut failed = 0;
+    for (name, test) in tests {
+        let ok = std::panic::catch_unwind(test).is_ok();
+        println!("{} {name}", if ok { "PASS" } else { "FAIL" });
+        failed += u32::from(!ok);
+    }
+    println!("{} tests, {failed} failed", tests.len());
+    // Checked by the script outside: a VM that dies early prints no such line.
+    if failed == 0 {
+        println!("VM-TESTS-PASSED");
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+const CLI: &str = "/run/t/thrianta-sandbox";
+
+/// The guest root is a read-only 9p share, so everything lives in tmpfs.
+fn prepare(cli: &str) {
+    fs::create_dir_all("/run/t").unwrap();
+    fs::copy(cli, CLI).unwrap();
+    if !Path::new("/sys/fs/bpf/.").exists() || !mounted("/sys/fs/bpf") {
+        run("mount", &["-t", "bpf", "bpf", "/sys/fs/bpf"]);
+    }
+    // Built in on some kernels, where modprobe also succeeds.
+    run("modprobe", &["-a", "loop", "overlay", "btrfs", "ext4"]);
+    for kind in ["ext4", "btrfs"] {
+        let (img, dir) = (format!("/run/t/{kind}.img"), format!("/run/t/{kind}"));
+        fs::File::create(&img).unwrap().set_len(256 << 20).unwrap();
+        run(&format!("mkfs.{kind}"), &["-q", &img]);
+        fs::create_dir(&dir).unwrap();
+        run("mount", &["-o", "loop", &img, &dir]);
+        fs::create_dir(format!("{dir}/home")).unwrap();
+        run("chown", &["1000:1000", &format!("{dir}/home")]);
+    }
+}
+
+fn mounted(path: &str) -> bool {
+    fs::read_to_string("/proc/self/mounts")
+        .unwrap()
+        .lines()
+        .any(|l| l.split(' ').nth(1) == Some(path))
+}
+
+fn run(program: &str, args: &[&str]) {
+    let s = Command::new(program)
+        .args(args)
+        .status()
+        .unwrap_or_else(|e| panic!("{program}: {e}"));
+    assert!(s.success(), "{program} {args:?}: {s}");
+}
+
+fn as_user(kind: &str, args: &[&str]) -> Output {
+    let home = format!("/run/t/{kind}/home");
+    Command::new("setpriv")
+        .args([
+            "--reuid",
+            USER,
+            "--regid",
+            USER,
+            "--clear-groups",
+            "--inh-caps=-all",
+            "--",
+            CLI,
+        ])
+        .args(args)
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("HOME", &home)
+        .current_dir(&home)
+        .output()
+        .unwrap()
+}
+
+fn as_root(args: &[&str]) -> Output {
+    Command::new(CLI).args(args).output().unwrap()
+}
+
+fn text(o: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
+}
+
+fn json(o: &Output) -> Value {
+    serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {}", text(o)))
+}
+
+fn check<'a>(report: &'a Value, id: &str) -> &'a Value {
+    report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap_or_else(|| panic!("no check {id}"))
+}
+
+const APPARMOR: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+
+/// On Ubuntu this also proves that the printed fix works (spec §13, risk 5).
+fn doc01_doctor_as_user() {
+    let ubuntu = fs::read_to_string("/etc/os-release")
+        .unwrap()
+        .contains("ID=ubuntu");
+    if ubuntu {
+        // virtme boots without systemd, which applies this distribution
+        // default on a real machine.
+        fs::write(APPARMOR, "1").unwrap();
+        let o = as_user("ext4", &["doctor", "--json"]);
+        let r = json(&o);
+        assert_eq!(
+            (o.status.code(), &r["tier"]),
+            (Some(4), &"unsupported".into()),
+            "{r:#}"
+        );
+        let fix = check(&r, "overlay_in_userns")["fix"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let profile: String = fix
+            .lines()
+            .skip_while(|l| !l.contains("abi <"))
+            .take_while(|l| !l.contains("apparmor_parser"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert!(profile.contains(CLI), "{fix}");
+        fs::write("/run/t/profile", profile).unwrap();
+        run("apparmor_parser", &["-r", "/run/t/profile"]);
+    }
+    let o = as_user("ext4", &["doctor", "--json"]);
+    let r = json(&o);
+    println!("{}", text(&as_user("ext4", &["doctor"])));
+    assert_eq!(
+        (o.status.code(), &r["tier"]),
+        (Some(0), &"full".into()),
+        "{r:#}"
+    );
+}
+
+/// Spec §13, risk 3: the overlay's writable layer on ext4 and btrfs.
+fn doc02_state_dir_file_systems() {
+    for (kind, word) in [("ext4", "ext4"), ("btrfs", "btrfs")] {
+        let r = json(&as_user(kind, &["doctor", "--json"]));
+        assert_eq!(
+            check(&r, "overlay_in_userns")["status"],
+            "ok",
+            "{kind}: {r:#}"
+        );
+        assert!(
+            check(&r, "project_file_system")["detail"]
+                .as_str()
+                .unwrap()
+                .starts_with(word)
+        );
+        let left: Vec<_> = fs::read_dir(format!("/run/t/{kind}/home"))
+            .unwrap()
+            .collect();
+        assert!(left.is_empty(), "doctor left files behind: {left:?}");
+    }
+}
+
+/// Without `bpf` in the `lsm=` list, programs load and attach without any
+/// error and then never run. That must not read as protection.
+fn doc02_without_bpf_lsm() {
+    let o = as_user("ext4", &["doctor", "--json"]);
+    let r = json(&o);
+    assert_eq!(
+        (o.status.code(), &r["tier"]),
+        (Some(3), &"fallback".into()),
+        "{r:#}"
+    );
+    let now = fs::read_to_string("/sys/kernel/security/lsm").unwrap();
+    let fix = check(&r, "bpf_lsm")["fix"].as_str().unwrap();
+    assert!(
+        fix.contains(&format!("change: lsm={},bpf\n", now.trim())),
+        "{fix}"
+    );
+    let probed = json(&as_root(&["doctor", "--probe-bpf", "--json"]));
+    for key in [
+        "capabilities_classic_tracepoints",
+        "capabilities_btf_tracepoints",
+    ] {
+        assert!(
+            probed[key]["failed"]
+                .as_str()
+                .unwrap()
+                .contains("do not run"),
+            "{probed:#}"
+        );
+    }
+    assert_eq!(leftovers(), Vec::<String>::new());
+}
+
+fn doc04_capabilities_and_hooks() {
+    let o = as_root(&["doctor", "--probe-bpf", "--json"]);
+    let r = json(&o);
+    println!("{}", text(&as_root(&["doctor", "--probe-bpf"])));
+    assert_eq!(r["missing_spec_hooks"], Value::Array(vec![]), "{r:#}");
+    let recorded =
+        json(&as_user("ext4", &["doctor", "--json"]))["daemon_capabilities_recorded"].clone();
+    assert_eq!(
+        r["capabilities_btf_tracepoints"]["minimum"], recorded,
+        "recorded set is out of date"
+    );
+    assert_eq!(leftovers(), Vec::<String>::new());
+}
+
+fn leftovers() -> Vec<String> {
+    ["/sys/fs/cgroup", "/sys/fs/bpf"]
+        .iter()
+        .flat_map(|d| fs::read_dir(d).unwrap())
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("thrianta"))
+        .collect()
+}
+
+const PINS: &str = "/sys/fs/bpf/thrianta";
+
+fn pin_sample() -> (libbpf_rs::Object, libbpf_rs::Link) {
+    fs::create_dir_all(format!("{PINS}/links/deep")).unwrap();
+    let mut obj = thrianta_bpf::probe::load(&["thr_b_file_open"]).unwrap();
+    let mut link = obj
+        .progs_mut()
+        .find(|p| p.autoload())
+        .unwrap()
+        .attach()
+        .unwrap();
+    link.pin(format!("{PINS}/links/deep/file_open")).unwrap();
+    for mut m in obj.maps_mut() {
+        let path = format!("{PINS}/{}", m.name().to_string_lossy());
+        m.pin(path).unwrap();
+    }
+    (obj, link)
+}
+
+fn doc05_unload() {
+    drop(pin_sample());
+    let o = as_root(&["doctor", "--unload"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("Removed 3 pinned objects"),
+        "{}",
+        text(&o)
+    );
+    assert!(!Path::new(PINS).exists());
+    // Nothing pinned is fine too.
+    assert!(as_root(&["doctor", "--unload"]).status.success());
+}
+
+fn doc05_unload_reports_held_programs() {
+    let held = pin_sample();
+    let o = as_root(&["doctor", "--unload"]);
+    assert!(
+        !o.status.success() && text(&o).contains("thr_b_file_open"),
+        "{}",
+        text(&o)
+    );
+    drop(held);
+    assert!(as_root(&["doctor", "--unload"]).status.success());
+}
+
+fn doc_root_only_modes_refuse_users() {
+    for mode in ["--unload", "--probe-bpf"] {
+        let o = as_user("ext4", &["doctor", mode]);
+        assert!(
+            !o.status.success() && text(&o).contains("needs root"),
+            "{}",
+            text(&o)
+        );
+    }
+}
