@@ -11,7 +11,7 @@ use std::{
 use thrianta_bpf::observe::{Observer, Start};
 use thrianta_common::{
     event::{EventClass as C, Target},
-    kernel::{self, KernelEvent},
+    kernel::{self, KernelEvent, Record},
 };
 
 const SLICE: &str = "/sys/fs/cgroup/thrianta.slice";
@@ -24,8 +24,12 @@ fn record(o: &Observer, sbx: &str, args: &[&str]) -> Vec<KernelEvent> {
     let got = RefCell::new(Vec::new());
     let ring = o
         .records(|raw| {
+            // One slot for every record, so that they can be counted.
             got.borrow_mut()
-                .push(kernel::decode(raw).expect("a record we wrote"))
+                .push(match kernel::decode(raw).expect("a record we wrote") {
+                    Record::Event(e) => Some(*e),
+                    Record::Fork(_) => None,
+                })
         })
         .unwrap();
     // The helper joins the cgroup itself: here the test is root.
@@ -39,10 +43,11 @@ fn record(o: &Observer, sbx: &str, args: &[&str]) -> Vec<KernelEvent> {
     drop(ring);
     let got = got.into_inner();
     let after = o.counters(id).unwrap().unwrap();
-    assert!(got.iter().all(|e| e.sandbox_cgroup == id));
     // BPF-04: nothing is lost without being counted.
     assert_eq!(after.emitted - before.emitted, got.len() as u64);
     assert_eq!(after.dropped, before.dropped);
+    let got: Vec<_> = got.into_iter().flatten().collect();
+    assert!(got.iter().all(|e| e.sandbox_cgroup == id));
     got
 }
 

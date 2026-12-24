@@ -21,7 +21,7 @@ use thrianta_common::{
         Attribution, Decision, EVENT_VERSION, Event, EventClass, Flags, ProcInfo, Severity, Source,
         Target,
     },
-    kernel::{self, KernelEvent},
+    kernel::{self, BadRecord, Fork, KernelEvent, Record},
 };
 
 /// Records handled before looking at the sandboxes again, so that a flood of
@@ -33,6 +33,8 @@ const IDLE_TICK: Duration = Duration::from_millis(100);
 const MAX_PROCESSES: usize = 65536;
 /// Killed processes that take longer than this are worth a message.
 const SLOW_END: Duration = Duration::from_secs(5);
+
+type Batch = Vec<Result<Record, BadRecord>>;
 
 /// Which program each process runs.
 #[derive(Default)]
@@ -68,6 +70,15 @@ impl Processes {
             self.0.remove(&key);
         }
         exe
+    }
+
+    /// A new process runs its parent's program until it executes another.
+    fn forked(&mut self, f: &Fork) {
+        let parent = self.0.get(&(f.sandbox_cgroup, f.parent.0));
+        if let Some((_, exe)) = parent.filter(|(start, _)| *start == f.parent.1) {
+            let exe = exe.clone();
+            self.learn((f.sandbox_cgroup, f.child.0), f.child.1, exe);
+        }
     }
 
     fn learn(&mut self, key: (u64, u32), start: u64, exe: RawBytes) {
@@ -110,7 +121,7 @@ struct Ending {
 }
 
 pub fn run(shared: &Shared) -> Result<(), BpfError> {
-    let batch: RefCell<Vec<Result<KernelEvent, kernel::BadRecord>>> = RefCell::default();
+    let batch: RefCell<Batch> = RefCell::default();
     let ring = shared
         .observer
         .records(|raw| batch.borrow_mut().push(kernel::decode(raw)))?;
@@ -158,16 +169,21 @@ pub fn run(shared: &Shared) -> Result<(), BpfError> {
 }
 
 impl Monitor<'_> {
-    fn write(&mut self, batch: Vec<Result<KernelEvent, kernel::BadRecord>>, live: &[Arc<Sandbox>]) {
+    fn write(&mut self, batch: Batch, live: &[Arc<Sandbox>]) {
         for record in batch {
             let of = |e: &KernelEvent| live.iter().find(|s| s.cgroup.id == e.sandbox_cgroup);
             match record {
-                Ok(e) if e.sandbox_cgroup == self.shared.self_test_cgroup => {}
-                Ok(e) => match of(&e).cloned().or_else(|| self.newest(e.sandbox_cgroup)) {
-                    Some(s) => self.write_one(&s, e),
-                    None => self.unusable = self.unusable.saturating_add(1),
-                },
-                Err(kernel::BadRecord) => self.unusable = self.unusable.saturating_add(1),
+                // An unknown parent has an unknown program, so nothing is
+                // learned about cgroups that are no sandbox.
+                Ok(Record::Fork(f)) => self.processes.forked(&f),
+                Ok(Record::Event(e)) if e.sandbox_cgroup == self.shared.self_test_cgroup => {}
+                Ok(Record::Event(e)) => {
+                    match of(&e).cloned().or_else(|| self.newest(e.sandbox_cgroup)) {
+                        Some(s) => self.write_one(&s, *e),
+                        None => self.unusable = self.unusable.saturating_add(1),
+                    }
+                }
+                Err(BadRecord) => self.unusable = self.unusable.saturating_add(1),
             }
         }
         self.shared.log.flush();
@@ -249,12 +265,7 @@ impl Monitor<'_> {
     /// DMN-11. Called on every tick until the sandbox is gone. It never waits:
     /// one process that will not die must not stop the others from being
     /// recorded.
-    fn end(
-        &mut self,
-        s: &Arc<Sandbox>,
-        why: &'static str,
-        read: impl FnMut() -> (i32, Vec<Result<KernelEvent, kernel::BadRecord>>),
-    ) {
+    fn end(&mut self, s: &Arc<Sandbox>, why: &'static str, read: impl FnMut() -> (i32, Batch)) {
         let id = s.cgroup.id;
         let ending = self.ending.entry(id).or_insert_with(|| Ending {
             why,
@@ -285,7 +296,7 @@ impl Monitor<'_> {
         &mut self,
         s: &Arc<Sandbox>,
         why: &str,
-        mut read: impl FnMut() -> (i32, Vec<Result<KernelEvent, kernel::BadRecord>>),
+        mut read: impl FnMut() -> (i32, Batch),
     ) -> Result<bool, Box<dyn std::error::Error>> {
         // Again on every call: nothing that joined since the last one stays.
         s.cgroup.kill()?;
@@ -371,6 +382,18 @@ mod tests {
         assert_eq!(exe(event(Exit, 6, 5, 11, "")), "/bin/sh");
         // Pid 6 again, but another process with an unknown parent.
         assert_eq!(exe(event(Open, 6, 99, 20, "/x")), "");
+        // Pid 8 is known only from its fork; its child acts first.
+        let fork = |parent, child| Fork {
+            sandbox_cgroup: 1,
+            parent,
+            child,
+        };
+        p.forked(&fork((5, 10), (8, 30)));
+        p.forked(&fork((8, 30), (9, 31)));
+        p.forked(&fork((5, 99), (11, 32))); // not the same pid 5
+        let mut exe = |e: KernelEvent| String::from_utf8(p.exe(&e).0).unwrap();
+        assert_eq!(exe(event(Open, 9, 1, 31, "/x")), "/bin/sh");
+        assert_eq!(exe(event(Open, 11, 99, 32, "/x")), "");
         // Pid 5 as parent, but a younger process than its "child".
         assert_eq!(exe(event(Open, 7, 5, 9, "/x")), "");
     }

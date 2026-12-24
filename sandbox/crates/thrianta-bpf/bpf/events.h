@@ -15,6 +15,7 @@ enum thr_op {
 	OP_OPEN_READ = 1, OP_OPEN_WRITE, OP_CREATE, OP_MKDIR, OP_LINK, OP_SYMLINK,
 	OP_UNLINK, OP_RMDIR, OP_RENAME, OP_SETATTR, OP_EXEC, OP_EXIT, OP_PTRACE,
 	OP_WX, OP_CONNECT, OP_MOUNT, OP_BPF, OP_PERF, OP_MODULE, OP_XATTR,
+	OP_FORK,	/* for the daemon only; not an event of its own */
 };
 
 /* Same bits as Event.flags (spec section 6). */

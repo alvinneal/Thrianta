@@ -22,6 +22,7 @@ const NET: usize = 192;
 const MISC: usize = 136;
 /// The operation whose second "path" is the attribute's name.
 const SET_XATTR: u8 = 20;
+const FORK: u8 = 21;
 /// Spec §6.
 const MAX_ARGS: usize = 16;
 
@@ -47,6 +48,21 @@ pub struct KernelEvent {
     pub argv: Vec<RawBytes>,
     /// The same as the kernel recorded it, before arguments were left out.
     pub raw_argv: Vec<u8>,
+}
+
+/// A new process. Tells the daemon which program it runs; not logged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fork {
+    pub sandbox_cgroup: u64,
+    /// Process id and start time.
+    pub parent: (u32, u64),
+    pub child: (u32, u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Record {
+    Event(Box<KernelEvent>),
+    Fork(Fork),
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -98,13 +114,12 @@ impl<'a> Reader<'a> {
     }
 }
 
-pub fn decode(raw: &[u8]) -> Result<KernelEvent, BadRecord> {
+pub fn decode(raw: &[u8]) -> Result<Record, BadRecord> {
     let r = Reader(raw);
     if r.u16(0)? != ABI {
         return Err(BadRecord);
     }
     let kind = r.u8(2)?;
-    let class = class(r.u8(3)?)?;
     let size = match kind {
         1 => FILE,
         2 => FILE2,
@@ -116,6 +131,20 @@ pub fn decode(raw: &[u8]) -> Result<KernelEvent, BadRecord> {
     if raw.len() != size {
         return Err(BadRecord);
     }
+    if r.u8(3)? == FORK {
+        if kind != 5 {
+            return Err(BadRecord);
+        }
+        return Ok(Record::Fork(Fork {
+            sandbox_cgroup: r.u64(16)?,
+            parent: (r.u32(44)?, r.u64(32)?),
+            child: (
+                r.u64(HEADER)?.try_into().map_err(|_| BadRecord)?,
+                r.u64(64)?,
+            ),
+        }));
+    }
+    let class = class(r.u8(3)?)?;
     let mut flags = Flags::from_bits(r.u32(4)?).ok_or(BadRecord)?;
     let (mut argv, mut raw_argv) = (Vec::new(), Vec::new());
     let target = match kind {
@@ -150,7 +179,7 @@ pub fn decode(raw: &[u8]) -> Result<KernelEvent, BadRecord> {
         4 => net(&r)?,
         _ => Target::Other { detail: misc(&r)? },
     };
-    Ok(KernelEvent {
+    Ok(Record::Event(Box::new(KernelEvent {
         class,
         flags,
         ts_mono_ns: r.u64(8)?,
@@ -164,7 +193,7 @@ pub fn decode(raw: &[u8]) -> Result<KernelEvent, BadRecord> {
         target,
         argv,
         raw_argv,
-    })
+    })))
 }
 
 fn class(op: u8) -> Result<EventClass, BadRecord> {
@@ -268,6 +297,29 @@ fn misc(r: &Reader<'_>) -> Result<RawBytes, BadRecord> {
 mod tests {
     use super::*;
 
+    fn event(raw: &[u8]) -> KernelEvent {
+        match decode(raw).unwrap() {
+            Record::Event(e) => *e,
+            Record::Fork(f) => panic!("{f:?}"),
+        }
+    }
+
+    #[test]
+    fn bpf15_forks() {
+        let mut r = record(5, 21, MISC);
+        r[44..48].copy_from_slice(&6u32.to_ne_bytes());
+        r[32..40].copy_from_slice(&60u64.to_ne_bytes());
+        r[56..64].copy_from_slice(&8u64.to_ne_bytes());
+        r[64..72].copy_from_slice(&80u64.to_ne_bytes());
+        let Record::Fork(f) = decode(&r).unwrap() else {
+            panic!()
+        };
+        assert_eq!((f.parent, f.child), ((6, 60), (8, 80)));
+        r[60] = 1; // no process id is this large
+        assert!(decode(&r).is_err());
+        assert!(decode(&record(1, 21, FILE)).is_err());
+    }
+
     fn record(kind: u8, op: u8, size: usize) -> Vec<u8> {
         let mut r = vec![0u8; size];
         r[..2].copy_from_slice(&ABI.to_ne_bytes());
@@ -289,7 +341,7 @@ mod tests {
         let mut r = record(2, 9, FILE2);
         put_path(&mut r, 72, 500, b"/a/old\xff");
         put_path(&mut r, FILE, 0, b"/a/new");
-        let e = decode(&r).unwrap();
+        let e = event(&r);
         assert_eq!((e.class, e.pid), (EventClass::FileRename, 7));
         let Target::File {
             path, other_path, ..
@@ -307,7 +359,7 @@ mod tests {
     fn bpf08a_attribute_names() {
         let mut r = record(2, 20, FILE2);
         put_path(&mut r, FILE, 0, b"user.x");
-        let e = decode(&r).unwrap();
+        let e = event(&r);
         assert_eq!(e.class, EventClass::FileSetattr);
         assert!(matches!(
             e.target,
@@ -317,7 +369,7 @@ mod tests {
 
     #[test]
     fn bpf17_missing_path_is_unknown() {
-        let e = decode(&record(1, 1, FILE)).unwrap();
+        let e = event(&record(1, 1, FILE));
         assert!(matches!(e.target, Target::File { path: None, .. }));
     }
 
@@ -327,7 +379,7 @@ mod tests {
         let args = b"git\0status\0\0";
         r[FILE..FILE + 4].copy_from_slice(&u32::try_from(args.len()).unwrap().to_ne_bytes());
         r[FILE + 4..FILE + 4 + args.len()].copy_from_slice(args);
-        let e = decode(&r).unwrap();
+        let e = event(&r);
         assert_eq!(
             e.argv.iter().map(|a| a.0.as_slice()).collect::<Vec<_>>(),
             [&b"git"[..], b"status", b""]
@@ -337,7 +389,7 @@ mod tests {
         let many = b"x\0".repeat(17);
         r[FILE..FILE + 4].copy_from_slice(&34u32.to_ne_bytes());
         r[FILE + 4..FILE + 38].copy_from_slice(&many);
-        let e = decode(&r).unwrap();
+        let e = event(&r);
         assert!(e.argv.len() == 16 && e.flags.contains(Flags::TRUNCATED_ARGV));
     }
 
@@ -348,7 +400,7 @@ mod tests {
         r[58..60].copy_from_slice(&443u16.to_ne_bytes());
         r[64..68].copy_from_slice(&[1, 1, 1, 1]);
         assert_eq!(
-            decode(&r).unwrap().target,
+            event(&r).target,
             Target::Net {
                 host: None,
                 port: 443,
@@ -359,7 +411,7 @@ mod tests {
         r[62..64].copy_from_slice(&3u16.to_ne_bytes());
         r[80..83].copy_from_slice(b"\0ab");
         assert_eq!(
-            decode(&r).unwrap().target,
+            event(&r).target,
             Target::Other {
                 detail: RawBytes(b"unix:@ab".to_vec())
             }

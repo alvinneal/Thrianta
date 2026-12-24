@@ -230,6 +230,11 @@ for i in range(50): subprocess.run(["/usr/bin/true", str(i)], check=True)
 if os.fork() == 0:
     open("from-child", "w").close(); os._exit(0)
 os.wait()
+if os.fork() == 0:
+    if os.fork() == 0:
+        open("from-grandchild", "w").close(); os._exit(0)
+    os.wait(); os._exit(0)
+os.wait()
 print(sorted(os.environ), open("/proc/self/status").read().split("NoNewPrivs:")[1][:2])
 print(os.listdir("/proc/self/fd"))
 raise SystemExit(7)
@@ -286,7 +291,7 @@ raise SystemExit(7)
     for (i, e) in trues.iter().enumerate() {
         assert_eq!(e.proc.as_ref().unwrap().argv[1].0, i.to_string().as_bytes());
     }
-    assert_eq!(n(C::ProcExit, &|p| p == "exit 0"), 51);
+    assert_eq!(n(C::ProcExit, &|p| p == "exit 0"), 53);
     assert_eq!(n(C::ProcExit, &|p| p == "exit 7"), 1);
     // The right program, also for a child that never executed anything.
     let child = events
@@ -301,6 +306,18 @@ raise SystemExit(7)
     assert!(
         String::from_utf8_lossy(&a.exe.0).contains("/python3") && a.exe == c.exe && a.uid == 1000
     );
+    let find = |name: &str| events.iter().find(|e| path_of(e).ends_with(name)).unwrap();
+    // Its parent did nothing before it that is an event.
+    assert_eq!(find("/from-grandchild").proc.as_ref().unwrap().exe, a.exe);
+    // Everything has a program, except the first process before its first exec.
+    let first = events.iter().find_map(|e| e.proc.as_ref()).unwrap().tgid;
+    for e in &events {
+        let known = e
+            .proc
+            .as_ref()
+            .is_none_or(|p| p.tgid == first || !p.exe.0.is_empty());
+        assert!(known, "{e:?}");
+    }
     assert_eq!((c.ppid, c.tgid == a.tgid), (a.tgid, false));
     // Nobody else's.
     assert!(!all.iter().any(|e| path_of(e).contains("host-file")));

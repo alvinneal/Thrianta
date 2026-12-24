@@ -502,6 +502,18 @@ static __always_inline int report_misc(__u8 op, __u64 a, __u64 b, const char *te
 	return 0;
 }
 
+/* BPF-15: runs in the parent, before the child does anything. Without it, a
+ * process whose parent never caused an event would have no known program. */
+SEC("tp_btf/sched_process_fork") int thr_fork(__u64 *ctx)
+{
+	struct task_struct *child = (void *)ctx[1];
+	int tgid = BPF_CORE_READ(child, tgid);
+
+	if (BPF_CORE_READ(child, pid) != tgid)
+		return 0;	/* a thread */
+	return report_misc(OP_FORK, tgid, BPF_CORE_READ(child, start_boottime), 0);
+}
+
 SEC("tp_btf/sched_process_exit") int thr_exit(__u64 *ctx)
 {
 	struct task_struct *t = (void *)ctx[0];

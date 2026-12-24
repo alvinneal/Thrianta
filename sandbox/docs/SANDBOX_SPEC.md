@@ -242,7 +242,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 | BPF-12 | `lsm/ptrace_access_check` | Deny if the target is outside the same sandbox cgroup | Denials |
 | BPF-13 | `lsm/file_mprotect` | — (observe) | `PROT_WRITE|PROT_EXEC` transitions |
 | BPF-14 | `lsm/bpf`, `lsm/perf_event_open`, `lsm/kernel_module_request` | Deny | Always |
-| BPF-15 | `tp_btf/sched_process_exec`, `tp_btf/sched_process_exit` | — | Process lineage (pid, ppid, start time), argv of completed execs. Classic `tp/` needs `CAP_SYS_ADMIN` on 6.1 and MUST NOT be used. |
+| BPF-15 | `tp_btf/sched_process_fork`, `tp_btf/sched_process_exec`, `tp_btf/sched_process_exit` | — | Process lineage (pid, ppid, start time), argv of completed execs. Forks go to the daemon only; they tell it which program a new process runs. Classic `tp/` needs `CAP_SYS_ADMIN` on 6.1 and MUST NOT be used. |
 
 **Path handling**
 - **BPF-16** Scope checks use paths as seen inside the sandbox root (`/workspace/...`). `file_open` and `bprm_check_security` use `bpf_d_path`. All other hooks build the path with a bounded walk over dentries and mounts (max depth 64, max 512 bytes), on every kernel, because `bpf_d_path` is refused there on 6.1 and in `path_mknod` everywhere. `inode_*` hooks MUST NOT be used for path decisions: overlayfs calls them a second time for the backing file system.

@@ -26,7 +26,7 @@ static OBJECT: &Aligned<[u8]> =
 const SANDBOXES: &str = "thr_sandboxes";
 const EVENTS: &str = "thr_events";
 /// Programs in `observe.bpf.c` that every kernel can run.
-const PROGRAMS: usize = 30;
+const PROGRAMS: usize = 31;
 /// Programs for hooks that only newer kernels have, with the hook.
 const OPTIONAL: [(&str, &str); 2] = [
     ("thr_set_acl", "bpf_lsm_inode_set_acl"),
