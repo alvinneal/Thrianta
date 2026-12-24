@@ -1,11 +1,239 @@
-//! Privileged daemon of the Thrianta sandbox
+//! `thriantad`: the privileged daemon of the Thrianta sandbox (spec §5.2).
 //!
-//! Skeleton: implemented in phase 1 (spec §11). Until then it refuses to
-//! run, so nothing can mistake it for a working sandbox component.
+//! Phase 1: it observes sandboxes and records what they do. It blocks nothing.
+//!
+//! Threads instead of tokio: a bounded handful of connections, and one monitor.
 
-use std::process::ExitCode;
+#![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
+
+mod cgroup;
+mod create;
+mod log;
+mod monitor;
+mod place;
+mod sandboxes;
+mod server;
+
+use cgroup::Slice;
+use log::Log;
+use sandboxes::{Registry, Sandbox};
+use std::{
+    collections::HashMap,
+    error::Error,
+    fs::{self, DirBuilder, File, OpenOptions},
+    io,
+    os::unix::{
+        fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _},
+        net::UnixListener,
+    },
+    path::Path,
+    process::ExitCode,
+    sync::Arc,
+    thread,
+};
+use thrianta_bpf::observe::{Observer, Start};
+use thrianta_common::event::{EventClass, Severity};
+use thrianta_sys::stub::fork_stub;
+
+const STATE: &str = "/var/lib/thrianta";
+const RUN: &str = "/run/thrianta";
+const SOCKET: &str = "/run/thrianta/thriantad.sock";
+
+pub struct Shared {
+    pub slice: Slice,
+    pub observer: Observer,
+    pub log: Log,
+    pub sandboxes: Registry,
+    pub self_test_cgroup: u64,
+}
 
 fn main() -> ExitCode {
-    eprintln!("thriantad: not implemented yet (phase 1)");
-    ExitCode::FAILURE
+    if std::env::args_os().len() != 1 {
+        eprintln!("Usage: thriantad\nRuns as root, started by systemd. It takes no options.");
+        return ExitCode::from(2);
+    }
+    if thrianta_sys::euid() != 0 {
+        eprintln!("thriantad: must run as root");
+        return ExitCode::FAILURE;
+    }
+    match run() {
+        Ok(never) => match never {},
+        Err(e) => {
+            eprintln!("thriantad: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
+    // Until the threads start, this process must stay single-threaded: umask
+    // is shared by all threads, and the self test forks.
+    thrianta_sys::umask(0o077); // DMN-02
+    private_dir(Path::new(STATE), 0o700)?;
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(Path::new(STATE).join("lock"))?;
+    if !thrianta_sys::try_lock(&lock)? {
+        return Err("another thriantad is running".into());
+    }
+    let (audit, state) = (
+        Path::new(STATE).join("audit"),
+        Path::new(STATE).join("sandboxes"),
+    );
+    private_dir(&audit, 0o700)?;
+    private_dir(&state, 0o700)?;
+
+    let slice = Slice::open()?;
+    let mut live = false;
+    for (id, cg) in slice.list()? {
+        live |= id.is_some() && cg.populated()?;
+    }
+    let (observer, start) = Observer::start(&slice.file, live)?;
+    let self_test_cgroup = prove_programs_run(&slice, &observer)?;
+    let log = Log::open(&audit)?;
+    let shared = Arc::new(Shared {
+        slice,
+        observer,
+        log,
+        sandboxes: Registry::new(state),
+        self_test_cgroup,
+    });
+    let how = match start {
+        Start::Loaded => "daemon started, kernel programs loaded",
+        Start::Reattached => "daemon started, kernel programs kept from before",
+    };
+    shared
+        .log
+        .daemon(None, EventClass::AuditGap, Severity::Low, how);
+    reconcile(&shared)?;
+
+    let listener = listen()?;
+    let monitored = shared.clone();
+    thread::Builder::new()
+        .name("monitor".into())
+        .spawn(move || {
+            // Returns only on an error. A daemon that records nothing must stop.
+            let e = monitor::run(&monitored);
+            eprintln!("thriantad: monitor stopped: {e:?}");
+            std::process::exit(1);
+        })?;
+    println!("thriantad: ready");
+    server::serve(&listener, &shared)
+}
+
+/// A directory of root that nobody else can write to.
+fn private_dir(path: &Path, mode: u32) -> io::Result<()> {
+    match DirBuilder::new().mode(mode).create(path) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    let m = fs::symlink_metadata(path)?;
+    if m.is_dir() && m.uid() == 0 && m.mode() & 0o777 & !mode == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "{} is not a private directory of root",
+            path.display()
+        )))
+    }
+}
+
+/// DMN-05. The socket's group is the daemon's own (`Group=thrianta` in the
+/// unit), so no capability to change owners is needed.
+fn listen() -> io::Result<UnixListener> {
+    thrianta_sys::umask(0o027);
+    private_dir(Path::new(RUN), 0o750)?;
+    match fs::remove_file(SOCKET) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    thrianta_sys::umask(0o117); // the socket is created 0660 (SEC-06)
+    let listener = UnixListener::bind(SOCKET);
+    thrianta_sys::umask(0o077);
+    listener
+}
+
+/// DOC-02: programs can be attached and still never be called. Runs a process
+/// in a cgroup and asks the kernel side whether it saw it.
+fn prove_programs_run(slice: &Slice, observer: &Observer) -> Result<u64, Box<dyn Error>> {
+    let cg = slice.self_test()?;
+    if observer.counters(cg.id)?.is_none() {
+        observer.add(cg.id)?;
+    }
+    let mut child = fork_stub(|_| u8::from(File::open("/proc/self/status").is_err()))?;
+    cg.add(child.pid())?;
+    child.release("")?;
+    let code = child.wait()?;
+    let ran = observer.counters(cg.id)?.is_some_and(|c| c.lsm_ran);
+    observer.remove(cg.id)?;
+    cg.remove()?;
+    if code == 0 && ran {
+        Ok(cg.id)
+    } else {
+        Err("the kernel does not run BPF LSM programs; see `thrianta-sandbox doctor`".into())
+    }
+}
+
+/// DMN-03: takes over the sandboxes that are still running, and ends those it
+/// cannot vouch for.
+fn reconcile(shared: &Shared) -> Result<(), Box<dyn Error>> {
+    let mut saved: HashMap<_, _> = shared
+        .sandboxes
+        .saved()?
+        .into_iter()
+        .map(|m| (m.sandbox_id, m))
+        .collect();
+    let observed = shared.observer.observed();
+    let mut kept = Vec::new();
+    for (id, cg) in shared.slice.list()? {
+        let Some(id) = id else {
+            eprintln!("thriantad: leaving unknown cgroup {} alone", cg.name);
+            continue;
+        };
+        match saved.remove(&id) {
+            Some(meta) if meta.cgroup_id == cg.id && observed.contains(&cg.id) => {
+                kept.push(cg.id);
+                let ids = (id, meta.task_id);
+                let agent = sandboxes::find_agent(&meta);
+                shared.sandboxes.resume(Arc::new(Sandbox {
+                    meta,
+                    cgroup: cg,
+                    agent,
+                    placed: true.into(),
+                    kill: false.into(),
+                }));
+                let what = "daemon restarted; events from before the restart may be missing";
+                shared
+                    .log
+                    .daemon(Some(ids), EventClass::AuditGap, Severity::Low, what);
+            }
+            other => {
+                cg.kill_and_wait()?;
+                cg.remove()?;
+                let ids = other.map(|m| (id, m.task_id));
+                let what = format!("sandbox {id} was not fully set up or not observed");
+                shared
+                    .log
+                    .daemon(ids, EventClass::SandboxKilled, Severity::Medium, &what);
+                shared.sandboxes.forget(id)?;
+            }
+        }
+    }
+    for meta in saved.into_values() {
+        let ids = (meta.sandbox_id, meta.task_id);
+        shared.log.daemon(
+            Some(ids),
+            EventClass::SandboxKilled,
+            Severity::Info,
+            "ended while the daemon was down",
+        );
+        shared.sandboxes.forget(meta.sandbox_id)?;
+    }
+    for id in observed.into_iter().filter(|id| !kept.contains(id)) {
+        shared.observer.remove(id)?;
+    }
+    Ok(())
 }

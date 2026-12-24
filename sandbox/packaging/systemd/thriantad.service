@@ -1,0 +1,46 @@
+# Not installed by anything yet. See docs/DECISIONS.md, Q10, before using it.
+[Unit]
+Description=Thrianta sandbox daemon
+Documentation=https://github.com/alvinneal/Thrianta
+RequiresMountsFor=/sys/fs/bpf /sys/fs/cgroup /var/lib/thrianta
+
+[Service]
+Type=exec
+# Creating this takes CAP_DAC_OVERRIDE, which the daemon does not get. "+" runs
+# the command outside the restrictions below.
+ExecStartPre=+/usr/bin/mkdir -p /sys/fs/cgroup/thrianta.slice
+ExecStart=/usr/libexec/thrianta/thriantad
+Restart=on-failure
+RestartSec=1
+
+# DMN-05: the control socket gets this group. Its members may create sandboxes.
+User=root
+Group=thrianta
+UMask=0077
+StateDirectory=thrianta
+StateDirectoryMode=0700
+RuntimeDirectory=thrianta
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+
+# DOC-04, measured on 6.1, 7.0 and 7.3; the VM tests run the daemon with it.
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_NET_ADMIN
+AmbientCapabilities=
+
+# DMN-01
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+RestrictRealtime=yes
+# ProtectSystem=strict leaves /sys alone, so the cgroup and bpf directories need
+# no entry here. An entry would also make them mount points, which cannot be
+# removed when the kernel programs are replaced.
+ReadWritePaths=/var/lib/thrianta /run/thrianta
+
+[Install]
+WantedBy=multi-user.target

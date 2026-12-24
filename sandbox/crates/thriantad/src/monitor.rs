@@ -1,0 +1,372 @@
+//! One thread that reads kernel events, writes them down, and ends sandboxes.
+//! Doing both in one place keeps the order right: everything a sandbox did is
+//! recorded before the record that it ended.
+
+use crate::{
+    Shared,
+    log::{now, now_ns},
+    sandboxes::Sandbox,
+};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+use thrianta_bpf::BpfError;
+use thrianta_common::{
+    bytes::RawBytes,
+    event::{
+        Attribution, Decision, EVENT_VERSION, Event, EventClass, Flags, ProcInfo, Severity, Source,
+        Target,
+    },
+    kernel::{self, KernelEvent},
+};
+
+/// Records handled before looking at the sandboxes again, so that a flood of
+/// events cannot postpone a time limit or a kill.
+const BATCH: usize = 4096;
+const TICK: Duration = Duration::from_millis(20);
+const IDLE_TICK: Duration = Duration::from_millis(100);
+/// Known processes. More than all sandboxes can have at once by default.
+const MAX_PROCESSES: usize = 65536;
+/// Killed processes that take longer than this are worth a message.
+const SLOW_END: Duration = Duration::from_secs(5);
+
+/// Which program each process runs.
+#[derive(Default)]
+struct Processes(HashMap<(u64, u32), (u64, RawBytes)>);
+
+impl Processes {
+    /// The program of the process behind `e`, learning from `e` first.
+    fn exe(&mut self, e: &KernelEvent) -> RawBytes {
+        let key = (e.sandbox_cgroup, e.tgid);
+        if e.class == EventClass::ProcExec && !e.flags.contains(Flags::EXEC_CHECK) {
+            let exe = match &e.target {
+                Target::File { path: Some(p), .. } => p.clone(),
+                _ => RawBytes::default(),
+            };
+            self.learn(key, e.start_time, exe.clone());
+            return exe;
+        }
+        let known = self.0.get(&key).filter(|(start, _)| *start == e.start_time);
+        let exe = match known {
+            Some((_, exe)) => exe.clone(),
+            None => {
+                // Forked and not executed anything yet: still the parent's.
+                let parent = self
+                    .0
+                    .get(&(e.sandbox_cgroup, e.ppid))
+                    .filter(|(start, _)| *start <= e.start_time);
+                let exe = parent.map(|(_, exe)| exe.clone()).unwrap_or_default();
+                self.learn(key, e.start_time, exe.clone());
+                exe
+            }
+        };
+        if e.class == EventClass::ProcExit {
+            self.0.remove(&key);
+        }
+        exe
+    }
+
+    fn learn(&mut self, key: (u64, u32), start: u64, exe: RawBytes) {
+        if self.0.len() >= MAX_PROCESSES {
+            // Exits were lost. Unknown programs are better than wrong ones.
+            self.0.clear();
+        }
+        self.0.insert(key, (start, exe));
+    }
+
+    fn forget_sandbox(&mut self, cgroup: u64) {
+        self.0.retain(|(c, _), _| *c != cgroup);
+    }
+}
+
+const fn severity(class: EventClass) -> Severity {
+    match class {
+        EventClass::ProcPtrace
+        | EventClass::SysMount
+        | EventClass::SysBpf
+        | EventClass::SysModule => Severity::Medium,
+        _ => Severity::Info,
+    }
+}
+
+struct Monitor<'a> {
+    shared: &'a Shared,
+    processes: Processes,
+    /// Lost events already reported, by cgroup.
+    reported: HashMap<u64, u64>,
+    /// Sandboxes being killed, by cgroup.
+    ending: HashMap<u64, Ending>,
+    unusable: u64,
+}
+
+struct Ending {
+    why: &'static str,
+    since: Instant,
+    complained: bool,
+}
+
+pub fn run(shared: &Shared) -> Result<(), BpfError> {
+    let batch: RefCell<Vec<Result<KernelEvent, kernel::BadRecord>>> = RefCell::default();
+    let ring = shared
+        .observer
+        .records(|raw| batch.borrow_mut().push(kernel::decode(raw)))?;
+    let mut m = Monitor {
+        shared,
+        processes: Processes::default(),
+        reported: HashMap::new(),
+        ending: HashMap::new(),
+        unusable: 0,
+    };
+    let mut synced = Instant::now();
+    loop {
+        let live = shared.sandboxes.all();
+        let read = ring.consume_raw_n(BATCH);
+        m.write(batch.take(), &live);
+        for s in &live {
+            if let Some(why) = s.ended(now().as_secs()) {
+                m.end(s, why, || {
+                    // Up to one full buffer; the sandbox can add no more.
+                    let n = ring.consume_raw_n(BATCH);
+                    (n, batch.take())
+                });
+            }
+        }
+        if synced.elapsed() >= Duration::from_secs(1) {
+            m.report_losses(&live);
+            shared.log.sync();
+            if let Err(e) = shared.observer.check() {
+                // Stop: the next start loads them again, and ends the
+                // sandboxes that went unobserved.
+                let what = "the kernel programs were removed; nothing was recorded since";
+                for of in std::iter::once(None).chain(live.iter().map(|s| Some(s.ids()))) {
+                    shared
+                        .log
+                        .daemon(of, EventClass::AuditGap, Severity::High, what);
+                }
+                return Err(e);
+            }
+            synced = Instant::now();
+        }
+        if read == 0 {
+            thread::sleep(if live.is_empty() { IDLE_TICK } else { TICK });
+        }
+    }
+}
+
+impl Monitor<'_> {
+    fn write(&mut self, batch: Vec<Result<KernelEvent, kernel::BadRecord>>, live: &[Arc<Sandbox>]) {
+        for record in batch {
+            let of = |e: &KernelEvent| live.iter().find(|s| s.cgroup.id == e.sandbox_cgroup);
+            match record {
+                Ok(e) if e.sandbox_cgroup == self.shared.self_test_cgroup => {}
+                Ok(e) => match of(&e).cloned().or_else(|| self.newest(e.sandbox_cgroup)) {
+                    Some(s) => self.write_one(&s, e),
+                    None => self.unusable = self.unusable.saturating_add(1),
+                },
+                Err(kernel::BadRecord) => self.unusable = self.unusable.saturating_add(1),
+            }
+        }
+        self.shared.log.flush();
+    }
+
+    /// A sandbox registered after the caller made its list.
+    fn newest(&self, cgroup: u64) -> Option<Arc<Sandbox>> {
+        self.shared
+            .sandboxes
+            .all()
+            .into_iter()
+            .find(|s| s.cgroup.id == cgroup)
+    }
+
+    fn write_one(&mut self, s: &Sandbox, e: KernelEvent) {
+        let exe = self.processes.exe(&e);
+        let (sandbox_id, task_id) = s.ids();
+        self.shared.log.record(Event {
+            v: EVENT_VERSION,
+            seq: 0,
+            ts_ns: now_ns(),
+            ts_mono_ns: e.ts_mono_ns,
+            sandbox_id,
+            task_id,
+            tool_call_id: None,
+            attribution: Attribution::None,
+            source: Source::Kernel,
+            class: e.class,
+            proc: Some(ProcInfo {
+                pid: e.pid,
+                ppid: e.ppid,
+                tgid: e.tgid,
+                uid: e.uid,
+                exe,
+                argv: e.argv,
+                start_time: e.start_time,
+            }),
+            target: Some(e.target),
+            decision: Decision::Observed,
+            rule_id: None,
+            severity: severity(e.class),
+            flags: e.flags,
+        });
+    }
+
+    /// AUD-04: says explicitly what is missing from the log.
+    fn report_losses(&mut self, live: &[Arc<Sandbox>]) {
+        for s in live {
+            let id = s.cgroup.id;
+            let lost = match self.shared.observer.counters(id) {
+                Ok(Some(c)) => c.dropped,
+                // Ended meanwhile, or the map cannot be read; the latter
+                // shows up when the sandbox is removed.
+                Ok(None) | Err(_) => continue,
+            };
+            let before = self.reported.insert(id, lost).unwrap_or(0);
+            if lost > before {
+                let what = format!("{} kernel events were lost", lost.saturating_sub(before));
+                self.shared.log.daemon(
+                    Some(s.ids()),
+                    EventClass::AuditGap,
+                    Severity::Medium,
+                    &what,
+                );
+            }
+        }
+        if self.unusable > 0 {
+            let what = format!("{} kernel records could not be used", self.unusable);
+            self.shared
+                .log
+                .daemon(None, EventClass::AuditGap, Severity::Medium, &what);
+            self.unusable = 0;
+        }
+    }
+
+    /// DMN-11. Called on every tick until the sandbox is gone. It never waits:
+    /// one process that will not die must not stop the others from being
+    /// recorded.
+    fn end(
+        &mut self,
+        s: &Arc<Sandbox>,
+        why: &'static str,
+        read: impl FnMut() -> (i32, Vec<Result<KernelEvent, kernel::BadRecord>>),
+    ) {
+        let id = s.cgroup.id;
+        let ending = self.ending.entry(id).or_insert_with(|| Ending {
+            why,
+            since: Instant::now(),
+            complained: false,
+        });
+        let (why, slow) = (ending.why, ending.since.elapsed() >= SLOW_END);
+        let problem = match self.try_end(s, why, read) {
+            Ok(true) => {
+                self.ending.remove(&id);
+                return;
+            }
+            Ok(false) if slow => "its processes do not die".into(),
+            Ok(false) => return,
+            Err(e) => e.to_string(),
+        };
+        if let Some(ending) = self.ending.get_mut(&id).filter(|e| !e.complained) {
+            ending.complained = true;
+            eprintln!(
+                "thriantad: cannot remove sandbox {} yet: {problem}",
+                s.meta.sandbox_id
+            );
+        }
+    }
+
+    /// `false` while something in it is still alive.
+    fn try_end(
+        &mut self,
+        s: &Arc<Sandbox>,
+        why: &str,
+        mut read: impl FnMut() -> (i32, Vec<Result<KernelEvent, kernel::BadRecord>>),
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        // Again on every call: nothing that joined since the last one stays.
+        s.cgroup.kill()?;
+        if s.cgroup.populated()? {
+            return Ok(false);
+        }
+        let live = self.shared.sandboxes.all();
+        // A full buffer holds fewer records than this many batches.
+        for _ in 0..64 {
+            let (n, batch) = read();
+            self.write(batch, &live);
+            if n <= 0 {
+                break;
+            }
+        }
+        self.report_losses(std::slice::from_ref(s));
+        self.shared.observer.remove(s.cgroup.id)?;
+        s.cgroup.remove()?;
+        self.processes.forget_sandbox(s.cgroup.id);
+        self.reported.remove(&s.cgroup.id);
+        self.shared.log.daemon(
+            Some(s.ids()),
+            EventClass::SandboxKilled,
+            Severity::Info,
+            why,
+        );
+        self.shared.log.end_subscriptions(s.meta.sandbox_id);
+        // From here on it is over. A state file left behind is cleaned up at
+        // the next start.
+        if let Err(e) = self.shared.sandboxes.remove(s.meta.sandbox_id) {
+            eprintln!("thriantad: cannot remove a state file: {e}");
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(class: EventClass, tgid: u32, ppid: u32, start: u64, path: &str) -> KernelEvent {
+        KernelEvent {
+            class,
+            flags: Flags::default(),
+            ts_mono_ns: 0,
+            sandbox_cgroup: 1,
+            cgroup: 1,
+            start_time: start,
+            pid: tgid,
+            tgid,
+            ppid,
+            uid: 0,
+            target: Target::File {
+                path: Some(path.as_bytes().into()),
+                other_path: None,
+                dev: 0,
+                ino: 0,
+                mode: 0,
+            },
+            argv: vec![],
+        }
+    }
+
+    #[test]
+    fn evt_events_name_the_right_program() {
+        use EventClass::{FileOpenRead as Open, ProcExec as Exec, ProcExit as Exit};
+        let mut p = Processes::default();
+        let mut exe = |e: KernelEvent| String::from_utf8(p.exe(&e).0).unwrap();
+        assert_eq!(exe(event(Open, 5, 1, 10, "/x")), "", "not known yet");
+        assert_eq!(exe(event(Exec, 5, 1, 10, "/bin/sh")), "/bin/sh");
+        assert_eq!(exe(event(Open, 5, 1, 10, "/x")), "/bin/sh");
+        // A check is not an exec.
+        let mut check = event(Exec, 5, 1, 10, "/bin/no");
+        check.flags = Flags::EXEC_CHECK;
+        assert_eq!(exe(check), "/bin/sh");
+        assert_eq!(
+            exe(event(Open, 6, 5, 11, "/x")),
+            "/bin/sh",
+            "a fork runs its parent's program"
+        );
+        assert_eq!(exe(event(Exit, 6, 5, 11, "")), "/bin/sh");
+        // Pid 6 again, but another process with an unknown parent.
+        assert_eq!(exe(event(Open, 6, 99, 20, "/x")), "");
+        // Pid 5 as parent, but a younger process than its "child".
+        assert_eq!(exe(event(Open, 7, 5, 9, "/x")), "");
+    }
+}
