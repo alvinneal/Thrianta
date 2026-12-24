@@ -1,0 +1,241 @@
+//! Loads the observe-only programs, pins them, and finds them again after a
+//! daemon restart (DMN-03).
+
+use crate::{BpfError, PIN_ROOT, unload};
+use libbpf_rs::{
+    Link, MapCore as _, MapFlags, MapHandle, ObjectBuilder, RingBuffer, RingBufferBuilder,
+    query::LinkTypeInfo,
+};
+use sha2::{Digest as _, Sha256};
+use std::{
+    fmt::Write as _,
+    fs::{DirBuilder, File},
+    os::{
+        fd::AsRawFd as _,
+        unix::fs::{DirBuilderExt as _, MetadataExt as _},
+    },
+    path::{Path, PathBuf},
+};
+
+#[repr(C, align(16))]
+struct Aligned<T: ?Sized>(T);
+static OBJECT: &Aligned<[u8]> =
+    &Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/observe.bpf.o")));
+
+const SANDBOXES: &str = "thr_sandboxes";
+const EVENTS: &str = "thr_events";
+/// Programs in `observe.bpf.c`. A missing pin means a load was interrupted.
+const PROGRAMS: usize = 27;
+const CGROUP_PROGRAMS: [&str; 4] = [
+    "thr_connect4",
+    "thr_connect6",
+    "thr_sendmsg4",
+    "thr_sendmsg6",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    Loaded,
+    /// Programs from before the restart were still pinned and are kept.
+    Reattached,
+}
+
+pub struct Observer {
+    sandboxes: MapHandle,
+    events: MapHandle,
+    dir: PathBuf,
+    slice_id: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counters {
+    pub emitted: u64,
+    pub dropped: u64,
+    /// An LSM program ran for this cgroup. Attaching alone proves nothing: it
+    /// also succeeds on kernels that never call BPF LSM programs (DOC-02).
+    pub lsm_ran: bool,
+}
+
+impl Observer {
+    /// `slice` is the opened `thrianta.slice` cgroup. If other programs are
+    /// pinned (another version, or half a load) they are replaced, but only
+    /// when no sandbox is alive.
+    pub fn start(slice: &File, live_sandboxes: bool) -> Result<(Self, Start), BpfError> {
+        // One directory per build, so programs and daemon always match.
+        let mut name = String::from("observe-");
+        for b in Sha256::digest(&OBJECT.0).iter().take(8) {
+            let _ = write!(name, "{b:02x}");
+        }
+        let root = Path::new(PIN_ROOT);
+        let dir = root.join(name);
+        if root.exists() {
+            check_owner(root)?;
+            if let Ok(found) = Self::reattach(&dir, slice) {
+                return Ok((found, Start::Reattached));
+            }
+            if live_sandboxes {
+                return Err(BpfError::Other(
+                    "other Thrianta programs are loaded and sandboxes are running; stop those sandboxes first",
+                ));
+            }
+            unload::unload()?;
+        }
+        Self::load(root, &dir, slice).map(|o| (o, Start::Loaded))
+    }
+
+    fn reattach(dir: &Path, slice: &File) -> Result<Self, BpfError> {
+        let found = Self::open(dir, slice)?;
+        found.check()?;
+        Ok(found)
+    }
+
+    /// Whether every program is still attached. Root can remove them at any
+    /// time (DOC-05); reading an empty buffer would then look like an agent
+    /// that does nothing.
+    pub fn check(&self) -> Result<(), BpfError> {
+        let links = std::fs::read_dir(self.dir.join("links"))
+            .map_err(|e| BpfError::Io("pinned links", e))?;
+        let mut count: usize = 0;
+        for entry in links {
+            let link = Link::open(entry.map_err(|e| BpfError::Io("pinned links", e))?.path())?;
+            // Removing a cgroup silently detaches its programs.
+            if let LinkTypeInfo::Cgroup(c) = link.info()?.info
+                && c.cgroup_id != self.slice_id
+            {
+                return Err(BpfError::Other(
+                    "programs are not attached to thrianta.slice",
+                ));
+            }
+            count = count.saturating_add(1);
+        }
+        if count != PROGRAMS {
+            return Err(BpfError::Other("not every program is pinned"));
+        }
+        Ok(())
+    }
+
+    fn open(dir: &Path, slice: &File) -> Result<Self, BpfError> {
+        let slice_id = slice
+            .metadata()
+            .map_err(|e| BpfError::Io("thrianta.slice", e))?
+            .ino();
+        Ok(Self {
+            dir: dir.into(),
+            slice_id,
+            sandboxes: MapHandle::from_pinned_path(dir.join(SANDBOXES))?,
+            events: MapHandle::from_pinned_path(dir.join(EVENTS))?,
+        })
+    }
+
+    fn load(root: &Path, dir: &Path, slice: &File) -> Result<Self, BpfError> {
+        let mkdir = |p: &Path| {
+            DirBuilder::new()
+                .mode(0o700)
+                .create(p)
+                .map_err(|e| BpfError::Io("create pin directory", e))
+        };
+        mkdir(root)?;
+        mkdir(dir)?;
+        mkdir(&dir.join("links"))?;
+        let mut obj = ObjectBuilder::default()
+            .debug(false)
+            .open_memory(&OBJECT.0)?
+            .load()?;
+        for mut map in obj.maps_mut() {
+            let path = dir.join(map.name());
+            map.pin(path)?;
+        }
+        let mut count: usize = 0;
+        for prog in obj.progs_mut() {
+            let is_cgroup = prog
+                .name()
+                .to_str()
+                .is_some_and(|n| CGROUP_PROGRAMS.contains(&n));
+            let mut link = if is_cgroup {
+                prog.attach_cgroup(slice.as_raw_fd())?
+            } else {
+                prog.attach()?
+            };
+            let pin: PathBuf = dir.join("links").join(prog.name());
+            link.pin(pin)?;
+            count = count.saturating_add(1);
+        }
+        if count != PROGRAMS {
+            return Err(BpfError::Other("unexpected number of programs"));
+        }
+        Self::open(dir, slice)
+    }
+
+    /// Starts observing a cgroup. Must happen before a process enters it.
+    pub fn add(&self, cgroup: u64) -> Result<(), BpfError> {
+        // struct sandbox: five numbers, all zero.
+        Ok(self
+            .sandboxes
+            .update(&cgroup.to_ne_bytes(), &[0; 40], MapFlags::NO_EXIST)?)
+    }
+
+    /// Also fine if it is not observed any more, so it can be repeated.
+    pub fn remove(&self, cgroup: u64) -> Result<(), BpfError> {
+        match self.sandboxes.delete(&cgroup.to_ne_bytes()) {
+            Err(e) if e.kind() == libbpf_rs::ErrorKind::NotFound => Ok(()),
+            r => Ok(r?),
+        }
+    }
+
+    /// `None` if the cgroup is not observed.
+    pub fn counters(&self, cgroup: u64) -> Result<Option<Counters>, BpfError> {
+        let Some(raw) = self
+            .sandboxes
+            .lookup(&cgroup.to_ne_bytes(), MapFlags::ANY)?
+        else {
+            return Ok(None);
+        };
+        let at = |r: std::ops::Range<usize>| {
+            raw.get(r)
+                .and_then(|b| b.try_into().ok())
+                .map(u64::from_ne_bytes)
+        };
+        match (at(0..8), at(8..16), at(32..40)) {
+            (Some(emitted), Some(dropped), Some(ran)) => Ok(Some(Counters {
+                emitted,
+                dropped,
+                lsm_ran: ran != 0,
+            })),
+            _ => Err(BpfError::Other("unexpected map layout")),
+        }
+    }
+
+    /// Every observed cgroup.
+    #[must_use]
+    pub fn observed(&self) -> Vec<u64> {
+        self.sandboxes
+            .keys()
+            .filter_map(|k| k.try_into().ok())
+            .map(u64::from_ne_bytes)
+            .collect()
+    }
+
+    /// Calls `f` for each record when the returned buffer is polled.
+    pub fn records<'a>(
+        &'a self,
+        mut f: impl FnMut(&[u8]) + 'a,
+    ) -> Result<RingBuffer<'a>, BpfError> {
+        let mut b = RingBufferBuilder::new();
+        b.add(&self.events, move |raw| {
+            f(raw);
+            0
+        })?;
+        Ok(b.build()?)
+    }
+}
+
+fn check_owner(root: &Path) -> Result<(), BpfError> {
+    let m = std::fs::symlink_metadata(root).map_err(|e| BpfError::Io(PIN_ROOT, e))?;
+    if m.is_dir() && m.uid() == 0 && m.mode() & 0o077 == 0 {
+        Ok(())
+    } else {
+        Err(BpfError::Other(
+            "/sys/fs/bpf/thrianta is not a private directory of root",
+        ))
+    }
+}

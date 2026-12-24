@@ -9,17 +9,17 @@ fn main() -> ExitCode {
         eprintln!("OUT_DIR is not set");
         return ExitCode::FAILURE;
     };
-    let result = libbpf_cargo::SkeletonBuilder::new()
-        .source("bpf/probe.bpf.c")
-        .obj(PathBuf::from(out).join("probe.bpf.o"))
-        // BPF-02; libbpf-cargo adds -O2 -g itself.
-        .clang_args(["-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"])
-        .build();
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("{e:#}");
-            ExitCode::FAILURE
+    for name in ["observe", "probe"] {
+        let result = libbpf_cargo::SkeletonBuilder::new()
+            .source(format!("bpf/{name}.bpf.c"))
+            .obj(PathBuf::from(&out).join(format!("{name}.bpf.o")))
+            // BPF-02; libbpf-cargo adds -O2 -g itself.
+            .clang_args(["-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"])
+            .build();
+        if let Err(e) = result {
+            eprintln!("{name}: {e:#}");
+            return ExitCode::FAILURE;
         }
     }
+    ExitCode::SUCCESS
 }

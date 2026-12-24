@@ -1,10 +1,12 @@
 //! BPF programs and their loader.
 //!
-//! Phase 0 contains the feasibility probe and the developer kill switch
-//! (DOC-05). Nothing here is loaded unless a root user asks for it.
+//! `observe` holds the phase 1 programs, which report and never decide.
+//! `probe` tests what a kernel supports, `unload` is the developer kill switch
+//! (DOC-05). Nothing is loaded unless a root user starts it.
 
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
+pub mod observe;
 pub mod probe;
 pub mod unload;
 
