@@ -9,16 +9,16 @@ podman image exists localhost/thrianta-sbx-dev:agents || podman build -t thriant
 vm/build
 logs=$(mktemp -d)
 for w in "$@"; do
-  seconds=150; [ "$w" != files ] || seconds=60
+  seconds=150; [ "$w" != files ] || seconds=100
   # Packed before the boot: many small files are slow to read from the guest.
   THR_TTY=1 THR_CPUS=3 timeout -k 5 280 vm/box agents sh -c "
-    set -e; export THR_MEM=3G; tar cf /target/bench-$w.tar -C / cargo/registry src
-    sh vm/guest.sh python3 /src/vm/experiments/overhead.py $seconds $w; rm /target/bench-$w.tar" </dev/null >"$logs/$w" 2>&1 &
+    set -e; export THR_MEM=3G; tar cf /target/bench-$w-$$.tar -C / cargo/registry src
+    sh vm/guest.sh python3 /src/vm/experiments/overhead.py $seconds $w /target/bench-$w-$$.tar; rm /target/bench-$w-$$.tar" </dev/null >"$logs/$w" 2>&1 &
 done
 wait
 for w in "$@"; do
   tr -d '\r' <"$logs/$w" >"$logs/$w.txt"
   # The last line it prints. Anything less is a failed run: show all of it.
-  if grep -q "^RESULT events" "$logs/$w.txt"; then grep "^RESULT" "$logs/$w.txt"; else tail -n 20 "$logs/$w.txt"; fi
+  if grep -q "^RESULT events" "$logs/$w.txt"; then grep "^RESULT\|^RAW" "$logs/$w.txt"; else tail -n 20 "$logs/$w.txt"; fi
 done
 rm -rf "$logs"

@@ -793,3 +793,32 @@ is paused with `cgroup.freeze`.
   itself. Raising the limit is recorded.
 - Connections to the daemon: 96 per user instead of 32, and 384 in total, as every
   sandbox now has one for its reports.
+
+## 2026-12-24 Where the time for tiny files goes (PRF-01)
+The workload creates, reads and deletes 4,000 tiny files again and again, and does
+nothing else. `vm/overhead files` now also measures an overlay without a sandbox,
+and lets the kernel count the time in each BPF program. Linux 7.3, 28 rounds in
+three VMs, medians; quartiles are about ±7 % around them:
+
+| Case | Time | Compared |
+|---|---|---|
+| on its own | 1.33 s | |
+| the daemon runs, no sandbox | 1.39 s | +5 % |
+| only observed (BPF programs, no overlay) | 1.45 s | +9 % |
+| only an overlay (no daemon) | 1.81 s | +36 % |
+| observed, on that overlay | 1.90 s | +44 % |
+| in the sandbox | 1.60 s | +21 % |
+
+- **The overlay is the larger part.** Alone it costs more than everything else.
+  Creating a file in one means several steps on the disk below it.
+- **The BPF programs take 0.05 to 0.15 s of it**, 4 to 10 %. The kernel counts
+  about 200,000 calls per run at 0.6 to 0.8 µs, half of the time in `file_open`.
+  That count is itself a part of what it shows, so it is the upper end.
+- Two runs gave +22 % and +21 % for the sandbox, where the first measurement, with
+  8 rounds, had +36 %. We do not know why an overlay that `unshare` makes costs
+  more than the one in the sandbox, which has the same options.
+- Starting and ending a sandbox takes 0.1 s, and is included.
+- **What follows.** There is little to gain in the programs, and nothing to change
+  now: real work does not look like this. The limit is that `cargo build` and
+  `npm ci` stay within 10 %. Both are measured again when rules are enforced, which
+  adds work to exactly these programs.

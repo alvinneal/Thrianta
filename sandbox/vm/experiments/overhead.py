@@ -3,8 +3,11 @@
   host       programs loaded and a sandbox alive, workload outside of it
   observed   workload started with `run --no-isolate`
   sandboxed  workload started with `run`, from the start of the sandbox to its end
+For "files", two more split the cost: "overlay" is an overlay like the sandbox's,
+with nothing else of it, and "both" is that, observed. Then the kernel's own count
+of the time in each BPF program, in a round of its own, as counting costs time too.
 Rounds are interleaved, so that drift hits every case alike. See vm/overhead."""
-import functools, http.server, os, shutil, ssl, statistics, subprocess, sys, threading, time
+import ctypes, functools, http.server, os, shutil, ssl, statistics, subprocess, sys, threading, time
 
 if "thrianta.vmtest=1" not in open("/proc/cmdline").read().split():
     sys.exit("refusing to run: this is not a Thrianta test VM")
@@ -33,7 +36,7 @@ if WORK == "npm":
     npm = os.path.dirname(os.path.dirname(os.path.realpath(shutil.which("npm"))))
     hot = [shutil.which("node"), npm]
 else:
-    hot = []
+    hot = [shutil.which(b) for b in ("unshare", "sh", "mount", "mkdir", "true")]
 sysroot = sh("rustc", "--print", "sysroot", text=True).stdout.strip()
 gcc = os.path.dirname(sh("gcc", "-print-prog-name=collect2", text=True).stdout.strip())
 bins = [shutil.which(b) for b in ("rustc", "cargo", "gcc", "ld", "tar", "grep", "python3", "rm")] + [f"{gcc}/collect2"]
@@ -41,7 +44,7 @@ bins += [h for h in hot if os.path.isfile(h)]
 libs = {w for b in bins for w in sh("ldd", b, text=True).stdout.split() if w.startswith("/")}
 for f in sorted({os.path.realpath(x) for x in [*bins, *libs, *hot]}): to_memory(f)
 to_memory(f"{sysroot}/lib/rustlib/x86_64-unknown-linux-gnu")
-sh("tar", "xf", f"/target/bench-{WORK}.tar", "-C", "/run/m")
+sh("tar", "xf", sys.argv[3], "-C", "/run/m")
 for d in ("/cargo/registry", "/src"): sh("mount", "--bind", f"/run/m{d}", d)
 print("RESULT in memory", sh("du", "-shx", "/run/m", text=True).stdout.split()[0], flush=True)
 # Many small files without pause, a compiler run, and an installation.
@@ -102,7 +105,29 @@ def daemon():
     return d
 
 work = {WORK: {"files": FILES, "build": BUILD, "npm": NPM}[WORK]}
-CASES = ("bare", "host", "observed", "sandboxed")
+CASES = ("bare", "host", "observed", "sandboxed") if WORK != "files" else ("bare", "overlay", "host", "observed", "both", "sandboxed")
+OVERLAY = ["unshare", "-Urm", "sh", "-c", f"""mkdir -p {W}/.local/state/u {W}/.local/state/w
+mount -t overlay overlay -o userxattr,lowerdir={P},upperdir={W}/.local/state/u,workdir={W}/.local/state/w {P} && cd {P} &&
+exec unshare -U --map-user=1000 --map-group=1000 -- "$@" """, "sh"]
+
+
+def in_programs():
+    """Calls of our BPF programs and the nanoseconds in them, by name."""
+    call = lambda cmd, a: ctypes.CDLL(None, use_errno=True).syscall(321, cmd, a, len(a))  # bpf(2) on x86_64
+    out, id = {}, 0
+    while True:
+        a = ctypes.create_string_buffer(id.to_bytes(4, sys.byteorder), 64)
+        if call(11, a) != 0: return out  # BPF_PROG_GET_NEXT_ID
+        id = int.from_bytes(a.raw[4:8], sys.byteorder)
+        fd = call(13, ctypes.create_string_buffer(id.to_bytes(4, sys.byteorder), 64))  # BPF_PROG_GET_FD_BY_ID
+        info = ctypes.create_string_buffer(224)
+        a = b"".join((fd.to_bytes(4, sys.byteorder), len(info).to_bytes(4, sys.byteorder), ctypes.addressof(info).to_bytes(8, sys.byteorder)))
+        assert call(15, ctypes.create_string_buffer(a, 64)) == 0  # BPF_OBJ_GET_INFO_BY_FD
+        os.close(fd)
+        name = info.raw[64:80].split(b"\0")[0].decode()
+        if name.startswith("thr_"): out[name] = [int.from_bytes(info.raw[at:at + 8], sys.byteorder) for at in (200, 192)]
+
+
 times = {(w, c): [] for w in work for c in CASES}
 subprocess.Popen(["/static/out/thrianta-vm-tests", "__proxy-host"])  # what systemd does on a complete system
 while not os.path.exists("/run/thrianta-proxy.sock"): time.sleep(0.05)
@@ -112,12 +137,15 @@ events, size, lost = 0, 0, []
 start, r = time.monotonic(), 0
 while time.monotonic() - start < BUDGET:
     r += 1
-    for w, c in work.items(): times[w, "bare"].append(timed(c))
+    for w, c in work.items():
+        times[w, "bare"].append(timed(c))
+        if "overlay" in CASES: times[w, "overlay"].append(timed(OVERLAY + c))
     d = daemon()
     idle = subprocess.Popen(user(run_in(["sleep", "1000"], "--no-isolate")), env=ENV, cwd=P, stderr=subprocess.DEVNULL)
     time.sleep(.3)
     for w, c in work.items():
         how = {"host": c, "observed": run_in(c, "--no-isolate"), "sandboxed": run_in(c)}
+        if "both" in CASES: how["both"] = run_in(OVERLAY + c, "--no-isolate")
         for case in (list(how) if r % 2 else list(how)[::-1]):
             times[w, case].append(timed(how[case]))
     idle.kill(); idle.wait(); time.sleep(.5); d.kill(); d.wait()
@@ -133,5 +161,17 @@ for w in work:
     base = statistics.median(times[w, "bare"])
     for c in CASES:
         t = times[w, c]; m = statistics.median(t)
+        print(f"RAW {c}", *(f"{x:.3f}" for x in t))
         print(f"RESULT {w:6} {c:9} median {m:6.2f} s  {100 * (m / base - 1):+5.1f} %  min {min(t):.2f} max {max(t):.2f}")
+if WORK == "files":
+    open("/proc/sys/kernel/bpf_stats_enabled", "w").write("1")
+    d = daemon()
+    for case, c in (("observed", run_in(FILES, "--no-isolate")), ("both", run_in(OVERLAY + FILES, "--no-isolate")), ("sandboxed", run_in(FILES))):
+        before = in_programs(); t = timed(c); after = in_programs()
+        spent = sorted(((n[1] - before[p][1], n[0] - before[p][0], p) for p, n in after.items()), reverse=True)
+        print(f"RESULT {case}: {sum(s for s, _, _ in spent) / 1e9:.3f} s of {t:.2f} s in {sum(n for _, n, _ in spent)} calls of BPF programs:",
+              ", ".join(f"{p[4:]} {s / 1e6:.0f} ms/{n}" for s, n, p in spent[:7]))
+    print("RESULT start and end of the overlay alone:", " ".join(f"{timed(OVERLAY + ['true']):.2f}" for _ in range(5)), "s")
+    print("RESULT start and end of a sandbox:", " ".join(f"{timed(run_in(['true'])):.2f}" for _ in range(5)), "s")
+    d.kill(); d.wait()
 print("RESULT events per round", events // r, "bytes per event", size // events, "lost:", lost[:5])
