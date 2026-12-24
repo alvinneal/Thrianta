@@ -169,3 +169,152 @@ drops the bounding set just before exec. Needed for phase 2.
 ## Q9 seccomp cannot see the flags of `clone3` (INI-03), from reading
 They are in memory. Recommended: return `ENOSYS` for `clone3`, so libraries
 fall back to `clone`, whose flags can be filtered. Needed for phase 2.
+
+---
+
+# Phase 1
+
+## 2026-12-24 Q1 answered: the daemon moves a waiting process (LCH-02, DMN-09)
+Approved by the owner, with conditions: the launcher forks a stub that waits on
+a pipe; the stub is moved before it creates namespaces or executes anything; the
+daemon gets a pidfd and checks the owner, that the stub is a direct child of the
+requester, and that it is not in `thrianta.slice`; policy is loaded first; after
+the move the pidfd and `/proc/<pid>/cgroup` are checked again, otherwise the
+sandbox is killed; the stub gives up after 5 s.
+- Added by us, only stricter: the stub must already have `no_new_privs`, since a
+  setuid program running as root could leave the cgroup; and root may not
+  create sandboxes (LCH-01).
+- Remaining risk: `cgroup.procs` takes a pid, not a pidfd. If the stub dies and
+  its pid is reused between the last check and the write, a stranger's process
+  is moved. The check after the write notices, and the sandbox is killed, and
+  with it that process. The window is a few instructions long and the user would
+  need to cycle through all pids in it. The kernel has no pidfd interface for
+  this.
+- Because the move happens before the namespaces exist, Q4 stays open.
+
+## 2026-12-24 Q2 answered: `path_*` hooks, and which opens to skip (BPF-05 to BPF-08, BPF-16)
+Approved by the owner: `path_*` hooks for changes, and test `file_open` first.
+Measured on 6.1 and 7.3 (`vm/experiments/file_open_overlay.py`): `file_open`
+does fire twice on an overlay.
+
+| Open | 7.3 | 6.1 |
+|---|---|---|
+| asked for by a process | own inode, normal mount | own inode, normal mount |
+| overlayfs, backing file | own inode, internal mount | other inode |
+| overlayfs, copy-up and directories | own inode, internal mount | own inode, internal mount |
+| memfd reopened through `/proc/self/fd` (by a process) | own inode, internal mount, kernel-only file system | same |
+
+"Own inode": `f_inode == f_path.dentry->d_inode`. "Internal mount":
+`mnt_ns == MNT_NS_INTERNAL`. "Kernel-only": `SB_KERNMOUNT`.
+- **Different from the approval.** It named the file mode flag for newer
+  kernels. On 7.3 that flag (`FMODE_BACKING`) is missing on copy-up and
+  directory opens, is absent on 6.1, and is a macro that CO-RE cannot relocate.
+  The rule in BPF-16a uses the structures above instead. It is the same on all
+  kernels, so there is no separate 6.1 fallback, and it meets the condition that
+  no process may open a file unchecked: a process cannot get a path on an
+  internal mount, and memfds, the one exception, stay checked.
+- `doctor` now checks `CONFIG_SECURITY_PATH`.
+
+## 2026-12-24 Q3 answered: `tp_btf` tracepoints (BPF-15, DOC-04)
+Approved by the owner. The loader's set is `CAP_BPF CAP_PERFMON CAP_NET_ADMIN`.
+
+## 2026-12-24 Event schema additions (§6)
+`target.other_path` (rename, link, symlink) and the flag `EXEC_CHECK`. A check
+before an exec is not proof that the program ran; the completed exec is its own
+event and carries the arguments. Added before the schema became stable (EVT-04).
+
+## 2026-12-24 Dependencies added in phase 1
+- `sha2`: the audit chain and the name of the pin directory. Named in the spec.
+- `getrandom`: sandbox and task ids. Already in the tree through other crates.
+- `libc`: `fork` and a few constants `rustix` does not have. Only in
+  `thrianta-sys`.
+
+## 2026-12-24 The daemon uses threads, not tokio (§4)
+One monitor thread, and one thread per connection with at most 128 connections
+and 32 per user. Blocking code with time limits is easier to check than an
+async runtime, and it saves a large dependency in a root process. The proxy
+(phase 2) is a separate, unprivileged program and can still use tokio.
+
+## 2026-12-24 `thrianta-run` is a library
+The command is `thrianta-sandbox run`. A second program with the same job would
+only add a second way in. The library runs as the user, never as root (LCH-01).
+
+## 2026-12-24 The unit creates `thrianta.slice` (DMN-10, DOC-04)
+Measured: `/sys/fs/cgroup` has mode 0555, so creating a directory there takes
+`CAP_DAC_OVERRIDE`, which would let the daemon ignore every file permission.
+`ExecStartPre=+mkdir` does it instead. Without the slice the daemon refuses to
+start. The VM tests run the daemon with exactly `CAP_BPF CAP_PERFMON
+CAP_NET_ADMIN`; creating, limiting, killing and removing sandboxes needs no
+more.
+- The unit does not list `/sys` paths in `ReadWritePaths`. From reading, not yet
+  tested: `ProtectSystem=strict` leaves `/sys` alone, and an entry would turn the
+  directories into mount points that cannot be removed.
+
+## 2026-12-24 When the daemon stops itself
+Each of these would otherwise look like an agent that does nothing:
+- The audit log cannot be written. After a failed write the end of the file is
+  unknown, so nothing more is ever added to it by the same process (AUD-02).
+- The kernel programs were removed while it runs, by `doctor --unload` for
+  example. Checked every second. After the restart, sandboxes that went
+  unobserved are ended.
+- Programs load but never run (DOC-02). Checked at every start.
+
+## 2026-12-24 What the events mean (§5.3, §6)
+- At most 100,000 events per second and sandbox are kept (SEC-19). The rest is
+  counted as lost, like a full buffer, and appears as `audit.gap`.
+- `argv` appears only in the event of a completed exec. Other events carry the
+  program's path, or an empty one if the daemon has not seen its exec.
+  **Arguments are recorded as they are: a secret passed on a command line ends
+  up in the audit log**, which only root can read. See Q11.
+- `mem.wx` is reported once per process. JIT compilers would cause many.
+- `proc.ptrace` is reported only when it crosses the sandbox boundary (BPF-12).
+- `proc.exit` is reported when the main thread ends.
+- On 6.1, opening with `O_TRUNC` gives two write events, because the kernel
+  also calls `path_truncate`. Measured.
+- `limits.wall_clock_min` is real time, including time the machine is suspended.
+- Kernels older than 6.5 have no `SO_PEERPIDFD`. There the daemon opens the
+  pidfd from the pid in `SO_PEERCRED`, as DMN-06 says, which leaves the short
+  window that DMN-06 leaves.
+
+## 2026-12-24 Result: path walk and the verifier (BPF-16)
+Measured. A plain bounded loop over 64 levels exceeds the verifier's limit of
+1,000,000 instructions. With `bpf_loop` (available since 5.17) the largest
+program needs about 3,600. The path is built in the ring buffer record itself:
+a per-CPU buffer can be overwritten by another task when preempted.
+
+## 2026-12-24 Result: overhead in phase 1 (PRF-01, PRF-02)
+Measured on 7.3 in a VM with 2 CPUs, sources and output in memory, medians
+against the same machine without the daemon (`vm/overhead`).
+
+| Workload | not in a sandbox | in an observed sandbox | rounds |
+|---|---|---|---|
+| `cargo build` | −0.2 % | 0.0 % | 4 |
+| opening, creating, renaming and deleting small files without pause | +2.5 % | −4.9 % | 11 |
+
+The second one varies by about ±10 % between rounds, so its numbers only say that
+nothing large is hidden there. Not measured: `npm ci`, real disks, real
+hardware. The file storm loses 11,000 to 31,000 of about 125,000 events per
+round, all of them counted; the build loses none.
+
+---
+
+# Open questions from phase 1
+
+## Q10 systemd may want to manage `thrianta.slice` itself
+From reading. systemd owns the cgroup tree and expects to be the only writer
+outside delegated parts. It could remove controllers we enabled at the root or,
+if a unit is ever put in a slice of that name, change ours.
+- **A (recommended).** Ship a `thrianta.slice` unit, and run the daemon with
+  `Delegate=yes` in a slice of its own.
+- B. Keep creating it by hand.
+Needs a test on a full systemd machine, so before the first installation.
+
+## Q11 Secrets in command lines (SEC-12)
+`curl -H "Authorization: …"` puts a secret into `argv`, and the spec asks for
+`argv` in the log. SEC-12 names only environment values, honeytokens and
+headers in the proxy.
+- **A (recommended).** Redact known patterns (the Go scanner already has such
+  rules) in the daemon, before writing. Catches the common cases, not all.
+- B. Record only the program and the number of arguments. Safe, but loses much
+  of what makes the log useful.
+Before the first real use with credentials.

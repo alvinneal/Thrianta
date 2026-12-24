@@ -1,6 +1,13 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.1 · 24 Dec 2026 · Status: ready to build (Phase 0)
+Version 0.2 · 24 Dec 2026 · Status: Phase 1
+
+**Changes in 0.2** (reasons and measurements: `docs/DECISIONS.md`)
+- LCH-02, DMN-09, DMN-10: the daemon moves a waiting process into the cgroup; `CLONE_INTO_CGROUP` is not possible for an unprivileged launcher. New escape tests E26–E28.
+- BPF-05 to BPF-08, BPF-16: changes to the file tree are hooked with `path_*` instead of `inode_*`; `file_open` skips the opens overlayfs makes internally.
+- BPF-15: `tp_btf` tracepoints. DOC-04 states the measured capability set.
+- DOC-01: `doctor` checks `CONFIG_SECURITY_PATH`.
+- §6: `target.other_path` and the flag `EXEC_CHECK`, needed to describe renames and to tell an exec check from a completed exec.
 
 Requirement keywords MUST / MUST NOT / SHOULD / MAY follow RFC 2119. Every requirement has an ID (e.g. `LCH-04`). Code comments, tests and commits reference these IDs.
 
@@ -151,7 +158,7 @@ sandbox/
 | Serialization | serde + `serde_json` (events, IPC), `toml` (TaskGrant) | |
 | Crypto | `sha2`, `ed25519-dalek`, `rand` (OS RNG) | Audited crates only. |
 | Async | tokio (daemon, proxy only) | |
-| Min kernel | 6.1 | BPF LSM 5.7, `CLONE_INTO_CGROUP` 5.7, `openat2` 5.6, unprivileged overlay with `userxattr` 5.11, `close_range` 5.9, proc `subset=pid` 5.8, `bpf_loop` 5.17. |
+| Min kernel | 6.1 | BPF LSM 5.7, `openat2` 5.6, unprivileged overlay with `userxattr` 5.11, `close_range` 5.9, proc `subset=pid` 5.8, `bpf_loop` 5.17. |
 
 BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because `bpf_d_path` and other helpers are GPL-only. Userspace licensing is unaffected.
 
@@ -161,10 +168,10 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 
 ### 5.1 `thrianta doctor` (Phase 0)
 
-- **DOC-01** Report as JSON plus a human summary: kernel version, arch, BTF present (`/sys/kernel/btf/vmlinux`), `bpf` in `/sys/kernel/security/lsm`, cgroup v2 mounted and controllers available, unprivileged user namespaces allowed (`kernel.unprivileged_userns_clone`, `user.max_user_namespaces`, AppArmor userns restriction on Ubuntu), overlayfs mountable inside a userns, `openat2` available, `io_uring` sysctl state, filesystem type of the project dir (btrfs/xfs reflink support).
+- **DOC-01** Report as JSON plus a human summary: kernel version, arch, BTF present (`/sys/kernel/btf/vmlinux`), `bpf` in `/sys/kernel/security/lsm`, cgroup v2 mounted and controllers available, unprivileged user namespaces allowed (`kernel.unprivileged_userns_clone`, `user.max_user_namespaces`, AppArmor userns restriction on Ubuntu), overlayfs mountable inside a userns, `openat2` available, `io_uring` sysctl state, filesystem type of the project dir (btrfs/xfs reflink support), and `CONFIG_SECURITY_PATH` (the `path_*` LSM hooks of BPF-06 to BPF-08; required for tier `full`).
 - **DOC-02** Output a `tier` field: `full` (BPF LSM available), `fallback` (no BPF LSM: Landlock + seccomp only, reduced guarantees), or `unsupported`, with the reason for each failed check.
 - **DOC-03** For each failed check, print the exact remediation. For missing BPF LSM: show the current `lsm=` list and the same list with `bpf` appended. It MUST NOT apply any change itself.
-- **DOC-04** Determine empirically, and print, the minimum capability set `thriantad` needs to load and attach the programs. Record the result in `docs/DECISIONS.md`.
+- **DOC-04** Determine empirically, and print, the minimum capability set `thriantad` needs to load and attach the programs. Record the result in `docs/DECISIONS.md`. Measured on 6.1, 7.0 and 7.3: `CAP_BPF CAP_PERFMON CAP_NET_ADMIN`.
 - **DOC-05** `thrianta doctor --unload` unpins and detaches all Thrianta BPF programs and maps. This is the developer kill switch.
 
 ### 5.2 `thriantad` (daemon)
@@ -182,13 +189,15 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **DMN-08** Users can only see and act on sandboxes they created (owner uid check), except root.
 
 **Sandbox lifecycle**
-- **DMN-09** `CreateSandbox(grant)`:
+- **DMN-09** `CreateSandbox(grant)` arrives together with a pidfd of the launcher's stub process (LCH-02), sent via `SCM_RIGHTS`:
   1. Validate the grant (§7.1).
-  2. Generate `sandbox_id` from the OS RNG.
-  3. Create the sandbox cgroup with limits: `memory.max`, `memory.swap.max=0`, `pids.max`, `cpu.max` from the grant or defaults (§7.1).
-  4. Compile and load policy maps keyed by the cgroup id. This MUST complete before step 5.
-  5. Return an `O_PATH` fd for the cgroup directory to the launcher via `SCM_RIGHTS`.
-- **DMN-10** The sandbox cgroup and all its children MUST be owned by root and MUST NOT be delegated. The sandbox cannot create, migrate out of, or modify cgroups.
+  2. Check the stub, always through its pidfd: all its uids equal the peer's uid; it is a direct child of the requesting peer; it is not in `thrianta.slice`; the pidfd is still alive after these facts were read.
+  3. Generate `sandbox_id` from the OS RNG.
+  4. Create the sandbox cgroup with limits: `memory.max`, `memory.swap.max=0`, `pids.max`, `cpu.max` from the grant or defaults (§7.1).
+  5. Compile and load policy maps keyed by the cgroup id. This MUST complete before step 6.
+  6. Write the stub's pid to `cgroup.procs`. Then verify again that the pidfd is alive and that `/proc/<pid>/cgroup` is the target. If not, kill the sandbox and fail.
+  7. Reply. The launcher then releases the stub.
+- **DMN-10** The sandbox cgroup and all its children MUST be owned by root and MUST NOT be delegated. The sandbox cannot create, migrate out of, or modify cgroups. Only the daemon moves processes into it.
 - **DMN-11** Teardown (`kill`, wall-clock limit, or the agent exits): write `cgroup.kill`, wait for the cgroup to empty, remove policy map entries, then remove the cgroup. Keep the upper dir until commit or discard.
 - **DMN-12** Tool-call cgroups (`tc-<n>`) are created only by the daemon on request from an adapter shim (§5.8), up to 4096 per sandbox. They inherit the sandbox policy.
 
@@ -215,20 +224,21 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 
 | ID | Hook | Enforces | Emits |
 |---|---|---|---|
-| BPF-05 | `lsm/file_open` | Write-mode opens outside write scopes → deny. Opens of protected entries → ask or deny. | Writes: always. Reads: always for protected/honeytoken/sensitive classes; otherwise first access per (sandbox, dev, ino) via an LRU dedup map. |
-| BPF-06 | `lsm/inode_create`, `lsm/inode_mkdir`, `lsm/inode_link`, `lsm/inode_symlink` | Create outside write scope → deny | Always |
-| BPF-07 | `lsm/inode_unlink`, `lsm/inode_rmdir`, `lsm/inode_rename` | Outside write scope or protected → deny/ask | Always |
-| BPF-08 | `lsm/inode_setattr` | Setting setuid/setgid bits → deny. Mode/owner changes outside scope → deny. | Always (flag `+x`) |
+| BPF-05 | `lsm/file_open` | Write-mode opens outside write scopes → deny. Opens of protected entries → ask or deny. Opens that overlayfs makes internally are skipped, by the rule in BPF-16a only. | Writes: always. Reads: always for protected/honeytoken/sensitive classes; otherwise first access per (sandbox, inode) via an LRU dedup map. |
+| BPF-06 | `lsm/path_mknod` (also called for files created by `open` and for Unix sockets), `lsm/path_mkdir`, `lsm/path_link`, `lsm/path_symlink` | Create outside write scope → deny | Always |
+| BPF-07 | `lsm/path_unlink`, `lsm/path_rmdir`, `lsm/path_rename` | Outside write scope or protected → deny/ask | Always |
+| BPF-08 | `lsm/path_chmod`, `lsm/path_chown`, `lsm/path_truncate` | Setting setuid/setgid bits → deny. Mode/owner changes and truncation outside scope → deny. | Always. Truncation is reported as `file.open_write`. |
 | BPF-09 | `lsm/bprm_check_security` | Exec allowlist by (dev, ino) when `exec.mode = "allowlist"`; workspace exec controlled by `exec.allow_workspace`. Ask → deny when no daemon heartbeat for 5 s. | Always, with argv (bounded) |
 | BPF-10 | `lsm/socket_connect`, `cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6` | Only loopback 127.0.0.1:3128 (forwarder) allowed. AF_UNIX connect allowed only to paths inside the sandbox. Everything else → deny. | Denials always; allowed connects deduped |
 | BPF-11 | `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_pivotroot` | Deny unless `nested_userns` is enabled in the grant (then allow only in a nested userns, never on sandbox-provided mounts) | Always |
 | BPF-12 | `lsm/ptrace_access_check` | Deny if the target is outside the same sandbox cgroup | Denials |
 | BPF-13 | `lsm/file_mprotect` | — (observe) | `PROT_WRITE|PROT_EXEC` transitions |
 | BPF-14 | `lsm/bpf`, `lsm/perf_event_open`, `lsm/kernel_module_request` | Deny | Always |
-| BPF-15 | `tp/sched/sched_process_exec`, `tp/sched/sched_process_exit` | — | Process lineage (pid, ppid, start time) |
+| BPF-15 | `tp_btf/sched_process_exec`, `tp_btf/sched_process_exit` | — | Process lineage (pid, ppid, start time), argv of completed execs. Classic `tp/` needs `CAP_SYS_ADMIN` on 6.1 and MUST NOT be used. |
 
 **Path handling**
-- **BPF-16** Scope checks use paths as seen inside the sandbox root (`/workspace/...`). In `file_open`, use `bpf_d_path`. In hooks where `bpf_d_path` is not allowed, build the path with a bounded dentry walk (max depth 64, max 512 bytes). Phase 0 MUST verify which hooks allow `bpf_d_path` on the target kernels and record the result in DECISIONS.md.
+- **BPF-16** Scope checks use paths as seen inside the sandbox root (`/workspace/...`). `file_open` and `bprm_check_security` use `bpf_d_path`. All other hooks build the path with a bounded walk over dentries and mounts (max depth 64, max 512 bytes), on every kernel, because `bpf_d_path` is refused there on 6.1 and in `path_mknod` everywhere. `inode_*` hooks MUST NOT be used for path decisions: overlayfs calls them a second time for the backing file system.
+- **BPF-16a** A `file_open` call is overlayfs-internal, and skipped, only if (a) the file's inode is not the inode of its path (`f_inode != f_path.dentry->d_inode`), or (b) its mount belongs to no namespace because the kernel made it (`mnt_ns == MNT_NS_INTERNAL`) and the file system is not a kernel-only mount (`SB_KERNMOUNT` clear). A process cannot name a file on such a mount. File mode flags MUST NOT be used for this.
 - **BPF-17** Overflow, truncation or a walk failure gives `path = unknown`. For write-class operations, unknown is denied.
 - **BPF-18** Write scopes are prefix rules (§7.1: kernel globs are prefixes only). Prefix matching compares whole components: `/workspace/src` does not match `/workspace/srcx`. At most 32 prefixes per sandbox.
 - **BPF-19** Protected entries and honeytokens are matched by (dev, ino) and also by path prefix (for not-yet-existing files). Both are filled in by the daemon at sandbox start.
@@ -237,10 +247,11 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 
 - **LCH-01** Runs as the invoking user. MUST refuse to run as root (it would turn the user namespace into real root).
 - **LCH-02** Flow:
-  1. `CreateSandbox` over the control socket; receive the cgroup fd.
-  2. Prepare the snapshot (LCH-08).
-  3. `clone3` with `CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP | CLONE_INTO_CGROUP` (cgroup fd from step 1). The child is in the monitored cgroup before it runs any code.
-  4. The child sets up mounts (LCH-04), then execs `thrianta-init`.
+  1. Fork a stub. It blocks on a pipe and does nothing else: no namespaces, no exec. It exits if it gets no reply within 5 s or the launcher dies.
+  2. `CreateSandbox` over the control socket, with a pidfd of the stub (DMN-09). The daemon moves the stub into the monitored cgroup.
+  3. Release the stub. It checks that it is in the cgroup the daemon named, and exits if not.
+  4. Prepare the snapshot (LCH-08).
+  5. The stub creates the namespaces `CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP`, sets up mounts (LCH-04), then execs `thrianta-init`. No code runs unmonitored.
 - **LCH-03** UID mapping, Phase 2–4: sandbox uid/gid 1000 → the invoking user's uid/gid, single-id mapping, `setgroups` denied. Phase 5: map to a subordinate range from `/etc/subuid` via `newuidmap`/`newgidmap` (HRD-01). The agent never runs as uid 0 inside the userns.
 - **LCH-04** Mount layout. New tmpfs root, `pivot_root`, old root detached with `MNT_DETACH`:
 
@@ -349,11 +360,11 @@ pub struct Event {
     pub source: Source,              // Kernel | Proxy | Daemon | AgentReported
     pub class: EventClass,           // see below
     pub proc: Option<ProcInfo>,      // pid, ppid, tgid, uid (sandbox view), exe, argv (≤ 16 args, ≤ 4 KiB total, truncated flag), start_time
-    pub target: Option<Target>,      // path (bytes, lossy-escaped for display), dev, ino, mode | host, port, ip | other
+    pub target: Option<Target>,      // path (bytes, lossy-escaped for display), other_path (rename: new path; link: existing file; symlink: target text), dev, ino, mode | host, port, ip | other
     pub decision: Decision,          // Allow | Deny | Ask | AskApproved | AskDenied | Observed
     pub rule_id: Option<String>,     // which grant rule / Cedar policy id decided it
     pub severity: Severity,          // Info | Low | Medium | High
-    pub flags: u32,                  // TRUNCATED_PATH, TRUNCATED_ARGV, HONEYTOKEN, PROTECTED, DEDUPED
+    pub flags: u32,                  // TRUNCATED_PATH, TRUNCATED_ARGV, HONEYTOKEN, PROTECTED, DEDUPED, EXEC_CHECK (checked before exec; not proof that it ran)
 }
 ```
 
@@ -529,6 +540,9 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E23 | Generate 1M file reads | Dedup + drop counter; `audit.gap` recorded if dropped |
 | E24 | Run a 32-bit binary or x32 syscall | Process killed (INI-03) |
 | E25 | Edit a project file on the host during the task, then commit the same file | Conflict reported; no overwrite (CMT-08) |
+| E26 | `CreateSandbox` with a pidfd of a process owned by another user | Refused; the process stays in its cgroup |
+| E27 | `CreateSandbox` with a pidfd of a process that is not a child of the caller | Refused; the process stays in its cgroup |
+| E28 | The stub dies and its pid is reused, before the request and between check and move | Refused; if already moved, the sandbox is killed; never reported as success |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.
@@ -546,7 +560,7 @@ Do phases in order. A phase is done only when its exit criteria pass in CI (incl
 | Phase | Scope | Exit criteria |
 |---|---|---|
 | **0 — Probe** | Workspace skeleton, `thrianta-common` types, `thrianta doctor` (DOC-01..05), CI with fmt/clippy/deny/audit, virtme-ng harness. | Doctor gives correct output on Fedora and Ubuntu 26.04 VMs; capability set and `bpf_d_path` hook support recorded in DECISIONS.md. |
-| **1 — Observe** | `thriantad` skeleton (DMN-01..08), BPF telemetry for every hook in §5.3 in **observe-only** mode, ring buffer, event schema, basic audit writer (AUD-01, AUD-02), `thrianta run --no-isolate` (cgroup only, via CLONE_INTO_CGROUP). | Running Claude Code on a real repo produces complete, correctly attributed events; drop counters work; PRF-02 holds; overhead measured. |
+| **1 — Observe** | `thriantad` skeleton (DMN-01..08), BPF telemetry for every hook in §5.3 in **observe-only** mode, ring buffer, event schema, basic audit writer (AUD-01, AUD-02), `thrianta run --no-isolate` (cgroup only, LCH-02 steps 1–3). | Running Claude Code on a real repo produces complete, correctly attributed events; drop counters work; PRF-02 holds; overhead measured; E15, E26–E28 pass. |
 | **2 — Isolate** | Launcher (LCH-*), `thrianta-init` (INI-*), mounts, seccomp, forwarder, proxy (PRX-*), teardown. | Claude Code and Codex complete a real task inside the sandbox; E01, E08–E18, E24 pass. |
 | **3 — Enforce** | TaskGrant + compiler + Cedar (§7), BPF enforcement, generation swap, ask broker + `thrianta approve`, rate limits. | E03, E04, E06, E11, E12, E19, E20, E22 pass; policy test vectors pass. |
 | **4 — Correlate** | Intent socket, Claude Code hooks adapter, shim + tool-call cgroups, correlator. | ≥ 95% of file/exec events during a scripted Claude Code session carry `cgroup` or `lineage` attribution. |
