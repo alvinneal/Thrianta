@@ -1,6 +1,9 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.3 · 24 Dec 2026 · Status: Phase 1, closing
+Version 0.4 · 24 Dec 2026 · Status: Phase 1 done, Phase 2 started
+
+**Changes in 0.4** (decision D3 of the owner; measurements: `docs/DECISIONS.md`)
+- LCH-15, DMN-17, PRX-01: the launcher's stub makes the proxy's listener inside the sandbox's network, and the proxy takes it over. INI-02 and the forwarder are gone.
 
 **Changes in 0.3** (approved by the owner; reasons: `docs/DECISIONS.md`)
 - EVT-05: secrets in `argv` are masked before anything is written; a keyed hash of the original is kept.
@@ -88,7 +91,7 @@ G1 read secrets outside scope · G2 write outside scope · G3 exfiltrate data ov
 ```
 [ sandbox processes ]  --(syscalls)-->  [ kernel: BPF-LSM + tracepoints ]  <--(maps / ringbuf)-->  [ thriantad (root) ]
 [ sandbox adapters ]   --(intent.sock, untrusted)------------------------------------------------>  [ thriantad ]
-[ sandbox processes ]  --(127.0.0.1:3128 via init forwarder)--> [ thrianta-proxy (unprivileged) ] --> internet
+[ sandbox processes ]  --(127.0.0.1:3128, a listener the proxy owns)--> [ thrianta-proxy (unprivileged) ] --> internet
 [ user CLI ]           --(thriantad.sock, SO_PEERCRED)-------------------------------------------->  [ thriantad ]
 ```
 
@@ -99,7 +102,7 @@ G1 read secrets outside scope · G2 write outside scope · G3 exfiltrate data ov
 ```
  ┌──────────────────────── Sandbox (unprivileged, one per task) ───────────────────────┐
  │  thrianta-init (PID 1)  →  agent (claude, codex, …)  →  tool processes              │
- │  /workspace = overlay(lower=snapshot, upper=staged)   netns: lo only → forwarder    │
+ │  /workspace = overlay(lower=snapshot, upper=staged)   netns: lo only → proxy        │
  │  /run/thrianta/intent.sock (untrusted intent channel)                               │
  └──────────────────────────────────────────┬───────────────────────────────────────────┘
                                             │ syscalls
@@ -123,7 +126,7 @@ G1 read secrets outside scope · G2 write outside scope · G3 exfiltrate data ov
 |---|---|---|
 | `thriantad` | root, systemd unit | Loads BPF, owns maps, creates cgroups, brokers asks, writes audit. |
 | `thrianta-run` | invoking user | Builds namespaces/mounts, spawns `thrianta-init` into the sandbox cgroup, runs commit. |
-| `thrianta-init` | inside sandbox | PID 1: hardening, seccomp, egress forwarder, reaps zombies, execs the agent. |
+| `thrianta-init` | inside sandbox | PID 1: hardening, seccomp, reaps zombies, execs the agent. |
 | `thrianta-proxy` | dedicated user `thrianta-proxy` | HTTP CONNECT/forward proxy; asks the daemon for egress decisions. |
 | `thrianta` CLI | invoking user | `doctor`, `run`, `approve`, `sandbox ls|kill|commit|discard`, `audit verify`. |
 | BPF programs | kernel | Enforcement and telemetry. |
@@ -219,6 +222,9 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **DMN-15** Rate limit: more than 10 asks in 60 s from one sandbox → auto-deny further asks for 5 minutes, keep the sandbox frozen, and alert.
 - **DMN-16** Everything the sandbox controls (paths, argv, hostnames, tool names, intent text) MUST be escaped before display (§9.6).
 
+**Network**
+- **DMN-17** The daemon accepts the listener of LCH-15 once per sandbox, and only from the launcher that created it. It checks that it is a listening TCP socket on 127.0.0.1:3128 in another network namespace than its own (`SO_NETNS_COOKIE`), and passes it to the proxy together with the sandbox's id and network rules. When the sandbox ends, every copy is closed; the network namespace lives as long as one is open.
+
 ### 5.3 BPF programs
 
 **General**
@@ -237,7 +243,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 | BPF-08 | `lsm/path_chmod`, `lsm/path_chown`, `lsm/path_truncate` | Setting setuid/setgid bits → deny. Mode/owner changes and truncation outside scope → deny. | Always. Truncation is reported as `file.open_write`. |
 | BPF-08a | `lsm/inode_setxattr`, `lsm/inode_removexattr`, and where they exist (6.2 and later) `lsm/inode_set_acl`, `lsm/inode_remove_acl` | — (observe). There is no `path_*` hook for these, and overlayfs calls them again for the backing file, so they MUST NOT decide by path. | Always, as `file.setattr` with the attribute's name |
 | BPF-09 | `lsm/bprm_check_security` | Exec allowlist by (dev, ino) when `exec.mode = "allowlist"`; workspace exec controlled by `exec.allow_workspace`. Ask → deny when no daemon heartbeat for 5 s. | Always, with argv (bounded) |
-| BPF-10 | `lsm/socket_connect`, `lsm/unix_may_send`, `cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6` | Only loopback 127.0.0.1:3128 (forwarder) allowed. AF_UNIX connect and datagrams allowed only to paths inside the sandbox. Everything else → deny. | Denials always; allowed connects deduped |
+| BPF-10 | `lsm/socket_connect`, `lsm/unix_may_send`, `cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6` | Only loopback 127.0.0.1:3128 (the proxy's listener) allowed. AF_UNIX connect and datagrams allowed only to paths inside the sandbox. Everything else → deny. | Denials always; allowed connects deduped |
 | BPF-11 | `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_pivotroot` | Deny unless `nested_userns` is enabled in the grant (then allow only in a nested userns, never on sandbox-provided mounts) | Always |
 | BPF-12 | `lsm/ptrace_access_check` | Deny if the target is outside the same sandbox cgroup | Denials |
 | BPF-13 | `lsm/file_mprotect` | — (observe) | `PROT_WRITE|PROT_EXEC` transitions |
@@ -286,6 +292,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **LCH-12** `thrianta-sandbox diff ID` lists what changed in `upper/`. Read-only: it opens files as CMT-01 does, escapes everything it prints, and never applies anything.
 - **LCH-13** The agent command is looked up inside the new root after `pivot_root`, never on the host.
 - **LCH-14** Where AppArmor restricts user namespaces (Ubuntu), a profile for `thrianta-sandbox` is installed with the package. This is documented as an installation step. The launcher only reports that it is missing.
+- **LCH-15** Right after it created the network namespace, the stub brings up `lo`, listens on 127.0.0.1:3128 and sends the listener to the daemon through the launcher. It closes its own copy before PID 1 is started, so no process in the sandbox ever holds it. If any of this fails, the sandbox does not start.
 
 ### 5.5 `thrianta-init` (PID 1 inside the sandbox)
 
@@ -294,10 +301,9 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   2. Verify that all capability sets, including the bounding set, are empty, and exit if not. The launcher's child drops them just before it execs init, because init no longer can.
   3. `setresuid`/`setresgid` to 1000.
   4. Install the seccomp filter (INI-03).
-  5. Start the egress forwarder thread.
-  6. Fork and exec the agent command (argv array, never a shell string).
-  7. Reap children; exit with the agent's status.
-- **INI-02** Forwarder: listens on 127.0.0.1:3128 and relays bytes to the proxy unix socket bind-mounted at `/run/thrianta/proxy.sock`. No parsing.
+  5. Fork and exec the agent command (argv array, never a shell string).
+  6. Reap children; exit with the agent's status.
+- **INI-02** Removed in 0.4, see LCH-15.
 - **INI-03** Seccomp, default allow with explicit errno denials (EPERM):
   - Always denied: `kexec_load`, `kexec_file_load`, `init_module`, `finit_module`, `delete_module`, `bpf`, `perf_event_open`, `keyctl`, `add_key`, `request_key`, `userfaultfd`, `uselib`, `kcmp`, `memfd_secret`, `open_by_handle_at`, `name_to_handle_at`, `swapon`, `swapoff`, `reboot`, `settimeofday`, `clock_settime`, `adjtimex`, `acct`, `quotactl`, `lookup_dcookie`, `vm86`, `vm86old`, `syslog`, `setns`.
   - Mount family (`mount`, `umount2`, `pivot_root`, `fsopen`, `fsconfig`, `fsmount`, `move_mount`, `open_tree`, `mount_setattr`) and `unshare`/`clone*` with `CLONE_NEWUSER`: denied unless the grant sets `nested_userns = true`.
@@ -310,7 +316,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 
 ### 5.6 `thrianta-proxy`
 
-- **PRX-01** Runs as system user `thrianta-proxy`, no capabilities. Listens on `/run/thrianta/proxy/<sandbox_id>.sock` (0660, owned by the user/group the sandbox maps to).
+- **PRX-01** Runs as system user `thrianta-proxy`, no capabilities. Accepts connections only from the listener of LCH-15, which it gets from the daemon. The listener tells which sandbox a connection belongs to. Its own connections leave through the host's network.
 - **PRX-02** Supports `CONNECT host:port` and absolute-URI HTTP requests. Max request line + headers 16 KiB. Header parsing uses a maintained crate (`httparse`). Malformed → 400 and close.
 - **PRX-03** Decision per (sandbox, host, port). `allow_hosts` entries are exact hostnames or `*.suffix` with port. IP literals are denied unless listed explicitly. Unlisted → ask through the daemon (the connection is held until decided or timed out).
 - **PRX-04** The proxy resolves DNS itself. After resolving, it rejects loopback, link-local, RFC 1918, CGNAT, multicast and metadata addresses (169.254.169.254, fd00:ec2::254), unless the grant explicitly allows a private host. It connects to the IP it checked (no second lookup).
@@ -585,7 +591,7 @@ Do phases in order. A phase is done only when its exit criteria pass in CI (incl
 |---|---|---|
 | **0 — Probe** | Workspace skeleton, `thrianta-common` types, `thrianta doctor` (DOC-01..05), CI with fmt/clippy/deny/audit, virtme-ng harness. | Doctor gives correct output on Fedora and Ubuntu 26.04 VMs; capability set and `bpf_d_path` hook support recorded in DECISIONS.md. |
 | **1 — Observe** | `thriantad` skeleton (DMN-01..08), BPF telemetry for every hook in §5.3 in **observe-only** mode, ring buffer, event schema, basic audit writer (AUD-01, AUD-02), `thrianta run --no-isolate` (cgroup only, LCH-02 steps 1–3). | Running Claude Code on a real repo produces complete, correctly attributed events; drop counters work; PRF-02 holds; overhead measured; E15, E26–E28, E34 pass. |
-| **2 — Isolate** | Launcher (LCH-*), `thrianta-init` (INI-*), mounts, seccomp, forwarder, proxy (PRX-*), teardown. | Claude Code and Codex complete a real task inside the sandbox; E01, E08–E18, E24, E29–E33 pass. |
+| **2 — Isolate** | Launcher (LCH-*), `thrianta-init` (INI-*), mounts, seccomp, proxy (PRX-*), teardown. | Claude Code and Codex complete a real task inside the sandbox; E01, E08–E18, E24, E29–E33 pass. |
 | **3 — Enforce** | TaskGrant + compiler + Cedar (§7), BPF enforcement, generation swap, ask broker + `thrianta approve`, rate limits. | E03, E04, E06, E11, E12, E19, E20, E22 pass; policy test vectors pass. |
 | **4 — Correlate** | Intent socket, Claude Code hooks adapter, shim + tool-call cgroups, correlator. | ≥ 95% of file/exec events during a scripted Claude Code session carry `cgroup` or `lineage` attribution. |
 | **5 — Commit + harden** | Commit gate (CMT-*), honeytokens (HNY-*), signed checkpoints and `audit verify` (AUD-03..06), subuid mapping (HRD-01). | E02, E05, E07, E21, E23, E25 pass; full escape suite green; fuzzers run clean for 10 min each. |

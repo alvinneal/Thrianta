@@ -415,3 +415,75 @@ developer's machine, so it needs no key and costs nothing. Measured on 7.3 with
   every event named its program.
 - Limits: a small repository, one short task, one model that is not Claude, one
   kernel. A longer task on a real project follows in phase 2.
+
+---
+
+# Phase 2
+
+## 2026-12-24 Phase 1 is done
+CI passes on GitHub for `e5a35ec`: unit tests, the VM suite on 6.1, 7.0 and
+7.3, and the fuzzers. The run with a real agent is recorded above.
+
+## 2026-12-24 Result: a moved process can build the whole sandbox (LCH-02 to LCH-05)
+Measured on 6.1, 7.0 and 7.3 (`vm/experiments/namespaces.py`), with separate
+real user ids for the daemon, the launcher and the proxy. After the daemon has
+moved the waiting stub, with `no_new_privs` set, the stub can create all seven
+namespaces in one call, map uid 1000, and mount everything LCH-04 lists.
+- The program started at the end has no capability in any set, bounding set
+  included (Q8: the launcher's child can drop it).
+- It is alone in its process list and has only descriptors 0 to 2 open. The old
+  root is gone. `/usr` cannot be written, remounted or unmounted.
+- Writes to `/workspace` went to the upper layer; the project did not change.
+- Bind mounts are made with `open_tree`, `mount_setattr` and `move_mount`, so
+  their flags are set before they are visible, also on submounts.
+- `subset=pid` hides `/proc/cmdline`, `/proc/cpuinfo` and `/proc/meminfo`. Some
+  programs may want them; step 7 will show.
+- Not measured: a system with SELinux enforcing. The Fedora test VM boots
+  without its policy. `doctor` tests user namespaces and overlayfs there, but
+  not this whole sequence.
+
+## 2026-12-24 Result: AppArmor on Ubuntu (LCH-14, §13 risk 5)
+Measured on 7.0 with the restriction on. Without a profile, creating the
+namespaces is refused (`EACCES`), and the sandbox does not start. With the
+profile that `doctor` prints, everything above works, and other programs stay
+restricted.
+- Any program of the user can ask to run under our profile (`aa-exec -p`),
+  because Ubuntu leaves `apparmor_restrict_unprivileged_unconfined` at 0 in the
+  test VM. This is true for every profile of this kind, so ours adds a way
+  around the restriction, but not a new kind of one.
+- The agent inherits our profile, so AppArmor no longer stops it from creating
+  user namespaces. Only seccomp does (INI-03). To look at: a second, stricter
+  profile for the agent.
+
+## 2026-12-24 D3 decided: the proxy owns a listener inside the sandbox (LCH-15, DMN-17)
+The owner leaned towards this and asked to decide after the experiment.
+Measured on all three kernels: the stub makes the listener, it is passed on as
+a descriptor, and a proxy with uid 990 and no privileges accepts connections
+from the sandbox and connects out through the host's network.
+- No forwarder: less of our code runs where the agent can attack it.
+- No process outside the sandbox can use its access, unlike with a socket file.
+- The daemon needs no new privilege. The proxy can tell that the listener is
+  from another network by its cookie.
+- The agent cannot take over the port while the listener exists.
+- While the proxy holds the listener, the network namespace stays alive. It is
+  gone within 0.3 s after the proxy closes it, so cleanup must close it.
+- For step 5, from reading: whether a socket blocks is a property shared by
+  every copy. A user could keep a copy of the listener and make `accept` block
+  in a proxy that serves other users too. One proxy process per sandbox avoids
+  this; how to start one without giving the daemon more privileges is open.
+
+---
+
+# Open questions from phase 2
+
+## Q12 Some sockets ignore the network namespace (INI-03)
+Measured on all three kernels: with no network at all, a program in the sandbox
+connected to a VM socket (`AF_VSOCK`) service of the host and got its answer.
+These sockets are used between virtual machines and their host. BPF-10 would
+refuse it, but only from phase 3 on. `AF_ALG` (kernel cryptography) can also be
+opened; it is no way out, but kernel code an agent does not need.
+- **A (recommended).** seccomp allows `socket` and `socketpair` only for
+  `AF_UNIX`, `AF_INET`, `AF_INET6` and `AF_NETLINK` with `NETLINK_ROUTE`, which
+  the C library needs. Everything else fails with `EAFNOSUPPORT`, as on a kernel
+  without it. New families are then refused by default. New escape test E35.
+- B. Refuse only `AF_VSOCK`. The next such family would be open again.
