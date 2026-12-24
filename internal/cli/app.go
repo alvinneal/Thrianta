@@ -62,6 +62,7 @@ Usage:
   thrianta changes [--since <scan-id>] [--all] [--json]
   thrianta coverage [--scan <scan-id>] [--json]
   thrianta audit verify [--json]
+  thrianta watch [FILE] [--json]        warn about risky actions in a sandbox's event log (default: standard input)
   thrianta schema [<name>] [--json]     data contracts: field table, or JSON Schema with --json
 
 Global flags (accepted by every command):
@@ -116,6 +117,8 @@ func (a *App) dispatch(args []string) error {
 		return a.cmdChanges(rest)
 	case "coverage":
 		return a.cmdCoverage(rest)
+	case "watch":
+		return a.cmdWatch(rest)
 	case "schema":
 		return a.cmdSchema(rest)
 	case "audit":

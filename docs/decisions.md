@@ -144,3 +144,6 @@ Registry and name matching cannot find custom agents (scripts, framework apps). 
 
 ## 2026-12-24 The sandbox is a Rust workspace with its own specification
 Managed workspaces are built in `sandbox/` following `sandbox/docs/SANDBOX_SPEC.md`: Rust and BPF LSM instead of Go and gVisor (gVisor moves to that spec's last phase). The root daemon parses untrusted input and BPF tooling is best supported there. The Go module is unaffected, and the sandbox command is named `thrianta-sandbox` to avoid a clash with this CLI. Sandbox decisions are recorded in `sandbox/docs/DECISIONS.md`.
+
+## 2026-12-24 Warnings from the sandbox's event log are rules in Go, and only advise
+`thrianta watch` reads the events as text instead of being part of the root daemon: it needs no privileges, a mistake in it cannot weaken the sandbox, and it can read the log of another system later. It has no way to allow anything (compare POL-09 of the sandbox specification). Rules come before a model because they are exact, free and explain themselves; a small model for text that an agent reads can be added beside them. `docs/WATCH.md` lists the rules and what they miss.
