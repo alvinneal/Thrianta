@@ -1,6 +1,6 @@
 //! The registry of live sandboxes and its copy on disk (DMN-03).
 
-use crate::{cgroup::Cgroup, log::lock, place, proxy::Link};
+use crate::{cgroup::Cgroup, disk::Disk, log::lock, place, proxy::Link};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -13,7 +13,10 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use thrianta_common::id::{SandboxId, TaskId};
+use thrianta_common::{
+    id::{SandboxId, TaskId},
+    ipc::Paused,
+};
 use thrianta_sys::pidfd::PidFd;
 
 /// The kernel map has room for this many.
@@ -36,6 +39,9 @@ pub struct Meta {
     /// The agent's first process.
     pub pid: u32,
     pub start_time: u64,
+    /// `None` for `run --no-isolate`, whose agent works on the project itself.
+    pub upper_mb: Option<u32>,
+    pub paused: Option<Paused>,
 }
 
 pub struct Sandbox {
@@ -51,6 +57,8 @@ pub struct Sandbox {
     pub ending: AtomicBool,
     /// Set once it has a network (DMN-17).
     pub proxy: Mutex<Option<Arc<Link>>>,
+    /// Its limit and state now. Those in `meta` are from the start.
+    pub disk: Mutex<Disk>,
 }
 
 impl Sandbox {
@@ -109,6 +117,20 @@ impl Registry {
     /// Registers a sandbox found at startup.
     pub fn resume(&self, s: Arc<Sandbox>) {
         lock(&self.live).insert(s.meta.sandbox_id, s);
+    }
+
+    /// Writes the state file again. The caller holds the lock of `disk`.
+    pub fn update(&self, s: &Sandbox, disk: &Disk) -> io::Result<()> {
+        // One at a time, and not after it was removed.
+        let live = lock(&self.live);
+        if !live.contains_key(&s.meta.sandbox_id) {
+            return Ok(());
+        }
+        self.save(&Meta {
+            upper_mb: disk.upper_mb,
+            paused: disk.paused,
+            ..s.meta.clone()
+        })
     }
 
     /// The state file goes first, but the sandbox is gone either way.
@@ -221,6 +243,8 @@ mod tests {
             cgroup_id: 1,
             pid: 1,
             start_time: 1,
+            upper_mb: Some(5),
+            paused: None,
         };
         let cgroup = Cgroup::for_test();
         Arc::new(Sandbox {
@@ -231,6 +255,7 @@ mod tests {
             kill: false.into(),
             ending: false.into(),
             proxy: Mutex::default(),
+            disk: Mutex::new(Disk::new(Some(5))),
         })
     }
 
@@ -251,7 +276,15 @@ mod tests {
         let mut saved = Registry::new(dir.clone()).saved().unwrap();
         saved.sort_by_key(|m| m.uid);
         assert_eq!(saved, [a.meta.clone(), b.meta.clone()]);
+        // DMN-18: a new limit survives a restart.
+        let mut disk = Disk::new(Some(7));
+        disk.paused = Some(Paused::Limit);
+        r.update(&a, &disk).unwrap();
+        let saved = Registry::new(dir.clone()).saved().unwrap();
+        let of_a = saved.iter().find(|m| m.uid == 1000).unwrap();
+        assert_eq!((of_a.upper_mb, of_a.paused), (Some(7), disk.paused));
         r.remove(a.meta.sandbox_id).unwrap();
+        r.update(&a, &disk).unwrap();
         assert_eq!(r.saved().unwrap().len(), 1);
         fs::write(dir.join("x.json"), "{}").unwrap();
         assert!(r.saved().is_err());

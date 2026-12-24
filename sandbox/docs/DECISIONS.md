@@ -723,3 +723,73 @@ target of 5 %. The third one only creates, reads and deletes 4,000 tiny files
 again and again. There the overlay costs time, and the log lost up to 17,000 of
 about 260,000 events per round, all counted. The two others lost none. Not
 measured: real disks, and copying a large project at the start.
+
+## 2026-12-24 Phase 2 is accepted; what comes next
+- The owner accepted phase 2. The order is now 3, 5, 4 (spec §11): the commit gate
+  and signed checkpoints before correlation.
+- The project stays open source for now (Apache-2.0).
+- Before enforcement, phase 3 starts with four items: crash dumps, a disk limit,
+  the terminal filter, and where the time for tiny files goes.
+
+## 2026-12-24 Crash dumps: `RLIMIT_CORE` stays 1, and Arch is covered (LCH-17, BPF-20, DOC-07)
+The owner asked for `RLIMIT_CORE=0`. We measured both values with a crash outside
+of a sandbox on the complete systems. "Told" means that the system's handler, a
+program of root's, was started or contacted because of the crash:
+
+| System | Handler | limit 0 | limit 1 |
+|---|---|---|---|
+| Fedora 45 | program (`systemd-coredump`) | told | not told |
+| Ubuntu 26.04 | program (`apport`) | told | not told |
+| Debian 13 | none: a file named `core` | nobody to tell | nobody to tell |
+| Arch | socket (`systemd-coredump`) | told | told |
+
+- **The limit stays 1.** With 0 no core file is written, but the kernel starts the
+  handler all the same (core(5)): a process of root's looks at a process that the
+  agent controls, and the crash is in the system's log. With 1, the kernel stops
+  before that. So 1 does what was asked for, and 0 does not.
+- **What phase 2 had left open.** Phase 2 did this for handlers that are programs.
+  On Arch, the handler is a service on a socket, and the kernel contacts it
+  whatever the limit is. Only a kernel rule can stop that, and phase 2 had none
+  that decide. So it warned, and left this for phase 3.
+- **The rule.** To report a crash, the kernel makes a Unix socket in the name of
+  the crashing process. `lsm/socket_create` refuses that in an isolated sandbox.
+  Nothing else makes such a socket. It is the first program that decides, and it
+  does nothing for `run --no-isolate`. The warning at the start is gone, and
+  `doctor` warns only without BPF LSM.
+- Checked on all four: a crash in the sandbox leaves no core file, no report, and
+  nothing in the log of the handler.
+- **Found while testing:** Linux 6.12 refused the program, and with it the daemon.
+  Since 6.12 the kernel checks what an LSM program returns, and it could not
+  follow how the compiler had written `x ? -EPERM : 0`. 6.1 does not check, and
+  7.0 can follow it, so only Debian showed it. All refusals now go through one
+  function that the compiler cannot rewrite, and the daemon logs the kernel's
+  reason when a program is not accepted.
+
+## 2026-12-24 Disk limit (LCH-18, DMN-18, E36)
+`limits.upper_mb`, 10240 by default. At the limit, or below 5 % free, the sandbox
+is paused with `cgroup.freeze`.
+
+- **Who measures.** Quotas of the file system would be exact, but need root, and
+  work differently or not at all on ext4, xfs and btrfs. The daemon has no
+  capability to look into directories of users, and should not get one. It also
+  must not ask a file system for its free space through a descriptor of a user:
+  a file system that the user runs (FUSE) could let it wait for ever. So the
+  launcher measures and the daemon decides. The launcher belongs to the user, whom
+  the limit protects; the agent cannot reach it.
+- **Fail closed.** No report for 10 s: paused. The measuring process is gone: the
+  sandbox ends. The daemon is gone and the limit reached: the sandbox ends. The
+  agent does not start before the first report.
+- **What counts** is what `du` shows, but at least 4 KiB for each entry, or
+  millions of empty files would count nothing. Copies that share their content
+  (reflinks) count in full. A sparse file counts what it takes.
+- **Files without a name** that are still open are found through `/proc`. An agent
+  can hide one: in a program that forbids to be looked at (`ssh-agent` does this
+  for good reasons), as a mapping, or in a message to itself. That is left to the
+  5 % rule, which counts what is free and cannot be deceived.
+- **It is not exact.** Up to half a second passes between two reports. On our test
+  disk, an agent that wrote 30 MB/s was stopped at 21 to 31 MB of 20, and on the
+  complete systems, one that wrote faster at 68 to 107 MB of 60.
+- **Only the user lets it go on** (`resume`), except after silence, which ends by
+  itself. Raising the limit is recorded.
+- Connections to the daemon: 96 per user instead of 32, and 384 in total, as every
+  sandbox now has one for its reports.

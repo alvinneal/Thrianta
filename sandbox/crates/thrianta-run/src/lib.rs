@@ -9,6 +9,7 @@
 
 mod client;
 mod diff;
+pub mod gauge;
 mod paths;
 mod relay;
 mod state;
@@ -19,8 +20,9 @@ pub use client::{Client, SOCKET};
 pub use diff::{Change, What};
 pub use state::{Meta, Snapshot};
 
+use gauge::Gauge;
 use paths::Secrets;
-use relay::Ends;
+use relay::{Ends, Stopped};
 use rustix::{
     event::{PollFd, PollFlags, poll},
     io::Errno,
@@ -44,7 +46,7 @@ use thrianta_common::{
     escape::{escape, escape_str},
     grant::{AGENT_HOME, GrantError, HostPath, MAX_GRANT_BYTES, TaskGrant},
     id::SandboxId,
-    ipc::{IpcError, Request, Response},
+    ipc::{IpcError, Paused, Request, Response, Usage},
 };
 use thrianta_sys::{
     self as sys, caps,
@@ -102,6 +104,13 @@ pub enum RunError {
     Mounted(String, String),
     #[error("HOME must name your home directory")]
     Home,
+    #[error(
+        "{Space} with {0}, so no sandbox can start there. Remove something first; `thrianta-sandbox diff` lists what earlier sandboxes left",
+        Space = Paused::Space
+    )]
+    Full(String),
+    #[error("not starting the agent, as nobody would notice if it filled the disk")]
+    Unmeasured,
     #[error("{0}")]
     View(#[from] ViewError),
     #[error("{0}: {1}")]
@@ -160,11 +169,17 @@ fn prepare(grant: &str) -> Result<TaskGrant, RunError> {
 }
 
 /// LCH-02, step 2: asks the daemon to put the stub into a sandbox.
-fn create(client: &mut Client, stub: &Stub, grant: &str) -> Result<(SandboxId, String), RunError> {
+fn create(
+    client: &mut Client,
+    stub: &Stub,
+    grant: &str,
+    isolated: bool,
+) -> Result<(SandboxId, String), RunError> {
     // The stub is our child and not waited for, so its pid is still its own.
     let pidfd = PidFd::open(stub.pid()).map_err(io::Error::from)?;
     let request = Request::CreateSandbox {
         grant: grant.to_owned(),
+        isolated,
     };
     match client.request(&request, Some(pidfd.as_fd()))? {
         Response::Created { sandbox_id, cgroup } => Ok((sandbox_id, cgroup)),
@@ -203,16 +218,20 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
              sandboxes were found. Remove it unless a tool does not work without it."
         );
     }
-    if !matches!(ns::crashes_stay_inside(), Ok(true)) {
-        eprintln!(
-            "thrianta-sandbox: this system reports crashes to a service on a socket, also those in\n\
-             the sandbox. `thrianta-sandbox doctor` says how to change it."
-        );
-    }
     let base = state::base(&home)?;
     let project = check(&home, &base, task.project, &grant.fs.extra_ro_binds)?;
     if let Err(e) = state::tidy(&base) {
         eprintln!("thrianta-sandbox: cleaning up {}: {e}", base.display());
+    }
+    // LCH-18
+    let (space, files) = gauge::room(sys::open_trusted_dir(&base).map_err(io::Error::from)?)?;
+    let nothing = Usage {
+        used: 0,
+        space,
+        files,
+    };
+    if nothing.problem(grant.limits.upper_mb).is_some() {
+        return Err(RunError::Full(base.display().to_string()));
     }
     let from = open_project(&home, &base, &project)?;
     let mut state = State::prepare(&base, &task.grant, &project, &from).map_err(|e| {
@@ -242,7 +261,7 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
     };
     let mut stub = stub::fork_stub(|message, channel| plan.stub(message, channel))?;
     let mut client = Client::connect()?;
-    let (sandbox_id, cgroup) = create(&mut client, &stub, &task.grant)?;
+    let (sandbox_id, cgroup) = create(&mut client, &stub, &task.grant, true)?;
     state.name(sandbox_id)?;
     eprintln!("thrianta-sandbox: sandbox {sandbox_id}");
     let pidfd = PidFd::open(stub.pid()).map_err(io::Error::from)?;
@@ -260,7 +279,12 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
                 stub.go_on()?;
             }
             Some((TERMINAL, fd @ Some(_))) => ends.terminal = fd,
-            Some((READY, None)) => break relay::relay(ends, &pidfd)?,
+            Some((READY, None)) => {
+                drop(client);
+                let gauge = Gauge::start(state.open()?, sandbox_id, stub.pid(), &cgroup)?;
+                stub.go_on()?;
+                break relay::relay(ends, &pidfd, &gauge.alive)?;
+            }
             Some((n, fd @ Some(_))) => {
                 let mut pipes = ends.pipes.iter_mut().zip(PIPES);
                 let (pipe, _) = pipes
@@ -273,13 +297,21 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
             Some(_) => return Err(RunError::Unexpected),
         }
     };
-    if let Some(signal) = stopped {
+    if let Some(stopped) = stopped {
         // The stub dies with this process, and the sandbox with the stub.
         // Wait for the daemon to see it before the directory is judged.
         let _ = pidfd.kill();
         stub.wait().map_err(io::Error::from)?;
         finish(&mut state, sandbox_id);
-        let code = u8::try_from(signal).unwrap_or(0).saturating_add(128);
+        let code = match stopped {
+            Stopped::Signal(n) => u8::try_from(n).unwrap_or(0).saturating_add(128),
+            Stopped::Unmeasured => {
+                eprintln!(
+                    "thrianta-sandbox: ended the sandbox, as nobody would notice if it filled the disk"
+                );
+                FAILED
+            }
+        };
         return Ok(Outcome { code, sandbox_id });
     }
     if matches!(stub.receive()?, Some((NAMESPACE, _))) {
@@ -474,6 +506,8 @@ impl Plan<'_> {
         }
         .enter()?;
         standard(channel)?;
+        // LCH-18: until its disk space is being measured.
+        channel.wait()?;
         ns::no_core_dumps().map_err(io::Error::from)?;
         let mut init = Command::new(PROGRAM);
         init.arg("init");
@@ -669,7 +703,7 @@ pub fn run_observed(grant: &str, command: &[OsString]) -> Result<u8, RunError> {
             126
         }
     })?;
-    let (sandbox_id, cgroup) = create(&mut Client::connect()?, &stub, grant)?;
+    let (sandbox_id, cgroup) = create(&mut Client::connect()?, &stub, grant, false)?;
     eprintln!("thrianta-sandbox: sandbox {sandbox_id}: observed only, nothing is blocked");
     stub::ignore_terminal_signals();
     stub.release(&cgroup)?;

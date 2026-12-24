@@ -3,6 +3,7 @@
 
 mod copies;
 mod daemon;
+mod disk;
 mod isolate;
 mod limits;
 mod lockdown;
@@ -68,6 +69,7 @@ fn main() -> ExitCode {
             .chain(isolate::TESTS)
             .chain(copies::TESTS)
             .chain(network::TESTS)
+            .chain(disk::TESTS)
             .chain(limits::TESTS)
             .copied()
             .collect()

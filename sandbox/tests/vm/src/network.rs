@@ -441,6 +441,7 @@ pub fn listener_attacks() -> ExitCode {
         let mut client = Client::connect().unwrap();
         let request = Request::CreateSandbox {
             grant: GRANT.into(),
+            isolated: true,
         };
         let answer = client.request(&request, Some(pidfd.as_fd())).unwrap();
         let Response::Created { sandbox_id, .. } = answer else {

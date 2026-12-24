@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause */
 /*
- * Phase 1: observe only. Every program reports and none decides: LSM programs
- * always return 0 (no objection), cgroup programs always return 1 (allow).
+ * Every program but one only reports: LSM programs return 0 (no objection),
+ * cgroup programs return 1 (allow). The exception is thr_crash_socket.
  */
 #include "kernel_types.h"
 #include "events.h"
@@ -31,6 +31,10 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 #define AF_UNIX 1
 #define AF_INET 2
 #define AF_INET6 10
+#define EPERM 1
+
+/* sandbox.flags. Not set for `run --no-isolate`, where nothing is blocked. */
+#define ISOLATED 1
 
 struct sandbox {
 	__u64 emitted;
@@ -38,6 +42,7 @@ struct sandbox {
 	__u64 window;
 	__u64 in_window;
 	__u64 lsm_ran;	/* set by file_open: proof that LSM programs run */
+	__u64 flags;	/* set by the daemon, never changed */
 };
 
 /* Key: cgroup id of the sandbox. Written only by the daemon. */
@@ -638,6 +643,35 @@ SEC("lsm/socket_connect") int thr_connect(__u64 *ctx)
 		return report_net(family, 0, protocol, 0, sa + 2, salen - 2);
 	}
 	return report_net(family, bpf_ntohs(port), protocol, addr, 0, 0);
+}
+
+/* The answer of an LSM program that says no. A compiler turns `x ? -EPERM : 0`
+ * into arithmetic that Linux 6.12 cannot follow, and then the kernel does not
+ * load the program. It cannot do that with a value it does not know. */
+static __always_inline int refuse(void)
+{
+	int no;
+
+	asm volatile("%0 = %1" : "=r"(no) : "i"(-EPERM));
+	return no;
+}
+
+/* LCH-17: when a process crashes and core_pattern names a socket, the kernel
+ * connects to the service there, in the name of that process and whatever its
+ * limits are. That is the only Unix socket the kernel makes for a process, so
+ * without it the host never hears of the crash. */
+SEC("lsm/socket_create") int thr_crash_socket(__u64 *ctx)
+{
+	int family = (int)ctx[0], by_kernel = (int)ctx[3];
+	struct sandbox *s;
+	__u64 id;
+
+	if (family != AF_UNIX || !by_kernel)
+		return 0;
+	s = current_sandbox(&id);
+	if (s && s->flags & ISOLATED)
+		return refuse();
+	return 0;
 }
 
 /* BPF-10: a datagram to a Unix socket, which needs no connect. Once per

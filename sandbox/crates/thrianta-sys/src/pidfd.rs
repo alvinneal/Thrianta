@@ -6,7 +6,10 @@ use rustix::{
     io,
     process::{Pid, PidfdFlags, pidfd_open},
 };
-use std::os::fd::{AsFd, AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd};
+use std::{
+    os::fd::{AsFd, AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd},
+    time::Duration,
+};
 
 #[derive(Debug)]
 pub struct PidFd(OwnedFd);
@@ -55,6 +58,21 @@ impl PidFd {
         field
             .and_then(|v| v.trim().parse().ok())
             .ok_or(io::Errno::INVAL)
+    }
+
+    /// Waits until the process has ended or `other` has something to read, but
+    /// no longer than `time`.
+    pub fn wait_or(&self, other: Option<BorrowedFd<'_>>, time: Duration) -> io::Result<()> {
+        let time = Timespec {
+            tv_sec: i64::try_from(time.as_secs()).unwrap_or(i64::MAX),
+            tv_nsec: time.subsec_nanos().into(),
+        };
+        let mut fds = vec![PollFd::new(&self.0, PollFlags::IN)];
+        fds.extend(other.map(|o| PollFd::from_borrowed_fd(o, PollFlags::IN)));
+        match poll(&mut fds, Some(&time)) {
+            Ok(_) | Err(io::Errno::INTR) => Ok(()),
+            Err(e) => Err(e),
+        }
     }
 
     /// Ends the process, and no other that may have its number by now.

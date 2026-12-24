@@ -173,6 +173,10 @@ impl State {
         Ok(())
     }
 
+    pub fn open(&self) -> io::Result<OwnedFd> {
+        Ok(sys::open_trusted_dir(&self.dir)?)
+    }
+
     /// Whether the agent changed anything in the project.
     pub fn changed(&self) -> bool {
         changed(&self.dir)

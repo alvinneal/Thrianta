@@ -1,6 +1,11 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.7 · 24 Dec 2026 · Status: Phase 1 done, Phase 2 in progress
+Version 0.8 · 24 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+
+**Changes in 0.8** (wishes of the owner after phase 2; reasons: `docs/DECISIONS.md`)
+- §11: phase 5 comes before phase 4.
+- LCH-17, DOC-07, BPF-20: no crash report reaches the host, whatever kind of handler it has.
+- LCH-18, DMN-18, E36: a limit for the disk space that the agent's changes take.
 
 **Changes in 0.7** (found while building step 5; reasons: `docs/DECISIONS.md`)
 - DMN-17, PRX-01: systemd starts one proxy process for each sandbox, and keeps their connections while the daemon restarts.
@@ -208,7 +213,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **DOC-04** Determine empirically, and print, the minimum capability set `thriantad` needs to load and attach the programs. Record the result in `docs/DECISIONS.md`. Measured on 6.1, 7.0 and 7.3: `CAP_BPF CAP_PERFMON CAP_NET_ADMIN`.
 - **DOC-05** `thrianta doctor --unload` unpins and detaches all Thrianta BPF programs and maps. This is the developer kill switch.
 - **DOC-06** Warn if the program file, or a directory above it, can be written by someone other than root, or if the file has setuid or setgid bits or file capabilities (PKG-02).
-- **DOC-07** `doctor` warns when crashes are reported to a service on a socket (LCH-17).
+- **DOC-07** `doctor` warns when crashes are reported to a service on a socket and there is no BPF LSM to keep those in a sandbox from it (LCH-17).
 
 ### 5.2 `thriantad` (daemon)
 
@@ -255,6 +260,12 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - When the sandbox's processes are gone, the daemon closes the connection, waits up to 3 s for the last records, and the proxy ends. The network namespace lives for as long as a copy of the listener is open.
   - If a proxy ends early, its sandbox has no network any more, and this is recorded. It is not started again.
 
+**Disk space**
+- **DMN-18** The daemon pauses a sandbox (`cgroup.freeze`) that takes more than `limits.upper_mb`, or when less than 5 % of its file system is free, in bytes or in files, whoever filled it. The launcher measures (LCH-18), because the daemon has no right to look into the user's directories, and the daemon decides.
+  - If no report arrives for 10 s, the sandbox is paused as well. This ends with the next report. Everything else ends only when the user says so: `thrianta-sandbox resume ID`, with `--upper-mb N` for a new limit. It is refused for as long as there is a reason to pause.
+  - Limit and state survive a restart of the daemon. `kill` and the time limit work on a paused sandbox.
+  - Pausing, going on and new limits are recorded (`sandbox.frozen`, `sandbox.thawed`).
+
 ### 5.3 BPF programs
 
 **General**
@@ -281,6 +292,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 | BPF-15 | `tp_btf/sched_process_fork`, `tp_btf/sched_process_exec`, `tp_btf/sched_process_exit` | — | Process lineage (pid, ppid, start time), argv of completed execs. Forks go to the daemon only; they tell it which program a new process runs. Classic `tp/` needs `CAP_SYS_ADMIN` on 6.1 and MUST NOT be used. |
 
 **Path handling**
+- **BPF-20** `lsm/socket_create`: a Unix socket that the kernel itself makes in the name of a process in an isolated sandbox is refused, always. The kernel does this only to report a crash (LCH-17).
 - **BPF-16** Scope checks use paths as seen inside the sandbox root (`/workspace/...`). `file_open` and `bprm_check_security` use `bpf_d_path`. All other hooks build the path with a bounded walk over dentries and mounts (max depth 64, max 512 bytes), on every kernel, because `bpf_d_path` is refused there on 6.1 and in `path_mknod` everywhere. `inode_*` hooks MUST NOT be used for path decisions: overlayfs calls them a second time for the backing file system.
 - **BPF-16a** A `file_open` call is overlayfs-internal, and skipped, only if (a) the file's inode is not the inode of its path (`f_inode != f_path.dentry->d_inode`), or (b) its mount belongs to no namespace because the kernel made it (`mnt_ns == MNT_NS_INTERNAL`) and the file system is not a kernel-only mount (`SB_KERNMOUNT` clear). A process cannot name a file on such a mount. File mode flags MUST NOT be used for this.
 - **BPF-17** Overflow, truncation or a walk failure gives `path = unknown`. For write-class operations, unknown is denied.
@@ -329,7 +341,12 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **LCH-14** Where AppArmor restricts user namespaces (Ubuntu), a profile for `thrianta-sandbox` is installed with the package. This is documented as an installation step. The launcher only reports that it is missing.
 - **LCH-15** Right after it created the network namespace, the stub brings up `lo`, listens on 127.0.0.1:3128 and sends the listener to the daemon through the launcher. It closes its own copy and waits until the daemon says that the proxy is ready; only then PID 1 is started. So no process in the sandbox ever holds the listener. If any of this fails, the agent does not start.
 - **LCH-16** `nested_userns` is off by default. When a grant enables it, the launcher prints a warning before the agent starts: the agent can then reach much more kernel code, such as mounting and network configuration, where most sandbox escapes were found.
-- **LCH-17** A crash in the sandbox MUST NOT start the host's crash handler, which runs as root. `RLIMIT_CORE` is 1, which the kernel takes as "no dump" also when the handler is a program; INI-03 keeps the agent from lowering it. A handler on a socket (`core_pattern` with `@`, Linux 6.16 and later) is contacted in spite of that. The launcher says so, `doctor` names the fix (DOC-07), and phase 3 denies the connection with a BPF rule.
+- **LCH-17** A crash in the sandbox MUST NOT start the host's crash handler, which runs as root. `RLIMIT_CORE` is 1, which the kernel takes as "no dump" also when the handler is a program; INI-03 keeps the agent from lowering it. A handler on a socket (`core_pattern` with `@`, Linux 6.16 and later) is contacted in spite of that, so BPF-20 keeps the kernel from making the socket for it.
+- **LCH-18** A process of the launcher, outside of the sandbox, measures about twice a second how much disk space the agent's changes take, and reports it to the daemon (DMN-18). The agent starts only after the first report.
+  - It counts blocks in `upper/` and `work/`, at least 4 KiB for each entry, and files that are deleted but still open. For this it joins the sandbox's user namespace, with the right to read any file of the user's in it, so that the agent cannot lock it out.
+  - Counting pauses for 20 times as long as it took. In between, falling free space makes it count again at once.
+  - If the process ends, the sandbox ends. If the daemon does not answer and there is a reason to pause, the sandbox ends, too.
+  - The launcher does not start a sandbox where less than 5 % is free.
 
 ### 5.5 `thrianta-init` (PID 1 inside the sandbox)
 
@@ -478,6 +495,7 @@ pids = 1024
 cpu_pct = 200
 wall_clock_min = 120
 tmp_mb = 1024
+upper_mb = 10240                                        # disk space for changes to the project
 
 [commit]
 max_files = 500
@@ -523,7 +541,7 @@ Generated from `[fs]` and `[commit]`. Each `Change` is evaluated as `commit_chan
 
 - **IPC-01** Framing: u32 big-endian length + JSON body. Max body 1 MiB; larger → close the connection.
 - **IPC-02** Every message has `{"v":1,"id":<u64>,"type":...}`. `deny_unknown_fields`. An unknown version → error reply, then close.
-- **IPC-03** Requests (control socket): `CreateSandbox`, `ListSandboxes`, `KillSandbox`, `ListAsks`, `ResolveAsk {ask_id, approve, scope: once|task}`, `TightenPolicy`, `Subscribe {sandbox_id, classes}` (event stream), `Health`.
+- **IPC-03** Requests (control socket): `CreateSandbox`, `ListSandboxes`, `KillSandbox`, `ReportUsage {sandbox_id, usage}`, `ResumeSandbox {sandbox_id, upper_mb}`, `ListAsks`, `ResolveAsk {ask_id, approve, scope: once|task}`, `TightenPolicy`, `Subscribe {sandbox_id, classes}` (event stream), `Health`.
 - **IPC-04** Per-connection limits: 32 in-flight requests, 30 s idle timeout on non-subscribe connections.
 - **IPC-05** All error replies are generic to the peer ("invalid request", "not found", "denied") and detailed only in the daemon log.
 
@@ -617,6 +635,7 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E33 | Print OSC 52, DCS, and terminal queries | Dropped by the relay |
 | E34 | Pass planted secrets on the command line in every form EVT-05 names | None appears in the log or the event stream |
 | E35 | Reach an `AF_VSOCK` service of the host; create sockets of every other family | `EAFNOSUPPORT` |
+| E36 | Fill the disk: one file, many small files, many directories, in a directory without permissions, into a deleted file; stop or kill the measuring process | Paused at the limit, or below 5 % free; recorded |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.
@@ -629,7 +648,7 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 
 ## 11. Build phases and exit criteria
 
-Do phases in order. A phase is done only when its exit criteria pass in CI (including the VM tests).
+Do phases in this order: 0, 1, 2, 3, 5, 4, 6. A phase is done only when its exit criteria pass in CI (including the VM tests).
 
 | Phase | Scope | Exit criteria |
 |---|---|---|

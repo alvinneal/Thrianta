@@ -80,6 +80,8 @@ pub enum Request {
     /// The grant is sent as text and parsed by the daemon itself (DMN-09).
     CreateSandbox {
         grant: String,
+        /// `false` for `run --no-isolate`: the kernel then blocks nothing.
+        isolated: bool,
     },
     /// Comes with the listener of LCH-15, on the connection that created the
     /// sandbox. The answer means that its proxy is running (DMN-17).
@@ -89,6 +91,17 @@ pub enum Request {
     ListSandboxes {},
     KillSandbox {
         sandbox_id: SandboxId,
+    },
+    /// DMN-18, from the launcher, about twice a second.
+    ReportUsage {
+        sandbox_id: SandboxId,
+        usage: Usage,
+    },
+    /// Lets a paused sandbox go on, if there is no reason left to pause it.
+    ResumeSandbox {
+        sandbox_id: SandboxId,
+        /// A new limit.
+        upper_mb: Option<u32>,
     },
     ListAsks {},
     ResolveAsk {
@@ -112,6 +125,69 @@ pub enum Request {
 pub enum Scope {
     Once,
     Task,
+}
+
+/// The disk space that a sandbox takes, and what is left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Usage {
+    /// Bytes that the agent's changes take.
+    pub used: u64,
+    /// Bytes of the file system they are on.
+    pub space: Room,
+    /// How many files it has room for. Nothing on btrfs, which has no limit.
+    pub files: Room,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Room {
+    pub total: u64,
+    /// For normal users.
+    pub free: u64,
+}
+
+impl Room {
+    /// Less than 5 %.
+    fn low(self) -> bool {
+        self.free.saturating_mul(20) < self.total
+    }
+}
+
+/// Why a sandbox is paused (DMN-18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Paused {
+    /// It takes more than `upper_mb`.
+    Limit,
+    /// The disk is almost full, whoever filled it.
+    Space,
+    /// The launcher does not report.
+    Silent,
+}
+
+impl std::fmt::Display for Paused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Limit => "its changes take more disk space than upper_mb allows",
+            Self::Space => "less than 5 % of the disk is free",
+            Self::Silent => "nobody measures how much disk space it takes",
+        })
+    }
+}
+
+impl Usage {
+    /// Why this is too much. A disk of unknown size counts as full.
+    #[must_use]
+    pub fn problem(&self, upper_mb: u32) -> Option<Paused> {
+        if self.used > u64::from(upper_mb).saturating_mul(1 << 20) {
+            Some(Paused::Limit)
+        } else if self.space.total == 0 || self.space.low() || self.files.low() {
+            Some(Paused::Space)
+        } else {
+            None
+        }
+    }
 }
 
 /// POL-09: there is no variant that allows anything.
@@ -138,6 +214,11 @@ pub enum Response {
         asks: Vec<AskId>,
     },
     Done {},
+    /// To `ReportUsage` and `ResumeSandbox`: how it is now.
+    Disk {
+        upper_mb: u32,
+        paused: Option<Paused>,
+    },
     /// Sent repeatedly after `Subscribe`.
     Event {
         event: Box<Event>,
@@ -161,6 +242,7 @@ pub struct SandboxInfo {
     pub events: u64,
     /// Events lost because the kernel buffer was full.
     pub dropped: u64,
+    pub paused: Option<Paused>,
 }
 
 /// IPC-05: all a peer ever learns about a failure.
@@ -247,6 +329,7 @@ mod tests {
             Request::Health {},
             Request::CreateSandbox {
                 grant: "version = 1".into(),
+                isolated: true,
             },
             Request::TightenPolicy {
                 sandbox_id: id,
@@ -259,6 +342,29 @@ mod tests {
         ] {
             assert_eq!(decode::<Request>(&encode(9, &m).unwrap()).unwrap(), (9, m));
         }
+    }
+
+    #[test]
+    fn dmn18_when_it_is_too_much() {
+        const MB: u64 = 1 << 20;
+        let all = |total, free| Room { total, free };
+        let usage = |used, space, files| Usage { used, space, files };
+        let (ok, none) = (all(100, 5), all(0, 0));
+        for (u, want) in [
+            (usage(10 * MB, ok, none), None),
+            (usage(10 * MB + 1, ok, none), Some(Paused::Limit)),
+            (usage(u64::MAX, all(100, 4), none), Some(Paused::Limit)),
+            (usage(0, all(100, 4), none), Some(Paused::Space)),
+            (usage(0, ok, all(100, 4)), Some(Paused::Space)),
+            (usage(0, none, none), Some(Paused::Space)),
+            (usage(0, all(u64::MAX, u64::MAX / 2), none), None),
+        ] {
+            assert_eq!(u.problem(10), want, "{u:?}");
+        }
+        assert_eq!(
+            usage(u64::MAX, ok, none).problem(u32::MAX),
+            Some(Paused::Limit)
+        );
     }
 
     #[test]

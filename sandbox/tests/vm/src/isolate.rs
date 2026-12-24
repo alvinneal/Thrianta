@@ -646,21 +646,20 @@ fn a_crash_stays_inside() {
         let inside = calls();
         host();
         let outside = calls();
+        // Without isolation nothing is blocked, and so nothing is hidden.
+        let open = command(&[&["run", "--no-isolate", "--"], &command_line[..]].concat())
+            .output()
+            .unwrap();
+        let not_isolated = calls();
         fs::write(pattern, before.trim()).unwrap();
         assert_eq!(stdout(&o), "(1, 1)\n", "{}", text(&o));
         assert!(
             outside > 0,
             "{new}: the handler does not work; the test proves nothing"
         );
-        // The socket form is a known limit until BPF rules enforce (phase 3).
-        // It must be announced, by doctor and at every start.
-        let warned = text(&o).contains("this system reports crashes");
-        let limit = new.starts_with('@');
-        assert_eq!(
-            (inside > 0, warned),
-            (limit, limit),
-            "{new}: {inside} crashes in the sandbox reached the host"
-        );
+        assert_eq!(inside, 0, "{new}: crashes in the sandbox reached the host");
+        assert!(open.status.success(), "{}", text(&open));
+        assert!(not_isolated > 0, "{new}: `--no-isolate` hid a crash");
     }
     fs::write(pattern, before.trim()).unwrap();
     finish(d);

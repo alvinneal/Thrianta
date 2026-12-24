@@ -120,6 +120,9 @@ pub struct Env {
     pub pass: Vec<String>,
 }
 
+/// 16 TB.
+pub const MAX_UPPER_MB: u32 = 1 << 24;
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
@@ -128,6 +131,8 @@ pub struct Limits {
     pub cpu_pct: u32,
     pub wall_clock_min: u32,
     pub tmp_mb: u32,
+    /// What the agent may add to the project (DMN-18).
+    pub upper_mb: u32,
 }
 
 impl Default for Limits {
@@ -138,6 +143,7 @@ impl Default for Limits {
             cpu_pct: 200,
             wall_clock_min: 120,
             tmp_mb: 1024,
+            upper_mb: 10240,
         }
     }
 }
@@ -548,6 +554,7 @@ impl TaskGrant {
             ("limits.cpu_pct", l.cpu_pct, 1, 100 * 1024),
             ("limits.wall_clock_min", l.wall_clock_min, 1, 7 * 24 * 60),
             ("limits.tmp_mb", l.tmp_mb, 1, 1 << 20),
+            ("limits.upper_mb", l.upper_mb, 1, MAX_UPPER_MB),
         ] {
             if !(min..=max).contains(&value) {
                 return bad(field, "out of range");

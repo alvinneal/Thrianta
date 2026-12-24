@@ -440,11 +440,19 @@ fn program(f: &Facts, c: &mut Checks) {
 
 /// DOC-07: a crash in the sandbox must not reach a service of the host.
 fn crash_handler(f: &Facts, c: &mut Checks) {
+    let bpf = f
+        .lsm
+        .as_deref()
+        .is_some_and(|l| l.split(',').any(|x| x == "bpf"));
     let (status, detail) = match f.crashes_stay_inside {
         Some(true) => (Status::Ok, "crash dumps can be turned off for a sandbox"),
+        Some(false) if bpf => (
+            Status::Ok,
+            "a service on a socket is told about crashes; a kernel rule keeps those in a sandbox from it",
+        ),
         Some(false) => (
             Status::Warn,
-            "a service on a socket is told about crashes, also those in a sandbox",
+            "a service on a socket is told about crashes, and without BPF LSM also about those in a sandbox",
         ),
         None => (Status::Unknown, "cannot read /proc/sys/kernel/core_pattern"),
     };
@@ -682,20 +690,22 @@ mod tests {
     }
 
     #[test]
-    fn doc07_a_crash_handler_on_a_socket_is_a_warning() {
-        for (fact, want) in [
-            (Some(true), Status::Ok),
-            (Some(false), Status::Warn),
-            (None, Status::Unknown),
+    fn doc07_a_crash_handler_on_a_socket_needs_bpf() {
+        let without = Facts {
+            lsm: Some("lockdown,yama".into()),
+            ..good()
+        };
+        for (facts, fact, want) in [
+            (good(), Some(true), Status::Ok),
+            (good(), Some(false), Status::Ok),
+            (without, Some(false), Status::Warn),
+            (good(), None, Status::Unknown),
         ] {
             let r = evaluate(&Facts {
                 crashes_stay_inside: fact,
-                ..good()
+                ..facts
             });
-            assert_eq!(
-                (r.tier, check(&r, "crash_handler").status),
-                (Tier::Full, want)
-            );
+            assert_eq!(check(&r, "crash_handler").status, want, "{fact:?}");
         }
     }
 

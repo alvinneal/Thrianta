@@ -2,6 +2,7 @@
 
 use crate::{
     Shared,
+    disk::Disk,
     log::now,
     place::{self, Proc, Refusal},
     sandboxes::{Meta, Sandbox},
@@ -51,6 +52,7 @@ pub fn create(
     peer_pid: u32,
     peer_uid: u32,
     grant: &str,
+    isolated: bool,
     pidfd: Option<OwnedFd>,
 ) -> Result<(Arc<Sandbox>, Net), CreateError> {
     if peer_uid == 0 {
@@ -71,7 +73,7 @@ pub fn create(
     // The kernel must know the cgroup before a process can be in it.
     shared
         .observer
-        .add(cgroup.id)
+        .add(cgroup.id, isolated)
         .map_err(|e| undo_cgroup(e.into()))?;
     let undo_observe = |e: CreateError| {
         let _ = shared.observer.remove(cgroup.id);
@@ -88,7 +90,10 @@ pub fn create(
         cgroup_id: cgroup.id,
         pid,
         start_time: place::start_time(pid).map_err(|e| undo_observe(e.into()))?,
+        upper_mb: isolated.then_some(grant.limits.upper_mb),
+        paused: None,
     };
+    let disk = Disk::new(meta.upper_mb);
     let sandbox = Arc::new(Sandbox {
         meta,
         cgroup: cgroup.clone(),
@@ -97,6 +102,7 @@ pub fn create(
         kill: false.into(),
         ending: false.into(),
         proxy: Mutex::default(),
+        disk: Mutex::new(disk),
     });
     match shared.sandboxes.insert(sandbox.clone()) {
         Ok(true) => {}

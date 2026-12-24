@@ -16,6 +16,7 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox ls
        thrianta-sandbox events ID
        thrianta-sandbox kill ID
+       thrianta-sandbox resume ID [--upper-mb N]
        thrianta-sandbox diff [ID]
        thrianta-sandbox discard ID
 
@@ -41,6 +42,8 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
   ls            List your running sandboxes.
   events        Print a sandbox's events as JSON, one per line, until it ends.
   kill          End a sandbox and every process in it.
+  resume        Let a sandbox go on that was paused because of disk space, if
+                there is enough now. --upper-mb sets a new limit for it.
   diff          List what the agent added, changed and deleted. Without an ID,
                 list the sandboxes that left changes. Changes nothing.
   discard       Remove a sandbox that has ended, with all its changes.
@@ -61,6 +64,10 @@ fn main() -> ExitCode {
         ["daemon", ..] => return thriantad::main(args.get(1..).unwrap_or_default()),
         ["proxy"] => return thrianta_proxy::main(),
         ["init", ..] => return thrianta_init::main(args.get(1..).unwrap_or_default()),
+        // Internal: started by `run`.
+        [thrianta_run::gauge::ROLE, ..] => {
+            return thrianta_run::gauge::main(args.get(1..).unwrap_or_default());
+        }
         // Internal: `doctor` runs itself again to test in a throwaway process.
         ["__probe-userns"] => return doctor::userns::child(),
         ["__probe-caps", mask, tracepoints] => return doctor::bpf::child(mask, tracepoints),
@@ -80,6 +87,8 @@ fn main() -> ExitCode {
         ["ls"] => sandbox::list(),
         ["events", id] => sandbox::events(id),
         ["kill", id] => sandbox::kill(id),
+        ["resume", id] => sandbox::resume(id, None),
+        ["resume", id, "--upper-mb", mb] => sandbox::resume(id, Some(mb)),
         ["diff"] => sandbox::diff(None),
         ["diff", id] => sandbox::diff(Some(id)),
         ["discard", id] => sandbox::discard(id),

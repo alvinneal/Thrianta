@@ -10,6 +10,7 @@
 mod argv;
 mod cgroup;
 mod create;
+mod disk;
 mod log;
 mod monitor;
 mod place;
@@ -183,7 +184,7 @@ fn listen() -> io::Result<UnixListener> {
 fn prove_programs_run(slice: &Slice, observer: &Observer) -> Result<u64, Box<dyn Error>> {
     let cg = slice.self_test()?;
     if observer.counters(cg.id)?.is_none() {
-        observer.add(cg.id)?;
+        observer.add(cg.id, false)?;
     }
     let mut child = fork_stub(|_, _| u8::from(File::open("/proc/self/status").is_err()))?;
     cg.add(child.pid())?;
@@ -223,6 +224,7 @@ fn reconcile(
                 kept.push(cg.id);
                 let ids = (id, meta.task_id);
                 let agent = sandboxes::find_agent(&meta);
+                let disk = disk::restore(&meta, &cg)?;
                 let sandbox = Arc::new(Sandbox {
                     meta,
                     cgroup: cg,
@@ -231,6 +233,7 @@ fn reconcile(
                     kill: false.into(),
                     ending: false.into(),
                     proxy: Mutex::default(),
+                    disk: Mutex::new(disk),
                 });
                 shared.sandboxes.resume(sandbox.clone());
                 if let Some(socket) = proxies.remove(&id) {

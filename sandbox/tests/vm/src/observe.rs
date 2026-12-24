@@ -86,7 +86,7 @@ pub fn bpf05_to_15_every_operation_is_reported() {
     assert_eq!(start, Start::Loaded);
     let sbx = format!("{SLICE}/sbx-t");
     let id = fs::metadata(&sbx).unwrap().ino();
-    o.add(id).unwrap();
+    o.add(id, false).unwrap();
 
     let w = "/run/ovl";
     for d in ["lower", "upper", "work", "merged"] {

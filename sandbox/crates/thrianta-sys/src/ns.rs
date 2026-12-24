@@ -4,9 +4,10 @@ use crate::pidfd::last_error;
 use rustix::{
     io,
     process::{Pid, Resource, Rlimit, WaitOptions, setrlimit, setsid, waitpid},
-    thread::{self, UnshareFlags},
+    thread::{self, ThreadNameSpaceType, UnshareFlags},
 };
 use std::fs;
+use std::os::fd::AsFd;
 
 /// Moves the calling process into seven new namespaces at once. The pid
 /// namespace is for its children only.
@@ -35,6 +36,14 @@ pub fn map_ids(inside: u32, uid: u32, gid: u32) -> std::io::Result<()> {
     fs::write("/proc/self/setgroups", "deny")?;
     fs::write("/proc/self/uid_map", format!("{inside} {uid} 1"))?;
     fs::write("/proc/self/gid_map", format!("{inside} {gid} 1"))
+}
+
+/// Joins the user namespace that `process` is in. The user who created it has
+/// all capabilities in it: over their own processes and files there, and over
+/// nothing else.
+pub fn join_user_namespace(process: impl AsFd) -> io::Result<()> {
+    thread::move_into_thread_name_spaces(process.as_fd(), ThreadNameSpaceType::USER)?;
+    die_with_parent()
 }
 
 /// No process in this user namespace can create another one, whatever the
@@ -80,7 +89,8 @@ pub fn fork_child(child: impl FnOnce() -> u8) -> io::Result<Pid> {
     }
 }
 
-pub(crate) fn die_with_parent() -> io::Result<()> {
+/// Again after every change of user namespace: that can undo it.
+pub fn die_with_parent() -> io::Result<()> {
     rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL))
 }
 
@@ -108,8 +118,9 @@ pub fn leave_terminal() -> io::Result<()> {
 
 /// A crash must not start the host's crash handler, which runs as root and
 /// would parse what the agent left in memory. The limit is 1 and not 0,
-/// because the kernel ignores 0 when that handler is a program (core(5)). So
-/// the system call filter must keep this limit from being lowered.
+/// because the kernel ignores 0 when that handler is a program (core(5);
+/// measured, see DECISIONS). So the system call filter must keep this limit
+/// from being lowered.
 pub fn no_core_dumps() -> io::Result<()> {
     let one = Some(1);
     setrlimit(
@@ -123,7 +134,8 @@ pub fn no_core_dumps() -> io::Result<()> {
 
 /// LCH-17: whether [`no_core_dumps`] is enough here. Since Linux 6.16 the handler can
 /// also listen on a socket (`core_pattern` starts with `@`), and then the
-/// kernel does not look at the limit at all.
+/// kernel does not look at the limit at all. There a BPF program stops it
+/// (`thr_crash_socket`).
 pub fn crashes_stay_inside() -> std::io::Result<bool> {
     let pattern = fs::read("/proc/sys/kernel/core_pattern")?;
     Ok(!pattern.starts_with(b"@"))

@@ -3,7 +3,7 @@
 //! recorded before the record that it ended.
 
 use crate::{
-    Shared,
+    Shared, disk,
     log::{now, now_ns},
     proxy,
     sandboxes::Sandbox,
@@ -149,6 +149,9 @@ pub fn run(shared: &Shared) -> Result<(), BpfError> {
         }
         if synced.elapsed() >= Duration::from_secs(1) {
             m.report_losses(&live);
+            for s in &live {
+                disk::watch(shared, s);
+            }
             shared.log.sync();
             if let Err(e) = shared.observer.check() {
                 // Stop: the next start loads them again, and ends the

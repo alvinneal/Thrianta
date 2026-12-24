@@ -1,9 +1,10 @@
-//! `run`, `ls`, `events`, `kill`, `diff` and `discard`.
+//! `run`, `ls`, `events`, `kill`, `resume`, `diff` and `discard`.
 
 use crate::print;
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 use thrianta_common::{
     escape::{ascii_json, escape, escape_str},
+    grant::MAX_UPPER_MB,
     ipc::{Request, Response},
 };
 use thrianta_run::{Client, Snapshot, Task, What, read_grant, run_observed};
@@ -82,12 +83,14 @@ pub fn list() -> Result<ExitCode, String> {
     };
     for s in sandboxes {
         print(&format!(
-            "{}  uid {}  {}  {} events, {} lost\n",
+            "{}  uid {}  {}  {} events, {} lost{}\n",
             s.sandbox_id,
             s.uid,
             escape_str(&s.agent),
             s.events,
-            s.dropped
+            s.dropped,
+            s.paused
+                .map_or(String::new(), |why| format!("  PAUSED: {why}"))
         ));
     }
     Ok(ExitCode::SUCCESS)
@@ -113,6 +116,34 @@ pub fn kill(id: &str) -> Result<ExitCode, String> {
     let sandbox_id = id.parse().map_err(|_| "that is not a sandbox id")?;
     match ask(&Request::KillSandbox { sandbox_id })? {
         Response::Done {} => Ok(ExitCode::SUCCESS),
+        _ => Err("unexpected answer from the daemon".into()),
+    }
+}
+
+/// DMN-18
+pub fn resume(id: &str, upper_mb: Option<&str>) -> Result<ExitCode, String> {
+    let sandbox_id = id.parse().map_err(|_| "that is not a sandbox id")?;
+    let upper_mb = match upper_mb.map(str::parse) {
+        None => None,
+        Some(Ok(n)) if (1..=MAX_UPPER_MB).contains(&n) => Some(n),
+        Some(_) => {
+            return Err(format!(
+                "--upper-mb takes a number from 1 to {MAX_UPPER_MB}"
+            ));
+        }
+    };
+    let request = Request::ResumeSandbox {
+        sandbox_id,
+        upper_mb,
+    };
+    match ask(&request)? {
+        Response::Disk { paused: None, .. } => Ok(ExitCode::SUCCESS),
+        Response::Disk {
+            paused: Some(why),
+            upper_mb,
+        } => Err(format!(
+            "it stays paused: {why}. Its limit is {upper_mb} MB"
+        )),
         _ => Err("unexpected answer from the daemon".into()),
     }
 }

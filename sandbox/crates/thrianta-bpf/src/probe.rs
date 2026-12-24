@@ -14,7 +14,7 @@ struct Aligned<T: ?Sized>(T);
 static OBJECT: &Aligned<[u8]> = &Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/probe.bpf.o")));
 
 /// The hooks spec §5.3 relies on.
-pub const SPEC_HOOKS: [&str; 19] = [
+pub const SPEC_HOOKS: [&str; 20] = [
     "file_open",
     "inode_create",
     "inode_mkdir",
@@ -26,6 +26,7 @@ pub const SPEC_HOOKS: [&str; 19] = [
     "inode_setattr",
     "bprm_check_security",
     "socket_connect",
+    "socket_create",
     "sb_mount",
     "move_mount",
     "sb_pivotroot",

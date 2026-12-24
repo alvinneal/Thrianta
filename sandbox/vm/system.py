@@ -222,18 +222,35 @@ print("certificates:", max(c.cert_store_stats()["x509_ca"], len(by_name)))""")
                    "SYSLOG_IDENTIFIER=(coredump-worker)")[1] + root("sh", "-c", "cat /var/log/apport.log 2>/dev/null")[1]
         return log.count("terminated abnormally") + log.count("called for"), log.count("dumped core") + log.count("wrote report")
 
-    if pattern[0] in "|@":
+    def core_files():
+        return set(root("find", os.path.expanduser("~"), "/var/lib/systemd/coredump", "/var/lib/apport", "/var/crash", "-type", "f",
+                        "(", "-name", "core*", "-o", "-name", "*.crash", ")")[1].splitlines())
+
+    def crash(limit):
+        """A crash outside of a sandbox, with this RLIMIT_CORE. What the handler does then."""
+        told, read = crashes()
+        sh("python3", "-I", "-c", f"import os, resource; resource.setrlimit(resource.RLIMIT_CORE, ({limit}, {limit})); os.abort()")
+        time.sleep(3)
+        now = crashes()
+        return now[0] - told, now[1] - read
+
+    handled = pattern[0] in "|@"
+    if handled:
         told, read = crashes()
         sh("python3", "-I", "-c", "import os; os.abort()")
         check("a crash outside of a sandbox is handled", wait(lambda: crashes() == (told + 1, read + 1), 30), [crashes(), told, read])
-        code, out = run("python3", "-I", "-c", "import os; os.abort()")
-        time.sleep(3)
-        # Over a socket it is told, a known limit until BPF rules enforce, and `run` says so.
-        socket = pattern.startswith("@")
-        now = crashes()
-        check("the memory of a crash inside is not read", code == 134 and now[1] == read + 1, [code, out, now, told, read])
-        check("its handler is not told, or this is announced", (now[0] > told + 1) == socket and socket == ("this system reports crashes" in out), [out, now, told])
-        check("doctor knows", doctor(PROGRAM)["crash_handler"] == ("warn" if socket else "ok"))
+        # Why the sandbox uses 1 and not 0: with 0, a program is started all the same.
+        zero, one = crash(0), crash(1)
+        print(f"MEASURED crashes with RLIMIT_CORE=0: handler told of {zero[0]}, memory read of {zero[1]}; with 1: {one[0]} and {one[1]}")
+        if pattern[0] == "|":
+            check("only a limit of 1 keeps a program from being told", zero[0] > 0 and one == (0, 0), [zero, one])
+    files, (told, read) = core_files(), crashes()
+    code, out = run("python3", "-I", "-c", "import os; os.abort()")
+    time.sleep(3)
+    now = crashes()
+    check("a crash inside is not reported to this system", code == 134 and now == (told, read), [code, out, now, told, read])
+    check("it leaves no core file", core_files() == files, core_files() - files)
+    check("doctor knows", doctor(PROGRAM)["crash_handler"] == "ok")
     print("crashes go to:", pattern)
     new = denials()[int(open(f"{T}/refused-before").read()):]
     check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
@@ -325,6 +342,29 @@ if os.fork() == 0:
 print("killed by", os.wait()[1])""", cwd=PROJECT)
     check("neither /tmp nor memory grow past their limits", code == 0 and "No space left on device" in out and "killed by 9" in out, out)
     check("the log says why", wait(lambda: "memory limit" in end()), end())
+
+    # E36, from a directory that the agent has locked, and into a file without a name.
+    open(grant, "a").write("upper_mb = 60\n")
+    paused = lambda: "PAUSED" in sandboxes()
+    for how in ("os.mkdir('d'); f = open('d/big', 'wb', 0); os.chmod('d', 0); os.chmod('.', 0)", "f = open('big', 'wb', 0); os.unlink('big')"):
+        p = start(f"import os, time\n{how}\nprint('ready', flush=True)\nwhile True: f.write(bytes(1 << 20)); time.sleep(.01)")
+        check("an agent starts to fill the disk", p.stdout.readline() == "ready\n")
+        id = sandboxes().split()[0]
+        check("it is paused", wait(paused), sandboxes())
+        frozen = [e["target"]["other"]["detail"]["text"] for e in events() if e["class"] == "sandbox.frozen"]
+        check("and this is in the log", frozen and " MB of 60," in frozen[-1], frozen)
+        print("MEASURED", frozen[-1:])
+        code, out = sh("thrianta-sandbox", "resume", id)
+        check("it does not go on while it takes too much", code == 1 and "stays paused" in out, out)
+        root("systemctl", "restart", "thriantad")
+        check("a restart changes nothing", wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0) and paused(), sandboxes())
+        # The measuring process has to find the new daemon first.
+        code, out = wait(lambda: (r := sh("thrianta-sandbox", "resume", id, "--upper-mb", "200"))[0] == 0 and r) or (1, "timeout")
+        check("the user can raise the limit", code == 0, out)
+        check("up to which it goes on", wait(paused), sandboxes())
+        check("and it can be ended", sh("thrianta-sandbox", "kill", id)[0] == 0 and p.wait(20) == 137)
+        said = p.communicate()[1]
+        check("the user was told", said.count("the agent is PAUSED") == 2 and f"resume {id} --upper-mb" in said, said)
 
     mounts = open("/proc/self/mounts").read()
     p = start("print('ready', flush=True); import time; time.sleep(1000)")

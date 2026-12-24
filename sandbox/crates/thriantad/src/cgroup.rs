@@ -146,6 +146,17 @@ impl Cgroup {
         gone_is_fine(write(&self.path.join("cgroup.kill"), "1"))
     }
 
+    /// DMN-18. Stops everything inside, or lets it go on. Killing works on a
+    /// frozen cgroup, too.
+    pub fn freeze(&self, yes: bool) -> io::Result<()> {
+        let value = if yes { "1" } else { "0" };
+        gone_is_fine(write(&self.path.join("cgroup.freeze"), value))
+    }
+
+    pub fn is_frozen(&self) -> io::Result<bool> {
+        Ok(fs::read_to_string(self.path.join("cgroup.freeze"))?.trim() != "0")
+    }
+
     /// Kills everything inside and waits until it is gone.
     pub fn kill_and_wait(&self) -> io::Result<()> {
         self.kill()?;

@@ -112,9 +112,17 @@ impl Pump {
     }
 }
 
-/// Runs until `stub` has ended and all its output is written. Returns the
-/// signal, if one asked to stop before that.
-pub fn relay(ends: Ends, stub: &PidFd) -> io::Result<Option<i32>> {
+/// Why the sandbox must end before the agent does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    Signal(i32),
+    /// Nobody measures its disk space any more (LCH-18).
+    Unmeasured,
+}
+
+/// Runs until `stub` has ended and all its output is written, or until there
+/// is a reason to stop before that. `gauge` closes when that process ends.
+pub fn relay(ends: Ends, stub: &PidFd, gauge: impl AsFd) -> io::Result<Option<Stopped>> {
     let signals = Signals::take(&[SIGWINCH, SIGTERM, SIGHUP, SIGINT, SIGQUIT])?;
     let users = tty::standard();
     let terminals = tty::which();
@@ -155,7 +163,7 @@ pub fn relay(ends: Ends, stub: &PidFd) -> io::Result<Option<i32>> {
             ..Pump::new(End::Sandbox(control), End::Users(screen))
         });
     }
-    let result = run(&mut pumps, &signals, stub, || {
+    let result = run(&mut pumps, &signals, stub, gauge.as_fd(), || {
         if let Some((screen, control)) = &window {
             let _ = tty::copy_size(screen, control);
         }
@@ -174,8 +182,9 @@ fn run(
     pumps: &mut Vec<Pump>,
     signals: &Signals,
     stub: &PidFd,
+    gauge: BorrowedFd<'_>,
     resized: impl Fn(),
-) -> io::Result<Option<i32>> {
+) -> io::Result<Option<Stopped>> {
     const NOW: Timespec = Timespec {
         tv_sec: 0,
         tv_nsec: 0,
@@ -188,6 +197,7 @@ fn run(
         fds.extend(pumps.iter().map(Pump::waits_for));
         if !ended {
             fds.push(PollFd::new(stub, PollFlags::IN));
+            fds.push(PollFd::new(&gauge, PollFlags::IN));
         }
         let events = match poll(&mut fds, (!wait).then_some(&NOW)) {
             Ok(n) => n,
@@ -207,7 +217,7 @@ fn run(
 
         while let Some(signal) = signals.next()? {
             if signal != SIGWINCH {
-                return Ok(Some(signal));
+                return Ok(Some(Stopped::Signal(signal)));
             }
             resized();
         }
@@ -223,6 +233,10 @@ fn run(
         if !ended && ready.next().unwrap_or(false) {
             ended = true;
             pumps.retain(|p| !p.is_input());
+        }
+        // It also ends when the stub does, which may show a moment later.
+        if !ended && ready.next().unwrap_or(false) && stub.alive()? {
+            return Ok(Some(Stopped::Unmeasured));
         }
     }
 }

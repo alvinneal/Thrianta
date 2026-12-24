@@ -4,6 +4,7 @@ use crate::{
     Shared,
     cgroup::in_slice,
     create::{CreateError, create},
+    disk,
     log::lock,
     place::{ByPid as _, Handle, Proc},
     proxy,
@@ -28,8 +29,9 @@ use thrianta_sys::{fdstream::FdStream, pidfd::PidFd};
 /// is never more than one in flight.
 const IDLE: Duration = Duration::from_secs(30);
 const SEND: Duration = Duration::from_secs(10);
-const MAX_CONNECTIONS: usize = 128;
-const MAX_PER_USER: usize = 32;
+/// Every running sandbox has one, for its reports (DMN-18).
+const MAX_CONNECTIONS: usize = 384;
+const MAX_PER_USER: usize = 96;
 
 /// Open connections by uid (SEC-19).
 #[derive(Default)]
@@ -222,28 +224,32 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
             }
         }
         let answer = match request {
-            Request::CreateSandbox { grant } => match create(shared, pid, peer.uid, &grant, fd) {
-                Ok(created) => {
-                    let answer = Response::Created {
-                        sandbox_id: created.0.meta.sandbox_id,
-                        cgroup: created.0.cgroup.name.clone(),
-                    };
-                    without_network = Some(created);
-                    answer
+            Request::CreateSandbox { grant, isolated } => {
+                match create(shared, pid, peer.uid, &grant, isolated, fd) {
+                    Ok(created) => {
+                        let answer = Response::Created {
+                            sandbox_id: created.0.meta.sandbox_id,
+                            cgroup: created.0.cgroup.name.clone(),
+                        };
+                        without_network = Some(created);
+                        answer
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "thriantad: sandbox for uid {}: {}",
+                            peer.uid,
+                            escape_str(&e.to_string())
+                        );
+                        let error = match e {
+                            CreateError::Grant(_) | CreateError::NoPidfd => {
+                                PeerError::InvalidRequest
+                            }
+                            _ => PeerError::Denied,
+                        };
+                        Response::Error { error }
+                    }
                 }
-                Err(e) => {
-                    eprintln!(
-                        "thriantad: sandbox for uid {}: {}",
-                        peer.uid,
-                        escape_str(&e.to_string())
-                    );
-                    let error = match e {
-                        CreateError::Grant(_) | CreateError::NoPidfd => PeerError::InvalidRequest,
-                        _ => PeerError::Denied,
-                    };
-                    Response::Error { error }
-                }
-            },
+            }
             Request::SetListener { sandbox_id } => {
                 let of = without_network.take();
                 let of = of.filter(|(s, _)| s.meta.sandbox_id == sandbox_id);
@@ -303,6 +309,19 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
             }
             Response::Done {}
         }
+        Request::ReportUsage { sandbox_id, usage } => {
+            match shared.sandboxes.get(*sandbox_id, peer.uid) {
+                Some(s) => disk::report(shared, &s, *usage),
+                None => error(PeerError::NotFound),
+            }
+        }
+        Request::ResumeSandbox {
+            sandbox_id,
+            upper_mb,
+        } => match shared.sandboxes.get(*sandbox_id, peer.uid) {
+            Some(s) => disk::resume(shared, &s, *upper_mb),
+            None => error(PeerError::NotFound),
+        },
         Request::ListAsks {} => Response::Asks { asks: vec![] },
         Request::ResolveAsk { .. } => error(PeerError::NotFound),
         // Phase 3. Must not look as if it had been applied.
@@ -327,6 +346,7 @@ fn info(shared: &Shared, s: &crate::sandboxes::Sandbox) -> SandboxInfo {
         created: s.meta.created,
         events: counters.emitted,
         dropped: counters.dropped,
+        paused: lock(&s.disk).paused,
     }
 }
 

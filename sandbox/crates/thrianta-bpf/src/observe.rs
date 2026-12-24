@@ -1,11 +1,13 @@
-//! Loads the observe-only programs, pins them, and finds them again after a
+//! Loads the programs, pins them, and finds them again after a
 //! daemon restart (DMN-03).
 
 use crate::{BpfError, PIN_ROOT, unload};
 use libbpf_rs::{
-    Link, MapCore as _, MapFlags, MapHandle, ObjectBuilder, RingBuffer, RingBufferBuilder,
+    Link, MapCore as _, MapFlags, MapHandle, ObjectBuilder, PrintLevel, RingBuffer,
+    RingBufferBuilder,
     btf::{Btf, types::Func},
     query::LinkTypeInfo,
+    set_print,
 };
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -26,7 +28,7 @@ static OBJECT: &Aligned<[u8]> =
 const SANDBOXES: &str = "thr_sandboxes";
 const EVENTS: &str = "thr_events";
 /// Programs in `observe.bpf.c` that every kernel can run.
-const PROGRAMS: usize = 31;
+const PROGRAMS: usize = 32;
 /// Programs for hooks that only newer kernels have, with the hook.
 const OPTIONAL: [(&str, &str); 2] = [
     ("thr_set_acl", "bpf_lsm_inode_set_acl"),
@@ -165,7 +167,12 @@ impl Observer {
                 prog.set_autoload(true);
             }
         }
-        let mut obj = obj.load()?;
+        // `libbpf: Invalid argument` alone says nothing about what a kernel
+        // did not like.
+        set_print(Some((PrintLevel::Warn, |_, text| eprint!("{text}"))));
+        let loaded = obj.load();
+        set_print(None);
+        let mut obj = loaded?;
         for mut map in obj.maps_mut() {
             let path = dir.join(map.name());
             map.pin(path)?;
@@ -193,11 +200,16 @@ impl Observer {
     }
 
     /// Starts observing a cgroup. Must happen before a process enters it.
-    pub fn add(&self, cgroup: u64) -> Result<(), BpfError> {
-        // struct sandbox: five numbers, all zero.
+    /// Without `isolated`, nothing at all is blocked in it.
+    pub fn add(&self, cgroup: u64, isolated: bool) -> Result<(), BpfError> {
+        // struct sandbox: five numbers, all zero, and the flags.
+        let mut value = [0; 48];
+        if let Some(flags) = value.last_chunk_mut() {
+            *flags = u64::from(isolated).to_ne_bytes();
+        }
         Ok(self
             .sandboxes
-            .update(&cgroup.to_ne_bytes(), &[0; 40], MapFlags::NO_EXIST)?)
+            .update(&cgroup.to_ne_bytes(), &value, MapFlags::NO_EXIST)?)
     }
 
     /// Also fine if it is not observed any more, so it can be repeated.

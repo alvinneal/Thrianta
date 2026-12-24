@@ -664,13 +664,13 @@ fn malformed_input() {
     );
     assert!(send(&frame(tighten.as_bytes())).contains("denied"));
     // SEC-19: root is limited too, and slots are given back.
-    let held: Vec<_> = (0..40)
+    let held: Vec<_> = (0..100)
         .map(|_| UnixStream::connect(SOCKET).unwrap())
         .collect();
     sleep(Duration::from_millis(200));
     assert!(
         !as_root(&["ls"]).status.success(),
-        "the 33rd connection of a user"
+        "the 97th connection of a user"
     );
     assert!(
         cli(USER, &["ls"]).output().unwrap().status.success(),
@@ -891,6 +891,7 @@ pub fn hostile() -> ExitCode {
     let ask = |grant: &str, fd: Option<&PidFd>| {
         let r = Request::CreateSandbox {
             grant: grant.into(),
+            isolated: true,
         };
         match Client::connect()
             .unwrap()
@@ -911,6 +912,7 @@ pub fn hostile() -> ExitCode {
             let f = fs::File::open("/dev/null").unwrap();
             let r = Request::CreateSandbox {
                 grant: GRANT.into(),
+                isolated: true,
             };
             let e = Client::connect()
                 .unwrap()

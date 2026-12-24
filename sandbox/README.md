@@ -30,6 +30,7 @@ of the group `thrianta`.
     thrianta-sandbox ls
     thrianta-sandbox events ID           # JSON lines, live
     thrianta-sandbox kill ID
+    thrianta-sandbox resume ID           # after a pause because of disk space
     thrianta-sandbox diff                # sandboxes that left changes
     thrianta-sandbox diff ID             # what the agent changed
     thrianta-sandbox discard ID          # delete that
@@ -45,6 +46,10 @@ Its home (256 MB) and `/tmp` (1 GB, `tmp_mb` in a grant) are empty and disappear
 at the end. If a large project's package cache does not fit into the home, put it
 into `/tmp`, for example with `npm ci --cache /tmp/npm`. `ps aux`, `free` and
 `uptime` do not work, as the sandbox does not show the machine's memory and load.
+
+What it changes in the project can take 10 GB (`upper_mb` in a grant). At that
+limit, or when less than 5 % of your disk is free, the agent is paused, and
+nothing is lost. `run` then says how to let it go on or end it.
 
 Tools from your home directory are shown, read-only, only if a grant names them:
 
@@ -103,6 +108,7 @@ Debian and Arch systems. The agent cannot
 - type into your terminal, fill your clipboard, or make the terminal answer;
 - gain privileges, mount, load kernel code, or use the kernel interfaces that
   attackers prefer (`io_uring`, `bpf`, user namespaces, keys, unusual sockets);
+- fill your disk, or make your system read what is in a crashed program;
 - keep running when you, the launcher or the daemon's kill command end it.
 
 ## What it will not protect against
@@ -121,12 +127,12 @@ The first three will always be true. Later phases improve the others.
   on the same CDN. The proxy sees only the allowed name.
 - **Data sent to the model.** Everything the agent reads can go to its model
   provider's API.
-- **Being told about a crash.** On systems where a service receives crash reports
-  on a socket (Arch today), that service hears of crashes in the sandbox. `run`
-  and `doctor` say when this is so.
 - **Protocols other than HTTP and TLS through a proxy.** Tools that ignore the
   proxy settings, such as `git` over ssh, have no network.
-- **Filling your disk.** What the agent writes into the project is not limited.
+- **Filling your disk quickly.** The limit is checked about twice a second, and a
+  fast disk takes a few GB in that time. An agent that tries hard can also hide
+  some of what it uses from the count, but not from the check that 5 % of the
+  disk stay free.
 - **Reading its own API key**, if you pass one in with `env.pass`.
 
 ## Develop
