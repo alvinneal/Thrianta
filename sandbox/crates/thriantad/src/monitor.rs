@@ -184,6 +184,8 @@ impl Monitor<'_> {
 
     fn write_one(&mut self, s: &Sandbox, e: KernelEvent) {
         let exe = self.processes.exe(&e);
+        // From here on, `e.argv` must not be used (SEC-12).
+        let recorded = self.shared.argv_key.record(&e);
         let (sandbox_id, task_id) = s.ids();
         self.shared.log.record(Event {
             v: EVENT_VERSION,
@@ -202,14 +204,15 @@ impl Monitor<'_> {
                 tgid: e.tgid,
                 uid: e.uid,
                 exe,
-                argv: e.argv,
+                argv: recorded.argv,
+                argv_hash: recorded.hash,
                 start_time: e.start_time,
             }),
             target: Some(e.target),
             decision: Decision::Observed,
             rule_id: None,
             severity: severity(e.class),
-            flags: e.flags,
+            flags: recorded.flags,
         });
     }
 
@@ -338,11 +341,13 @@ mod tests {
             target: Target::File {
                 path: Some(path.as_bytes().into()),
                 other_path: None,
+                xattr: None,
                 dev: 0,
                 ino: 0,
                 mode: 0,
             },
             argv: vec![],
+            raw_argv: vec![],
         }
     }
 

@@ -4,6 +4,7 @@
 use crate::{BpfError, PIN_ROOT, unload};
 use libbpf_rs::{
     Link, MapCore as _, MapFlags, MapHandle, ObjectBuilder, RingBuffer, RingBufferBuilder,
+    btf::{Btf, types::Func},
     query::LinkTypeInfo,
 };
 use sha2::{Digest as _, Sha256};
@@ -24,8 +25,13 @@ static OBJECT: &Aligned<[u8]> =
 
 const SANDBOXES: &str = "thr_sandboxes";
 const EVENTS: &str = "thr_events";
-/// Programs in `observe.bpf.c`. A missing pin means a load was interrupted.
-const PROGRAMS: usize = 27;
+/// Programs in `observe.bpf.c` that every kernel can run.
+const PROGRAMS: usize = 30;
+/// Programs for hooks that only newer kernels have, with the hook.
+const OPTIONAL: [(&str, &str); 2] = [
+    ("thr_set_acl", "bpf_lsm_inode_set_acl"),
+    ("thr_remove_acl", "bpf_lsm_inode_remove_acl"),
+];
 const CGROUP_PROGRAMS: [&str; 4] = [
     "thr_connect4",
     "thr_connect6",
@@ -45,6 +51,18 @@ pub struct Observer {
     events: MapHandle,
     dir: PathBuf,
     slice_id: u64,
+    /// How many must be attached. Fewer pins mean an interrupted load.
+    programs: usize,
+}
+
+/// The optional programs that this kernel can run.
+fn optional() -> Result<Vec<&'static str>, BpfError> {
+    let btf = Btf::from_vmlinux()?;
+    Ok(OPTIONAL
+        .iter()
+        .filter(|(_, hook)| btf.type_by_name::<Func<'_>>(hook).is_some())
+        .map(|(program, _)| *program)
+        .collect())
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -108,7 +126,7 @@ impl Observer {
             }
             count = count.saturating_add(1);
         }
-        if count != PROGRAMS {
+        if count != self.programs {
             return Err(BpfError::Other("not every program is pinned"));
         }
         Ok(())
@@ -122,6 +140,7 @@ impl Observer {
         Ok(Self {
             dir: dir.into(),
             slice_id,
+            programs: PROGRAMS.saturating_add(optional()?.len()),
             sandboxes: MapHandle::from_pinned_path(dir.join(SANDBOXES))?,
             events: MapHandle::from_pinned_path(dir.join(EVENTS))?,
         })
@@ -139,14 +158,20 @@ impl Observer {
         mkdir(&dir.join("links"))?;
         let mut obj = ObjectBuilder::default()
             .debug(false)
-            .open_memory(&OBJECT.0)?
-            .load()?;
+            .open_memory(&OBJECT.0)?;
+        let optional = optional()?;
+        for mut prog in obj.progs_mut() {
+            if prog.name().to_str().is_some_and(|n| optional.contains(&n)) {
+                prog.set_autoload(true);
+            }
+        }
+        let mut obj = obj.load()?;
         for mut map in obj.maps_mut() {
             let path = dir.join(map.name());
             map.pin(path)?;
         }
         let mut count: usize = 0;
-        for prog in obj.progs_mut() {
+        for prog in obj.progs_mut().filter(|p| p.autoload()) {
             let is_cgroup = prog
                 .name()
                 .to_str()
@@ -160,10 +185,11 @@ impl Observer {
             link.pin(pin)?;
             count = count.saturating_add(1);
         }
-        if count != PROGRAMS {
+        let loaded = Self::open(dir, slice)?;
+        if count != loaded.programs {
             return Err(BpfError::Other("unexpected number of programs"));
         }
-        Self::open(dir, slice)
+        Ok(loaded)
     }
 
     /// Starts observing a cgroup. Must happen before a process enters it.

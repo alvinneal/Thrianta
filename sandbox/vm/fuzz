@@ -7,7 +7,7 @@ cd /src/fuzz
 export CARGO_NET_OFFLINE=true
 cargo fuzz build --sanitizer none --target-dir /target/fuzz || exit 1
 bad=0 pids=
-for t in grant ipc escape kernel; do
+for t in grant ipc escape kernel redact; do
   mkdir -p "/target/corpus/$t" "/target/artifacts/$t"
   /target/fuzz/x86_64-unknown-linux-gnu/release/$t "/target/corpus/$t" -max_total_time="$1" \
     -artifact_prefix="/target/artifacts/$t/" -max_len=5000 -len_control=0 >"/tmp/$t.log" 2>&1 &

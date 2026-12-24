@@ -10,3 +10,4 @@ pub mod grant;
 pub mod id;
 pub mod ipc;
 pub mod kernel;
+pub mod redact;

@@ -10,7 +10,8 @@ use crate::{
 };
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-const ABI: u16 = 1;
+/// `THR_ABI`. Records of any other version are refused.
+pub const ABI: u16 = 2;
 const HEADER: usize = 56;
 const PATH: usize = 512;
 const PATH_ROOM: usize = 768;
@@ -19,6 +20,8 @@ const FILE2: usize = 1624;
 const EXEC: usize = 4952;
 const NET: usize = 192;
 const MISC: usize = 136;
+/// The operation whose second "path" is the attribute's name.
+const SET_XATTR: u8 = 20;
 /// Spec §6.
 const MAX_ARGS: usize = 16;
 
@@ -40,8 +43,10 @@ pub struct KernelEvent {
     pub ppid: u32,
     pub uid: u32,
     pub target: Target,
-    /// Only for a completed exec.
+    /// Only for a completed exec. **May contain secrets** (EVT-05).
     pub argv: Vec<RawBytes>,
+    /// The same as the kernel recorded it, before arguments were left out.
+    pub raw_argv: Vec<u8>,
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -112,17 +117,23 @@ pub fn decode(raw: &[u8]) -> Result<KernelEvent, BadRecord> {
         return Err(BadRecord);
     }
     let mut flags = Flags::from_bits(r.u32(4)?).ok_or(BadRecord)?;
-    let mut argv = Vec::new();
+    let (mut argv, mut raw_argv) = (Vec::new(), Vec::new());
     let target = match kind {
         1..=3 => {
-            let other_path = if kind == 2 { r.path(FILE)? } else { None };
+            let mut other_path = if kind == 2 { r.path(FILE)? } else { None };
+            let xattr = if r.u8(3)? == SET_XATTR {
+                other_path.take()
+            } else {
+                None
+            };
             if kind == 3 {
                 let len = usize::try_from(r.u32(FILE)?).map_err(|_| BadRecord)?;
                 if len >= 4096 {
                     return Err(BadRecord);
                 }
                 let cut;
-                (argv, cut) = split_argv(r.bytes(FILE.saturating_add(4), len)?);
+                raw_argv = r.bytes(FILE.saturating_add(4), len)?.to_vec();
+                (argv, cut) = split_argv(&raw_argv);
                 if cut {
                     flags = flags.with(Flags::TRUNCATED_ARGV);
                 }
@@ -130,6 +141,7 @@ pub fn decode(raw: &[u8]) -> Result<KernelEvent, BadRecord> {
             Target::File {
                 path: r.path(72)?,
                 other_path,
+                xattr,
                 dev: user_dev(r.u32(64)?),
                 ino: r.u64(HEADER)?,
                 mode: r.u32(68)?,
@@ -151,6 +163,7 @@ pub fn decode(raw: &[u8]) -> Result<KernelEvent, BadRecord> {
         uid: r.u32(52)?,
         target,
         argv,
+        raw_argv,
     })
 }
 
@@ -166,7 +179,7 @@ fn class(op: u8) -> Result<EventClass, BadRecord> {
         7 => C::FileUnlink,
         8 => C::FileRmdir,
         9 => C::FileRename,
-        10 => C::FileSetattr,
+        10 | SET_XATTR => C::FileSetattr,
         11 => C::ProcExec,
         12 => C::ProcExit,
         13 => C::ProcPtrace,
@@ -257,7 +270,7 @@ mod tests {
 
     fn record(kind: u8, op: u8, size: usize) -> Vec<u8> {
         let mut r = vec![0u8; size];
-        r[..2].copy_from_slice(&1u16.to_ne_bytes());
+        r[..2].copy_from_slice(&ABI.to_ne_bytes());
         r[2] = kind;
         r[3] = op;
         r[40..44].copy_from_slice(&7u32.to_ne_bytes());
@@ -288,6 +301,18 @@ mod tests {
             (path.unwrap().0, other_path.unwrap().0),
             (b"/a/old\xff".to_vec(), b"/a/new".to_vec())
         );
+    }
+
+    #[test]
+    fn bpf08a_attribute_names() {
+        let mut r = record(2, 20, FILE2);
+        put_path(&mut r, FILE, 0, b"user.x");
+        let e = decode(&r).unwrap();
+        assert_eq!(e.class, EventClass::FileSetattr);
+        assert!(matches!(
+            e.target,
+            Target::File { path: None, other_path: None, xattr: Some(x), .. } if x.0 == b"user.x"
+        ));
     }
 
     #[test]

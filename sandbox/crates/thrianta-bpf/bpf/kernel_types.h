@@ -54,6 +54,7 @@ struct dentry {
 
 struct vfsmount {
 	struct dentry *mnt_root;
+	struct super_block *mnt_sb;
 };
 
 struct mnt_namespace;
@@ -92,6 +93,7 @@ struct mm_struct {
 
 struct fs_struct {
 	struct path root;
+	struct path pwd;
 };
 
 struct kernfs_node {
@@ -126,6 +128,19 @@ struct sock {
 
 struct socket {
 	struct sock *sk;
+};
+
+struct sockaddr_un {
+	char sun_path[108];
+};
+
+struct unix_address {
+	int len;
+	struct sockaddr_un name[];
+};
+
+struct unix_sock {
+	struct unix_address *addr;
 };
 
 #pragma clang attribute pop

@@ -377,6 +377,49 @@ SEC("lsm/path_symlink") int thr_path_symlink(__u64 *ctx)
 	return report2(OP_SYMLINK, P(0), D(1), 0, 0, (const char *)ctx[2]);
 }
 
+/*
+ * BPF-08a. The hooks get no mount, so the path is looked for below the mounts
+ * of the working directory and of the root. If it is found, it does lead to
+ * this file. If not, the device and inode numbers still identify the file.
+ */
+static __always_inline int report_xattr(struct dentry *dentry, const char *name)
+{
+	struct task_struct *t = (void *)bpf_get_current_task();
+	struct super_block *sb = BPF_CORE_READ(dentry, d_sb);
+	struct vfsmount *mnt;
+	__u64 id;
+	struct sandbox *s = current_sandbox(&id);
+	struct thr_file2 *e;
+	long n;
+
+	if (!s)
+		return 0;
+	e = RESERVE(s, struct thr_file2);
+	if (!e)
+		return 0;
+	fill(&e->f.h, THR_FILE2, OP_XATTR, id);
+	inode_facts(&e->f, BPF_CORE_READ(dentry, d_inode));
+	mnt = BPF_CORE_READ(t, fs, pwd.mnt);
+	if (BPF_CORE_READ(mnt, mnt_sb) != sb)
+		mnt = BPF_CORE_READ(t, fs, root.mnt);
+	e->f.path.off = 0;
+	e->f.path.len = 0;
+	if (BPF_CORE_READ(mnt, mnt_sb) == sb)
+		walk(&e->f.path, &e->f.h.flags, mnt, dentry);
+	else
+		e->f.h.flags |= F_TRUNCATED_PATH;
+	n = bpf_probe_read_kernel_str(e->other.buf, PATH_MAX_LEN, name);
+	e->other.off = 0;
+	e->other.len = n > 0 ? n - 1 : 0;
+	bpf_ringbuf_submit(e, NO_WAKEUP);
+	return 0;
+}
+SEC("lsm/inode_setxattr") int thr_setxattr(__u64 *ctx) { return report_xattr(D(1), (const char *)ctx[2]); }
+SEC("lsm/inode_removexattr") int thr_removexattr(__u64 *ctx) { return report_xattr(D(1), (const char *)ctx[2]); }
+/* Since 6.2 ACLs have their own hooks. Loaded only where they exist. */
+SEC("?lsm/inode_set_acl") int thr_set_acl(__u64 *ctx) { return report_xattr(D(1), (const char *)ctx[2]); }
+SEC("?lsm/inode_remove_acl") int thr_remove_acl(__u64 *ctx) { return report_xattr(D(1), (const char *)ctx[2]); }
+
 /* BPF-09: the check before an exec. Also runs for each script interpreter. */
 SEC("lsm/bprm_check_security") int thr_bprm_check(__u64 *ctx)
 {
@@ -583,6 +626,26 @@ SEC("lsm/socket_connect") int thr_connect(__u64 *ctx)
 		return report_net(family, 0, protocol, 0, sa + 2, salen - 2);
 	}
 	return report_net(family, bpf_ntohs(port), protocol, addr, 0, 0);
+}
+
+/* BPF-10: a datagram to a Unix socket, which needs no connect. Once per
+ * receiver: inode numbers can repeat, addresses in memory can be reused. */
+SEC("lsm/unix_may_send") int thr_unix_send(__u64 *ctx)
+{
+	struct socket *other = (void *)ctx[1];
+	struct sock *sk = BPF_CORE_READ(other, sk);
+	struct unix_address *addr;
+	__u64 id;
+	__u32 len;
+
+	if (!current_sandbox(&id))
+		return 0;
+	addr = BPF_CORE_READ((struct unix_sock *)sk, addr);
+	struct seen key = { .sandbox = id, .a = (__u64)sk, .b = (__u64)addr, .op = OP_CONNECT, .c = AF_UNIX };
+	if (seen_before(&key))
+		return 0;
+	len = addr ? BPF_CORE_READ(addr, len) : 0;
+	return report_net(AF_UNIX, 0, 0, 0, addr ? (const char *)addr->name + 2 : 0, len > 2 ? len - 2 : 0);
 }
 
 /*

@@ -318,3 +318,58 @@ headers in the proxy.
 - B. Record only the program and the number of arguments. Safe, but loses much
   of what makes the log useful.
 Before the first real use with credentials.
+
+---
+
+# Phase 2 preparation
+
+## 2026-12-24 Owner's answers to the phase 2 plan
+- **Q11, secrets in `argv`:** mask, and keep a hash (EVT-05). Ours, only
+  stricter: the hash is an HMAC with a random key that only root can read. With
+  a plain hash, whoever gets the log can test guesses for a short password.
+- **Q7:** btrfs snapshot when possible, else reflink, else the live directory
+  read-only with a warning.
+- **Q8, Q9:** the launcher's child drops the bounding set; `clone3` and
+  `io_uring` return `ENOSYS`. `TIOCSTI` and `TIOCLINUX` are blocked.
+- **Proxy connection:** decided after experiment 1.3. Leaning towards a
+  listening socket created inside the sandbox's network namespace and handed to
+  the proxy, without a forwarder. The spec changes only if that is chosen.
+- **Commit gate:** stays in phase 5. A read-only `diff` comes in phase 2.
+- **API keys for tests:** entered at run time only. Never in images, VM disks or
+  snapshots.
+- **CI:** also runs on pushes to the branch `sandbox`.
+
+## 2026-12-24 Proposal: phase 5 before phase 4 (not decided)
+Recommended order: 3, 5, 4. After phase 2 an agent can work but its result can
+only be looked at; the commit gate is what makes the sandbox useful. It needs
+asks and Cedar from phase 3 (CMT-06, CMT-07) and nothing from phase 4.
+Correlation makes the log easier to read and blocks nothing.
+Cost of the change: commits cannot be tied to single tool calls until phase 4.
+
+## 2026-12-24 Masking secrets in `argv` (EVT-05)
+- Written by hand on bytes, in `thrianta-common/src/redact.rs`. A regex crate
+  would be a large dependency in a root process that parses hostile input.
+- `-p VALUE` is always masked, as the owner asked. So `mkdir -p DIR` and
+  `ssh -p PORT` lose their value too. The directory still appears in its own
+  `file.mkdir` event.
+- Random-looking strings are masked, which includes full git commit hashes.
+  `argv_hash` still tells whether two commands were the same.
+- The flag `MASKED_ARGV` says that something was replaced, because an argument
+  can also really be `***`.
+- The hash covers what the kernel recorded: at most 4 KiB.
+- File names, symlink targets and socket names are not masked.
+- New dependencies: `hmac` (the hash; same project as `sha2`) and `zeroize`
+  (named in SEC-13; wipes the key's buffer).
+
+## 2026-12-24 Q5 answered: remaining hooks (BPF-08a, BPF-10)
+- Added `inode_setxattr`, `inode_removexattr` and `unix_may_send`.
+- Found while doing it: since 6.2, POSIX ACLs no longer pass through
+  `inode_setxattr`. `inode_set_acl` and `inode_remove_acl` are loaded where they
+  exist, judged by the kernel's type information, not its version.
+- These hooks get no mount. The path is searched below the mounts of the
+  working directory and the root; if that fails, the event has only device and
+  inode. On an overlay there is a second event for the backing file, without a
+  path from the sandbox's view. It is kept: too much is better than a rule that
+  could hide something.
+- Still not seen: changes of timestamps, and `chattr` flags.
+- The record format changed, so `THR_ABI` is 2.

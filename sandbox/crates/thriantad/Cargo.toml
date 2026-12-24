@@ -10,14 +10,17 @@ publish.workspace = true
 
 [dependencies]
 getrandom.workspace = true
+hmac.workspace = true
 libbpf-rs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 thrianta-audit.workspace = true
 thrianta-bpf.workspace = true
 thrianta-common.workspace = true
 thrianta-sys.workspace = true
+zeroize.workspace = true
 
 [lints]
 workspace = true

@@ -96,7 +96,9 @@ impl Flags {
     pub const DEDUPED: Self = Self(1 << 4);
     /// Checked before an exec; not proof that the program ran.
     pub const EXEC_CHECK: Self = Self(1 << 5);
-    const ALL: u32 = 0b11_1111;
+    /// Secrets in `argv` were replaced by `***` (EVT-05).
+    pub const MASKED_ARGV: Self = Self(1 << 6);
+    const ALL: u32 = 0b111_1111;
 
     #[must_use]
     pub const fn with(self, other: Self) -> Self {
@@ -136,6 +138,10 @@ pub struct ProcInfo {
     /// Only in events about a completed exec. Find it for other events by
     /// `tgid` and `start_time`.
     pub argv: Vec<RawBytes>,
+    /// HMAC-SHA256 of the arguments before masking, as hex. The key is in
+    /// `/var/lib/thrianta/keys`, for root only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argv_hash: Option<String>,
     pub start_time: u64,
 }
 
@@ -148,6 +154,9 @@ pub enum Target {
         /// Rename: the new path. Link: the existing file. Symlink: its text.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         other_path: Option<RawBytes>,
+        /// Setattr: the extended attribute that was set or removed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        xattr: Option<RawBytes>,
         dev: u64,
         ino: u64,
         mode: u32,
@@ -212,6 +221,7 @@ mod tests {
             target: Some(Target::File {
                 path: None,
                 other_path: None,
+                xattr: None,
                 dev: 1,
                 ino: 2,
                 mode: 0,
@@ -232,7 +242,7 @@ mod tests {
         );
         for (key, val) in [
             ("v", 2.into()),
-            ("flags", 64.into()),
+            ("flags", 128.into()),
             ("class", "file.new".into()),
             ("extra", 1.into()),
         ] {

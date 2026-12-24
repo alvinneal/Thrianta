@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use thrianta_common::{
-    event::{Event, EventClass as C, Target},
+    event::{Event, EventClass as C, Flags, Target},
     ipc::{Request, Response},
 };
 use thrianta_run::Client;
@@ -47,6 +47,7 @@ pub const TESTS: &[(&str, fn())] = &[
     ("e22_daemon_restart", e22_daemon_restart),
     ("e23_lost_events_are_counted", e23_lost_events_are_counted),
     ("doc05_unload_is_noticed", unload_is_noticed),
+    ("e34_no_secret_in_the_log", no_secret_in_the_log),
 ];
 
 struct Daemon(Child);
@@ -757,6 +758,71 @@ fn e23_lost_events_are_counted() {
         (40_000..40_100).contains(&(written + lost)),
         "{written} + {lost}"
     );
+    finish(d);
+}
+
+/// EVT-05: neither in the log nor in what subscribers get.
+fn no_secret_in_the_log() {
+    let d = Daemon::start();
+    let script = r#"
+import subprocess, sys
+sys.stdin.readline()
+for a in (["--token", "CANARY"], ["--password=CAN CANARY"], ["-p", "CANARY"], ["--api-key", "CANARY"],
+          ["GITHUB_TOKEN=CANARY"], ["-H", "Authorization: Bearer CANARY"], ["-u", "me:CANARY"],
+          ["https://me:CANARY@host/"], ["ghp_CANARY123456789012"], ["CANARY9f8e7d6c5b4a3f2e1d0c"],
+          ['{"password": "CANARY"}'], ["-----BEGIN PRIVATE KEY-----\nCANARY"]):
+    subprocess.run(["true"] + a, check=True)
+for a in ("API_KEY=CANARY true --verbose", "true --token 'a CANARY' --verbose", "true -p CANARY"):
+    subprocess.run(["sh", "-c", a], check=True)
+sys.stdin.readline()
+"#;
+    // In a file, because the test is about the arguments of what it starts.
+    fs::write("/run/t/ext4/home/agent.py", script).unwrap();
+    let mut agent = cli(USER, &["run", "--no-isolate", "--", "python3", "agent.py"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for(|| sandboxes().len() == 1);
+    let events = cli(USER, &["events", &sandboxes()[0]])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sleep(Duration::from_millis(300)); // until it is subscribed
+    let mut stdin = agent.stdin.take().unwrap();
+    stdin.write_all(b"go\n").unwrap();
+    let finished = || {
+        audit()
+            .iter()
+            .filter(|e| e.class == C::ProcExit && path_of(e) == "exit 0")
+            .count()
+            >= 15
+    };
+    wait_for(finished);
+    stdin.write_all(b"end\n").unwrap();
+    assert!(agent.wait().unwrap().success());
+    let stream = String::from_utf8(events.wait_with_output().unwrap().stdout).unwrap();
+    let log: String = fs::read_dir(AUDIT)
+        .unwrap()
+        .map(|f| fs::read_to_string(f.unwrap().path()).unwrap())
+        .collect();
+    for (what, text) in [("log", &log), ("stream", &stream)] {
+        assert!(!text.contains("CANARY"), "secret in the {what}: {text}");
+        assert!(text.matches("***").count() >= 15, "{what}: {text}");
+        assert!(text.contains("--verbose"), "{what}: too much was masked");
+    }
+    let mut hashes = std::collections::HashSet::new();
+    for e in audit() {
+        let proc = e.proc.as_ref();
+        let argv = proc.map(|p| &p.argv).filter(|a| !a.is_empty());
+        assert_eq!(argv.is_some(), proc.is_some_and(|p| p.argv_hash.is_some()));
+        if let Some(argv) = argv {
+            let masked = argv.iter().any(|a| a.0.windows(3).any(|w| w == b"***"));
+            assert_eq!(masked, e.flags.contains(Flags::MASKED_ARGV));
+            hashes.insert(proc.unwrap().argv_hash.clone());
+        }
+    }
+    assert!(hashes.len() >= 15, "one per command line");
+    fs::remove_file("/run/t/ext4/home/agent.py").unwrap();
     finish(d);
 }
 

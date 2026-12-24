@@ -6,6 +6,7 @@
 
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
+mod argv;
 mod cgroup;
 mod create;
 mod log;
@@ -14,6 +15,7 @@ mod place;
 mod sandboxes;
 mod server;
 
+use argv::ArgvKey;
 use cgroup::Slice;
 use log::Log;
 use sandboxes::{Registry, Sandbox};
@@ -43,6 +45,7 @@ pub struct Shared {
     pub slice: Slice,
     pub observer: Observer,
     pub log: Log,
+    pub argv_key: ArgvKey,
     pub sandboxes: Registry,
     pub self_test_cgroup: u64,
 }
@@ -79,12 +82,10 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     if !thrianta_sys::try_lock(&lock)? {
         return Err("another thriantad is running".into());
     }
-    let (audit, state) = (
-        Path::new(STATE).join("audit"),
-        Path::new(STATE).join("sandboxes"),
-    );
-    private_dir(&audit, 0o700)?;
-    private_dir(&state, 0o700)?;
+    let [audit, state, keys] = ["audit", "sandboxes", "keys"].map(|d| Path::new(STATE).join(d));
+    for dir in [&audit, &state, &keys] {
+        private_dir(dir, 0o700)?;
+    }
 
     let slice = Slice::open()?;
     let mut live = false;
@@ -94,10 +95,12 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     let (observer, start) = Observer::start(&slice.file, live)?;
     let self_test_cgroup = prove_programs_run(&slice, &observer)?;
     let log = Log::open(&audit)?;
+    let argv_key = ArgvKey::open(&keys)?;
     let shared = Arc::new(Shared {
         slice,
         observer,
         log,
+        argv_key,
         sandboxes: Registry::new(state),
         self_test_cgroup,
     });

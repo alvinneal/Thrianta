@@ -145,6 +145,31 @@ pub fn bpf05_to_15_every_operation_is_reported() {
     pair(C::FileLink, "hard", "b");
     pair(C::FileSymlink, "soft", "=../../etc/passwd");
 
+    // BPF-08a: with the path the process used. Overlayfs repeats the call for
+    // the file below, whose path the process cannot reach.
+    for (p, name, n) in [
+        ("low", "user.x", 1),
+        ("victim", "user.x", 1),
+        ("victim", "user.y", 1),
+        ("low", "system.posix_acl_access", 2), // set and removed
+    ] {
+        let want = format!("{w}/merged/{p}");
+        let got = events
+            .iter()
+            .filter(|e| match &e.target {
+                Target::File {
+                    path: Some(path),
+                    xattr: Some(x),
+                    ..
+                } => {
+                    e.class == C::FileSetattr && path.0 == want.as_bytes() && x.0 == name.as_bytes()
+                }
+                _ => false,
+            })
+            .count();
+        assert_eq!(got, n, "{p} {name}\n{events:#?}");
+    }
+
     // Opens that must not be mistaken for overlayfs's own.
     let opens = events
         .iter()
@@ -185,6 +210,8 @@ pub fn bpf05_to_15_every_operation_is_reported() {
         (C::NetConnect, "::1:9"),
         (C::NetConnect, "unix:/run/none.sock"),
         (C::NetConnect, "unix:@abstract"),
+        (C::NetConnect, "unix:/run/ovl/merged/dgram"),
+        (C::NetConnect, "unix:@dgram"),
         (C::ProcPtrace, "pid 1"),
         (C::MemWx, "prot 0x7"),
         (C::SysBpf, "bpf command 0"),
@@ -197,6 +224,11 @@ pub fn bpf05_to_15_every_operation_is_reported() {
             "{want:?} not in {other:#?}"
         );
     }
+    let datagrams = events
+        .iter()
+        .filter(|e| detail(&e.target) == "unix:@dgram")
+        .count();
+    assert_eq!(datagrams, 1, "once per receiver");
     let mounts = events.iter().filter(|e| e.class == C::SysMount);
     assert!(
         mounts
@@ -253,7 +285,7 @@ fn record_in(o: &Observer, sbx: &str, inner: &str) -> Vec<KernelEvent> {
 }
 
 const SCRIPT: &str = r#"
-import os, socket, mmap, ctypes, signal, subprocess
+import os, socket, mmap, ctypes, signal, struct, subprocess
 os.chdir("/run/ovl/merged")
 libc = ctypes.CDLL(None, use_errno=True)
 def tolerate(f):
@@ -277,6 +309,16 @@ subprocess.run(["true", "--", b"\xff\x1b[2J"])
 for fam, addr in [(socket.AF_INET, ("127.0.0.1", 9)), (socket.AF_INET6, ("::1", 9)),
                   (socket.AF_UNIX, "/run/none.sock"), (socket.AF_UNIX, "\0abstract")]:
     s = socket.socket(fam); tolerate(lambda: s.connect(addr))
+for f in ["low", "victim"]:
+    tolerate(lambda: os.setxattr(f, "user.x", b"1"))
+tolerate(lambda: os.removexattr("victim", "user.y"))
+acl = struct.pack("<I" + "HHI" * 5, 2, 1, 6, 2**32 - 1, 2, 7, 1000, 4, 4, 2**32 - 1, 16, 7, 2**32 - 1, 32, 4, 2**32 - 1)
+tolerate(lambda: os.setxattr("low", "system.posix_acl_access", acl))
+tolerate(lambda: os.removexattr("low", "system.posix_acl_access"))
+for name in ["/run/ovl/merged/dgram", "\0dgram"]:
+    r = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); r.bind(name)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    for _ in range(3): s.sendto(b"x", name)
 u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.sendto(b"x", ("127.0.0.1", 10))
 libc.ptrace(16, 1, 0, 0)
 buf = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE)
