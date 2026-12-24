@@ -41,7 +41,7 @@ until in_vm true; do
 done
 tar -C / -cf - src/vm src/packaging src/tests/vm/src -C /static/out thrianta-sandbox | in_vm 'mkdir t && tar -C t -xf -'
 # Every step is a new login, as group membership needs one.
-for step in ${THR_STEPS:-before lockdown install after isolated network remove}; do
+for step in ${THR_STEPS:-before lockdown install after isolated network limits remove}; do
   in_vm python3 -I t/src/vm/system.py "$step" || { echo "step $step failed"; exit 1; }
 done
 [ -n "${THR_STEPS:-}" ] || echo SYSTEM-TESTS-PASSED

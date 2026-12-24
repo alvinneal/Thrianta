@@ -159,6 +159,35 @@ impl Cgroup {
         Ok(())
     }
 
+    /// What the kernel refused because of `limit`, for the record of the
+    /// sandbox's end (E16, E17). Empty if nothing was.
+    pub fn limits_reached(&self) -> String {
+        let mut out = String::new();
+        for (file, key, what) in [
+            (
+                "pids.events",
+                "max",
+                "new processes refused at the process limit",
+            ),
+            (
+                "memory.events",
+                "oom_kill",
+                "processes killed at the memory limit",
+            ),
+        ] {
+            match fs::read_to_string(self.path.join(file)) {
+                Ok(s) => match event_count(&s, key) {
+                    Some(0) => {}
+                    Some(n) => out.push_str(&format!("; {n} {what}")),
+                    None => out.push_str(&format!("; {file} is not understood")),
+                },
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => out.push_str(&format!("; {file}: {e}")),
+            }
+        }
+        out
+    }
+
     /// Removes the empty cgroup and the tool-call cgroups in it.
     pub fn remove(&self) -> io::Result<()> {
         gone_is_fine(self.remove_existing())
@@ -173,6 +202,12 @@ impl Cgroup {
         }
         fs::remove_dir(&self.path)
     }
+}
+
+/// One number of a file such as `memory.events`.
+fn event_count(text: &str, key: &str) -> Option<u64> {
+    let mut words = text.lines().filter_map(|l| l.split_once(' '));
+    words.find(|(k, _)| *k == key)?.1.parse().ok()
 }
 
 /// So that ending a sandbox can be repeated after any step of it failed.
@@ -210,6 +245,16 @@ fn write(path: &Path, value: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn e17_event_files() {
+        let memory = "low 0\nhigh 0\nmax 97\noom 2\noom_kill 1\noom_group_kill 0\n";
+        assert_eq!(super::event_count(memory, "oom_kill"), Some(1));
+        assert_eq!(super::event_count("max 12\n", "max"), Some(12));
+        for bad in ["", "max", "max x\n", "maximum 1\n", "max -1\n"] {
+            assert_eq!(super::event_count(bad, "max"), None, "{bad:?}");
+        }
+    }
+
     #[test]
     fn dmn07_slice_membership() {
         for inside in [

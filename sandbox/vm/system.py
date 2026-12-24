@@ -64,6 +64,8 @@ def sandboxes():
 
 
 def before():
+    # Or the kernel drops messages when there are many, and a refusal goes unseen.
+    check("the kernel reports everything", root("sysctl", "-w", "kernel.printk_ratelimit=0")[0] == 0)
     print("system:", sh("sh", "-c", ". /etc/os-release; echo $PRETTY_NAME")[1], "/ kernel", os.uname().release,
           "/ root on", sh("findmnt", "-no", "FSTYPE", "/")[1])
     print("LSMs:", root("cat", "/sys/kernel/security/lsm")[1])
@@ -292,6 +294,55 @@ allow_hosts = ["good.example:443", "good.example:80", "rebind.example:8443", "ow
     check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
 
 
+def limits():
+    """What an agent can use up, and what is left when parts are killed (E16 to E18)."""
+    grant = os.path.expanduser("~/limits.toml")
+    open(grant, "w").write('version = 1\n[task]\ndescription = ""\nagent = "test"\n[limits]\npids = 100\nmemory_mb = 300\ntmp_mb = 20\n')
+    run = ["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-c"]
+    end = lambda: [e["target"]["other"]["detail"]["text"] for e in events() if e["class"] == "sandbox.killed"][-1]
+    start = lambda script: subprocess.Popen([*run, script], cwd=PROJECT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p = start("import os\nprint('ready', flush=True)\nwhile True:\n try: os.fork()\n except OSError: pass")
+    check("a fork bomb starts", p.stdout.readline() == "ready\n")
+    id = sandboxes().split()[0]
+    refused = lambda: int(root("cat", f"/sys/fs/cgroup/thrianta.slice/sbx-{id}/pids.events")[1].split()[1])
+    check("it is stopped at its limit", wait(lambda: refused() > 100), refused())
+    begun = time.monotonic()
+    for _ in range(20): sh("true")
+    check("the system still works", time.monotonic() - begun < 10 and sh("systemctl", "is-active", "thriantad")[1] == "active")
+    check("and it can be ended", sh("thrianta-sandbox", "kill", id)[0] == 0 and p.wait(20) == 137)
+    p.communicate()
+    check("the log says why", wait(lambda: "process limit" in end()), end())
+    code, out = sh(*run, """
+import os
+try:
+    with open("/tmp/big", "wb", buffering=0) as f:
+        while True: f.write(bytes(1 << 20))
+except OSError as e: print(os.strerror(e.errno))
+os.unlink("/tmp/big")
+if os.fork() == 0:
+    b = []
+    while True: b.append(bytearray(1 << 20))
+print("killed by", os.wait()[1])""", cwd=PROJECT)
+    check("neither /tmp nor memory grow past their limits", code == 0 and "No space left on device" in out and "killed by 9" in out, out)
+    check("the log says why", wait(lambda: "memory limit" in end()), end())
+
+    mounts = open("/proc/self/mounts").read()
+    p = start("print('ready', flush=True); import time; time.sleep(1000)")
+    check("an agent starts", p.stdout.readline() == "ready\n")
+    p.kill(); p.communicate()
+    gone = lambda: "sleep(1000)" not in sh("pgrep", "-af", "sleep.1000")[1] and not root("pgrep", "-u", "thrianta-proxy")[1] \
+        and "sbx-" not in root("ls", "/sys/fs/cgroup/thrianta.slice")[1]
+    check("nothing is left when the launcher is killed", wait(gone) and open("/proc/self/mounts").read() == mounts, sh("ps", "-ef")[1])
+    root("systemctl", "stop", "thrianta-proxy.socket")
+    code, out = sh(*run, "print('STARTED')", cwd=PROJECT)
+    root("systemctl", "start", "thrianta-proxy.socket")
+    check("without a proxy, no agent starts", code == 125 and "STARTED" not in out, out)
+    code, out = sh(*run, "print('STARTED')", cwd=PROJECT)
+    check("and with it, one does", code == 0 and "STARTED" in out, out)
+    new = denials()[int(open(f"{T}/refused-before").read()):]
+    check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
+
+
 def remove():
     code, out = root("sh", f"{T}/src/packaging/install.sh", "remove")
     check("remove", code == 0, out)
@@ -301,5 +352,5 @@ def remove():
     check("nothing is left but the log", not left and root("test", "-d", "/var/lib/thrianta/audit")[0] == 0, left)
 
 
-{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "network": network, "remove": remove}[sys.argv[1]]()
+{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "network": network, "limits": limits, "remove": remove}[sys.argv[1]]()
 sys.exit(1 if failed else 0)

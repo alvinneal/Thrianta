@@ -5,6 +5,7 @@ Version 0.7 · 24 Dec 2026 · Status: Phase 1 done, Phase 2 in progress
 **Changes in 0.7** (found while building step 5; reasons: `docs/DECISIONS.md`)
 - DMN-17, PRX-01: systemd starts one proxy process for each sandbox, and keeps their connections while the daemon restarts.
 - LCH-15: the agent starts only after its proxy has said that it is ready. LCH-06: the proxy variables, in both spellings.
+- DMN-11: reached limits are recorded.
 - PRX-02 to PRX-06: exact rules for requests, addresses and records. Nothing of the agent leaves before the connection is recorded.
 
 **Changes in 0.6** (found while building step 3; reasons: `docs/DECISIONS.md`)
@@ -233,7 +234,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   6. Write the stub's pid to `cgroup.procs`. Then verify again that the pidfd is alive and that `/proc/<pid>/cgroup` is the target. If not, kill the sandbox and fail.
   7. Reply. The launcher then releases the stub.
 - **DMN-10** The sandbox cgroup and all its children MUST be owned by root and MUST NOT be delegated. The sandbox cannot create, migrate out of, or modify cgroups. Only the daemon moves processes into it.
-- **DMN-11** Teardown (`kill`, wall-clock limit, or the agent exits): write `cgroup.kill`, wait for the cgroup to empty, remove policy map entries, then remove the cgroup. Keep the upper dir until commit or discard.
+- **DMN-11** Teardown (`kill`, wall-clock limit, or the agent exits): write `cgroup.kill`, wait for the cgroup to empty, remove policy map entries, then remove the cgroup. Keep the upper dir until commit or discard. The record of the end (`sandbox.killed`) says how often the sandbox reached its process limit, and how many of its processes were killed at its memory limit.
 - **DMN-12** Tool-call cgroups (`tc-<n>`) are created only by the daemon on request from an adapter shim (§5.8), up to 4096 per sandbox. They inherit the sandbox policy.
 
 **Ask broker**

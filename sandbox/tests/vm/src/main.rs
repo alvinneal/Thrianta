@@ -4,6 +4,7 @@
 mod copies;
 mod daemon;
 mod isolate;
+mod limits;
 mod lockdown;
 mod network;
 mod observe;
@@ -67,6 +68,7 @@ fn main() -> ExitCode {
             .chain(isolate::TESTS)
             .chain(copies::TESTS)
             .chain(network::TESTS)
+            .chain(limits::TESTS)
             .copied()
             .collect()
     } else {

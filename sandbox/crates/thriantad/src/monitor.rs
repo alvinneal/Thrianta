@@ -320,6 +320,7 @@ impl Monitor<'_> {
         }
         self.report_losses(std::slice::from_ref(s));
         self.shared.observer.remove(s.cgroup.id)?;
+        let why = format!("{why}{}", s.cgroup.limits_reached());
         s.cgroup.remove()?;
         self.processes.forget_sandbox(s.cgroup.id);
         self.reported.remove(&s.cgroup.id);
@@ -327,7 +328,7 @@ impl Monitor<'_> {
             Some(s.ids()),
             EventClass::SandboxKilled,
             Severity::Info,
-            why,
+            &why,
         );
         self.shared.log.end_subscriptions(s.meta.sandbox_id);
         // From here on it is over. A state file left behind is cleaned up at

@@ -661,3 +661,24 @@ such request through at a time and to pass the answer only to the sandbox.
   proxy uses `tokio::net::UnixStream` with its own packet calls.
 - Found while writing it: a sandbox that is killed while its proxy starts would
   have left that proxy running forever. Both sides now decide under one lock.
+
+## 2026-12-24 Limits, and what is left when something is killed (step 6: E16 to E18, DMN-11, LCH-15)
+- **Reached limits are recorded** with the end of the sandbox. Before, a fork bomb
+  was stopped, but the log did not say so. The numbers come from the kernel
+  (`pids.events`, `memory.events`) and are read right before the cgroup is
+  removed. A full `/tmp` (E18) is not recorded: the kernel tells only the program.
+- **Killed at any moment.** The launcher is killed at 40 moments spread over its
+  start, the daemon at 16 and the proxy at 12. Afterwards there is no process,
+  mount, network or cgroup, and the next start removes the directories. The agent
+  in these tests leaves a file on the host if it ever runs outside a sandbox.
+- **Never without isolation.** `run` is refused, and the agent does not start, if
+  any one of the seven kinds of namespaces, the state directory, disk space, the
+  daemon or the proxy is missing. Only `--no-isolate` runs without isolation.
+- On a disk that is almost full a start can still work, as it first removes what
+  the last run left. That is fine: what starts is isolated.
+- Found while testing: after a restart, the daemon changed its umask while proxy
+  threads were already running. It now creates its socket before any thread.
+- **A hole in our own tests.** Ubuntu's kernel drops audit messages when there are
+  many (29 to 135 in each start of the VM), so the check "AppArmor had nothing to
+  refuse" could have missed a refusal. The tests now switch that limit off in the
+  VM first (`kernel.printk_ratelimit`), and passed again on all four systems.
