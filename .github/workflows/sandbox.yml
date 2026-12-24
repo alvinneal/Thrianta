@@ -2,7 +2,7 @@ name: sandbox
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, sandbox]
     paths: ["sandbox/**", ".github/workflows/sandbox.yml"]
   pull_request:
     paths: ["sandbox/**", ".github/workflows/sandbox.yml"]

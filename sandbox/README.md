@@ -8,7 +8,7 @@ Decisions and open questions: `docs/DECISIONS.md`.
 be started in a cgroup of its own, and everything it and its children do is
 recorded: files, programs, network connections, mounts. It still runs with all
 of your permissions. There is no installer; do not install it by hand on a
-machine you care about (`docs/DECISIONS.md`, Q10 and Q11).
+machine you care about (`docs/DECISIONS.md`, Q10).
 
 ## Check a machine
 
@@ -31,8 +31,25 @@ Needs the daemon `thriantad`, running as root, and membership of the group
 
 The log is in `/var/lib/thrianta/audit`, readable only by root. Each record
 names the hash of the one before it. When events were lost, the log says how
-many. Command line arguments are recorded as they are, including any secrets
-in them.
+many. Secrets in command lines are replaced by `***`. That is pattern matching:
+common forms are caught, an unusual one can be missed.
+
+To see it work, in a test VM and with nothing installed:
+
+    vm/demo                      # a short example
+    vm/demo COMMAND [ARG...]     # your own
+
+## What it will not protect against
+
+Also after isolation (phase 2) and policy (phase 3) exist:
+
+- **A serious bug in the Linux kernel**, which the agent shares with your machine.
+- **Data sent to an allowed site.** If `github.com` is allowed, the agent can
+  upload there.
+- **Domain fronting.** An allowed host on a CDN can be used to reach other sites
+  on the same CDN. The proxy sees only the allowed name.
+- **Data sent to the model.** Everything the agent reads can go to its model
+  provider's API.
 
 ## Develop
 

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Shows what the daemon records: runs a command as an observed agent in a test
+# VM and prints its events. Nothing runs on the host.
+#   vm/demo                      a short example
+#   vm/demo COMMAND [ARG...]     your own; it starts in an empty home directory
+set -eu
+cd "$(dirname "$0")/.."
+[ $# -gt 0 ] || set -- sh -c 'echo hello > notes.txt; cat notes.txt; mv notes.txt plan.txt
+  chmod +x plan.txt; python3 -c "import socket; socket.socket().connect_ex((\"127.0.0.1\", 443))"; rm plan.txt'
+# Encoded, because the command line of the VM is not a list.
+args=$(printf '%s\0' "$@" | base64 -w0)
+THR_TTY=1 THR_CPUS=4 vm/box fedora sh vm/guest.sh python3 /src/vm/demo.py "$args" </dev/null
