@@ -373,3 +373,33 @@ Cost of the change: commits cannot be tied to single tool calls until phase 4.
   could hide something.
 - Still not seen: changes of timestamps, and `chattr` flags.
 - The record format changed, so `THR_ABI` is 2.
+
+## 2026-12-24 Forks are tracked (BPF-15)
+Found by running the real Claude Code: 28 of 1,116 events had no program name.
+A shell forks a helper, the helper forks again, and the grandchild acts before
+the helper caused any event, so the daemon did not know what it was.
+`tp_btf/sched_process_fork` now tells the daemon about every new process. It is
+used for lineage and not logged; `proc.exit` already names each process and its
+parent. The only events without a program left are those of the first process
+before its first exec, when it is still our launcher.
+
+## 2026-12-24 Testing with real agents (phase 1 exit criterion)
+`vm/agent` runs the real Claude Code on a small broken repository in a VM and
+compares its own transcript and the changed files with the log.
+- `--fake` uses a fake API inside the VM: the real program, real tools, a
+  scripted model. It passes. Not in CI: the image downloads the agent.
+- Without it, the real API is used, and it asks for a key. The key goes through
+  a pipe into memory, never into an argument, an image, container settings or a
+  file on disk. Tested with an invalid key.
+- `claude -p PROMPT`: the prompt is masked in `argv`, because of the rule for
+  `-p`.
+
+## 2026-12-24 Result: overhead after these changes (PRF-01, PRF-02)
+Same method as before. The fork hook also runs for processes outside sandboxes.
+
+| Workload | not in a sandbox | in an observed sandbox | rounds |
+|---|---|---|---|
+| `cargo build` | +1.6 % | −2.7 % | 4 |
+| small files without pause | +2.0 % | +8.8 % | 10 |
+
+All within the variation between rounds (about ±10 %). The build lost no events.

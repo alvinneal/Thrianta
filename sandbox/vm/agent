@@ -1,0 +1,31 @@
+#!/bin/sh
+# Phase 1 exit criterion: runs the real Claude Code on a small repository in a
+# test VM and checks that the log of the daemon is complete.
+#   vm/agent --fake      with a fake API inside the VM: no key, no cost
+#   vm/agent             with the real API; asks for a key and spends at most 1 USD
+# The key goes through a pipe into memory. It is never an argument, never in an
+# image, a container's settings or a file on disk.
+set -eu
+cd "$(dirname "$0")/.."
+podman image exists localhost/thrianta-sbx-dev:agents || podman build -t thrianta-sbx-dev:agents -f vm/Containerfile.agents vm
+if [ "${1:-}" = --fake ]; then
+  key=fake-key-for-the-fake-api net=--network=none guestnet=
+else
+  [ -t 0 ] || { echo "run this in a terminal" >&2; exit 2; }
+  net= guestnet="--network user"
+  trap 'stty echo' EXIT INT TERM
+  printf 'Anthropic API key (not shown): ' >&2
+  stty -echo; read -r key; stty echo; echo >&2
+  [ -n "$key" ] || exit 2
+fi
+vm/box fedora cargo build --offline --locked --quiet -p thriantad -p thrianta-cli
+# printf is built into the shell, so the key is in no process's arguments.
+# shellcheck disable=SC2086
+printf '%s' "$key" | podman run --rm -i --init --device /dev/kvm $net \
+  --cap-drop=all --security-opt=no-new-privileges --pids-limit=2048 --memory=6g --cpus=4 \
+  --tmpfs /key:size=1m,mode=0700 -v "$PWD:/src:ro,z" -v thrianta-sbx-target-fedora:/target:ro,z \
+  localhost/thrianta-sbx-dev:agents sh -c '
+    umask 077; cat >/key/api
+    kernel=$(ls -d /usr/lib/modules/*/ | sort -V | head -n 1)
+    exec script -qec "vng -r ${kernel}vmlinuz --force-9p --user root --memory 4G --cpus 4 '"$guestnet"' \
+      --append thrianta.vmtest=1 -e \"python3 /src/vm/agent.py '"${1:-}"'\"" /dev/null </dev/null'

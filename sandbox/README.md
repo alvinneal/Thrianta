@@ -64,6 +64,8 @@ nothing uses sudo.
     make vm-test     # Fedora 45, Ubuntu 26.04, Linux 6.1, and no BPF LSM
     make fuzz-smoke  # 60 s per target
     vm/overhead      # about four minutes; not part of `make check`
+    vm/agent --fake  # the real Claude Code with a fake API: no key, no cost
+    vm/agent         # with the real API; asks for a key, which it never stores
 
 Containers run without capabilities, with the sources mounted read-only.
 Builds and tests have no network, so a dependency's build script cannot
