@@ -108,7 +108,8 @@ pub fn leave_terminal() -> io::Result<()> {
 
 /// A crash must not start the host's crash handler, which runs as root and
 /// would parse what the agent left in memory. The limit is 1 and not 0,
-/// because the kernel ignores 0 when that handler is a program (core(5)).
+/// because the kernel ignores 0 when that handler is a program (core(5)). So
+/// the system call filter must keep this limit from being lowered.
 pub fn no_core_dumps() -> io::Result<()> {
     let one = Some(1);
     setrlimit(
@@ -118,6 +119,14 @@ pub fn no_core_dumps() -> io::Result<()> {
             maximum: one,
         },
     )
+}
+
+/// Whether [`no_core_dumps`] is enough here. Since Linux 6.16 the handler can
+/// also listen on a socket (`core_pattern` starts with `@`), and then the
+/// kernel does not look at the limit at all.
+pub fn crashes_stay_inside() -> std::io::Result<bool> {
+    let pattern = fs::read("/proc/sys/kernel/core_pattern")?;
+    Ok(!pattern.starts_with(b"@"))
 }
 
 /// Other processes of the same user cannot read or trace this one.

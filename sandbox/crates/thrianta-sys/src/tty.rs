@@ -6,7 +6,10 @@ use rustix::{
     io,
     pty::{OpenptFlags, ioctl_tiocgptpeer, unlockpt},
     stdio,
-    termios::{OptionalActions, Termios, isatty, tcgetattr, tcgetwinsize, tcsetattr, tcsetwinsize},
+    termios::{
+        OptionalActions, OutputModes, Termios, isatty, tcgetattr, tcgetwinsize, tcsetattr,
+        tcsetwinsize,
+    },
 };
 use std::{
     os::fd::{AsFd, BorrowedFd, OwnedFd},
@@ -23,20 +26,10 @@ pub fn which() -> [bool; 3] {
     standard().map(isatty)
 }
 
-/// What a standard descriptor may be, apart from a terminal: a pipe, a socket,
-/// a regular file or `/dev/null`. A directory would lead out of the sandbox.
-pub fn harmless(fd: impl AsFd) -> io::Result<bool> {
-    let s = fs::fstat(fd)?;
-    Ok(match fs::FileType::from_raw_mode(s.st_mode) {
-        fs::FileType::Fifo | fs::FileType::Socket | fs::FileType::RegularFile => true,
-        fs::FileType::CharacterDevice => s.st_rdev == fs::makedev(1, 3),
-        _ => false,
-    })
-}
-
 /// A new terminal from the devpts at `ptmx`: the side that controls it, and
-/// the side for programs. It starts with the size and settings of `like`.
-pub fn create(ptmx: &Path, like: impl AsFd) -> io::Result<(OwnedFd, OwnedFd)> {
+/// the side for programs. It starts with the size and settings of `like`. If
+/// that one will not be [`Raw`], it converts line ends, and this one must not.
+pub fn create(ptmx: &Path, like: impl AsFd, raw: bool) -> io::Result<(OwnedFd, OwnedFd)> {
     let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
     let control = fs::openat(CWD, ptmx, flags, Mode::empty())?;
     unlockpt(&control)?;
@@ -44,7 +37,11 @@ pub fn create(ptmx: &Path, like: impl AsFd) -> io::Result<(OwnedFd, OwnedFd)> {
         &control,
         OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC,
     )?;
-    tcsetattr(&program, OptionalActions::Now, &tcgetattr(&like)?)?;
+    let mut settings = tcgetattr(&like)?;
+    if !raw {
+        settings.output_modes.remove(OutputModes::OPOST);
+    }
+    tcsetattr(&program, OptionalActions::Now, &settings)?;
     copy_size(&like, &control)?;
     Ok((control, program))
 }
@@ -53,22 +50,18 @@ pub fn copy_size(from: impl AsFd, to: impl AsFd) -> io::Result<()> {
     tcsetwinsize(to, tcgetwinsize(from)?)
 }
 
-/// Starts a session on `terminal` and puts it in place of those of the
-/// descriptors 0 to 2 that `replace` names.
-pub fn use_as_own(terminal: impl AsFd, replace: [bool; 3]) -> io::Result<()> {
+/// Starts a session on `terminal`.
+pub fn use_as_own(terminal: impl AsFd) -> io::Result<()> {
     ns::leave_terminal()?;
-    rustix::process::ioctl_tiocsctty(&terminal)?;
-    let [stdin, stdout, stderr] = replace;
-    if stdin {
-        stdio::dup2_stdin(&terminal)?;
-    }
-    if stdout {
-        stdio::dup2_stdout(&terminal)?;
-    }
-    if stderr {
-        stdio::dup2_stderr(&terminal)?;
-    }
-    Ok(())
+    rustix::process::ioctl_tiocsctty(&terminal)
+}
+
+/// Replaces descriptors 0, 1 and 2.
+pub fn replace_standard(new: [BorrowedFd<'_>; 3]) -> io::Result<()> {
+    let [stdin, stdout, stderr] = new;
+    stdio::dup2_stdin(stdin)?;
+    stdio::dup2_stdout(stdout)?;
+    stdio::dup2_stderr(stderr)
 }
 
 /// The user's terminal while it only passes keys on. Dropping it restores the

@@ -577,3 +577,36 @@ in their default kernel, so `doctor` says `full` on all four without any change.
   up after 3 s. It now waits for as long as their number goes down.
 - Arch's image waits for a time server and a network without limit. The VM
   answers for both, through systemd's settings from the firmware.
+
+## 2026-12-24 The private view (step 3: LCH-01 to LCH-07, LCH-10, LCH-11, LCH-13, LCH-16, INI-05)
+`run` isolates by default. Spec 0.6 has the changes; the reasons:
+- **No descriptor of the user's goes in.** The spec let 0 to 2 pass. With
+  `run -- agent < prompt.txt`, the agent could open `/proc/self/fd/0` again and
+  write to the file, as it belongs to the same user. Now the sandbox has its own
+  pipes and terminal, and the launcher copies. Side effect, as with ssh: the
+  launcher may read more of its input than the agent asks for.
+- **Crashes.** The kernel starts the host's crash handler as root, on memory the
+  agent controls. A core limit of 1 prevents that, one of 0 does not, and the
+  agent could lower 1 to 0. The filter now ignores such calls. Tested against
+  the real handlers: on Fedora (systemd) and Ubuntu (apport), a crash inside does
+  not reach them. Arch uses the newer socket form by default. There the handler
+  is told, but does not read the memory, because it honours the limit. Fedora
+  has the same service, switched off. The way to close this is a BPF rule on
+  `unix_stream_connect`, which belongs to phase 3 (rules that block).
+- **Secrets are recognised by device and inode,** on the descriptor that is
+  mounted. Comparing paths fails for symlinks and bind mounts.
+- **Tool directories are overlays.** On a read-only bind mount, a socket still
+  leads to the host's process that listens on it. On an overlay it does not.
+- **The search path** keeps only directories that exist in the sandbox.
+- **INI-05** needs the seccomp notification. The call is never let through, only
+  counted and refused, so its known race does not matter. One more descriptor
+  passes to init, which closes it before the agent starts; a test lists them.
+- **State before request.** The stub waits for 5 s. Copying a project can take
+  longer, so everything slow happens before the daemon is asked.
+- Not in the view: `/proc/meminfo`, `/proc/cpuinfo` and the like, because of
+  `subset=pid`. `ps` fails without them. To be looked at with the real agents.
+
+Open, for the owner: LCH-10 drops every request that makes the terminal answer.
+Programs that ask for the position of the cursor (`ESC [ 6 n`) at the start, as
+Codex does in its interactive form, may not work. A safe way would be to let one
+such request through at a time and to pass the answer only to the sandbox.

@@ -6,8 +6,9 @@ if "thrianta.vmtest=1" not in open("/proc/cmdline").read().split():
 command = base64.b64decode(sys.argv[1]).decode().split("\0")[:-1]
 subprocess.run(["mount", "-t", "bpf", "bpf", "/sys/fs/bpf"], capture_output=True)
 subprocess.run(["mount", "-t", "tmpfs", "tmpfs", "/var/lib"], check=True)
-os.makedirs("/run/t/home")
-os.chown("/run/t/home", 1000, 1000)
+os.makedirs("/run/t/home/project")
+for d in ("/run/t/home", "/run/t/home/project"):
+    os.chown(d, 1000, 1000)
 shutil.copy("/static/out/thrianta-sandbox", "/run/t/")
 os.makedirs("/sys/fs/cgroup/thrianta.slice", exist_ok=True)
 
@@ -21,8 +22,8 @@ if daemon.stdout.readline() != "thriantad: ready\n":
 print("\n=== the agent's own output", flush=True)
 run = subprocess.run(
     ["setpriv", "--reuid", "1000", "--regid", "1000", "--clear-groups", "--inh-caps=-all", "--",
-     "/run/t/thrianta-sandbox", "run", "--no-isolate", "--", *command],
-    env={"PATH": "/usr/bin:/bin", "HOME": "/run/t/home"}, cwd="/run/t/home")
+     "/run/t/thrianta-sandbox", "run", "--", *command],
+    env={"PATH": "/usr/bin:/bin", "HOME": "/run/t/home"}, cwd="/run/t/home/project")
 
 deadline = time.monotonic() + 20
 while True:
@@ -40,8 +41,13 @@ def text(raw):
     return next(iter(raw.values())) if raw else ""
 
 hidden = 0
+# What builds the sandbox is recorded, too: a hundred mounts and files.
+started = next((i for i, e in enumerate(events) if text((e.get("proc") or {}).get("exe")).endswith("/thrianta-sandbox")), 0)
 print(f"\n=== what the daemon recorded (exit status {run.returncode})")
-for e in events:
+for i, e in enumerate(events):
+    if 0 < i < started and e["class"] != "sandbox.created":
+        hidden += 1
+        continue
     kind, t = next(iter((e.get("target") or {"other": {}}).items()))
     proc = e.get("proc") or {}
     path = text(t.get("path"))
@@ -60,4 +66,4 @@ for e in events:
     who = os.path.basename(text(proc.get("exe"))) or "-"
     # json.dumps escapes control characters (SEC-14).
     print(f'{e["class"]:16} {json.dumps(who)[1:-1]:12} {json.dumps(what)[1:-1][:120]}')
-print(f"({hidden} system file reads and exec checks not shown; {len(events)} events in total)")
+print(f"({hidden} not shown: making the sandbox, system file reads, exec checks; {len(events)} events in total)")

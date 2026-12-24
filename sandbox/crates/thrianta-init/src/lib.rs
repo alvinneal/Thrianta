@@ -1,6 +1,6 @@
 //! PID 1 inside the sandbox (spec §5.5).
 //!
-//! `thrianta-sandbox init [--nested-userns] -- COMMAND [ARG...]`
+//! `thrianta-sandbox init [--nested-userns | --report FD] -- COMMAND [ARG...]`
 //!
 //! The launcher has already built the namespaces and mounts and dropped every
 //! capability. This gives up the rest and starts the agent. If anything is not
@@ -12,36 +12,65 @@ use rustix::{
     io::Errno,
     process::{Pid, WaitOptions, WaitStatus, getegid, geteuid, getgid, getpid, getuid, wait},
 };
-use std::{ffi::OsString, io, process::Command, process::ExitCode};
-use thrianta_sys as sys;
+use std::{
+    ffi::OsString,
+    io,
+    os::{
+        fd::{AsFd as _, RawFd},
+        unix::net::UnixStream,
+    },
+    process::{Command, ExitCode},
+};
+use thrianta_sys::{self as sys, fdstream::FdStream};
 
 /// Exit status when the sandbox failed, as opposed to the agent.
 const FAILED: u8 = 125;
 
 pub fn main(args: &[OsString]) -> ExitCode {
-    let (nested, command) = match args.split_first() {
-        Some((a, rest)) if a == "--nested-userns" => (true, rest),
-        _ => (false, args),
-    };
-    let code = match command.split_first() {
-        Some((dashes, command)) if dashes == "--" => match lock_down(nested) {
-            Ok(()) => run(command),
-            Err(e) => {
-                eprintln!("thrianta-init: {e}; not starting the agent");
-                FAILED
-            }
+    let (namespaces, command) = match args {
+        [a, rest @ ..] if a == "--nested-userns" => (Namespaces::Allowed, rest),
+        [a, fd, rest @ ..] if a == "--report" => match fd.to_str().and_then(|n| n.parse().ok()) {
+            Some(n) => (Namespaces::Reported(n), rest),
+            None => return usage(),
         },
-        _ => {
-            eprintln!("usage: thrianta-sandbox init [--nested-userns] -- COMMAND [ARG...]");
+        _ => (Namespaces::Refused, args),
+    };
+    let Some((_, command)) = command.split_first().filter(|(a, _)| *a == "--") else {
+        return usage();
+    };
+    let code = match lock_down(namespaces) {
+        Ok(()) => run(command),
+        Err(e) => {
+            eprintln!("thrianta-init: {e}; not starting the agent");
             FAILED
         }
     };
     ExitCode::from(code)
 }
 
+/// What happens when a program wants a user namespace.
+#[derive(Clone, Copy)]
+enum Namespaces {
+    /// The grant says `nested_userns`.
+    Allowed,
+    Refused,
+    /// Refused by the stub, which gets the means for that through this
+    /// descriptor (INI-05).
+    Reported(RawFd),
+}
+
+fn usage() -> ExitCode {
+    eprintln!("usage: thrianta-sandbox init [--nested-userns | --report FD] -- COMMAND [ARG...]");
+    ExitCode::from(FAILED)
+}
+
 /// INI-01, steps 1 to 4.
-fn lock_down(nested: bool) -> Result<(), String> {
+fn lock_down(namespaces: Namespaces) -> Result<(), String> {
     let fail = |what: &str, e: Errno| format!("{what}: {e}");
+    let report = match namespaces {
+        Namespaces::Reported(n) => Some(sys::stub::claim_fd(n).map_err(|e| fail("--report", e))?),
+        _ => None,
+    };
     // Only PID 1 inherits orphans, and only its end ends all others.
     if getpid() != Pid::INIT {
         return Err("not the first process of a sandbox".into());
@@ -54,8 +83,21 @@ fn lock_down(nested: bool) -> Result<(), String> {
     if getuid().is_root() || geteuid().is_root() || getgid().is_root() || getegid().is_root() {
         return Err("running as root".into());
     }
-    let program = filter::program(nested).ok_or("cannot build the system call filter")?;
-    sys::seccomp::install(&program).map_err(|e| fail("system call filter", e))
+    // The agent runs as the same user, but has no business in here.
+    sys::ns::not_dumpable().map_err(|e| fail("own memory", e))?;
+    let nested = matches!(namespaces, Namespaces::Allowed);
+    let program =
+        filter::program(nested, report.is_some()).ok_or("cannot build the system call filter")?;
+    let Some(report) = report else {
+        return sys::seccomp::install(&program).map_err(|e| fail("system call filter", e));
+    };
+    let refusals =
+        sys::seccomp::install_with_refusals(&program).map_err(|e| fail("system call filter", e))?;
+    // Both descriptors are closed here, before the agent exists. With this
+    // one it could let its own calls through.
+    FdStream::new(UnixStream::from(report))
+        .send_with_fd(b"R", refusals.as_fd())
+        .map_err(|e| format!("system call filter: {e}"))
 }
 
 /// Starts the agent, looks after orphans, and returns the agent's status as a

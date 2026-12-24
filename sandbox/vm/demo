@@ -1,8 +1,8 @@
 #!/bin/sh
-# Shows what the daemon records: runs a command as an observed agent in a test
-# VM and prints its events. Nothing runs on the host.
+# Shows a sandbox at work: runs a command as an agent in a test VM, and prints
+# what the daemon recorded. Nothing runs on the host.
 #   vm/demo                      a short example
-#   vm/demo COMMAND [ARG...]     your own; it starts in an empty home directory
+#   vm/demo COMMAND [ARG...]     your own; it starts in an empty project
 set -eu
 cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- sh -c 'echo hello > notes.txt; cat notes.txt; mv notes.txt plan.txt

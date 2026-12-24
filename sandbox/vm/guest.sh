@@ -1,13 +1,14 @@
 #!/bin/sh
 # Runs inside vm/box, after vm/build: boots this image's own kernel and runs the
 # tests as root in the guest. Arguments: a command to run in the guest
-# instead of the test suite (vm/experiments), or --nolsm to boot without BPF LSM.
+# instead of the test suite (vm/experiments), --part N/OF for a part of the suite,
+# and before those --nolsm to boot without BPF LSM.
 set -eu
 lsm=
 [ "${1:-}" != --nolsm ] || { lsm="--append lsm=lockdown,yama,landlock"; shift; }
 kernel=$(ls -d /usr/lib/modules/*/ | sort -V | head -n 1)   # k61 also holds Fedora's kernel
 cmd="/static/out/thrianta-vm-tests /static/out/thrianta-sandbox"
-[ $# -eq 0 ] || cmd=$*
+if [ "${1:-}" = --part ]; then cmd="$cmd $2"; elif [ $# -gt 0 ]; then cmd=$*; fi
 cd /
 # shellcheck disable=SC2086
 exec vng -r "${kernel}vmlinuz" --force-9p --user root --memory 2G --cpus 2 --append thrianta.vmtest=1 $lsm -e "$cmd"

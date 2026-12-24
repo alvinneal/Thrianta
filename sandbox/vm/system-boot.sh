@@ -39,9 +39,9 @@ until in_vm true; do
   n=$((n + 1)); [ $n -lt 60 ] || { echo "the VM did not start"; tr '\r' '\n' <console | grep -v 'start running' | tail -n 40 | cut -c1-200; exit 1; }
   sleep 1
 done
-tar -C / -cf - src/vm src/packaging src/tests/vm/src/lockdown.py -C /static/out thrianta-sandbox | in_vm 'mkdir t && tar -C t -xf -'
+tar -C / -cf - src/vm src/packaging src/tests/vm/src -C /static/out thrianta-sandbox | in_vm 'mkdir t && tar -C t -xf -'
 # Every step is a new login, as group membership needs one.
-for step in ${THR_STEPS:-before lockdown install after remove}; do
+for step in ${THR_STEPS:-before lockdown install after isolated remove}; do
   in_vm python3 -I t/src/vm/system.py "$step" || { echo "step $step failed"; exit 1; }
 done
 [ -n "${THR_STEPS:-}" ] || echo SYSTEM-TESTS-PASSED

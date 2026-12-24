@@ -12,7 +12,7 @@ const USAGE: &str = "\
 Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox doctor --probe-bpf [--json]
        thrianta-sandbox doctor --unload
-       thrianta-sandbox run --no-isolate [--grant FILE] -- COMMAND [ARG...]
+       thrianta-sandbox run [--grant FILE] [--project DIR] -- COMMAND [ARG...]
        thrianta-sandbox ls
        thrianta-sandbox events ID
        thrianta-sandbox kill ID
@@ -29,10 +29,13 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
                 development. Stop the daemon first: a running one notices,
                 loads them again and ends the sandboxes it could not observe.
 
-  run           Start an agent. Isolation does not exist yet, so --no-isolate is
-                required: everything the agent does is recorded, and nothing is
-                blocked. Needs the running daemon.
-  --grant       Task grant (TOML). Its limits apply; its rules do not yet.
+  run           Start an agent in a sandbox. It sees the project as /workspace,
+                programs of the system, and nothing else of this machine. Its
+                changes stay in the sandbox. Needs the running daemon.
+  --grant       Task grant (TOML), kept outside of the project.
+  --project     Project directory (default: current directory).
+  --no-isolate  No sandbox: everything the agent does is recorded, and nothing
+                is blocked.
   ls            List your running sandboxes.
   events        Print a sandbox's events as JSON, one per line, until it ends.
   kill          End a sandbox and every process in it.
@@ -66,7 +69,7 @@ fn main() -> ExitCode {
             None => return usage(),
         },
         ["run", ..] => match sandbox::run_args(args.get(1..).unwrap_or_default()) {
-            Some((grant, command)) => return sandbox::run(grant, command),
+            Some(args) => return sandbox::run(&args),
             None => return usage(),
         },
         ["ls"] => sandbox::list(),

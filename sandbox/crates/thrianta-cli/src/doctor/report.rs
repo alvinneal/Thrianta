@@ -109,6 +109,7 @@ pub fn evaluate(f: &Facts) -> Report {
     namespaces(f, &mut c);
     project(f, &mut c);
     program(f, &mut c);
+    crash_handler(f, &mut c);
 
     let tier = if c.failed(Needed::Always) {
         Tier::Unsupported
@@ -437,6 +438,27 @@ fn program(f: &Facts, c: &mut Checks) {
     );
 }
 
+/// A crash in the sandbox must not reach a service of the host.
+fn crash_handler(f: &Facts, c: &mut Checks) {
+    let (status, detail) = match f.crashes_stay_inside {
+        Some(true) => (Status::Ok, "crash dumps can be turned off for a sandbox"),
+        Some(false) => (
+            Status::Warn,
+            "a service on a socket is told about crashes, also those in a sandbox",
+        ),
+        None => (Status::Unknown, "cannot read /proc/sys/kernel/core_pattern"),
+    };
+    let fix = "Let the kernel start a program for crashes instead, which it does not do for a\n\
+               sandbox. With systemd: sudo systemctl disable --now systemd-coredump-register.service";
+    c.add(
+        "crash_handler",
+        Needed::Informational,
+        status,
+        detail,
+        Some(fix.into()),
+    );
+}
+
 impl Report {
     pub fn human(&self) -> String {
         let mut o = String::new();
@@ -506,6 +528,7 @@ mod tests {
             project_fs: Some(fsmagic::BTRFS),
             exe: Some("/usr/bin/thrianta-sandbox".into()),
             exe_problems: Some(vec![]),
+            crashes_stay_inside: Some(true),
             ..Facts::default()
         }
     }
@@ -656,6 +679,24 @@ mod tests {
             check(&evaluate(&Facts::default()), "program_file").status,
             Status::Unknown
         );
+    }
+
+    #[test]
+    fn a_crash_handler_on_a_socket_is_a_warning() {
+        for (fact, want) in [
+            (Some(true), Status::Ok),
+            (Some(false), Status::Warn),
+            (None, Status::Unknown),
+        ] {
+            let r = evaluate(&Facts {
+                crashes_stay_inside: fact,
+                ..good()
+            });
+            assert_eq!(
+                (r.tier, check(&r, "crash_handler").status),
+                (Tier::Full, want)
+            );
+        }
     }
 
     #[test]

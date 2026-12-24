@@ -49,7 +49,7 @@ pub const TESTS: &[(&str, fn())] = &[
     ("e34_no_secret_in_the_log", no_secret_in_the_log),
 ];
 
-struct Daemon(Child);
+pub struct Daemon(Child);
 
 fn spawn_daemon() -> Child {
     fs::create_dir_all(SLICE).unwrap(); // as the unit's ExecStartPre does
@@ -83,7 +83,7 @@ impl Drop for Daemon {
 }
 
 impl Daemon {
-    fn start() -> Self {
+    pub fn start() -> Self {
         let mut child = spawn_daemon();
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap())
@@ -109,13 +109,13 @@ impl Daemon {
         );
         assert!(as_root(&["ls"]).status.success());
     }
-    fn crash(self) {
+    pub fn crash(self) {
         drop(self); // SIGKILL
     }
 }
 
 /// Ends the daemon and removes everything, as a user of the kill switch would.
-fn finish(mut d: Daemon) {
+pub fn finish(mut d: Daemon) {
     d.healthy();
     wait_for(|| sandboxes().is_empty());
     d.crash();
@@ -133,7 +133,7 @@ fn finish(mut d: Daemon) {
     );
 }
 
-fn wait_for(mut f: impl FnMut() -> bool) {
+pub fn wait_for(mut f: impl FnMut() -> bool) {
     let start = Instant::now();
     while !f() {
         assert!(
@@ -146,13 +146,13 @@ fn wait_for(mut f: impl FnMut() -> bool) {
 }
 
 /// The ids in `ls`, as root sees them.
-fn sandboxes() -> Vec<String> {
+pub fn sandboxes() -> Vec<String> {
     let o = as_root(&["ls"]);
     assert!(o.status.success(), "{}", text(&o));
     text(&o).lines().map(|l| l[..32].to_owned()).collect()
 }
 
-fn cli(uid: &str, args: &[&str]) -> Command {
+pub fn cli(uid: &str, args: &[&str]) -> Command {
     let mut c = user_command(uid, USER, CLI);
     c.args(args);
     c
@@ -177,7 +177,7 @@ fn assert_killed(agent: &mut Child) {
     assert_eq!(agent.wait().unwrap().code(), Some(137));
 }
 
-fn audit() -> Vec<Event> {
+pub fn audit() -> Vec<Event> {
     let mut files: Vec<_> = fs::read_dir(AUDIT)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -195,7 +195,7 @@ fn audit() -> Vec<Event> {
         .collect()
 }
 
-fn path_of(e: &Event) -> String {
+pub fn path_of(e: &Event) -> String {
     match &e.target {
         Some(Target::File { path: Some(p), .. }) => String::from_utf8_lossy(&p.0).into_owned(),
         Some(Target::Other { detail }) => String::from_utf8_lossy(&detail.0).into_owned(),
@@ -543,6 +543,8 @@ except BlockingIOError: print("forks", n)
         "--no-isolate",
         "--grant",
         grant,
+        "--project",
+        "/run/t/btrfs/home", // not where the grant is (LCH-11)
         "--",
         "python3",
         "-c",
@@ -583,6 +585,8 @@ except BlockingIOError: print("forks", n)
             "--no-isolate",
             "--grant",
             grant,
+            "--project",
+            "/run/t/btrfs/home",
             "--",
             "python3",
             "-c",

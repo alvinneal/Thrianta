@@ -4,10 +4,10 @@ Runs one AI coding agent per task in an isolated Linux environment that is
 observed and controlled from outside. Specification: `docs/SANDBOX_SPEC.md`.
 Decisions and open questions: `docs/DECISIONS.md`.
 
-**Status: phase 1 (observe). Nothing is isolated or blocked yet.** An agent can
-be started in a cgroup of its own, and everything it and its children do is
-recorded: files, programs, network connections, mounts. It still runs with all
-of your permissions. There is no installer; do not install it by hand on a
+**Status: phase 2 (isolate) in progress.** An agent runs in a sandbox that
+shows it one project and the programs of the system, and nothing else of the
+machine. It has no network yet, not even to its model: the proxy comes next. So
+far this has only ever run in the test VMs. Do not install it by hand on a
 machine you care about (`docs/DECISIONS.md`, Q10).
 
 ## Check a machine
@@ -19,15 +19,33 @@ Tiers: `full` (the kernel can enforce everything), `fallback` (no BPF LSM:
 fixed Landlock and seccomp rules), `unsupported`. For every failed check it
 prints the exact fix and never applies one.
 
-## Observe an agent
+## Run an agent
 
 Needs the daemon (`thrianta-sandbox daemon`), running as root, and membership
-of the group `thrianta`. So far this has only ever run in the test VMs.
+of the group `thrianta`.
 
-    thrianta-sandbox run --no-isolate -- claude
+    cd ~/my-project
+    thrianta-sandbox run -- COMMAND [ARG...]
+    thrianta-sandbox run --grant ~/.config/thrianta/web.toml -- COMMAND
     thrianta-sandbox ls
     thrianta-sandbox events ID           # JSON lines, live
     thrianta-sandbox kill ID
+
+The agent sees the project as `/workspace`. What it changes there goes to
+`~/.local/state/thrianta/sandboxes/ID/upper`; the project itself stays as it is.
+Its home and `/tmp` are empty and disappear at the end. Tools from your home
+directory are shown, read-only, only if a grant names them:
+
+    version = 1
+    [task]
+    description = "fix the login page"
+    agent = "claude"
+    [fs]
+    extra_ro_binds = ["~/.nvm"]
+
+If the sandbox cannot be built, the agent does not start. `run --no-isolate`
+starts one without a sandbox and with all of your permissions, and only records
+what it does.
 
 The log is in `/var/lib/thrianta/audit`, readable only by root. Each record
 names the hash of the one before it. When events were lost, the log says how
@@ -39,9 +57,23 @@ To see it work, in a test VM and with nothing installed:
     vm/demo                      # a short example
     vm/demo COMMAND [ARG...]     # your own
 
+## What it protects
+
+Tested by attacks on Linux 6.1, 7.0 and 7.3 and on complete Fedora, Ubuntu,
+Debian and Arch systems. The agent cannot
+
+- see or change files outside of the project: keys, browser data, other projects;
+- change the project itself;
+- reach a service of the machine: Docker, D-Bus, ssh and GPG agents, the display;
+- see or signal other programs, or trace the first process of the sandbox;
+- type into your terminal, fill your clipboard, or make the terminal answer;
+- gain privileges, mount, load kernel code, or use the kernel interfaces that
+  attackers prefer (`io_uring`, `bpf`, user namespaces, keys, unusual sockets);
+- keep running when you, the launcher or the daemon's kill command end it.
+
 ## What it will not protect against
 
-Also after isolation (phase 2) and policy (phase 3) exist:
+The first three will always be true. Later phases improve the others.
 
 - **A serious bug in the Linux kernel**, which the agent shares with your machine.
 - **`nested_userns = true` in a grant.** It lets the agent create its own user
@@ -55,6 +87,10 @@ Also after isolation (phase 2) and policy (phase 3) exist:
   on the same CDN. The proxy sees only the allowed name.
 - **Data sent to the model.** Everything the agent reads can go to its model
   provider's API.
+- **Being told about a crash.** On systems where a service receives crash reports
+  on a socket (Arch today), that service hears of crashes in the sandbox. `run`
+  and `doctor` say when this is so.
+- **Reading its own API key**, if you pass one in with `env.pass`.
 
 ## Develop
 
@@ -103,11 +139,11 @@ because the daemon runs it as root. `packaging/install.sh` does that, and
 | `crates/thrianta-common` | events, TaskGrant, IPC messages, display escaping | in use |
 | `crates/thrianta-sys` | system calls; the only crate that may use `unsafe` | grows per phase |
 | `crates/thrianta-bpf` | BPF programs and loader | feasibility probe, observe-only programs |
-| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run --no-isolate`, `ls`, `events`, `kill` |
+| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill` |
 | `crates/thriantad` | the privileged daemon | observes and records |
-| `crates/thrianta-run` | launcher and client library, runs as the user | no isolation yet |
+| `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal; no network yet |
 | `crates/thrianta-audit` | hash-chained log | unsigned (signatures: phase 5) |
-| `crates/thrianta-init` | first process in the sandbox: gives up privileges, filters system calls | tested, not used by `run` yet |
+| `crates/thrianta-init` | first process in the sandbox: gives up privileges, filters system calls | in use |
 | `crates/thrianta-proxy`, `-policy`, `-commit` | later | skeletons |
 | `packaging` | systemd unit, AppArmor profile, installer | used in the test VMs only |
 | `tests/vm` | privileged tests, run only in a VM | |

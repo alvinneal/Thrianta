@@ -42,6 +42,7 @@ pub struct Facts {
     pub exe: Option<String>,
     /// What is wrong with the program file (DOC-06).
     pub exe_problems: Option<Vec<String>>,
+    pub crashes_stay_inside: Option<bool>,
 }
 
 pub fn gather(project: &Path) -> Facts {
@@ -79,6 +80,7 @@ pub fn gather(project: &Path) -> Facts {
             .unwrap_or_else(|_| project.into())
             .to_string_lossy()
             .into_owned(),
+        crashes_stay_inside: thrianta_sys::ns::crashes_stay_inside().ok(),
         exe_problems: std::env::current_exe()
             .and_then(|p| program::problems(&p))
             .ok(),

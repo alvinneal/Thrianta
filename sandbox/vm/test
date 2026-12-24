@@ -6,18 +6,25 @@ cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- fedora ubuntu k61 nolsm
 vm/build || exit 1
 logs=$(mktemp -d) || exit 1
+# On a big machine, two VMs per kernel with half of the tests each.
+parts=1/1
+[ "$(nproc)" -lt 12 ] || parts="1/2 2/2"
 for i in "$@"; do
   image=$i opt=
   [ "$i" != nolsm ] || { image=fedora opt=--nolsm; }
-  # shellcheck disable=SC2086
-  THR_TTY=1 THR_CPUS=4 timeout 600 vm/box "$image" sh vm/guest.sh $opt </dev/null >"$logs/$i" 2>&1 &
+  for part in $parts; do
+    # shellcheck disable=SC2086
+    THR_TTY=1 THR_CPUS=2 timeout 600 vm/box "$image" sh vm/guest.sh $opt --part "$part" </dev/null >"$logs/$i-${part%/*}" 2>&1 &
+  done
 done
 wait
 bad=0
 for i in "$@"; do
-  echo "===== $i"; tr -d '\r' <"$logs/$i"
-  # The guest prints this last, and only if every test passed.
-  grep -q '^VM-TESTS-PASSED' "$logs/$i" || { echo "===== $i FAILED"; bad=1; }
+  for part in $parts; do
+    echo "===== $i $part"; tr -d '\r' <"$logs/$i-${part%/*}"
+    # The guest prints this last, and only if every test of its part passed.
+    grep -q "^VM-TESTS-PASSED $part" "$logs/$i-${part%/*}" || { echo "===== $i $part FAILED"; bad=1; }
+  done
 done
 rm -rf "$logs"
 exit $bad

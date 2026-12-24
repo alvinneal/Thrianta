@@ -810,6 +810,7 @@ version = "0.1.0"
 name = "thrianta-run"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "thiserror",
  "thrianta-common",
  "thrianta-sys",

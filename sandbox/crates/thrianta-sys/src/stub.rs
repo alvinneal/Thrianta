@@ -9,7 +9,7 @@ use rustix::{
 use std::{
     io::{Read as _, Write as _},
     os::{
-        fd::{BorrowedFd, OwnedFd},
+        fd::{AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd, RawFd},
         unix::net::UnixStream,
     },
     time::{Duration, Instant},
@@ -35,6 +35,11 @@ impl Channel {
     /// Sends `fd`, with a byte that says what it is.
     pub fn send(&mut self, what: u8, fd: BorrowedFd<'_>) -> std::io::Result<()> {
         self.0.send_with_fd(&[what], fd)
+    }
+
+    /// Sends the byte alone.
+    pub fn tell(&mut self, what: u8) -> std::io::Result<()> {
+        self.0.write_all(&[what])
     }
 }
 
@@ -114,9 +119,9 @@ impl Stub {
         self.channel.write_all(format!("{message}\n").as_bytes())
     }
 
-    /// The next descriptor from the stub, with its byte. `None` when it will
-    /// send no more: it closed its side, or it is gone.
-    pub fn receive(&mut self) -> std::io::Result<Option<(u8, OwnedFd)>> {
+    /// The next byte from the stub, with the descriptor that came with it.
+    /// `None` when it will send no more: it closed its side, or it is gone.
+    pub fn receive(&mut self) -> std::io::Result<Option<(u8, Option<OwnedFd>)>> {
         let mut what = [0u8; 1];
         match self.channel.read(&mut what) {
             Ok(0) => Ok(None),
@@ -124,8 +129,7 @@ impl Stub {
             Err(e) => Err(e),
             Ok(_) => {
                 let [what] = what;
-                let fd = self.channel.take_fd().ok_or(io::Errno::BADMSG)?;
-                Ok(Some((what, fd)))
+                Ok(Some((what, self.channel.take_fd())))
             }
         }
     }
@@ -152,6 +156,32 @@ pub fn close_fds_on_exec() -> io::Result<()> {
         )
     };
     if ret == 0 { Ok(()) } else { Err(last_error()) }
+}
+
+/// Exempts one descriptor from [`close_fds_on_exec`]. Returns its number, by
+/// which the next program can [`claim_fd`] it.
+pub fn keep_on_exec(fd: BorrowedFd<'_>) -> io::Result<RawFd> {
+    io::fcntl_setfd(fd, io::FdFlags::empty())?;
+    Ok(fd.as_raw_fd())
+}
+
+/// Takes over a descriptor that the previous program left open on purpose.
+/// Call this once per number, before anything else is opened.
+pub fn claim_fd(number: RawFd) -> io::Result<OwnedFd> {
+    if number < 3 {
+        return Err(io::Errno::BADF);
+    }
+    // SAFETY: reads the flags of a number, which may be any.
+    #[allow(unsafe_code)]
+    if unsafe { libc::fcntl(number, libc::F_GETFD) } < 0 {
+        return Err(last_error());
+    }
+    // SAFETY: the descriptor is open, and the caller promises that nothing
+    // else in this program owns it.
+    #[allow(unsafe_code)]
+    let fd = unsafe { OwnedFd::from_raw_fd(number) };
+    io::fcntl_setfd(&fd, io::FdFlags::CLOEXEC)?;
+    Ok(fd)
 }
 
 /// Like a shell while a command runs: Ctrl-C and Ctrl-\ are for the command.

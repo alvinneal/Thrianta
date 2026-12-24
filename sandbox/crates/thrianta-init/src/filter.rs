@@ -6,8 +6,8 @@
 
 use libc::{
     BPF_ABS, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_JSET, BPF_K, BPF_LD, BPF_RET, BPF_W, EAFNOSUPPORT,
-    ENOSYS, EPERM, SECCOMP_RET_ALLOW, SECCOMP_RET_ERRNO, SECCOMP_RET_KILL_PROCESS, c_int, c_long,
-    sock_filter,
+    ENOSYS, EPERM, SECCOMP_RET_ALLOW, SECCOMP_RET_ERRNO, SECCOMP_RET_KILL_PROCESS,
+    SECCOMP_RET_USER_NOTIF, c_int, c_long, sock_filter,
 };
 
 #[cfg(target_arch = "x86_64")]
@@ -17,6 +17,8 @@ const ARCH: u32 = 0xc000_00b7;
 
 /// x86_64 only: marks the x32 variant of a call.
 const X32: u32 = 0x4000_0000;
+/// The libc crate gives it another type for every C library.
+const RLIMIT_CORE: u32 = 4;
 /// Not in the libc crate yet. The same number on every architecture.
 const SYS_OPEN_TREE_ATTR: c_long = 467;
 
@@ -27,16 +29,24 @@ const ARGS: u32 = 16;
 
 enum Rule {
     Deny(c_int),
-    /// Refused if the argument has any of these bits.
-    DenyBits(u32, u32),
+    /// `unshare` and `clone`: refused if they create a user namespace.
+    NewUser,
     /// Refused if the argument has one of these values.
     DenyValues(u32, &'static [u32]),
     /// Refused unless the argument has one of these values.
     OnlyValues(u32, &'static [u32]),
     /// `socket` and `socketpair`: only the families programs need.
     Socket,
+    /// Does nothing for the core size, and says it did. Most who ask want no
+    /// dumps, and the launcher saw to that. With its limit replaced by 0, a
+    /// crash would start the host's crash handler after all.
+    KeepCoreLimit,
+    /// The same for `prlimit64`, which can also only ask.
+    KeepCoreLimitUnlessAsked,
 }
-use Rule::{Deny, DenyBits, DenyValues, OnlyValues, Socket};
+use Rule::{
+    Deny, DenyValues, KeepCoreLimit, KeepCoreLimitUnlessAsked, NewUser, OnlyValues, Socket,
+};
 
 const ALWAYS: &[(c_long, Rule)] = &[
     // The kernel itself.
@@ -85,6 +95,8 @@ const ALWAYS: &[(c_long, Rule)] = &[
     // Some families, such as AF_VSOCK, ignore the network namespace.
     (libc::SYS_socket, Socket),
     (libc::SYS_socketpair, Socket),
+    (libc::SYS_setrlimit, KeepCoreLimit),
+    (libc::SYS_prlimit64, KeepCoreLimitUnlessAsked),
 ];
 
 /// Allowed when the grant sets `nested_userns`.
@@ -100,14 +112,8 @@ const NESTING: &[(c_long, Rule)] = &[
     (libc::SYS_open_tree, Deny(EPERM)),
     (SYS_OPEN_TREE_ATTR, Deny(EPERM)),
     (libc::SYS_mount_setattr, Deny(EPERM)),
-    (
-        libc::SYS_unshare,
-        DenyBits(0, libc::CLONE_NEWUSER.cast_unsigned()),
-    ),
-    (
-        libc::SYS_clone,
-        DenyBits(0, libc::CLONE_NEWUSER.cast_unsigned()),
-    ),
+    (libc::SYS_unshare, NewUser),
+    (libc::SYS_clone, NewUser),
 ];
 
 fn op(code: u32, jt: u8, jf: u8, k: u32) -> Option<sock_filter> {
@@ -133,12 +139,34 @@ fn arg(n: u32) -> Option<sock_filter> {
     load(n.checked_mul(8)?.checked_add(ARGS)?.checked_add(LOW)?)
 }
 
-fn body(rule: &Rule) -> Option<Vec<sock_filter>> {
+/// The upper half of an argument.
+fn high(n: u32) -> Option<sock_filter> {
+    let mut i = arg(n)?;
+    i.k ^= 4;
+    Some(i)
+}
+
+fn body(rule: &Rule, new_user: sock_filter) -> Option<Vec<sock_filter>> {
     let allow = ret(SECCOMP_RET_ALLOW)?;
     let mut out = Vec::new();
     match rule {
         Deny(e) => out.push(errno(*e)?),
-        DenyBits(n, bits) => out.extend([arg(*n)?, if_(BPF_JSET, *bits, 1)?, errno(EPERM)?, allow]),
+        NewUser => {
+            let bit = libc::CLONE_NEWUSER.cast_unsigned();
+            out.extend([arg(0)?, if_(BPF_JSET, bit, 1)?, new_user, allow]);
+        }
+        KeepCoreLimit => out.extend([arg(0)?, if_(BPF_JEQ, RLIMIT_CORE, 1)?, errno(0)?, allow]),
+        KeepCoreLimitUnlessAsked => out.extend([
+            arg(1)?,
+            if_(BPF_JEQ, RLIMIT_CORE, 5)?,
+            // A null pointer in both halves: nothing to set.
+            arg(2)?,
+            if_(BPF_JEQ, 0, 2)?,
+            high(2)?,
+            op(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, 0)?,
+            errno(0)?,
+            allow,
+        ]),
         DenyValues(n, values) => {
             out.push(arg(*n)?);
             for v in *values {
@@ -172,8 +200,16 @@ fn body(rule: &Rule) -> Option<Vec<sock_filter>> {
     Some(out)
 }
 
+/// With `notify`, a refused user namespace is not answered by the kernel but by
+/// the stub outside, which tells the user (INI-05).
+///
 /// `None` only if a rule is too long for a jump, which the tests exclude.
-pub fn program(nested_userns: bool) -> Option<Vec<sock_filter>> {
+pub fn program(nested_userns: bool, notify: bool) -> Option<Vec<sock_filter>> {
+    let new_user = if notify {
+        ret(SECCOMP_RET_USER_NOTIF)?
+    } else {
+        errno(EPERM)?
+    };
     let kill = ret(SECCOMP_RET_KILL_PROCESS)?;
     let mut out = vec![load(ARCH_FIELD)?];
     // Skips the next instruction if the architecture is ours.
@@ -188,7 +224,7 @@ pub fn program(nested_userns: bool) -> Option<Vec<sock_filter>> {
     }
     let nesting = if nested_userns { &[][..] } else { NESTING };
     for (nr, rule) in ALWAYS.iter().chain(nesting) {
-        let body = body(rule)?;
+        let body = body(rule, new_user)?;
         let skip = u8::try_from(body.len()).ok()?;
         out.push(if_(BPF_JEQ, u32::try_from(*nr).ok()?, skip)?);
         out.extend(body);
@@ -229,7 +265,7 @@ mod tests {
     fn call(nested: bool, nr: c_long, args: &[u64]) -> u32 {
         let mut all = [0; 6];
         all[..args.len()].copy_from_slice(args);
-        run(&program(nested).unwrap(), ARCH, nr as u32, all)
+        run(&program(nested, false).unwrap(), ARCH, nr as u32, all)
     }
     const fn no(e: c_int) -> u32 {
         SECCOMP_RET_ERRNO | e as u32
@@ -261,7 +297,7 @@ mod tests {
         ] {
             assert_eq!(call(false, nr, &[]), YES, "{nr}");
         }
-        assert!(program(false).unwrap().len() < 4096); // the kernel's limit
+        assert!(program(false, true).unwrap().len() < 4096); // the kernel's limit
     }
 
     #[test]
@@ -289,6 +325,35 @@ mod tests {
     }
 
     #[test]
+    fn ini05_only_user_namespaces_are_reported() {
+        let p = program(false, true).unwrap();
+        let newuser = libc::CLONE_NEWUSER as u64;
+        for nr in 0..500 {
+            let new_user = [libc::SYS_unshare, libc::SYS_clone].contains(&nr);
+            let got = run(&p, ARCH, nr as u32, [newuser, 0, 0, 0, 0, 0]);
+            assert_eq!(got == SECCOMP_RET_USER_NOTIF, new_user, "{nr}");
+        }
+    }
+
+    #[test]
+    fn ini03_the_core_limit_stays() {
+        let (set, prlimit) = (libc::SYS_setrlimit, libc::SYS_prlimit64);
+        const FAKED: u32 = SECCOMP_RET_ERRNO;
+        for core in [4, HIGH | 4] {
+            assert_eq!(call(false, set, &[core, 0x7000]), FAKED);
+            // Every pointer but null, also one with an empty lower half.
+            for new in [0x7000, HIGH, HIGH | 0x7000] {
+                assert_eq!(call(true, prlimit, &[0, core, new, 0]), FAKED);
+            }
+            assert_eq!(call(false, prlimit, &[0, core, 0, 0x7000]), YES);
+        }
+        for other in (0..16).filter(|n| *n != 4) {
+            assert_eq!(call(false, set, &[other, 0x7000]), YES);
+            assert_eq!(call(false, prlimit, &[4, other, 0x7000, 0]), YES);
+        }
+    }
+
+    #[test]
     fn ini03_e35_only_needed_socket_families() {
         for nr in [libc::SYS_socket, libc::SYS_socketpair] {
             for family in 0..200 {
@@ -306,7 +371,7 @@ mod tests {
 
     #[test]
     fn ini03_e24_other_architectures_are_killed() {
-        let p = program(true).unwrap();
+        let p = program(true, false).unwrap();
         // i386, big-endian, none.
         for arch in [0x4000_0003, ARCH ^ 0x4000_0000, 0] {
             assert_eq!(run(&p, arch, 1, [0; 6]), SECCOMP_RET_KILL_PROCESS);

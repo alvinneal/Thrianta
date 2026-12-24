@@ -57,6 +57,11 @@ impl PidFd {
             .ok_or(io::Errno::INVAL)
     }
 
+    /// Ends the process, and no other that may have its number by now.
+    pub fn kill(&self) -> io::Result<()> {
+        rustix::process::pidfd_send_signal(&self.0, rustix::process::Signal::KILL)
+    }
+
     /// Whether the process still runs. A zombie does not.
     pub fn alive(&self) -> io::Result<bool> {
         let mut fds = [PollFd::new(&self.0, PollFlags::IN)];

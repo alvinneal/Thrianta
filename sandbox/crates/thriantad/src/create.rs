@@ -104,7 +104,7 @@ pub fn create(
     }
     // SEC-12: the names of passed variables, never their values.
     let detail = format!(
-        "uid {peer_uid}, agent {}, observed only, environment passed: [{}]",
+        "uid {peer_uid}, agent {}, kernel rules only observe, environment passed: [{}]",
         grant.task.agent,
         grant.env.pass.join(" ")
     );

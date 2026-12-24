@@ -1,6 +1,13 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.5 · 24 Dec 2026 · Status: Phase 1 done, Phase 2 in progress
+Version 0.6 · 24 Dec 2026 · Status: Phase 1 done, Phase 2 in progress
+
+**Changes in 0.6** (found while building step 3; reasons: `docs/DECISIONS.md`)
+- LCH-07, LCH-10: no descriptor of the user's enters the sandbox, not even a pipe or a file.
+- LCH-02, LCH-09: the state directory is prepared before the daemon is asked, so that a slow copy cannot make the stub give up.
+- LCH-04: `/etc` lists what is shown instead of whole directories; tool directories are read-only overlays.
+- LCH-17, INI-03: a crash in the sandbox does not start the host's crash handler. DOC-07: `doctor` checks the handler.
+- INI-01, INI-05: init hides itself from the agent, and how a refused user namespace is noticed.
 
 **Changes in 0.5** (conditions of the owner)
 - §3.1, PKG-01 to PKG-03, DOC-06: all programs are one static file, with one process per role as before.
@@ -194,6 +201,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **DOC-04** Determine empirically, and print, the minimum capability set `thriantad` needs to load and attach the programs. Record the result in `docs/DECISIONS.md`. Measured on 6.1, 7.0 and 7.3: `CAP_BPF CAP_PERFMON CAP_NET_ADMIN`.
 - **DOC-05** `thrianta doctor --unload` unpins and detaches all Thrianta BPF programs and maps. This is the developer kill switch.
 - **DOC-06** Warn if the program file, or a directory above it, can be written by someone other than root, or if the file has setuid or setgid bits or file capabilities (PKG-02).
+- **DOC-07** `doctor` warns when crashes are reported to a service on a socket (LCH-17).
 
 ### 5.2 `thriantad` (daemon)
 
@@ -272,11 +280,10 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 
 - **LCH-01** Runs as the invoking user. MUST refuse to run as root (it would turn the user namespace into real root).
 - **LCH-02** Flow:
-  1. Fork a stub. It blocks on a pipe and does nothing else: no namespaces, no exec. It exits if it gets no reply within 5 s or the launcher dies.
+  1. Check the grant and the project (LCH-05, LCH-11) and prepare the state directory and the snapshot (LCH-08, LCH-09). Then fork a stub. It waits and does nothing else: no namespaces, no exec. It exits if it gets no reply within 5 s or the launcher dies.
   2. `CreateSandbox` over the control socket, with a pidfd of the stub (DMN-09). The daemon moves the stub into the monitored cgroup.
   3. Release the stub. It checks that it is in the cgroup the daemon named, and exits if not.
-  4. Prepare the snapshot (LCH-08).
-  5. The stub creates the namespaces `CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP`, sets up mounts (LCH-04), then execs `thrianta-init`. No code runs unmonitored.
+  4. The stub creates the namespaces `CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP`. Its child, the first process of the sandbox, sets up the mounts (LCH-04), drops all capabilities and execs `thrianta-init`. The stub drops its own and waits. No code runs unmonitored.
 - **LCH-03** UID mapping, Phase 2–4: sandbox uid/gid 1000 → the invoking user's uid/gid, single-id mapping, `setgroups` denied. Phase 5: map to a subordinate range from `/etc/subuid` via `newuidmap`/`newgidmap` (HRD-01). The agent never runs as uid 0 inside the userns.
 - **LCH-04** Mount layout. New tmpfs root, `pivot_root`, old root detached with `MNT_DETACH`:
 
@@ -284,20 +291,21 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 |---|---|---|
 | `/` | tmpfs (64 MiB) | nosuid, nodev |
 | `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64` | ro bind from host (symlinks preserved) | ro, nosuid, nodev |
-| `/etc` | tmpfs, populated with generated `passwd`, `group`, `hosts`, `nsswitch.conf`, plus ro binds of `ssl/`, `ca-certificates/`, `alternatives/` | nosuid, nodev |
+| `/etc` | in the root tmpfs: generated `passwd`, `group`, `hosts`, `hostname`, `nsswitch.conf`, plus ro binds of a fixed list of public files (certificates, linker cache, time zone, `alternatives`, …). Never a directory that can hold keys, such as `ssl/private`. No `resolv.conf` | ro, nosuid, nodev |
 | `/workspace` | overlay `lowerdir=<snapshot>,upperdir=<state>/upper,workdir=<state>/work,userxattr` | nosuid, nodev |
 | `/home/agent` | tmpfs (256 MiB) + honeytokens (§5.9) + agent config files declared in the grant (ro binds of single files) | nosuid, nodev |
 | `/tmp` | tmpfs (grant limit, default 1 GiB) | nosuid, nodev |
 | `/proc` | new procfs, `subset=pid`, `hidepid=invisible` | nosuid, nodev, noexec |
 | `/dev` | tmpfs with bind nodes `null zero full random urandom tty` + new `devpts` (`newinstance,ptmxmode=0666`) + `shm` tmpfs | nosuid, noexec |
 | `/run/thrianta/intent.sock` | bind of this sandbox's intent socket | |
-| extra ro binds | toolchain dirs from the grant (`~/.cargo/bin`, `~/.nvm/...`) | ro, nosuid, nodev |
+| `/run/thrianta/thrianta-sandbox` | ro bind of the program itself, for its role `init` | ro, nosuid, nodev |
+| extra ro binds | from the grant (`~/.cargo/bin`, `~/.nvm/...`), `~` becomes `/home/agent`. Directories as a read-only overlay, so that sockets in them lead nowhere; single regular files as a bind; nothing else | ro, nosuid, nodev |
 
-- **LCH-05** MUST NOT mount `/sys`, the host `/proc`, the host home directory, `/run/user/<uid>`, the D-Bus socket, the Docker/Podman socket, the SSH agent socket, the GPG agent socket, `thriantad.sock`, `/tmp/.X11-unix`, `/run/podman`, `/var/run/libvirt`, containerd sockets, `~/.kube`, `~/.docker`, or the devices `/dev/kvm`, `/dev/dri`, `/dev/input`, `/dev/snd` and `/dev/fuse`. A test checks the full list (E30).
+- **LCH-05** MUST NOT mount `/sys`, the host `/proc`, the host home directory, `/run/user/<uid>`, the D-Bus socket, the Docker/Podman socket, the SSH agent socket, the GPG agent socket, `thriantad.sock`, `/tmp/.X11-unix`, `/run/podman`, `/var/run/libvirt`, containerd sockets, `~/.kube`, `~/.docker`, or the devices `/dev/kvm`, `/dev/dri`, `/dev/input`, `/dev/snd` and `/dev/fuse`. A test checks the full list (E30). A project or an extra bind that would show one of them, or a directory that contains one, is refused. This is checked by identity (device and inode) on the very descriptor that is mounted, so that no symlink or second name helps.
 - **LCH-06** Environment is cleared and rebuilt from an allowlist: `PATH HOME=/home/agent USER LANG TERM TZ HTTP_PROXY HTTPS_PROXY NO_PROXY` plus variables declared in the grant. `SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`, `*_TOKEN`, `*_KEY`, `*_SECRET` are never forwarded unless named explicitly in the grant (and then logged).
-- **LCH-07** `close_range(3, ~0, 0)` before exec. Only stdin/stdout/stderr (the user's tty) pass into the sandbox.
+- **LCH-07** No descriptor of the user's enters the sandbox: through `/proc/self/fd/0`, the agent could open a file again for writing that it was given for reading. Its 0 to 2 are its own terminal (LCH-10) or its own pipes, and the launcher copies the bytes. `close_range(3, ~0, CLOEXEC)` before exec; init closes the one descriptor it needs (INI-05) before it starts the agent.
 - **LCH-08** Snapshot: on btrfs, a read-only subvolume snapshot. On reflink-capable filesystems, `cp --reflink=always`. Otherwise a direct read-only lower with a printed warning that the user must not edit the project during the task. Record each lower file's hash manifest (lazily, on commit) for conflict detection.
-- **LCH-09** Sandbox state dir: `$XDG_STATE_HOME/thrianta/sandboxes/<sandbox_id>/` (0700) containing `upper/`, `work/`, `grant.toml` (copy), `meta.json`.
+- **LCH-09** Sandbox state dir: `$XDG_STATE_HOME/thrianta/sandboxes/<sandbox_id>/` (0700) containing `upper/`, `work/`, `grant.toml` (copy), `meta.json`. Kept when the agent changed something, otherwise removed at the end.
 - **LCH-10** The sandbox gets its own pty. The launcher relays between it and the user's terminal, and never passes the user's tty in. From the sandbox it drops escape sequences that act on the user's machine instead of drawing: OSC 52 (clipboard), other OSC except window titles, DCS, APC, PM, and requests that make the terminal type an answer. Titles are escaped and capped.
 - **LCH-11** A grant file inside the project directory is refused, whether it is reached directly or through a symlink: the agent of an earlier run could have written it.
 - **LCH-12** `thrianta-sandbox diff ID` lists what changed in `upper/`. Read-only: it opens files as CMT-01 does, escapes everything it prints, and never applies anything.
@@ -305,6 +313,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **LCH-14** Where AppArmor restricts user namespaces (Ubuntu), a profile for `thrianta-sandbox` is installed with the package. This is documented as an installation step. The launcher only reports that it is missing.
 - **LCH-15** Right after it created the network namespace, the stub brings up `lo`, listens on 127.0.0.1:3128 and sends the listener to the daemon through the launcher. It closes its own copy before PID 1 is started, so no process in the sandbox ever holds it. If any of this fails, the sandbox does not start.
 - **LCH-16** `nested_userns` is off by default. When a grant enables it, the launcher prints a warning before the agent starts: the agent can then reach much more kernel code, such as mounting and network configuration, where most sandbox escapes were found.
+- **LCH-17** A crash in the sandbox MUST NOT start the host's crash handler, which runs as root. `RLIMIT_CORE` is 1, which the kernel takes as "no dump" also when the handler is a program; INI-03 keeps the agent from lowering it. A handler on a socket (`core_pattern` with `@`, Linux 6.16 and later) is contacted in spite of that. The launcher says so, `doctor` names the fix (DOC-07), and phase 3 denies the connection with a BPF rule.
 
 ### 5.5 `thrianta-init` (PID 1 inside the sandbox)
 
@@ -315,6 +324,8 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   4. Install the seccomp filter (INI-03).
   5. Fork and exec the agent command (argv array, never a shell string).
   6. Reap children; exit with the agent's status.
+
+  Before step 4 it makes itself non-dumpable: the agent has the same uid, and must not read or trace it.
 - **INI-02** Removed in 0.4, see LCH-15.
 - **INI-03** Seccomp, default allow with explicit errno denials (EPERM):
   - Always denied: `kexec_load`, `kexec_file_load`, `init_module`, `finit_module`, `delete_module`, `bpf`, `perf_event_open`, `keyctl`, `add_key`, `request_key`, `userfaultfd`, `uselib`, `kcmp`, `memfd_secret`, `open_by_handle_at`, `name_to_handle_at`, `swapon`, `swapoff`, `reboot`, `settimeofday`, `clock_settime`, `adjtimex`, `clock_adjtime`, `acct`, `quotactl`, `quotactl_fd`, `lookup_dcookie`, `vm86`, `vm86old`, `syslog`, `setns`.
@@ -323,9 +334,10 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - `personality`: only 0 and 0xffffffff (query).
   - `ioctl` with `TIOCSTI` or `TIOCLINUX`: denied. Both can type into a terminal.
   - `socket` and `socketpair`: only `AF_UNIX`, `AF_INET`, `AF_INET6`, and `AF_NETLINK` with protocol `NETLINK_ROUTE`. Everything else fails with `EAFNOSUPPORT`. Some families, such as `AF_VSOCK`, ignore the network namespace.
+  - `setrlimit` and `prlimit64` that would set `RLIMIT_CORE`: do nothing and report success (LCH-17). Most programs that ask want no dumps.
   - Kill non-native architectures (x32/ia32 on x86_64) with `SECCOMP_RET_KILL_PROCESS`.
 - **INI-04** Seccomp is a baseline only. Policy decisions live in BPF-LSM.
-- **INI-05** When a program in the sandbox is refused a user namespace, the user gets a clear message that names the grant option `nested_userns`.
+- **INI-05** When a program in the sandbox is refused a user namespace, the user gets a clear message that names the grant option `nested_userns`. The filter hands such calls to the stub, which is outside of the sandbox's pid namespace, always answers `EPERM`, and tells the launcher.
 
 ### 5.6 `thrianta-proxy`
 

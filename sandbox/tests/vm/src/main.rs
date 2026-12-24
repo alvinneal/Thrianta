@@ -2,6 +2,7 @@
 //! binary as root inside a VM. It refuses to run anywhere else.
 
 mod daemon;
+mod isolate;
 mod lockdown;
 mod observe;
 
@@ -58,6 +59,7 @@ fn main() -> ExitCode {
         full.iter()
             .chain(daemon::TESTS)
             .chain(lockdown::TESTS)
+            .chain(isolate::TESTS)
             .copied()
             .collect()
     } else {
@@ -69,21 +71,32 @@ fn main() -> ExitCode {
             ),
         ]
     };
-    let mut failed = 0;
-    // For development; a filtered run never counts as passed.
-    let filter = std::env::args().nth(2);
-    for (name, test) in &tests {
-        if filter.as_ref().is_some_and(|f| !name.contains(f.as_str())) {
+    // Either a part, such as 1/2, or for development parts of names. Only a
+    // run by parts counts as passed: vm/test sees to it that all of them ran.
+    let arg = std::env::args().nth(2).unwrap_or_else(|| "1/1".into());
+    let part = arg
+        .split_once('/')
+        .and_then(|(n, of)| Some((n.parse::<usize>().ok()?, of.parse::<usize>().ok()?)));
+    let (mut ran, mut failed) = (0, 0);
+    for (i, (name, test)) in tests.iter().enumerate() {
+        let wanted = match part {
+            Some((n, of)) => i % of == n - 1,
+            None => arg.split(',').any(|a| name.contains(a)),
+        };
+        if !wanted {
             continue;
         }
+        let start = std::time::Instant::now();
         let ok = std::panic::catch_unwind(test).is_ok();
-        println!("{} {name}", if ok { "PASS" } else { "FAIL" });
+        let time = start.elapsed().as_secs_f32();
+        println!("{} {name} ({time:.1} s)", if ok { "PASS" } else { "FAIL" });
+        ran += 1;
         failed += u32::from(!ok);
     }
-    println!("{} tests, {failed} failed", tests.len());
+    println!("{ran} of {} tests, {failed} failed", tests.len());
     // Checked by the script outside: a VM that dies early prints no such line.
-    if failed == 0 && filter.is_none() {
-        println!("VM-TESTS-PASSED");
+    if failed == 0 && part.is_some() {
+        println!("VM-TESTS-PASSED {arg}");
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

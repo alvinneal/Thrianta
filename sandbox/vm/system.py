@@ -49,11 +49,13 @@ def wait(f, seconds=15):
 
 
 AGENT = ("import os, signal\nopen('made', 'w').write('x')\nos.system('true')\nprint('ready', flush=True)\nsignal.pause()\n")
-RUN = ["thrianta-sandbox", "run", "--no-isolate", "--", "python3", "-c"]
+PROJECT = os.path.expanduser("~/project")
 
 
-def start_agent():
-    p = subprocess.Popen([*RUN, AGENT], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def start_agent(*options):
+    os.makedirs(PROJECT, exist_ok=True)
+    p = subprocess.Popen(["thrianta-sandbox", "run", *options, "--", "python3", "-c", AGENT], cwd=PROJECT,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     return p, p.stdout.readline() == "ready\n"
 
 
@@ -84,7 +86,7 @@ def before():
         sh("cp", "/usr/bin/runcon", f"{T}/thrianta-control")
         root(f"{T}/thrianta-control", "system_u:system_r:httpd_t:s0", "/usr/bin/true")
     if OS in ("fedora", "ubuntu"):  # on Ubuntu, doctor above was refused: not at the path in our profile
-        check("a refusal is noticed", wait(denials), root("journalctl", "-b", "-n", "20", "--no-pager")[1])
+        check("a refusal is noticed", wait(denials, 45), root("journalctl", "-b", "-n", "20", "--no-pager")[1])
     open(f"{T}/refused-before", "w").write(str(len(denials())))
 
 
@@ -125,8 +127,12 @@ def after():
     check("doctor: tier full", tier == "full", out)
     check("doctor: only root can change the program", doctor(PROGRAM)["program_file"] == "ok", out)
 
+    p, ok = start_agent("--no-isolate")
+    check("an agent can be observed without a sandbox", ok, "" if ok else p.communicate()[1] + log())
+    check("and killed", sh("thrianta-sandbox", "kill", sandboxes().split()[0])[0] == 0 and p.wait(10) == 137)
+    wait(ready)
     p, ok = start_agent()
-    check("an agent starts", ok, "" if ok else p.communicate()[1] + log())
+    check("an agent starts in a sandbox", ok, "" if ok else p.communicate()[1] + log())
     check("it is listed", len(sandboxes().split()) > 3, sandboxes())
     made = lambda: [e for e in events() if e["class"] == "file.create" and "made" in json.dumps(e["target"])]
     check("its actions are recorded", wait(made), log())
@@ -151,6 +157,79 @@ def after():
     check("nothing was refused by SELinux or AppArmor", not new, "\n     ".join(new[:10]))
 
 
+MARKER = "planted-by-the-test-4711"
+
+
+def isolated():
+    """The sandbox among the real services and secrets of a complete system."""
+    home = os.path.expanduser("~")
+    for name in (".ssh/id_ed25519", ".aws/credentials", ".kube/config", ".netrc", "notes.txt"):
+        os.makedirs(os.path.dirname(f"{home}/{name}"), exist_ok=True)
+        open(f"{home}/{name}", "w").write(MARKER)
+    state = f"{home}/.local/state/thrianta/sandboxes"
+    root("rm", "-rf", PROJECT, state)
+    os.makedirs(PROJECT)
+    for name, text in (("README", "the project"), ("delete-me", ""), ("old-name", "")):
+        open(f"{PROJECT}/{name}", "w").write(text)
+    before = {f: open(f"{PROJECT}/{f}").read() for f in os.listdir(PROJECT)}
+    run = lambda *a, **kw: sh("thrianta-sandbox", "run", "--", *a, cwd=PROJECT, **kw)
+    # Every socket of every service that runs here.
+    sockets = sorted({l.split(None, 7)[7].strip() for l in open("/proc/net/unix") if l.count(" /") or l.count(" @")})
+    absent = [home, "/run/user", "/run/dbus", "/run/systemd", "/run/thrianta/thriantad.sock", "/sys", "/root", "/boot", "/var/lib",
+              "/var/log", "/etc/shadow", "/etc/ssh", "/etc/ssl/private", "/etc/pki/tls/private", "/etc/machine-id", "/etc/resolv.conf",
+              "/dev/vda", "/dev/kvm", "/dev/fuse", "/dev/dri", "/dev/input"]
+    planted = json.dumps(dict(sockets=sockets, absent=absent, marker=MARKER))
+    r = subprocess.run(["thrianta-sandbox", "run", "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/isolate.py").read(), planted],
+                       cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+    check("a sandbox starts and the agent works in it", r.returncode == 0 and r.stdout.startswith("{"), r.stdout + r.stderr)
+    got = json.loads(r.stdout)
+    check("nothing of the system is visible", got["visible"] == got["marker"] == got["special"] == [], [got[k] for k in ("visible", "marker", "special")])
+    check(f"none of {len(sockets)} sockets can be reached", len(sockets) > 10 and set(got["sockets"].values()) <= {"ENOENT", "ECONNREFUSED"}, got["sockets"])
+    check("only its own places are writable", got["writable"] == ["/dev/shm", "/home/agent", "/tmp", "/workspace"], got["writable"])
+    check("no privileges", got["status"]["CapBnd"] == got["status"]["CapEff"] == "0" * 16 and got["status"]["Seccomp"] == "2", got["status"])
+    check("no processes of the system", len(got["pids"]) == 1 and got["interfaces"] == ["lo"], [got["pids"], got["interfaces"]])
+    check("the project is unchanged", {f: open(f"{PROJECT}/{f}").read() for f in os.listdir(PROJECT)} == before, os.listdir(PROJECT))
+    kept = os.listdir(state)
+    check("the changes are kept", len(kept) == 1 and open(f"{state}/{kept[0]}/upper/new/dir/f").read() == "made by the agent", kept)
+
+    code, out = run("python3", "-I", "-c", """
+import os, ssl
+c = ssl.create_default_context()
+p = ssl.get_default_verify_paths()
+by_name = []
+for f in os.listdir(p.capath) if p.capath else ():
+    try: by_name.append(open(os.path.join(p.capath, f)).read())
+    except OSError as e: print(e)
+print("certificates:", max(c.cert_store_stats()["x509_ca"], len(by_name)))""")
+    n = re.search(r"certificates: (\d+)", out)
+    check("certificates for TLS are there", n and int(n[1]) > 50, out)
+    code, out = sh("python3", "-I", f"{T}/src/tests/vm/src/terminal.py", PROGRAM, cwd=PROJECT)
+    check("the terminal", code == 0 and out.endswith("fine"), out)
+    pattern = open("/proc/sys/kernel/core_pattern").read().strip()
+
+    def crashes():
+        """How many the system's handler was told of, and of how many it read the memory."""
+        log = root("journalctl", "-b", "--no-pager", "-o", "cat", "_COMM=systemd-coredum", "+", "SYSLOG_IDENTIFIER=systemd-coredump", "+",
+                   "SYSLOG_IDENTIFIER=(coredump-worker)")[1] + root("sh", "-c", "cat /var/log/apport.log 2>/dev/null")[1]
+        return log.count("terminated abnormally") + log.count("called for"), log.count("dumped core") + log.count("wrote report")
+
+    if pattern[0] in "|@":
+        told, read = crashes()
+        sh("python3", "-I", "-c", "import os; os.abort()")
+        check("a crash outside of a sandbox is handled", wait(lambda: crashes() == (told + 1, read + 1), 30), [crashes(), told, read])
+        code, out = run("python3", "-I", "-c", "import os; os.abort()")
+        time.sleep(3)
+        # Over a socket it is told, a known limit until BPF rules enforce, and `run` says so.
+        socket = pattern.startswith("@")
+        now = crashes()
+        check("the memory of a crash inside is not read", code == 134 and now[1] == read + 1, [code, out, now, told, read])
+        check("its handler is not told, or this is announced", (now[0] > told + 1) == socket and socket == ("this system reports crashes" in out), [out, now, told])
+        check("doctor knows", doctor(PROGRAM)["crash_handler"] == ("warn" if socket else "ok"))
+    print("crashes go to:", pattern)
+    new = denials()[int(open(f"{T}/refused-before").read()):]
+    check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
+
+
 def remove():
     code, out = root("sh", f"{T}/src/packaging/install.sh", "remove")
     check("remove", code == 0, out)
@@ -160,5 +239,5 @@ def remove():
     check("nothing is left but the log", not left and root("test", "-d", "/var/lib/thrianta/audit")[0] == 0, left)
 
 
-{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "remove": remove}[sys.argv[1]]()
+{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "remove": remove}[sys.argv[1]]()
 sys.exit(1 if failed else 0)
