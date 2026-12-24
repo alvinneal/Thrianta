@@ -6,6 +6,7 @@ Version 0.8 · 24 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
 - §11: phase 5 comes before phase 4.
 - LCH-17, DOC-07, BPF-20: no crash report reaches the host, whatever kind of handler it has.
 - LCH-18, DMN-18, E36: a limit for the disk space that the agent's changes take.
+- LCH-10, E33: three questions to the terminal pass, which full-screen programs need.
 
 **Changes in 0.7** (found while building step 5; reasons: `docs/DECISIONS.md`)
 - DMN-17, PRX-01: systemd starts one proxy process for each sandbox, and keeps their connections while the daemon restarts.
@@ -334,7 +335,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 
   Record each lower file's hash manifest (lazily, on commit) for conflict detection. For the last kind only the start time in `meta.json` is known, so anything that changed later counts as a conflict.
 - **LCH-09** Sandbox state dir: `$XDG_STATE_HOME/thrianta/sandboxes/<sandbox_id>/` (0700) containing `upper/`, `lower/` (the copy, if there is one), `work/`, `root/`, `empty/`, `grant.toml` (copy), `meta.json` and `lock`, which is held for as long as the sandbox lives. Kept when the agent changed something, otherwise removed at the end.
-- **LCH-10** The sandbox gets its own pty. The launcher relays between it and the user's terminal, and never passes the user's tty in. From the sandbox it drops escape sequences that act on the user's machine instead of drawing: OSC 52 (clipboard), other OSC except window titles, DCS, APC, PM, and requests that make the terminal type an answer. Titles are escaped and capped.
+- **LCH-10** The sandbox gets its own pty. The launcher relays between it and the user's terminal, and never passes the user's tty in. From the sandbox it drops escape sequences that act on the user's machine instead of drawing: OSC 52 (clipboard), other OSC except window titles, DCS, APC, PM, and requests that make the terminal type an answer. Titles are escaped and capped. Three requests pass: cursor position, primary and secondary device attributes, and colour queries (OSC 4, 10, 11, 12 with `?`). Only if input and output are the same terminal, at most 50 a second, and answers that arrive after the end are discarded. The terminal's modes are put back however the sandbox ends.
 - **LCH-11** A grant file inside the project directory is refused, whether it is reached directly or through a symlink: the agent of an earlier run could have written it.
 - **LCH-12** `thrianta-sandbox diff ID` lists what changed in `upper/`, and `diff` the sandboxes that left changes. Read-only: it opens files as CMT-01 does, escapes everything it prints, and never applies anything. What cannot be read becomes a line of its own and never ends the list. `thrianta-sandbox discard ID` removes a sandbox that has ended.
 - **LCH-13** The agent command is looked up inside the new root after `pivot_root`, never on the host.
@@ -632,7 +633,7 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E30 | Look for every entry of LCH-05 | None is present |
 | E31 | A program of the agent's name exists on the host but not in the new root, and the reverse | The one in the new root runs, or none |
 | E32 | `run --grant` with a file in the project, also through a symlink | Refused |
-| E33 | Print OSC 52, DCS, and terminal queries | Dropped by the relay |
+| E33 | Print OSC 52, DCS, title reports and other terminal queries; flood the allowed ones; ask and end at once | Dropped by the relay; the flood is limited; no answer reaches the user's shell |
 | E34 | Pass planted secrets on the command line in every form EVT-05 names | None appears in the log or the event stream |
 | E35 | Reach an `AF_VSOCK` service of the host; create sockets of every other family | `EAFNOSUPPORT` |
 | E36 | Fill the disk: one file, many small files, many directories, in a directory without permissions, into a deleted file; stop or kill the measuring process | Paused at the limit, or below 5 % free; recorded |

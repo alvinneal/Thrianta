@@ -4,6 +4,11 @@
 //! start a printer, or make the terminal type an answer, which a shell then
 //! reads as input. This passes text and an allowlist of drawing sequences, and
 //! drops everything else, also what it does not know.
+//!
+//! Full-screen programs need some answers: where the cursor is, what the
+//! terminal can do, and its colours. These three questions pass if the caller
+//! has said how many. Their answers hold numbers only, and nothing that the
+//! sandbox has chosen, other than the place of the cursor.
 
 use crate::escape::escape;
 use std::{collections::BTreeSet, fmt::Write as _};
@@ -60,6 +65,9 @@ pub struct Filter {
     /// Keyboard settings the program has stacked up.
     keyboard: u32,
     other_keys: bool,
+    /// How many questions may still pass. None at the start. The caller must
+    /// be sure that the answers reach the sandbox, and nobody else.
+    pub questions: u32,
 }
 
 impl Default for Filter {
@@ -71,6 +79,7 @@ impl Default for Filter {
             changed: BTreeSet::new(),
             keyboard: 0,
             other_keys: false,
+            questions: 0,
         }
     }
 }
@@ -144,7 +153,7 @@ impl Filter {
                 _ => self.again(b, out),
             },
             State::Osc => match b {
-                BEL => self.title(out),
+                BEL => self.command(&[BEL], out),
                 ESC => self.state = State::End { osc: true },
                 b if CANCEL.contains(&b) => self.state = State::Text,
                 _ => self.collect(b, MAX_OSC),
@@ -159,7 +168,7 @@ impl Filter {
                     self.state = State::Escape;
                     self.byte(b, out);
                 } else if osc {
-                    self.title(out);
+                    self.command(b"\x1b\\", out);
                 } else {
                     self.state = State::Text;
                 }
@@ -220,10 +229,24 @@ impl Filter {
         }
     }
 
-    /// `ESC ] number ; text`. Only window titles.
-    fn title(&mut self, out: &mut Vec<u8>) {
+    /// Whether one more question may pass.
+    fn ask(&mut self) -> bool {
+        let left = self.questions.checked_sub(1);
+        self.questions = left.unwrap_or(0);
+        left.is_some()
+    }
+
+    /// `ESC ] number ; text`. Only window titles, and questions for a colour.
+    /// Those are repeated with the same `end`, as the answer has it, too.
+    fn command(&mut self, end: &[u8], out: &mut Vec<u8>) {
         self.state = State::Text;
-        if let Some((kind @ (b'0' | b'1' | b'2'), rest)) = self.seq.split_first()
+        if is_colour_question(&self.seq) {
+            if self.ask() {
+                out.extend([ESC, b']']);
+                out.extend(&self.seq);
+                out.extend(end);
+            }
+        } else if let Some((kind @ (b'0' | b'1' | b'2'), rest)) = self.seq.split_first()
             && let Some(text) = rest.strip_prefix(b";")
         {
             out.extend([ESC, b']', *kind, b';']);
@@ -254,6 +277,10 @@ impl Filter {
         };
         let single = numbers.first().copied().filter(|_| numbers.len() == 1);
         let pass = match (prefix, intermediate, last) {
+            // Where is the cursor, and what kind of terminal is this. Only as
+            // programs write it, not with more zeros, for example.
+            (_, _, b'n') => matches!(seq.as_slice(), b"6" | b"?6") && self.ask(),
+            (_, _, b'c') => matches!(seq.as_slice(), b"" | b"0" | b">" | b">0") && self.ask(),
             (None, b"", b'@'..=b'M' | b'P' | b'S' | b'X' | b'Z' | b'`' | b'a' | b'b') => true,
             (None, b"", b'd' | b'e' | b'f' | b'g' | b'm' | b'r' | b's' | b'u') => true,
             // With more numbers it starts a kind of mouse report.
@@ -261,7 +288,12 @@ impl Filter {
             (None, b"", b'h' | b'l') => single == Some(4),
             // Puts the window title away and back. The others move the window,
             // or type out its title.
-            (None, b"", b't') => matches!(numbers.first(), Some(22 | 23)),
+            (None, b"", b't') => {
+                matches!(
+                    seq.as_slice(),
+                    b"22" | b"23" | [b'2', b'2' | b'3', b';', ..]
+                )
+            }
             // The shape of the cursor; a soft reset.
             (None, b" ", b'q') | (None, b"!", b'p') => true,
             (Some(b'?'), b"", b'J' | b'K') => true,
@@ -310,6 +342,22 @@ impl Filter {
     }
 }
 
+/// Text, background, cursor, or one of the 256 numbered colours. With
+/// anything but `?` it would set that colour.
+fn is_colour_question(seq: &[u8]) -> bool {
+    let Some(what) = seq.strip_suffix(b";?") else {
+        return false;
+    };
+    match what.strip_prefix(b"4;") {
+        Some(n) => {
+            (1..=3).contains(&n.len())
+                && n.iter().all(u8::is_ascii_digit)
+                && parse(n).is_some_and(|n| n.iter().all(|n| *n < 256))
+        }
+        None => matches!(what, b"10" | b"11" | b"12"),
+    }
+}
+
 /// Numbers separated by `;` or `:`. An empty one is 0. `None` if there is
 /// anything else, or a number is too large.
 fn parse(raw: &[u8]) -> Option<Vec<u32>> {
@@ -336,6 +384,88 @@ mod tests {
         let (mut f, mut out) = (Filter::default(), Vec::new());
         f.feed(input, &mut out);
         out
+    }
+
+    const QUESTIONS: [&[u8]; 12] = [
+        b"\x1b[6n",
+        b"\x1b[?6n",
+        b"\x1b[c",
+        b"\x1b[0c",
+        b"\x1b[>c",
+        b"\x1b[>0c",
+        b"\x1b]10;?\x07",
+        b"\x1b]11;?\x1b\\",
+        b"\x1b]12;?\x07",
+        b"\x1b]4;0;?\x07",
+        b"\x1b]4;255;?\x1b\\",
+        b"\x1b]4;007;?\x07",
+    ];
+
+    #[test]
+    fn lch10_three_questions_pass_if_allowed_and_only_so_many() {
+        for q in QUESTIONS {
+            assert_eq!(run(q), b"", "{:?}", String::from_utf8_lossy(q));
+            let (mut f, mut out) = (Filter::default(), Vec::new());
+            f.questions = 2;
+            f.feed(&q.repeat(5), &mut out);
+            assert_eq!(out, q.repeat(2));
+            assert_eq!(f.questions, 0);
+        }
+    }
+
+    #[test]
+    fn e33_with_questions_allowed_nothing_else_passes() {
+        let mut f = Filter::default();
+        for bad in [
+            &b"\x1b]52;c;?\x07"[..],
+            b"\x1b]52;c;cm0gLXJm\x07",
+            b"\x1b[21t",
+            b"\x1b[20t",
+            b"\x1b[18t",
+            b"\x1b[=c",
+            b"\x1b[1c\x1b[0;0c",
+            b"\x1b[00c\x1b[>00c\x1b[;c",
+            b"\x1b[06n\x1b[?06n\x1b[6;n",
+            b"\x1b[022;0t\x1b[220t\x1b[2;22t",
+            b"\x1b[?c",
+            b"\x1b[5n",
+            b"\x1b[?15n",
+            b"\x1b[?26n",
+            b"\x1b[6;6n",
+            b"\x1b[>6n",
+            b"\x1b[6$n",
+            b"\x1b[?u",
+            b"\x1b[>q",
+            b"\x1b]10;red\x07",
+            b"\x1b]11;#000000\x07",
+            b"\x1b]10;?;?\x07",
+            b"\x1b]10;?;red\x07",
+            b"\x1b]4;1;red\x07",
+            b"\x1b]4;1;red;2;?\x07",
+            b"\x1b]4;256;?\x07",
+            b"\x1b]4;;?\x07",
+            b"\x1b]4;?\x07",
+            b"\x1b]13;?\x07",
+            b"\x1b]110;?\x07",
+            b"\x1b]50;?\x07",
+            b"\x1b]11;?x\x07",
+            b"\x1b]11;?\x18",
+            b"\x1bP$qm\x1b\\",
+            b"\x1bP+q544e\x1b\\",
+            b"\x1bZ",
+            b"\x05",
+        ] {
+            f.questions = 100;
+            let mut out = Vec::new();
+            f.feed(bad, &mut out);
+            assert_eq!(
+                String::from_utf8_lossy(&out),
+                "",
+                "{:?}",
+                String::from_utf8_lossy(bad)
+            );
+            assert_eq!(f.questions, 100);
+        }
     }
 
     #[test]

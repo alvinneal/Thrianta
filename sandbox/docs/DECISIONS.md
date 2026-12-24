@@ -822,3 +822,52 @@ three VMs, medians; quartiles are about ±7 % around them:
   now: real work does not look like this. The limit is that `cargo build` and
   `npm ci` stay within 10 %. Both are measured again when rules are enforced, which
   adds work to exactly these programs.
+
+## 2026-12-24 Terminal: three questions pass (LCH-10, E33)
+Until now the relay dropped every sequence that makes the terminal answer. Full
+screen programs ask some of them at the start.
+
+- **What passes:** where the cursor is (`CSI 6n`, `CSI ?6n`), what the terminal can
+  do (`CSI c`, `CSI >c`), and its colours (OSC 10, 11 and 12 with `?`, OSC 4 with
+  one number and `?`). Their answers hold numbers and nothing that the sandbox
+  chose, other than the place of the cursor.
+- **What stays blocked:** the clipboard (OSC 52, also reading it), reports of the
+  title, changing colours, DCS, `CSI 5n`, the third form of device attributes,
+  and everything unknown. A title report would type text that the agent chose.
+- **Only when the answer goes to the agent.** Input and screen must be the same
+  terminal. Otherwise, as in `run ... </dev/null`, nobody would read the answer
+  but the user's shell. And at most 50 questions a second, or a flood of them
+  would hide what the user types.
+- **Late answers.** An agent can ask and end at once, and the answer would then be
+  typed into the user's shell. So if there was a question in the last 10 s, the
+  relay asks `CSI 5n` itself at the end, which the sandbox cannot, and discards all
+  input up to that answer. Terminals answer in order. One that does not know the
+  question costs a second.
+- **A bug that this found:** when the agent's terminal closed first, the relay had
+  already forgotten which modes were on, and could leave the user's terminal with
+  a hidden cursor or mouse reports. It is now put back in every case, and tested
+  after a normal end and after `kill -9`.
+- **Exact spelling.** Fuzzing showed that numbers with leading zeros passed too
+  (`CSI 00c`, and since phase 2 `CSI 022;t`). Terminals read them the same way, so
+  it was harmless, but it was more than the list says. Now only the usual
+  spelling passes. Then 8 million inputs without a finding.
+
+## 2026-12-24 Agents with a terminal, and the grants we ship (LCH-10, PRX-03)
+`vm/agent --interactive` gives Claude Code and Codex a terminal, answers their
+dialogs, types the task, and ends them with `/exit` or `/quit`. With the fake API
+both start, do the task, and leave the terminal as it was. Claude Code asked for
+device attributes and in one run the background colour, Codex for all three kinds.
+Both worked without the questions that stay blocked.
+
+- `packaging/grants` has a grant for each, with one host: `api.anthropic.com:443`
+  or `api.openai.com:443`. Every other host was refused in these runs, and the task
+  was done all the same: `downloads.claude.ai` and `github.com` for Claude Code;
+  `chatgpt.com`, `ab.chatgpt.com`, `github.com`, `api.github.com` and
+  `raw.githubusercontent.com` for Codex (updates, plugins, measurements).
+- **Not done yet:** a task with the real APIs, which needs keys. With an invalid key
+  and these grants, both APIs answered "401" through the proxy, so names, TLS and
+  the grants work. Whether one host is enough for a whole task is only known then.
+- Codex gets its key through a provider with `env_key`, not `codex login`, which
+  would write it to a file.
+- Both ask whether to trust the folder at each start, as their home is empty. That
+  is harmless and stays.

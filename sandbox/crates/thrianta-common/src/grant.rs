@@ -574,6 +574,30 @@ mod tests {
         TaskGrant::parse(format!("{MIN}{extra}").as_bytes())
     }
 
+    /// PRX-03: the grants that we ship name the agent's API and nothing else.
+    #[test]
+    fn prx03_the_default_grants_allow_one_host() {
+        for (grant, host, key) in [
+            (
+                include_str!("../../../packaging/grants/claude-code.toml"),
+                "api.anthropic.com",
+                "ANTHROPIC_API_KEY",
+            ),
+            (
+                include_str!("../../../packaging/grants/codex.toml"),
+                "api.openai.com",
+                "OPENAI_API_KEY",
+            ),
+        ] {
+            let g = TaskGrant::parse(grant.as_bytes()).unwrap();
+            assert_eq!(g.net.allow_hosts.len(), 1);
+            assert_eq!(g.net.allow_hosts[0].host, HostPattern::Exact(host.into()));
+            assert_eq!(g.net.allow_hosts[0].port, 443);
+            assert!(g.net.allow_private.is_empty());
+            assert!(g.env.pass.iter().any(|p| p == key));
+        }
+    }
+
     #[test]
     fn pol01_spec_example_parses() {
         let spec = include_str!("../../../docs/SANDBOX_SPEC.md");

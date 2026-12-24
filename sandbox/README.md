@@ -73,11 +73,18 @@ key from a variable, and `git commit` a name:
     [env]
     pass = ["ANTHROPIC_API_KEY", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]
 
-Claude Code and Codex can then do their work (`vm/agent`). Tell them to skip
-their own permission questions and sandbox, which cannot start in this one:
-`claude --dangerously-skip-permissions`, or for Codex
-`codex exec --dangerously-bypass-approvals-and-sandbox`. Do that only in here.
-Both have more hosts that they try to reach. What they do not need stays blocked.
+`packaging/grants` has a grant for Claude Code and one for Codex, each with the one
+host that it needs. Both try to reach more, which stays blocked. Tell them to skip
+their own permission questions and sandbox, which cannot start in this one. Do
+that only in here.
+
+    thrianta-sandbox run --grant ~/.config/thrianta/claude-code.toml -- claude --dangerously-skip-permissions
+    thrianta-sandbox run --grant ~/.config/thrianta/codex.toml -- codex --dangerously-bypass-approvals-and-sandbox \
+      -c 'model_provider="openai-key"' \
+      -c 'model_providers.openai-key={name="openai-key",base_url="https://api.openai.com/v1",env_key="OPENAI_API_KEY",wire_api="responses"}'
+
+The last two lines let Codex take its key from the variable. Without them it wants
+a login, which is gone at the end.
 
 If the sandbox cannot be built, the agent does not start. `run --no-isolate`
 starts one without a sandbox and with all of your permissions, and only records
@@ -105,7 +112,8 @@ Debian and Arch systems. The agent cannot
   service of a cloud, or a server on this machine, directly or through a name;
 - look up names, or connect to anything without a record in the log;
 - see or signal other programs, or trace the first process of the sandbox;
-- type into your terminal, fill your clipboard, or make the terminal answer;
+- type into your terminal, or read or fill your clipboard. Of the questions that
+  a terminal answers, three pass: cursor position, abilities, and colours;
 - gain privileges, mount, load kernel code, or use the kernel interfaces that
   attackers prefer (`io_uring`, `bpf`, user namespaces, keys, unusual sockets);
 - fill your disk, or make your system read what is in a crashed program;
@@ -154,6 +162,7 @@ nothing uses sudo.
     vm/agent --fake codex
     vm/agent --local # with a model in Ollama on this machine: no key, no cost
     vm/agent         # with the real API; asks for a key, which it never stores
+    vm/agent codex   # the same with Codex. All of these also take --interactive
 
 For `--local`, Ollama's default context is too short for Claude Code. This adds
 a variant with a longer one, without a second download:

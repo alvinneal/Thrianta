@@ -5,8 +5,21 @@
 use libfuzzer_sys::fuzz_target;
 use thrianta_common::terminal::Filter;
 
-/// Removes one harmless sequence from the start, after `ESC`.
-fn harmless(s: &str) -> Option<&str> {
+/// Removes one harmless sequence from the start, after `ESC`. Counts those that
+/// make the terminal answer, which must be one of the three kinds.
+fn harmless<'a>(s: &'a str, asked: &mut u32) -> Option<&'a str> {
+    let digits = |s: &str| s.strip_prefix("4;").is_some_and(|n| n.parse::<u8>().is_ok());
+    let colour = s.strip_prefix(']').and_then(|r| r.split_once(";?"));
+    if let Some((_, rest)) = colour.filter(|(w, _)| matches!(*w, "10" | "11" | "12") || digits(w)) {
+        *asked += 1;
+        return rest.strip_prefix('\x07').or_else(|| rest.strip_prefix("\x1b\\"));
+    }
+    for question in ["[6n", "[?6n", "[c", "[0c", "[>c", "[>0c"] {
+        if let Some(rest) = s.strip_prefix(question) {
+            *asked += 1;
+            return Some(rest);
+        }
+    }
     let mut chars = s.chars();
     match chars.next()? {
         '[' => {
@@ -19,7 +32,7 @@ fn harmless(s: &str) -> Option<&str> {
                 'q' => !body.ends_with(' '),
                 'p' => !body.ends_with('!'),
                 'u' => body.starts_with('?'),
-                't' => !(body.starts_with("22") || body.starts_with("23")),
+                't' => !matches!(body.split(';').next(), Some("22" | "23")),
                 'm' => body.starts_with('?'),
                 _ => false,
             };
@@ -41,6 +54,8 @@ fn harmless(s: &str) -> Option<&str> {
 fuzz_target!(|data: &[u8]| {
     let (mut whole, mut cut) = (Filter::default(), Filter::default());
     let (mut a, mut b) = (Vec::new(), Vec::new());
+    let allowed = u32::from(data.first().copied().unwrap_or(0) / 64);
+    (whole.questions, cut.questions) = (allowed, allowed);
     whole.feed(data, &mut a);
     // The first byte also says how to cut the rest.
     let size = usize::from(data.first().copied().unwrap_or(0) % 7) + 1;
@@ -50,12 +65,14 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(a, b);
     assert_eq!(whole.reset(), cut.reset());
     a.extend(whole.reset());
+    let mut asked = 0;
     let mut rest = std::str::from_utf8(&a).unwrap();
     while let Some(at) = rest.find('\x1b') {
         check_text(&rest[..at]);
-        rest = harmless(&rest[at + 1..]).unwrap_or_else(|| panic!("{:?}", &rest[at..]));
+        rest = harmless(&rest[at + 1..], &mut asked).unwrap_or_else(|| panic!("{:?}", &rest[at..]));
     }
     check_text(rest);
+    assert!(asked <= allowed, "{asked} of {allowed}");
 });
 
 fn check_text(s: &str) {

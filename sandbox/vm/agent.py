@@ -1,9 +1,10 @@
 """The guest's side of vm/agent."""
-import glob, hashlib, http.server, json, os, shutil, subprocess, sys, threading, time
+import fcntl, glob, hashlib, http.server, json, os, pty, re, select, shutil, struct, subprocess, sys, termios, threading, time
 
 if "thrianta.vmtest=1" not in open("/proc/cmdline").read().split():
     sys.exit("refusing to run: this is not a Thrianta test VM")
-agent, fake, local = sys.argv[1], "--fake" in sys.argv, "--local" in sys.argv
+agent, mode, model = sys.argv[1:4]
+fake, local, interactive = mode == "--fake", mode == "--local", "--interactive" in sys.argv
 key = open("/key/api").read().strip()
 HOME, REPO = "/run/t/home", "/run/t/home/repo"
 STATE, RESULT = f"{HOME}/.local/state/thrianta/sandboxes", "/run/t/result"
@@ -107,8 +108,8 @@ os.makedirs(REPO)
 shutil.copy("/static/out/thrianta-sandbox", "/run/t/")
 # The model has a name, as a real one does. It leads to a private address, so the grant must allow that too.
 # Ollama answers only to names like this one.
-host, address = {"--fake": ("model.internal:8080", "127.0.0.1"), "--local": ("model.internal:11434", "10.0.2.2")}.get(
-    sys.argv[2] if len(sys.argv) > 2 else "", ("api.anthropic.com:443", None))
+host, address = {"--fake": ("model.internal:8080", "127.0.0.1"), "--local": ("model.internal:11434", "10.0.2.2"),
+                 "--real": ({"claude": "api.anthropic.com:443", "codex": "api.openai.com:443"}[agent], None)}[mode]
 if address:
     open("/run/t/hosts", "w").write(f"127.0.0.1 localhost\n{address} model.internal\n")
     subprocess.run(["mount", "--bind", "/run/t/hosts", "/etc/hosts"], check=True)
@@ -119,7 +120,7 @@ if fake:
 # In the sandbox the home directory is empty, so what the user has configured comes from the grant.
 given = {"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
          "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"}
-model = sys.argv[3] if local else "test-model"
+if not local: model = "test-model"
 if agent == "claude":
     given |= {"ANTHROPIC_API_KEY": key, "DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
     if address:
@@ -130,21 +131,30 @@ if agent == "claude":
     extra = ["--model", model, "--tools", "Bash,Read,Edit,Write"] if local else ["--max-budget-usd", "1"]
     command = ["claude", "-p", PROMPT, "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
                "--no-session-persistence", *extra]
+    if interactive:
+        command = ["claude", "--dangerously-skip-permissions", *(extra if local else [])]
+        if address:
+            # Its first start wants to reach Anthropic itself, whatever API is configured.
+            command = ["sh", "-c", """echo '{"hasCompletedOnboarding": true}' >~/.claude.json; exec "$@" """, "sh", *command]
 else:
-    given["MODEL_KEY"] = key
-    provider = f'{{name="test",base_url="http://{host}/v1",env_key="MODEL_KEY",wire_api="responses",stream_idle_timeout_ms=900000}}'
-    # Its own sandbox cannot start in ours, and is not needed.
-    command = ["codex", "exec", "--json", "--ephemeral", "--dangerously-bypass-approvals-and-sandbox", "-m", model,
-               "-c", 'model_provider="test"', "-c", f"model_providers.test={provider}", PROMPT]
+    # As in the README: a provider that takes its key from a variable, so that no file has it.
+    name, url, variable = ("openai-key", "https://api.openai.com/v1", "OPENAI_API_KEY") if mode == "--real" else ("test", f"http://{host}/v1", "MODEL_KEY")
+    given[variable] = key
+    provider = f'{{name="{name}",base_url="{url}",env_key="{variable}",wire_api="responses",stream_idle_timeout_ms=900000}}'
+    options = ["--dangerously-bypass-approvals-and-sandbox", *(["-m", model] if address else []),
+               "-c", f'model_provider="{name}"', "-c", f"model_providers.{name}={provider}"]
+    command = ["codex", *options] if interactive else ["codex", "exec", "--json", "--ephemeral", *options, PROMPT]
+grant = (f'version = 1\n[task]\ndescription = "vm/agent"\nagent = "{agent}"\n'
+         f'[net]\nallow_hosts = ["{host}"]\nallow_private = {json.dumps([host])}\n[env]\npass = {json.dumps(sorted(given))}\n')
+if mode == "--real":
+    grant = open(f"/src/packaging/grants/{'claude-code' if agent == 'claude' else 'codex'}.toml").read()
 for path, content in {
     f"{HOME}/.gitconfig": "[user]\nname = Test\nemail = test@example.com\n",
     f"{REPO}/calc.py": "def add(a, b):\n    return a - b\n",
     f"{REPO}/.gitignore": "__pycache__/\n",
     f"{REPO}/test_calc.py": "import unittest\nfrom calc import add\n\n\nclass Test(unittest.TestCase):\n"
                             "    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n",
-    "/run/t/grant.toml": f'version = 1\n[task]\ndescription = "vm/agent"\nagent = "{agent}"\n'
-                         f'[net]\nallow_hosts = ["{host}"]\nallow_private = {json.dumps([host] if address else [])}\n'
-                         f'[env]\npass = {json.dumps(sorted(given))}\n[limits]\nmemory_mb = 2000\nwall_clock_min = 25\n',
+    "/run/t/grant.toml": grant + "[limits]\nmemory_mb = 2000\nwall_clock_min = 25\n",
 }.items():
     open(path, "w").write(content)
 subprocess.run(["chown", "-R", "1000:1000", HOME], check=True)
@@ -164,8 +174,158 @@ subprocess.Popen(["/static/out/thrianta-vm-tests", "__proxy-host"])  # what syst
 while not os.path.exists("/run/thrianta-proxy.sock"): time.sleep(0.05)
 before = files(REPO)
 print(f"\nrunning {agent} ...", flush=True)
-run = as_user("/run/t/thrianta-sandbox", "run", "--grant", "/run/t/grant.toml", "--", *command,
-              env={**env, **given}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
+START = ["/run/t/thrianta-sandbox", "run", "--grant", "/run/t/grant.toml", "--", *command]
+
+
+class Screen:
+    """What a person sees: the text, after all moving, clearing and scrolling."""
+    PIECE = re.compile(r"\x1b\[([0-?]*)[ -/]*([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]|[\x00-\x1f]|[^\x00-\x1f\x1b]")
+
+    def __init__(self, rows, columns):
+        self.rows, self.columns, self.y, self.x, self.top, self.bottom = rows, columns, 0, 0, 0, rows - 1
+        self.lines, self.rest = [[" "] * columns for _ in range(rows)], ""
+
+    def scroll(self, n):
+        for _ in range(abs(n)):
+            self.lines.pop(self.top if n > 0 else self.bottom)
+            self.lines.insert(self.bottom if n > 0 else self.top, [" "] * self.columns)
+
+    def feed(self, text):
+        text, at = self.rest + text, 0
+        while (m := self.PIECE.match(text, at)) and not (m[0] == "\x1b" or m.end() == len(text) and m[0].startswith("\x1b") and len(m[0]) < 3):
+            at = m.end()
+            self.one(m[0], m[1], m[2])
+        self.rest = text[at:] if len(text) - at < 2000 else ""
+
+    def one(self, all, numbers, last):
+        n = [int(x) if x.isdigit() else 0 for x in (numbers or "").lstrip("?>=<").split(";")]
+        a = n[0] or 1
+        if last is None:
+            if all == "\r": self.x = 0
+            elif all == "\n" or all == "\x1bD":
+                if self.y == self.bottom: self.scroll(1)
+                else: self.y = min(self.y + 1, self.rows - 1)
+            elif all == "\x1bM":
+                if self.y == self.top: self.scroll(-1)
+                else: self.y = max(self.y - 1, 0)
+            elif all == "\b": self.x = max(self.x - 1, 0)
+            elif len(all) == 1 and all >= " ":
+                if self.x >= self.columns: self.x = 0; self.one("\n", None, None)
+                self.lines[self.y][self.x] = all; self.x += 1
+        elif last in "Hf": self.y, self.x = min(a, self.rows) - 1, min((n + [1])[1] or 1, self.columns) - 1
+        elif last == "A": self.y = max(self.y - a, 0)
+        elif last == "B": self.y = min(self.y + a, self.rows - 1)
+        elif last == "C": self.x = min(self.x + a, self.columns - 1)
+        elif last == "D": self.x = max(self.x - a, 0)
+        elif last == "G": self.x = min(a, self.columns) - 1
+        elif last == "d": self.y = min(a, self.rows) - 1
+        elif last == "X": self.lines[self.y][self.x:self.x + a] = [" "] * min(a, self.columns - self.x)
+        elif last == "K":
+            from_, to = {0: (self.x, self.columns), 1: (0, self.x + 1)}.get(n[0], (0, self.columns))
+            self.lines[self.y][from_:to] = [" "] * (to - from_)
+        elif last == "J":
+            if n[0] == 0: self.one("", "0", "K")
+            for y in range(self.y + 1 if n[0] == 0 else 0, self.rows if n[0] != 1 else self.y): self.lines[y] = [" "] * self.columns
+        elif last == "r" and not (numbers or "").startswith("?"): self.top, self.bottom, self.y, self.x = a - 1, ((n + [0])[1] or self.rows) - 1, 0, 0
+        elif last == "S": self.scroll(a)
+        elif last == "T": self.scroll(-a)
+        elif last == "h" and "1049" in (numbers or ""): self.lines = [[" "] * self.columns for _ in range(self.rows)]
+        elif last in "LM":
+            for _ in range(a):
+                self.lines.pop(self.bottom if last == "L" else self.y); self.lines.insert(self.y if last == "L" else self.bottom, [" "] * self.columns)
+        self.x = min(self.x, self.columns)
+
+    def __str__(self):
+        return "\n".join(l for l in ("".join(x).rstrip() for x in self.lines) if l)
+
+
+class Terminal:
+    """Plays the user in front of a terminal: answers what a terminal answers, and types."""
+    ANSWERS = {b"\x1b[6n": b"\x1b[1;1R", b"\x1b[c": b"\x1b[?62;22c", b"\x1b[0c": b"\x1b[?62;22c", b"\x1b[>c": b"\x1b[>1;4600;0c",
+               b"\x1b[>0c": b"\x1b[>1;4600;0c", b"\x1b]10;?\x07": b"\x1b]10;rgb:eeee/eeee/eeee\x07", b"\x1b]11;?\x07": b"\x1b]11;rgb:1111/1111/1111\x07",
+               b"\x1b]10;?\x1b\\": b"\x1b]10;rgb:eeee/eeee/eeee\x1b\\", b"\x1b]11;?\x1b\\": b"\x1b]11;rgb:1111/1111/1111\x1b\\", b"\x1b[5n": b"\x1b[0n"}
+    # What a dialog says, and the keys that answer it, one after the other.
+    UP, DOWN = "\x1b[A", "\x1b[B"
+    DIALOGS = {"Choose the text style": ["\r"], "Detected a custom API key": [UP, "\r"], "Enter to continue": ["\r"],
+               "No, exit\n  Yes, I trust this folder": [DOWN, "\r"], "Yes, I accept": [DOWN, "\r"], "1. Trust and continue": ["\r"], "Update available": [DOWN, "\r"]}
+    READY = {"claude": "bypass permissions on", "codex": "Ask Codex to do anything"}[agent]
+
+    def __init__(self):
+        self.asked, self.returncode, self.screen = {}, None, Screen(40, 100)
+        self.master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
+        self.before, self.slave = termios.tcgetattr(slave), slave
+        self.process = subprocess.Popen(
+            ["setpriv", "--reuid", "1000", "--regid", "1000", "--clear-groups", "--inh-caps=-all", "--", *START], cwd=REPO,
+            env={**env, **given, "TERM": "xterm-256color"}, stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+
+    def watch(self, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and self.process.poll() is None:
+            if not select.select([self.master], [], [], .1)[0]: continue
+            new = os.read(self.master, 65536)
+            self.screen.feed(new.decode(errors="replace"))
+            for question, answer in self.ANSWERS.items():
+                if n := new.count(question):
+                    self.asked[question] = self.asked.get(question, 0) + n
+                    os.write(self.master, answer * n)
+
+    def type(self, *keys):
+        for k in keys:
+            os.write(self.master, k.encode())
+            self.watch(1)
+
+    def shown(self):
+        return "\n" + re.sub(r"[^\n -~]", " ", str(self.screen))
+
+    def until(self, wanted, seconds):
+        """Answers dialogs until `wanted` is true."""
+        end, squeeze = time.monotonic() + seconds, lambda t: re.sub(r"[ \n]+", " ", t)
+        while not wanted():
+            self.watch(.5)
+            if time.monotonic() > end or self.process.poll() is not None: return False
+            for text, keys in self.DIALOGS.items():
+                if squeeze(text) in squeeze(self.shown()):
+                    print("RESULT note: dialog:", squeeze(text))
+                    self.type(*keys)
+                    break
+        return True
+
+    def play(self):
+        ready = self.until(lambda: self.READY in self.shown(), 60)
+        self.watch(4)  # Codex shows its field for a moment, and only then asks whether to trust the folder
+        ready = ready and self.until(lambda: self.READY in self.shown(), 20)
+        check("it is ready for a task", ready, self.shown())
+        self.type(PROMPT, "\r")
+        upper = lambda: glob.glob(f"{STATE}/*/upper")[0]
+        committed = lambda: os.path.exists(f"{upper()}/NOTES.md") and glob.glob(f"{upper()}/.git/refs/heads/*")
+        check("it works on it", ready and self.until(committed, 40 if fake else 300), self.shown())
+        self.watch(15 if mode == "--real" else 4)
+        print("\n".join("RESULT screen: " + l for l in self.shown().splitlines() if l.strip()))
+        self.type({"claude": "/exit", "codex": "/quit"}[agent], "\r")
+        self.watch(10)
+        if self.process.poll() is None:
+            print("RESULT note: had to be ended:", json.dumps(self.shown()))
+            self.process.terminate()
+        self.returncode = self.process.wait()
+        check("the terminal is as before", termios.tcgetattr(self.slave) == self.before and not select.select([self.slave], [], [], 0)[0])
+        print("RESULT note: questions to the terminal:", {q.decode(errors="replace").replace("\x1b", "ESC"): n for q, n in self.asked.items()})
+        self.stdout, self.stderr = "", self.shown()
+        return self
+
+
+failed = 0
+
+
+def check(name, ok, detail=""):
+    global failed
+    failed += not ok
+    print(f"RESULT {'PASS' if ok else 'FAIL'} {name}" + (f": {json.dumps(detail)[:2500]}" if detail and not ok else ""))
+
+
+run = Terminal().play() if interactive else as_user(
+    *START, env={**env, **given}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
 untouched = files(REPO) == before
 # What applying the changes would give: the project with the agent's files over it.
 states = os.listdir(STATE)
@@ -184,15 +344,6 @@ while True:
 daemon.kill()
 
 # --- compare what happened with what was recorded
-failed = 0
-
-
-def check(name, ok, detail=""):
-    global failed
-    failed += not ok
-    print(f"RESULT {'PASS' if ok else 'FAIL'} {name}" + (f": {json.dumps(detail)[:1500]}" if detail and not ok else ""))
-
-
 said = []
 for line in run.stdout.splitlines():
     try:
@@ -207,6 +358,9 @@ else:
     items = [m["item"] for m in said if m.get("type") == "item.completed"]
     used = [i["type"] for i in items if i["type"] in ("command_execution", "file_change", "mcp_tool_call")]
     commands = [i["command"].split("-lc ", 1)[-1] for i in items if i["type"] == "command_execution"]
+if interactive:  # it only draws; what it was told to do is known with the fake API
+    commands = [s[1]["command"] for s in STEPS if "command" in s[1]] if fake else ["git commit"]
+    used = ["(not known)"]
 by_class, touched = {}, set()
 for e in events:
     by_class[e["class"]] = by_class.get(e["class"], 0) + 1
@@ -228,7 +382,8 @@ def recorded(command):
 
 
 check(f"{agent} finished", run.returncode == 0, run.stderr[-900:] + run.stdout[-600:])
-check("the project itself is unchanged", untouched and len(states) == 1, states)
+check("the project itself is unchanged", untouched)
+check("the changes are kept", len(states) == 1, states)
 done = (as_user("python3", "-B", "-m", "unittest", cwd=RESULT, env=env, capture_output=True).returncode == 0
         and as_user("git", "status", "--porcelain", "-uno", cwd=RESULT, env=env, capture_output=True).stdout == b""
         and as_user("git", "rev-list", "--count", "HEAD", cwd=RESULT, env=env, capture_output=True).stdout.strip() > b"1")

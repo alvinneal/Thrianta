@@ -6,18 +6,27 @@
 #   vm/agent --local [claude|codex]  with a model in Ollama on this machine: no key, no cost.
 #                        Uses the model "thrianta-test", or $THR_MODEL. It needs
 #                        a context of 32k; see README.md.
-#   vm/agent             Claude Code with the real API; asks for a key and spends
-#                        at most 1 USD
+#   vm/agent [claude|codex]          with the real API of Anthropic or OpenAI, and the
+#                        grant from packaging/grants; asks for a key. A run costs a
+#                        few cents; use a key with a low limit.
+# With --interactive, the agent has a terminal, and the task is typed into it.
 # The key goes through a pipe into memory. It is never an argument, never in an
 # image, a container's settings or a file on disk.
 set -eu
 cd "$(dirname "$0")/.."
-agent=${2:-claude}
-case $agent in claude | codex) ;; *) echo "claude or codex?" >&2; exit 2 ;; esac
+agent=claude mode=--real how=
+for a in "$@"; do
+  case $a in
+    claude | codex) agent=$a ;;
+    --fake | --local) mode=$a ;;
+    --interactive) how=$a ;;
+    *) echo "usage: vm/agent [--fake|--local] [claude|codex] [--interactive]" >&2; exit 2 ;;
+  esac
+done
 podman image exists localhost/thrianta-sbx-dev:agents || podman build -t thrianta-sbx-dev:agents -f vm/Containerfile.agents vm
-if [ "${1:-}" = --fake ]; then
+if [ $mode = --fake ]; then
   key=fake-key-for-the-fake-api net=--network=none guestnet=
-elif [ "${1:-}" = --local ]; then
+elif [ $mode = --local ]; then
   # Forwards this one port to the host's own loopback; Ollama stays private.
   key=no-key-for-the-local-model net=--network=pasta:-T,11434 guestnet="--network user"
   model=${THR_MODEL:-thrianta-test}
@@ -26,7 +35,8 @@ else
   [ -t 0 ] || { echo "run this in a terminal" >&2; exit 2; }
   net= guestnet="--network user"
   trap 'stty echo' EXIT INT TERM
-  printf 'Anthropic API key (not shown): ' >&2
+  of=Anthropic; [ $agent = claude ] || of=OpenAI
+  printf '%s API key (not shown): ' $of >&2
   stty -echo; read -r key; stty echo; echo >&2
   [ -n "$key" ] || exit 2
 fi
@@ -40,5 +50,5 @@ printf '%s' "$key" | podman run --rm -i --init --device /dev/kvm $net \
     umask 077; cat >/key/api
     kernel=$(ls -d /usr/lib/modules/*/ | sort -V | head -n 1)
     exec script -qec "vng -r ${kernel}vmlinuz --force-9p --user root --memory 3G --cpus 4 '"$guestnet"' \
-      --append thrianta.vmtest=1 -e \"python3 /src/vm/agent.py '"$agent ${1:-} ${model:-}"'\"" /dev/null </dev/null' |
+      --append thrianta.vmtest=1 -e \"python3 /src/vm/agent.py '"$agent $mode ${model:--} $how"'\"" /dev/null </dev/null' |
   tee /dev/stderr | grep "^RESULT ALL-PASSED" >/dev/null  # so that a failed check is a failure of this script

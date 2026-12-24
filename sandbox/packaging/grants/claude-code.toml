@@ -1,0 +1,20 @@
+# Claude Code with an API key. Copy this to ~/.config/thrianta/ and change it
+# there: a grant must not be in the project.
+version = 1
+
+[task]
+description = ""
+agent = "claude-code"
+
+[net]
+# The first is all it needs. Add what the task needs, for example:
+#   "registry.npmjs.org:443", "github.com:443"
+allow_hosts = ["api.anthropic.com:443"]
+
+[env]
+# Passed on if they are set. The names and addresses are for `git commit`.
+pass = [
+  "ANTHROPIC_API_KEY",
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER",
+  "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
+]
