@@ -136,7 +136,7 @@ import time
 print('waiting', flush=True)
 try: time.sleep(30)
 except KeyboardInterrupt: print('caught')"""], b"\x03", b"waiting"), b"caught")
-check("Ctrl-D ends the input", session(["sh", "-c", "echo ask; cat"], b"line\r\x04", b"ask"), b"line\r\nline")
+check("Ctrl-D ends the input", session(["sh", "-c", "echo ask; cat"], b"line\r\x04", b"ask\r\n"), b"line\r\nline")
 check("a new size", session(PYTHON + ["""
 import os, signal, time
 done = []

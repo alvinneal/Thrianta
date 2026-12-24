@@ -69,7 +69,7 @@ fn path(t: &Target) -> (Option<&[u8]>, Option<&[u8]>) {
     }
 }
 
-fn detail(t: &Target) -> String {
+pub fn detail(t: &Target) -> String {
     match t {
         Target::Other { detail } => detail.escaped(),
         Target::Net { ip, port, .. } => format!("{}:{port}", ip.unwrap()),

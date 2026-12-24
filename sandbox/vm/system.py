@@ -196,6 +196,13 @@ def isolated():
 
     copied = json.load(open(f"{state}/{kept[0]}/meta.json"))["snapshot"]
     check("the project is copied where the file system can", copied == {"btrfs": "reflink"}.get(sh("findmnt", "-no", "FSTYPE", "-T", home)[1], "live"), copied)
+    r = subprocess.run(["thrianta-sandbox", "run", "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/own_servers.py").read(), "127.0.0.1:22", "1.1.1.1:443", "2606:4700::7:443"],
+                       cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+    got = json.loads(r.stdout) if r.stdout.startswith("{") else {"own": {"": r.stderr}, "other": {}}
+    check("the agent reaches its own servers", len(got["own"]) == 14 and set(got["own"].values()) == {"own"}, got["own"])
+    check("and no others", list(got["other"].values()) == ["ECONNREFUSED"] * 2 + ["ENETUNREACH"] * 4, got["other"])
+    for other in set(os.listdir(state)) - set(kept):
+        sh("thrianta-sandbox", "discard", other)
     code, out = sh("thrianta-sandbox", "diff", kept[0])
     check("diff lists the changes", code == 0 and {"added    new/dir/f", "changed  README", "deleted  delete-me"} <= set(out.splitlines()), out)
     code, out = sh("thrianta-sandbox", "discard", kept[0])

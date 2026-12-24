@@ -30,12 +30,14 @@ use thrianta_sys::{pidfd::PidFd, stub::fork_stub};
 
 const INSIDE: &str = include_str!("network.py");
 const INTERNET: &str = include_str!("internet.py");
+const OWN_SERVERS: &str = include_str!("own_servers.py");
 const LOG: &str = "/run/t/proxy.log";
 /// The user `thrianta-proxy`.
 const PROXY_UID: &str = "990";
 
 pub const TESTS: &[(&str, fn())] = &[
     ("e08_e09_e10_prx_ways_out", ways_out),
+    ("e37_own_servers_and_nothing_else", own_servers),
     ("prx01_the_proxy_alone", the_proxy_alone),
     ("dmn17_who_may_give_a_listener", who_may_give_a_listener),
     ("lch15_no_proxy_no_agent", no_proxy_no_agent),
@@ -391,6 +393,104 @@ fn ways_out() {
             .any(|n| n.contains("evil") || n == "other.example"),
         "{asked:?}"
     );
+    finish(d);
+}
+
+/// D9: a program reaches the servers of its own sandbox. Not those of this
+/// machine, of another sandbox or of any other host.
+fn own_servers() {
+    let d = Daemon::start();
+    plant();
+    let internet = Internet::start();
+    // Services of this machine, under a path, a name, and on every address.
+    use std::os::linux::net::SocketAddrExt as _;
+    use std::os::unix::net::{SocketAddr as UnixAddr, UnixListener};
+    let path = "/run/t/host-service.sock";
+    let _ = fs::remove_file(path);
+    let name = UnixAddr::from_abstract_name("host-service").unwrap();
+    let unix = [
+        UnixListener::bind(path).unwrap(),
+        UnixListener::bind_addr(&name).unwrap(),
+    ];
+    let every = TcpListener::bind("[::]:3002").unwrap();
+    for u in &unix {
+        u.set_nonblocking(true).unwrap();
+    }
+    every.set_nonblocking(true).unwrap();
+    const NOBODY: [&str; 4] = [
+        "127.0.0.1:8443",
+        "::1:8443",
+        "127.0.0.1:3002",
+        "@host-service",
+    ];
+    const NO_WAY: [&str; 9] = [
+        "10.77.0.1:3002",
+        "10.77.0.2:443",
+        "93.184.215.14:443",
+        "45.33.32.156:8443",
+        "169.254.169.254:80",
+        "1.1.1.1:53",
+        "2606:4700::7:443",
+        "fd00:77::2:443",
+        "::ffff:10.77.0.1:3002",
+    ];
+    let mut c = command(&["run", "--", "python3", "-I", "-c", OWN_SERVERS]);
+    let mut agent = c
+        .args(NOBODY.iter().chain(&NO_WAY).chain(&[path]))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let mut out = BufReader::new(agent.stdout.take().unwrap());
+    out.read_line(&mut line).unwrap();
+    let r: Value = serde_json::from_str(&line).unwrap();
+    println!("{r}");
+    let own = r["own"].as_object().unwrap();
+    assert_eq!(own.len(), 14);
+    assert!(own.values().all(|v| v == "own"), "{r:#}");
+    for (to, got) in r["other"].as_object().unwrap() {
+        let address = to.trim_end_matches(" udp");
+        let expected = match address {
+            a if NOBODY.contains(&a) => "ECONNREFUSED",
+            a if NO_WAY.contains(&a) => "ENETUNREACH",
+            _ => "ENOENT",
+        };
+        assert_eq!(got, expected, "{to}");
+    }
+    // Its servers are up: neither another sandbox nor this machine has them.
+    let try_it = "import socket\nfor a in '127.0.0.1', '127.0.0.2':\n for p in 3000, 3001:\n\
+        \x20 s = socket.socket(); print(s.connect_ex((a, p)))";
+    let other = command(&["run", "--", "python3", "-I", "-c", try_it])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&other), "111\n".repeat(4), "{}", text(&other));
+    for port in [3000, 3001] {
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+    }
+    assert!(agent.try_wait().unwrap().is_none(), "it was still there");
+    drop(agent.stdin.take());
+    assert!(agent.wait().unwrap().success());
+    wait_for(|| sandboxes().is_empty());
+    let nobody_came =
+        |r: std::io::Result<()>| r.unwrap_err().kind() == std::io::ErrorKind::WouldBlock;
+    assert!(unix.iter().all(|u| nobody_came(u.accept().map(drop))));
+    assert!(nobody_came(every.accept().map(drop)));
+    // Every attempt is in the log.
+    let seen: Vec<String> = audit()
+        .iter()
+        .filter(|e| e.class == EventClass::NetConnect)
+        .filter_map(|e| Some(crate::observe::detail(e.target.as_ref()?)))
+        .collect();
+    let recorded = |to: &str| {
+        let unix = format!("unix:{to}");
+        seen.iter().any(|s| s == to || *s == unix)
+    };
+    for to in NOBODY.iter().chain(&NO_WAY).chain(&[path]) {
+        assert!(recorded(to), "{to} is not in {seen:?}");
+    }
+    drop(internet);
     finish(d);
 }
 
