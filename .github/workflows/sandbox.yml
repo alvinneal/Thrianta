@@ -29,4 +29,5 @@ jobs:
       - run: make fmt clippy test
       - run: make deny audit
       - run: make vm-test
+      - run: make system-test
       - run: make fuzz-smoke

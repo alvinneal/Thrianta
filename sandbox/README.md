@@ -62,6 +62,7 @@ nothing uses sudo.
     make check       # everything below
     make fmt clippy test deny audit
     make vm-test     # Fedora 45, Ubuntu 26.04, Linux 6.1, and no BPF LSM
+    make system-test # complete Fedora (SELinux) and Ubuntu (AppArmor) with systemd
     make fuzz-smoke  # 60 s per target
     vm/overhead      # about four minutes; not part of `make check`
     vm/agent --fake  # the real Claude Code with a fake API: no key, no cost

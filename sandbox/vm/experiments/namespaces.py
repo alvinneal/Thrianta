@@ -6,7 +6,9 @@ import ctypes, os, re, signal, socket, struct, subprocess, sys, time
 
 # The agent's part runs in the sandbox, whose /proc has no cmdline.
 AGENT = sys.argv[1:] == ["agent"] and os.path.exists("/agent.py")
-if not AGENT and "thrianta.vmtest=1" not in open("/proc/cmdline").read().split():
+TESTVM = AGENT or "thrianta.vmtest=1" in open("/proc/cmdline").read().split() or \
+    open("/sys/class/dmi/id/product_name").read().strip() == "thrianta-vmtest"     # vm/system
+if not TESTVM:
     sys.exit("refusing to run: this is not a Thrianta test VM")
 signal.alarm(50)
 libc = ctypes.CDLL(None, use_errno=True)

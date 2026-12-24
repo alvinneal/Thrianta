@@ -1,4 +1,4 @@
-# Not installed by anything yet. See docs/DECISIONS.md, Q10, before using it.
+# Installed by packaging/install.sh. See docs/DECISIONS.md, Q10, before real use.
 [Unit]
 Description=Thrianta sandbox daemon
 Documentation=https://github.com/alvinneal/Thrianta

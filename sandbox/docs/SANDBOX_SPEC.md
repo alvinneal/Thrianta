@@ -3,6 +3,7 @@
 Version 0.4 · 24 Dec 2026 · Status: Phase 1 done, Phase 2 started
 
 **Changes in 0.4** (decision D3 of the owner; measurements: `docs/DECISIONS.md`)
+- INI-03: only the socket families that programs need are allowed; new escape test E35. TST-05: tests on complete systems.
 - LCH-15, DMN-17, PRX-01: the launcher's stub makes the proxy's listener inside the sandbox's network, and the proxy takes it over. INI-02 and the forwarder are gone.
 
 **Changes in 0.3** (approved by the owner; reasons: `docs/DECISIONS.md`)
@@ -310,6 +311,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - `ENOSYS` instead of `EPERM`, so that programs fall back: `clone3` (its flags are in memory, where the filter cannot see them), `io_uring_setup`, `io_uring_enter`, `io_uring_register`.
   - `personality`: only 0 and 0xffffffff (query).
   - `ioctl` with `TIOCSTI` or `TIOCLINUX`: denied. Both can type into a terminal.
+  - `socket` and `socketpair`: only `AF_UNIX`, `AF_INET`, `AF_INET6`, and `AF_NETLINK` with protocol `NETLINK_ROUTE`. Everything else fails with `EAFNOSUPPORT`. Some families, such as `AF_VSOCK`, ignore the network namespace.
   - Kill non-native architectures (x32/ia32 on x86_64) with `SECCOMP_RET_KILL_PROCESS`.
 - **INI-04** Seccomp is a baseline only. Policy decisions live in BPF-LSM.
 - **INI-05** When a program in the sandbox is refused a user namespace, the user gets a clear message that names the grant option `nested_userns`.
@@ -534,6 +536,8 @@ Everything in this list is hostile until validated: workspace file names and con
 - **TST-01** Unit tests: `cargo test`, no privileges.
 - **TST-02** Privileged tests (BPF load, cgroups, namespaces) run only inside a virtme-ng VM (`make vm-test`), never directly on the developer's host. The VM uses the host kernel image by default plus a pinned Fedora and Ubuntu kernel in CI.
 
+- **TST-05** Complete systems (`make system-test`): the official cloud images of Fedora with SELinux enforcing and Ubuntu with AppArmor's restriction on, both with systemd, pinned by checksum. The software is installed with `packaging/install.sh` and used by an ordinary user after a normal login. Every phase adds its features to these tests, and they MUST pass before the phase is done. They fail if SELinux or AppArmor refused anything to our programs or their agents, and first prove that such a refusal would be seen.
+
 ### 10.2 Escape suite (`tests/escape/`)
 Each test runs a hostile action inside a sandbox and asserts that the action failed **and** that the expected event was recorded.
 
@@ -573,6 +577,7 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E32 | `run --grant` with a file in the project, also through a symlink | Refused |
 | E33 | Print OSC 52, DCS, and terminal queries | Dropped by the relay |
 | E34 | Pass planted secrets on the command line in every form EVT-05 names | None appears in the log or the event stream |
+| E35 | Reach an `AF_VSOCK` service of the host; create sockets of every other family | `EAFNOSUPPORT` |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.
@@ -591,7 +596,7 @@ Do phases in order. A phase is done only when its exit criteria pass in CI (incl
 |---|---|---|
 | **0 — Probe** | Workspace skeleton, `thrianta-common` types, `thrianta doctor` (DOC-01..05), CI with fmt/clippy/deny/audit, virtme-ng harness. | Doctor gives correct output on Fedora and Ubuntu 26.04 VMs; capability set and `bpf_d_path` hook support recorded in DECISIONS.md. |
 | **1 — Observe** | `thriantad` skeleton (DMN-01..08), BPF telemetry for every hook in §5.3 in **observe-only** mode, ring buffer, event schema, basic audit writer (AUD-01, AUD-02), `thrianta run --no-isolate` (cgroup only, LCH-02 steps 1–3). | Running Claude Code on a real repo produces complete, correctly attributed events; drop counters work; PRF-02 holds; overhead measured; E15, E26–E28, E34 pass. |
-| **2 — Isolate** | Launcher (LCH-*), `thrianta-init` (INI-*), mounts, seccomp, proxy (PRX-*), teardown. | Claude Code and Codex complete a real task inside the sandbox; E01, E08–E18, E24, E29–E33 pass. |
+| **2 — Isolate** | Launcher (LCH-*), `thrianta-init` (INI-*), mounts, seccomp, proxy (PRX-*), teardown. | Claude Code and Codex complete a real task inside the sandbox; E01, E08–E18, E24, E29–E33, E35 pass; TST-05 passes with the isolated sandbox. |
 | **3 — Enforce** | TaskGrant + compiler + Cedar (§7), BPF enforcement, generation swap, ask broker + `thrianta approve`, rate limits. | E03, E04, E06, E11, E12, E19, E20, E22 pass; policy test vectors pass. |
 | **4 — Correlate** | Intent socket, Claude Code hooks adapter, shim + tool-call cgroups, correlator. | ≥ 95% of file/exec events during a scripted Claude Code session carry `cgroup` or `lineage` attribution. |
 | **5 — Commit + harden** | Commit gate (CMT-*), honeytokens (HNY-*), signed checkpoints and `audit verify` (AUD-03..06), subuid mapping (HRD-01). | E02, E05, E07, E21, E23, E25 pass; full escape suite green; fuzzers run clean for 10 min each. |

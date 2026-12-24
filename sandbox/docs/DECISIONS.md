@@ -487,3 +487,33 @@ opened; it is no way out, but kernel code an agent does not need.
   the C library needs. Everything else fails with `EAFNOSUPPORT`, as on a kernel
   without it. New families are then refused by default. New escape test E35.
 - B. Refuse only `AF_VSOCK`. The next such family would be open again.
+
+## 2026-12-24 Q12 answered: allow only needed socket families (INI-03, E35)
+Approved by the owner: option A.
+
+## 2026-12-24 Tests on complete systems (TST-05)
+The owner asked for real systems, with everything a normal installation has, in
+every phase. `vm/system` boots the official Fedora 45 and Ubuntu 26.04 cloud
+images with their own kernels, systemd, SELinux enforcing or AppArmor, logs in
+over ssh and installs our software. No network is reachable from them.
+Measured with the phase 1 software, on Fedora (kernel 7.2, btrfs) and Ubuntu
+(7.0, ext4):
+- The service, the installer and its removal work. The daemon has exactly its
+  three capabilities. `doctor` says `full`. An agent runs, is recorded, survives
+  a restart of the daemon, and is killed. SELinux and AppArmor refused nothing;
+  on Fedora this was checked with the policy's silent rules switched on.
+- SELinux runs the daemon as `unconfined_service_t`. A policy of our own could
+  confine it further; not planned yet.
+- For Q10: `daemon-reload`, `daemon-reexec` and a resource setting on another
+  slice left our cgroups as they were. Q10 stays open until decided.
+- `vm/experiments/namespaces.py` gives the same results there, which closes the
+  gap "not measured with SELinux enforcing" above.
+
+## 2026-12-24 Correction: AppArmor on a complete Ubuntu (LCH-14)
+Above it says that any program can use our profile through `aa-exec`. That holds
+only in the small VM. A complete Ubuntu sets
+`apparmor_restrict_unprivileged_unconfined` to 1, and there the attempt is
+refused. Without a profile the namespaces are created, but mapping the ids is
+refused, so the sandbox still does not start.
+That the agent inherits our profile, and that only seccomp then stops it from
+creating user namespaces, is the same on both.

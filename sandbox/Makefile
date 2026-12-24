@@ -5,13 +5,14 @@
 CARGO := cargo --offline --locked
 BOX   := vm/box fedora
 
-.PHONY: check images fetch fmt fmt-fix clippy test deny audit vm-test fuzz-smoke
-check: fmt clippy test deny audit vm-test fuzz-smoke
+.PHONY: check images fetch fmt fmt-fix clippy test deny audit vm-test system-test fuzz-smoke
+check: fmt clippy test deny audit vm-test system-test fuzz-smoke
 
 images:
 	podman build -t thrianta-sbx-dev:fedora -f vm/Containerfile.fedora vm
 	podman build -t thrianta-sbx-dev:ubuntu -f vm/Containerfile.ubuntu vm
 	podman build -t thrianta-sbx-dev:k61 -f vm/Containerfile.k61 vm
+	podman build -t thrianta-sbx-dev:system -f vm/Containerfile.system vm
 
 fetch:
 	THR_NET=1 $(BOX) sh -c 'cargo fetch --locked && cargo fetch --locked --manifest-path fuzz/Cargo.toml'
@@ -32,6 +33,10 @@ audit:
 # Every kernel in parallel. One: make vm-test IMAGES=k61
 vm-test:
 	vm/test $(IMAGES)
+
+# Complete Fedora (SELinux) and Ubuntu (AppArmor) systems with systemd.
+system-test:
+	vm/system
 
 fuzz-smoke:
 	$(BOX) sh vm/fuzz 60

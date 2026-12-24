@@ -1,0 +1,6 @@
+# LCH-14: lets the launcher, and no other program, create user namespaces where
+# AppArmor restricts them (Ubuntu). It allows nothing else that was forbidden.
+abi <abi/4.0>,
+profile thrianta-sandbox /usr/bin/thrianta-sandbox flags=(unconfined) {
+  userns,
+}
