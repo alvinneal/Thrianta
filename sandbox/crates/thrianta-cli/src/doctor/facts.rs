@@ -1,7 +1,12 @@
 //! Reads the machine's state. No judgement here; see `report`.
 
 use super::userns::{self, ProbeResult};
-use std::{fs, io::Read as _, os::unix::fs::MetadataExt as _, path::Path};
+use std::{
+    fs,
+    io::{BufRead as _, BufReader, Read as _},
+    os::unix::fs::MetadataExt as _,
+    path::Path,
+};
 use thrianta_sys as sys;
 
 /// What was found. `None` means "could not be read", never "fine".
@@ -14,6 +19,8 @@ pub struct Facts {
     pub lsm: Option<String>,
     /// `CONFIG_BPF_LSM` from the kernel's config file.
     pub config_bpf_lsm: Option<bool>,
+    /// `CONFIG_SECURITY_PATH`: the kernel calls the `path_*` hooks.
+    pub security_path: Option<bool>,
     pub cgroup2: bool,
     pub controllers: Option<String>,
     pub seccomp_actions: Option<String>,
@@ -42,7 +49,15 @@ pub fn gather(project: &Path) -> Facts {
         distro: read("/etc/os-release").and_then(|s| distro(&s)),
         btf: Path::new("/sys/kernel/btf/vmlinux").is_file(),
         lsm: read("/sys/kernel/security/lsm"),
-        config_bpf_lsm: config.map(|c| c.lines().any(|l| l == "CONFIG_BPF_LSM=y")),
+        config_bpf_lsm: config.as_deref().map(|c| has_line(c, "CONFIG_BPF_LSM=y")),
+        security_path: config
+            .as_deref()
+            .map(|c| has_line(c, "CONFIG_SECURITY_PATH=y"))
+            .or_else(|| {
+                fs::File::open("/proc/kallsyms")
+                    .ok()
+                    .and_then(security_path_symbol)
+            }),
         osrelease,
         cgroup2: sys::fs_magic(Path::new("/sys/fs/cgroup")) == Ok(sys::fsmagic::CGROUP2),
         controllers: read("/sys/fs/cgroup/cgroup.controllers"),
@@ -63,6 +78,23 @@ pub fn gather(project: &Path) -> Facts {
             .ok()
             .and_then(|p| p.to_str().map(str::to_owned)),
     }
+}
+
+fn has_line(config: &str, line: &str) -> bool {
+    config.lines().any(|l| l == line)
+}
+
+/// For kernels without a readable config file: this function is built in only
+/// with `CONFIG_SECURITY_PATH`. Its name is visible to every user.
+fn security_path_symbol(kallsyms: impl std::io::Read) -> Option<bool> {
+    let mut any = false;
+    for line in BufReader::new(kallsyms.take(256 << 20)).lines() {
+        if line.ok()?.split(' ').nth(2) == Some("security_path_mknod") {
+            return Some(true);
+        }
+        any = true;
+    }
+    any.then_some(false)
 }
 
 /// Reads a small system file. 1 MiB is far above any kernel config.
@@ -93,6 +125,14 @@ fn distro(os_release: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn doc01_security_path_symbol() {
+        let f = |s: &str| super::security_path_symbol(s.as_bytes());
+        assert_eq!(f("0 T a\n0 T security_path_mknod\n"), Some(true));
+        assert_eq!(f("0 T bpf_lsm_x\n0 T security_path_mknod2\n"), Some(false));
+        assert_eq!(f(""), None, "unreadable is not a no");
+    }
+
     #[test]
     fn distro_ids() {
         assert_eq!(super::distro("NAME=x\nID=fedora\n").unwrap(), "fedora");

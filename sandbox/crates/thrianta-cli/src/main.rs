@@ -1,8 +1,9 @@
-//! `thrianta-sandbox`: the sandbox command line. Phase 0 provides `doctor`.
+//! `thrianta-sandbox`: the sandbox command line.
 
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
 mod doctor;
+mod sandbox;
 
 use std::{ffi::OsString, io::Write as _, path::PathBuf, process::ExitCode};
 
@@ -10,6 +11,10 @@ const USAGE: &str = "\
 Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox doctor --probe-bpf [--json]
        thrianta-sandbox doctor --unload
+       thrianta-sandbox run --no-isolate [--grant FILE] -- COMMAND [ARG...]
+       thrianta-sandbox ls
+       thrianta-sandbox events ID
+       thrianta-sandbox kill ID
 
   doctor        Check whether this machine can run the sandbox. Run it as your
                 normal user. It needs no privileges and changes no settings; it
@@ -19,10 +24,20 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
   --probe-bpf   Root only. Briefly loads harmless BPF programs and creates one
                 empty cgroup to measure what the kernel supports, then removes
                 them.
-  --unload      Root only. Removes all Thrianta BPF programs and maps. Live
-                sandboxes lose enforcement; this is for development.
+  --unload      Root only. Removes all Thrianta BPF programs and maps, for
+                development. Stop thriantad first: a running one notices,
+                loads them again and ends the sandboxes it could not observe.
 
-Exit status: 0 full, 3 fallback, 4 unsupported, 1 error, 2 wrong usage.
+  run           Start an agent. Isolation does not exist yet, so --no-isolate is
+                required: everything the agent does is recorded, and nothing is
+                blocked. Needs a running thriantad.
+  --grant       Task grant (TOML). Its limits apply; its rules do not yet.
+  ls            List your running sandboxes.
+  events        Print a sandbox's events as JSON, one per line, until it ends.
+  kill          End a sandbox and every process in it.
+
+Exit status of doctor: 0 full, 3 fallback, 4 unsupported, 1 error, 2 wrong
+usage. `run` returns the command's own status, or 125 if it was not started.
 ";
 
 fn main() -> ExitCode {
@@ -44,6 +59,13 @@ fn main() -> ExitCode {
             Some((json, project)) => doctor::run(json, project),
             None => return usage(),
         },
+        ["run", ..] => match sandbox::run_args(args.get(1..).unwrap_or_default()) {
+            Some((grant, command)) => return sandbox::run(grant, command),
+            None => return usage(),
+        },
+        ["ls"] => sandbox::list(),
+        ["events", id] => sandbox::events(id),
+        ["kill", id] => sandbox::kill(id),
         ["--help" | "-h" | "help"] => {
             print(USAGE);
             return ExitCode::SUCCESS;

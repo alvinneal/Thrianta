@@ -233,6 +233,20 @@ fn lsm(f: &Facts, c: &mut Checks) {
         Some(bpf_lsm_fix(f)),
     );
     c.add(
+        "security_path",
+        Needed::FullTier,
+        f.security_path.map_or(Status::Unknown, pass),
+        match f.security_path {
+            Some(true) => "the kernel calls the path hooks",
+            Some(false) => "the kernel was built without CONFIG_SECURITY_PATH=y",
+            None => "neither the kernel config nor /proc/kallsyms is readable",
+        },
+        Some(
+            "The kernel needs CONFIG_SECURITY_PATH=y. Use a distribution kernel that has it."
+                .into(),
+        ),
+    );
+    c.add(
         "landlock",
         Needed::FallbackTier,
         status("landlock"),
@@ -456,6 +470,7 @@ mod tests {
             btf: true,
             lsm: Some("lockdown,capability,yama,selinux,bpf,landlock".into()),
             config_bpf_lsm: Some(true),
+            security_path: Some(true),
             cgroup2: true,
             controllers: Some("cpuset cpu io memory pids".into()),
             seccomp_actions: Some("kill_process kill_thread trap errno trace log allow".into()),
@@ -489,6 +504,19 @@ mod tests {
         let r = evaluate(&no_bpf);
         assert_eq!(r.tier, Tier::Fallback);
         assert_eq!(r.reasons.len(), 1);
+
+        for security_path in [None, Some(false)] {
+            let r = evaluate(&Facts {
+                security_path,
+                ..good()
+            });
+            assert_eq!(
+                r.tier,
+                Tier::Fallback,
+                "without path hooks nothing can be enforced"
+            );
+            assert!(r.reasons[0].starts_with("security_path"));
+        }
 
         let neither = Facts {
             lsm: Some("capability".into()),
