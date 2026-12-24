@@ -403,3 +403,15 @@ Same method as before. The fork hook also runs for processes outside sandboxes.
 | small files without pause | +2.0 % | +8.8 % | 10 |
 
 All within the variation between rounds (about ±10 %). The build lost no events.
+
+## 2026-12-24 Result: the log is complete for a real agent (phase 1 exit criterion)
+`vm/agent --local` runs the real Claude Code with a model in Ollama on the
+developer's machine, so it needs no key and costs nothing. Measured on 7.3 with
+`qwen3.5:4b`, four runs, in which the model chose its own steps:
+- It solved the task each time, with 5 to 8 shell commands and 13 to 16 changed
+  files per run.
+- Every changed file and every command was in the log. In the last three runs,
+  where this was reported, every command matched exactly. No event was lost and
+  every event named its program.
+- Limits: a small repository, one short task, one model that is not Claude, one
+  kernel. A longer task on a real project follows in phase 2.

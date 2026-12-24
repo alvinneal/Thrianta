@@ -2,6 +2,9 @@
 # Phase 1 exit criterion: runs the real Claude Code on a small repository in a
 # test VM and checks that the log of the daemon is complete.
 #   vm/agent --fake      with a fake API inside the VM: no key, no cost
+#   vm/agent --local     with a model in Ollama on this machine: no key, no cost.
+#                        Uses the model "thrianta-test", or $THR_MODEL. It needs
+#                        a context of 32k; see README.md.
 #   vm/agent             with the real API; asks for a key and spends at most 1 USD
 # The key goes through a pipe into memory. It is never an argument, never in an
 # image, a container's settings or a file on disk.
@@ -10,6 +13,11 @@ cd "$(dirname "$0")/.."
 podman image exists localhost/thrianta-sbx-dev:agents || podman build -t thrianta-sbx-dev:agents -f vm/Containerfile.agents vm
 if [ "${1:-}" = --fake ]; then
   key=fake-key-for-the-fake-api net=--network=none guestnet=
+elif [ "${1:-}" = --local ]; then
+  # Forwards this one port to the host's own loopback; Ollama stays private.
+  key=no-key-for-the-local-model net=--network=pasta:-T,11434 guestnet="--network user"
+  model=${THR_MODEL:-thrianta-test}
+  case $model in *[!A-Za-z0-9._:/-]*) echo "bad model name" >&2; exit 2 ;; esac
 else
   [ -t 0 ] || { echo "run this in a terminal" >&2; exit 2; }
   net= guestnet="--network user"
@@ -27,5 +35,5 @@ printf '%s' "$key" | podman run --rm -i --init --device /dev/kvm $net \
   localhost/thrianta-sbx-dev:agents sh -c '
     umask 077; cat >/key/api
     kernel=$(ls -d /usr/lib/modules/*/ | sort -V | head -n 1)
-    exec script -qec "vng -r ${kernel}vmlinuz --force-9p --user root --memory 4G --cpus 4 '"$guestnet"' \
-      --append thrianta.vmtest=1 -e \"python3 /src/vm/agent.py '"${1:-}"'\"" /dev/null </dev/null'
+    exec script -qec "vng -r ${kernel}vmlinuz --force-9p --user root --memory 3G --cpus 4 '"$guestnet"' \
+      --append thrianta.vmtest=1 -e \"python3 /src/vm/agent.py '"${1:-} ${model:-}"'\"" /dev/null </dev/null'

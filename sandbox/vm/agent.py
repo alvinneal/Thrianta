@@ -3,7 +3,7 @@ import glob, hashlib, http.server, json, os, shutil, subprocess, sys, threading,
 
 if "thrianta.vmtest=1" not in open("/proc/cmdline").read().split():
     sys.exit("refusing to run: this is not a Thrianta test VM")
-fake = "--fake" in sys.argv
+fake, local = "--fake" in sys.argv, "--local" in sys.argv
 key = open("/key/api").read().strip()
 HOME, REPO = "/run/t/home", "/run/t/home/repo"
 PROMPT = ("The unit test in this repository fails. Find out why, fix the code (not the test), run the test again, "
@@ -86,6 +86,13 @@ if fake:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 8080), FakeApi)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     settings["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:8080"
+extra = ["--max-budget-usd", "1"]
+if local:
+    # The VM's gateway is the container, which forwards this port to the host.
+    settings["ANTHROPIC_BASE_URL"] = "http://10.0.2.2:11434"
+    settings["API_TIMEOUT_MS"] = "900000"
+    # Fewer tools make a shorter prompt, which matters for a small model.
+    extra = ["--model", sys.argv[-1], "--tools", "Bash,Read,Edit,Write"]
 for path, content in {
     f"{HOME}/.claude/settings.json": json.dumps({"env": settings}),
     f"{HOME}/.gitconfig": "[user]\nname = Test\nemail = test@example.com\n",
@@ -93,7 +100,7 @@ for path, content in {
     f"{REPO}/test_calc.py": "import unittest\nfrom calc import add\n\n\nclass Test(unittest.TestCase):\n"
                             "    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n",
     "/run/t/grant.toml": 'version = 1\n[task]\ndescription = "vm/agent"\nagent = "claude-code"\n'
-                         '[env]\npass = ["ANTHROPIC_API_KEY"]\n[limits]\nmemory_mb = 3000\nwall_clock_min = 10\n',
+                         '[env]\npass = ["ANTHROPIC_API_KEY"]\n[limits]\nmemory_mb = 2500\nwall_clock_min = 25\n',
 }.items():
     open(path, "w").write(content)
 subprocess.run(["chown", "-R", "1000:1000", HOME], check=True)
@@ -113,7 +120,7 @@ before = files()
 print("\nrunning Claude Code ...", flush=True)
 run = as_user("/run/t/thrianta-sandbox", "run", "--no-isolate", "--grant", "/run/t/grant.toml", "--",
               "claude", "-p", PROMPT, "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
-              "--max-budget-usd", "1", "--no-session-persistence",
+              "--no-session-persistence", *extra,
               env={**env, "ANTHROPIC_API_KEY": key}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
               stdin=subprocess.DEVNULL)
 after = files()
@@ -158,17 +165,26 @@ changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get
 def recorded(command):
     # A shell quotes ' inside '...', so compare without quoting characters.
     plain = lambda s: "".join(c for c in s if c not in "'\"\\")
-    return any(plain(command) in plain(l) or "***" in l and "bash" in l and plain(command)[:12] in plain(l) for l in lines)
+    if any(plain(command) in plain(l) for l in lines):
+        return "exactly"
+    # EVT-05 may have replaced a part of it.
+    return "masked" if any("***" in l and "bash" in l and plain(command)[:12] in plain(l) for l in lines) else ""
 
 
 check("Claude Code finished", run.returncode == 0, run.stderr[-600:] + run.stdout[-600:])
-check("the task is done: the test passes and is committed",
-      as_user("python3", "-m", "unittest", env=env, capture_output=True).returncode == 0
+done = (as_user("python3", "-m", "unittest", env=env, capture_output=True).returncode == 0
       and as_user("git", "status", "--porcelain", "-uno", env=env, capture_output=True).stdout == b"")
-check("it used tools", len(commands) >= 1 and len(changed) >= 3, [b["name"] for b in used])
+if local:
+    # A small model may fail. What it did must be in the log all the same.
+    print(f"RESULT note: the model {'solved' if done else 'did not solve'} the task, with", [b["name"] for b in used])
+    check("it used tools", len(commands) >= 1, run.stdout[-1500:])
+else:
+    check("the task is done: the test passes and is committed", done)
+    check("it used tools", len(commands) >= 1 and len(changed) >= 3, [b["name"] for b in used])
 check(f"every changed file ({len(changed)}) is in the log", changed <= touched, sorted(changed - touched))
 missing = [c for c in commands if not recorded(c)]
 check(f"every command ({len(commands)}) is in the log", not missing, missing + lines[:40])
+print("RESULT note: commands found:", [recorded(c) for c in commands])
 check("no event was lost", not any("lost" in json.dumps(e["target"]) or "not be used" in json.dumps(e["target"])
                                    for e in events if e["class"] == "audit.gap"))
 kernel = [e for e in events if e["source"] == "kernel"]

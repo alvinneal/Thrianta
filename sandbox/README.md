@@ -65,7 +65,14 @@ nothing uses sudo.
     make fuzz-smoke  # 60 s per target
     vm/overhead      # about four minutes; not part of `make check`
     vm/agent --fake  # the real Claude Code with a fake API: no key, no cost
+    vm/agent --local # with a model in Ollama on this machine: no key, no cost
     vm/agent         # with the real API; asks for a key, which it never stores
+
+For `--local`, Ollama's default context is too short for Claude Code. This adds
+a variant with a longer one, without a second download:
+
+    printf 'FROM qwen3.5:4b\nPARAMETER num_ctx 32768\n' > /tmp/Modelfile
+    ollama create thrianta-test -f /tmp/Modelfile
 
 Containers run without capabilities, with the sources mounted read-only.
 Builds and tests have no network, so a dependency's build script cannot
