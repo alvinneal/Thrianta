@@ -19,7 +19,11 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use thrianta_common::{bytes::RawBytes, id::SandboxId};
+use thrianta_common::{
+    bytes::RawBytes,
+    grant::{MAX_GRANT_BYTES, TaskGrant},
+    id::SandboxId,
+};
 use thrianta_sys::{self as sys, btrfs, fsmagic};
 
 /// `upper` holds the agent's changes, `lower` the project as it was, `work`
@@ -31,6 +35,9 @@ const LOWER: &str = "lower";
 const LOCK: &str = "lock";
 const META: &str = "meta.json";
 const MAX_META: u64 = 64 * 1024;
+/// The copy of the grant (POL-03).
+const GRANT: &str = "grant.toml";
+const MAX_GRANT: u64 = MAX_GRANT_BYTES as u64 + 1;
 
 /// How the project was preserved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,7 +128,7 @@ impl State {
         // The mode of `upper` is the one of `/workspace`.
         let mode = rustix::fs::fstat(from)?.st_mode & 0o755 | 0o700;
         fs::set_permissions(state.dir.join("upper"), fs::Permissions::from_mode(mode))?;
-        fs::write(state.dir.join("grant.toml"), grant)?; // POL-03
+        fs::write(state.dir.join(GRANT), grant)?; // POL-03
         state.preserve(from)?;
         Ok(state)
     }
@@ -244,6 +251,8 @@ pub struct Kept {
     pub upper: OwnedFd,
     /// The project as it was, or for a live one as it is now.
     pub lower: OwnedFd,
+    /// `commit.extra_sensitive` of its grant.
+    pub extra_sensitive: Vec<String>,
 }
 
 impl Kept {
@@ -267,7 +276,18 @@ impl Kept {
             }
             _ => sys::open_dir_beneath(&top, Path::new(LOWER))?,
         };
-        Ok(Self { meta, upper, lower })
+        let mut grant = Vec::new();
+        tree::open_file(&top, GRANT)?
+            .take(MAX_GRANT)
+            .read_to_end(&mut grant)?;
+        let grant = TaskGrant::parse(&grant)
+            .map_err(|e| io::Error::other(format!("the copy of its grant: {e}")))?;
+        Ok(Self {
+            meta,
+            upper,
+            lower,
+            extra_sensitive: grant.commit.extra_sensitive,
+        })
     }
 }
 

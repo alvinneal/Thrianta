@@ -45,7 +45,8 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
   resume        Let a sandbox go on that was paused because of disk space, if
                 there is enough now. --upper-mb sets a new limit for it.
   diff          List what the agent added, changed and deleted. Without an ID,
-                list the sandboxes that left changes. Changes nothing.
+                list the sandboxes that left changes. Changes nothing. A !
+                marks what can make your machine run something.
   discard       Remove a sandbox that has ended, with all its changes.
 
 The roles daemon, proxy and init are started by systemd and by `run`.

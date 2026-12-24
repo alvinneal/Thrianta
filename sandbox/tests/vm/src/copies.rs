@@ -32,6 +32,13 @@ pub const TESTS: &[(&str, fn())] = &[
 
 /// What `diff` must say about copies.py, whatever the file system.
 const EXPECTED: &str = r"changed  changed
+added!   .git/
+added!   .git/config
+added!   .git/hooks/
+added!   .git/hooks/pre-commit
+added!   .vscode  -> new-dir
+added!   new-dir/Makefile
+added!   own-list
 added    closed/
 special  closed  Permission denied (os error 13)
 added    dir-after/
@@ -129,10 +136,15 @@ fn every_change(home: &str, kind: &str, subvolume: bool) {
         before
     };
 
+    let grant = format!("{home}/grant.toml");
+    let extra = "[commit]\nextra_sensitive = [\"own-list\"]\n";
+    fs::write(&grant, format!("{GRANT}{extra}")).unwrap();
     let mut agent = at(
         home,
         &[
             "run",
+            "--grant",
+            &grant,
             "--project",
             "work",
             "--",
@@ -190,6 +202,9 @@ fn every_change(home: &str, kind: &str, subvolume: bool) {
     let upper = tree(&format!("{state}/upper"));
     let o = at(home, &["diff", &id]).output().unwrap();
     assert_eq!(sorted(&stdout(&o)), sorted(EXPECTED), "{}", text(&o));
+    let by_name =
+        ".git 1, .git/config 1, .git/hooks 2, .vscode/tasks.json 1, Makefile 1, own-list 1";
+    assert!(text(&o).contains(by_name), "{}", text(&o));
     assert_eq!(tree(&format!("{state}/upper")), upper, "diff only reads");
     let o = at(home, &["discard", &id]).output().unwrap();
     assert!(o.status.success(), "{}", text(&o));

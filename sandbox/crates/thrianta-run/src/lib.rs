@@ -357,11 +357,15 @@ fn finish(state: &mut State, id: SandboxId) {
     }
 }
 
-/// LCH-12: reports what the agent changed.
-pub fn changes(id: SandboxId, report: impl FnMut(Change)) -> Result<Meta, RunError> {
+/// LCH-12: reports what the agent changed, and for a sensitive file why it is
+/// one (CMT-06).
+pub fn changes(
+    id: SandboxId,
+    mut report: impl FnMut(&Change, Option<&str>),
+) -> Result<Meta, RunError> {
     let kept = state::Kept::open(&state::base(&home()?)?, id)
         .map_err(|e| RunError::File(id.to_string(), e))?;
-    diff::changes(&kept, report)?;
+    diff::changes(&kept, |c| report(&c, c.sensitive(&kept.extra_sensitive)))?;
     Ok(kept.meta)
 }
 

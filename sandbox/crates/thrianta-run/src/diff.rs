@@ -15,6 +15,7 @@ use std::{
     os::fd::OwnedFd,
     path::{Path, PathBuf},
 };
+use thrianta_common::sensitive;
 use thrianta_sys as sys;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,13 @@ pub struct Change {
     /// Below the project. Ends in `/` for a directory.
     pub path: Vec<u8>,
     pub note: Vec<u8>,
+}
+
+impl Change {
+    /// CMT-06: whether this can make the user's machine run something, and why.
+    pub fn sensitive<'a>(&self, extra: &'a [String]) -> Option<&'a str> {
+        sensitive::kind(&self.path, self.path.ends_with(b"/"), extra)
+    }
 }
 
 /// Reports every change, parents before what is in them.

@@ -1,7 +1,7 @@
 //! `run`, `ls`, `events`, `kill`, `resume`, `diff` and `discard`.
 
 use crate::print;
-use std::{ffi::OsString, path::PathBuf, process::ExitCode};
+use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, process::ExitCode};
 use thrianta_common::{
     escape::{ascii_json, escape, escape_str},
     grant::MAX_UPPER_MB,
@@ -162,7 +162,8 @@ pub fn diff(id: Option<&str>) -> Result<ExitCode, String> {
     };
     let id = id.parse().map_err(|_| "that is not a sandbox id")?;
     let mut any = false;
-    let meta = thrianta_run::changes(id, |c| {
+    let mut sensitive: BTreeMap<String, usize> = BTreeMap::new();
+    let meta = thrianta_run::changes(id, |c, why| {
         any = true;
         let what = match c.what {
             What::Added => "added",
@@ -174,11 +175,28 @@ pub fn diff(id: Option<&str>) -> Result<ExitCode, String> {
         // SEC-14: names and targets are the agent's.
         let (path, note) = (escape(&c.path, MAX_PATH), escape(&c.note, MAX_PATH));
         let gap = if note.is_empty() { "" } else { "  " };
-        print(&format!("{what:8} {path}{gap}{note}\n"));
+        let mark = if why.is_some() { "!" } else { "" };
+        print(&format!(
+            "{:8} {path}{gap}{note}\n",
+            format!("{what}{mark}")
+        ));
+        if let Some(why) = why {
+            let n = sensitive.entry(escape_str(why)).or_default();
+            *n = n.saturating_add(1);
+        }
     })
     .map_err(|e| e.to_string())?;
     if !any {
         eprintln!("thrianta-sandbox: no changes");
+    }
+    if !sensitive.is_empty() {
+        // By name, so that many of one kind do not hide a single other one.
+        let all: Vec<_> = sensitive.iter().map(|(k, n)| format!("{k} {n}")).collect();
+        eprintln!(
+            "thrianta-sandbox: with a !: files that can make your machine run something, such as git\n\
+             hooks and build files. Read them before you copy them. {}",
+            all.join(", ")
+        );
     }
     if meta.snapshot == Snapshot::Live {
         eprintln!(
