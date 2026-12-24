@@ -2,7 +2,7 @@
 //! peer checks and per-connection limits (IPC-04) belong to the daemon.
 
 use crate::{
-    event::EventClass,
+    event::{Event, EventClass},
     grant::SandboxPath,
     id::{AskId, SandboxId},
 };
@@ -115,6 +115,47 @@ pub enum Scope {
 pub enum Tighten {
     AddDeny(SandboxPath),
     AddAsk(SandboxPath),
+}
+
+/// What the daemon sends back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+pub enum Response {
+    /// The process is in `cgroup` (as in `/proc/<pid>/cgroup`) and may go on.
+    Created {
+        sandbox_id: SandboxId,
+        cgroup: String,
+    },
+    Sandboxes {
+        sandboxes: Vec<SandboxInfo>,
+    },
+    Asks {
+        asks: Vec<AskId>,
+    },
+    Done {},
+    /// Sent repeatedly after `Subscribe`.
+    Event {
+        event: Box<Event>,
+    },
+    Healthy {
+        version: String,
+    },
+    Error {
+        error: PeerError,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxInfo {
+    pub sandbox_id: SandboxId,
+    pub uid: u32,
+    pub agent: String,
+    /// Seconds since 1970.
+    pub created: u64,
+    pub events: u64,
+    /// Events lost because the kernel buffer was full.
+    pub dropped: u64,
 }
 
 /// IPC-05: all a peer ever learns about a failure.

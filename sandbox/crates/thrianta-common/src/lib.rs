@@ -9,3 +9,4 @@ pub mod event;
 pub mod grant;
 pub mod id;
 pub mod ipc;
+pub mod kernel;

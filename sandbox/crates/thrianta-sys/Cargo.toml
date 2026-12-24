@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+libc.workspace = true
 rustix.workspace = true
 
 # A copy of the workspace lints with `unsafe_code` relaxed (SEC-01).

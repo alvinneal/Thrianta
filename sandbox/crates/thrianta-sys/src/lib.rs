@@ -2,10 +2,13 @@
 //!
 //! SEC-01: `unsafe` is allowed only in this crate, and every block states why
 //! it is sound. Wrappers own their file descriptors and set `O_CLOEXEC`
-//! (SEC-06). Where rustix already has a safe API it is used as is, which keeps
-//! the unsafe code here to a single call.
+//! (SEC-06). Where rustix already has a safe API it is used as is, so only a
+//! handful of calls here are unsafe.
 
 pub mod caps;
+pub mod fdstream;
+pub mod pidfd;
+pub mod stub;
 
 use rustix::{
     fs::{self, CWD, Mode, OFlags, ResolveFlags},
@@ -107,6 +110,35 @@ pub fn mount_fs(kind: &CStr, target: &Path, options: &CStr) -> io::Result<()> {
         MountFlags::NOSUID | MountFlags::NODEV,
         options,
     )
+}
+
+/// Sets the process umask. Call before starting threads.
+pub fn umask(mask: u32) {
+    rustix::process::umask(Mode::from_bits_truncate(mask));
+}
+
+/// Takes an exclusive lock that lasts as long as the file stays open. `false`
+/// if someone else holds it.
+pub fn try_lock(file: impl AsFd) -> io::Result<bool> {
+    match fs::flock(file, fs::FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(true),
+        Err(io::Errno::WOULDBLOCK) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// `CLOCK_MONOTONIC`, the clock of the kernel's event timestamps.
+#[must_use]
+pub fn monotonic_ns() -> u64 {
+    let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let secs = u64::try_from(t.tv_sec).unwrap_or(0);
+    secs.saturating_mul(1_000_000_000)
+        .saturating_add(u64::try_from(t.tv_nsec).unwrap_or(0))
+}
+
+/// `SO_PEERCRED`: the user at the other end, as of when it connected.
+pub fn peer_uid(socket: impl AsFd) -> io::Result<u32> {
+    rustix::net::sockopt::socket_peercred(socket).map(|c| c.uid.as_raw())
 }
 
 /// `PR_SET_NO_NEW_PRIVS`: this process and its children can never gain

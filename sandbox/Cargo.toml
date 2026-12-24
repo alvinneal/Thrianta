@@ -14,16 +14,21 @@ publish = false
 # Every external crate has a line in docs/DECISIONS.md (SEC-04).
 [workspace.dependencies]
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+getrandom = "0.4"
 libbpf-cargo = "0.28"
 libbpf-rs = "0.28"
-rustix = { version = "1.1", features = ["fs", "mount", "process", "system", "thread"] }
+libc = "0.2"
+rustix = { version = "1.1", features = ["event", "fs", "mount", "net", "pipe", "process", "system", "thread", "time"] }
+sha2 = "0.11"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 
+thrianta-audit = { path = "crates/thrianta-audit" }
 thrianta-bpf = { path = "crates/thrianta-bpf" }
 thrianta-common = { path = "crates/thrianta-common" }
+thrianta-run = { path = "crates/thrianta-run" }
 thrianta-sys = { path = "crates/thrianta-sys" }
 
 # SEC-01 and SEC-02. The spec asks for the panic lints in five crates; they

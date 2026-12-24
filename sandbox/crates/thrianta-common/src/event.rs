@@ -94,7 +94,9 @@ impl Flags {
     pub const HONEYTOKEN: Self = Self(1 << 2);
     pub const PROTECTED: Self = Self(1 << 3);
     pub const DEDUPED: Self = Self(1 << 4);
-    const ALL: u32 = 0b1_1111;
+    /// Checked before an exec; not proof that the program ran.
+    pub const EXEC_CHECK: Self = Self(1 << 5);
+    const ALL: u32 = 0b11_1111;
 
     #[must_use]
     pub const fn with(self, other: Self) -> Self {
@@ -128,7 +130,11 @@ pub struct ProcInfo {
     pub tgid: u32,
     /// As seen inside the sandbox.
     pub uid: u32,
+    /// Empty when unknown: the process has not executed anything since it was
+    /// put into the sandbox, or the event that said so was lost.
     pub exe: RawBytes,
+    /// Only in events about a completed exec. Find it for other events by
+    /// `tgid` and `start_time`.
     pub argv: Vec<RawBytes>,
     pub start_time: u64,
 }
@@ -139,6 +145,9 @@ pub enum Target {
     /// `path` is `None` when the kernel could not build it (BPF-17).
     File {
         path: Option<RawBytes>,
+        /// Rename: the new path. Link: the existing file. Symlink: its text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        other_path: Option<RawBytes>,
         dev: u64,
         ino: u64,
         mode: u32,
@@ -202,6 +211,7 @@ mod tests {
             proc: None,
             target: Some(Target::File {
                 path: None,
+                other_path: None,
                 dev: 1,
                 ino: 2,
                 mode: 0,
@@ -222,7 +232,7 @@ mod tests {
         );
         for (key, val) in [
             ("v", 2.into()),
-            ("flags", 32.into()),
+            ("flags", 64.into()),
             ("class", "file.new".into()),
             ("extra", 1.into()),
         ] {
