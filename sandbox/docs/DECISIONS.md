@@ -864,9 +864,13 @@ Both worked without the questions that stay blocked.
   was done all the same: `downloads.claude.ai` and `github.com` for Claude Code;
   `chatgpt.com`, `ab.chatgpt.com`, `github.com`, `api.github.com` and
   `raw.githubusercontent.com` for Codex (updates, plugins, measurements).
-- **Not done yet:** a task with the real APIs, which needs keys. With an invalid key
-  and these grants, both APIs answered "401" through the proxy, so names, TLS and
-  the grants work. Whether one host is enough for a whole task is only known then.
+- **With a real model** (`qwen3.5:4b` in Ollama, `vm/agent --local ... --interactive`),
+  both found the mistake, fixed it, ran the test and committed. All checks passed.
+- **Open:** a whole task with the APIs of Anthropic and OpenAI. With an invalid key
+  and the grants above, both answered "401" through the proxy, so names, TLS and
+  the grants work. If an agent should need one more host after its login, the
+  connection is refused and in the log. That would be a line missing in a grant,
+  not a hole in the sandbox.
 - Codex gets its key through a provider with `env_key`, not `codex login`, which
   would write it to a file.
 - Both ask whether to trust the folder at each start, as their home is empty. That
