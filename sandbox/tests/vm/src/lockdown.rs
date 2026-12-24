@@ -1,10 +1,9 @@
-//! `thrianta-init`: what a program can still do after it (INI-01, INI-03).
+//! The role `init`: what a program can still do after it (INI-01, INI-03).
 
-use crate::text;
+use crate::{CLI, text};
 use serde_json::Value;
 use std::process::{Command, Output};
 
-pub const INIT: &str = "/run/t/thrianta-init";
 const ATTACKS: &str = include_str!("lockdown.py");
 
 pub const TESTS: &[(&str, fn())] = &[
@@ -37,8 +36,8 @@ fn attacks(prefix: &[&str]) -> Value {
 
 fn system_calls() {
     let free = attacks(&[]);
-    let locked = attacks(&[INIT, "--"]);
-    let nested = attacks(&[INIT, "--nested-userns", "--"]);
+    let locked = attacks(&[CLI, "init", "--"]);
+    let nested = attacks(&[CLI, "init", "--nested-userns", "--"]);
     println!("without the filter: {free}");
     let locked = locked.as_object().unwrap();
     assert!(locked.len() > 60, "{}", locked.len());
@@ -46,10 +45,12 @@ fn system_calls() {
         // The name says what is expected: "EPERM keyctl".
         let (want, _) = name.split_once(' ').unwrap();
         assert_eq!(got, want, "{name}");
-        // Nesting leaves mounts and user namespaces to the kernel, which may
-        // still refuse them (AppArmor on Ubuntu), and changes nothing else.
+        // Nesting leaves user namespaces to the kernel, and changes nothing
+        // else. On Ubuntu, AppArmor allows them to this program and to what
+        // it starts, but not to the attacks without it.
         if name.contains("NEWUSER") {
-            assert_eq!(nested[name], free[name], "nested: {name}");
+            let got = nested[name].as_str().unwrap();
+            assert!(got.starts_with("ok") || free[name] == got, "{name}: {got}");
         } else {
             assert_eq!(nested[name], want, "nested: {name}");
         }
@@ -87,7 +88,7 @@ fn refuses_half_locked() {
         assert!(!text(&o).contains("started"));
         assert!(text(&o).contains(why), "{why}: {}", text(&o));
     };
-    let start = [INIT, "--", "echo", "started"];
+    let start = [CLI, "init", "--", "echo", "started"];
     // Each of these is one mistake a launcher could make.
     let [uid, gid, none] = READY;
     let caps = "still has capabilities";
@@ -98,16 +99,20 @@ fn refuses_half_locked() {
     refused([uid, "--regid=0", none], &start, "running as root");
     refused(
         READY,
-        &[INIT, "--unknown", "--", "echo", "started"],
+        &[CLI, "init", "--unknown", "--", "echo", "started"],
         "usage",
     );
-    refused(READY, &[INIT, "echo", "started"], "usage");
-    let not_first = format!("{INIT} -- echo started; exit $?");
+    refused(READY, &[CLI, "init", "echo", "started"], "usage");
+    let not_first = format!("{CLI} init -- echo started; exit $?");
     refused(READY, &["sh", "-c", &not_first], "not the first process");
 }
 
 fn first_process() {
-    let status = |args: &[&str]| first(&READY, &[&[INIT, "--"], args].concat()).status.code();
+    let status = |args: &[&str]| {
+        first(&READY, &[&[CLI, "init", "--"], args].concat())
+            .status
+            .code()
+    };
     assert_eq!(status(&["true"]), Some(0));
     assert_eq!(status(&["sh", "-c", "exit 7"]), Some(7));
     assert_eq!(status(&["sh", "-c", "kill -TERM $$"]), Some(143));
@@ -117,7 +122,7 @@ fn first_process() {
     let script = "for i in 1 2 3 4 5; do (sh -c 'true' & ) ; done; (sleep 100 &); sleep 0.5; \
                   grep -l '^State:.*zombie' /proc/[0-9]*/status; echo done";
     let begun = std::time::Instant::now();
-    let o = first(&READY, &[INIT, "--", "sh", "-c", script]);
+    let o = first(&READY, &[CLI, "init", "--", "sh", "-c", script]);
     assert_eq!(String::from_utf8_lossy(&o.stdout), "done\n", "{}", text(&o));
     assert!(begun.elapsed().as_secs() < 20);
 }
@@ -132,6 +137,6 @@ fn ordinary_programs() {
         socket.getaddrinfo('127.0.0.1', 80); socket.if_nameindex()\n\
         a, b = socket.socketpair(); a.send(b'x'); assert b.recv(1) == b'x'\n\
         print('fine')";
-    let o = first(&READY, &[INIT, "--", "python3", "-I", "-c", script]);
+    let o = first(&READY, &[CLI, "init", "--", "python3", "-I", "-c", script]);
     assert!(text(&o).trim_end().ends_with("fine"), "{}", text(&o));
 }

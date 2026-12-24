@@ -144,3 +144,6 @@ Registry and name matching cannot find custom agents (scripts, framework apps). 
 
 ## 2026-12-24 The sandbox is a Rust workspace with its own specification
 Managed workspaces are built in `sandbox/` following `sandbox/docs/SANDBOX_SPEC.md`: Rust and BPF LSM instead of Go and gVisor (gVisor moves to that spec's last phase). The root daemon parses untrusted input and BPF tooling is best supported there. The Go module is unaffected, and the sandbox command is named `thrianta-sandbox` to avoid a clash with this CLI. Sandbox decisions are recorded in `sandbox/docs/DECISIONS.md`.
+
+## 2026-12-24 Policy language: Cedar
+Decided by the owner. It is deterministic and analysable, and the sandbox specification already builds on it (`sandbox/docs/SANDBOX_SPEC.md` §7). The fallback, a small custom evaluator, is dropped.

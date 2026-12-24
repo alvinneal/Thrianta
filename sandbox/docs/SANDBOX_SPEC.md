@@ -1,6 +1,10 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.4 · 24 Dec 2026 · Status: Phase 1 done, Phase 2 started
+Version 0.5 · 24 Dec 2026 · Status: Phase 1 done, Phase 2 in progress
+
+**Changes in 0.5** (conditions of the owner)
+- §3.1, PKG-01 to PKG-03, DOC-06: all programs are one static file, with one process per role as before.
+- LCH-16: a warning when a grant enables `nested_userns`. TST-05: Debian and Arch are added to the complete systems.
 
 **Changes in 0.4** (decision D3 of the owner; measurements: `docs/DECISIONS.md`)
 - INI-03: only the socket families that programs need are allowed; new escape test E35. TST-05: tests on complete systems.
@@ -132,6 +136,11 @@ G1 read secrets outside scope · G2 write outside scope · G3 exfiltrate data ov
 | `thrianta` CLI | invoking user | `doctor`, `run`, `approve`, `sandbox ls|kill|commit|discard`, `audit verify`. |
 | BPF programs | kernel | Enforcement and telemetry. |
 
+All of them are roles of one program file, `thrianta-sandbox`: `daemon`, `proxy`, `init`, and the CLI with the launcher.
+- **PKG-01** The file is statically linked, so the same one runs on every distribution.
+- **PKG-02** It is installed as `/usr/bin/thrianta-sandbox`, owned by root, mode 0755, without setuid bits and file capabilities. Nobody but root can write to it or to a directory above it.
+- **PKG-03** One file does not mean one process. Every role runs as its own process, started with its own user and privileges, and no role turns into another. Inside the sandbox the file is bind-mounted read-only.
+
 ---
 
 ## 4. Repository layout and toolchain
@@ -184,6 +193,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **DOC-03** For each failed check, print the exact remediation. For missing BPF LSM: show the current `lsm=` list and the same list with `bpf` appended. It MUST NOT apply any change itself.
 - **DOC-04** Determine empirically, and print, the minimum capability set `thriantad` needs to load and attach the programs. Record the result in `docs/DECISIONS.md`. Measured on 6.1, 7.0 and 7.3: `CAP_BPF CAP_PERFMON CAP_NET_ADMIN`.
 - **DOC-05** `thrianta doctor --unload` unpins and detaches all Thrianta BPF programs and maps. This is the developer kill switch.
+- **DOC-06** Warn if the program file, or a directory above it, can be written by someone other than root, or if the file has setuid or setgid bits or file capabilities (PKG-02).
 
 ### 5.2 `thriantad` (daemon)
 
@@ -294,6 +304,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **LCH-13** The agent command is looked up inside the new root after `pivot_root`, never on the host.
 - **LCH-14** Where AppArmor restricts user namespaces (Ubuntu), a profile for `thrianta-sandbox` is installed with the package. This is documented as an installation step. The launcher only reports that it is missing.
 - **LCH-15** Right after it created the network namespace, the stub brings up `lo`, listens on 127.0.0.1:3128 and sends the listener to the daemon through the launcher. It closes its own copy before PID 1 is started, so no process in the sandbox ever holds it. If any of this fails, the sandbox does not start.
+- **LCH-16** `nested_userns` is off by default. When a grant enables it, the launcher prints a warning before the agent starts: the agent can then reach much more kernel code, such as mounting and network configuration, where most sandbox escapes were found.
 
 ### 5.5 `thrianta-init` (PID 1 inside the sandbox)
 
@@ -536,7 +547,7 @@ Everything in this list is hostile until validated: workspace file names and con
 - **TST-01** Unit tests: `cargo test`, no privileges.
 - **TST-02** Privileged tests (BPF load, cgroups, namespaces) run only inside a virtme-ng VM (`make vm-test`), never directly on the developer's host. The VM uses the host kernel image by default plus a pinned Fedora and Ubuntu kernel in CI.
 
-- **TST-05** Complete systems (`make system-test`): the official cloud images of Fedora with SELinux enforcing and Ubuntu with AppArmor's restriction on, both with systemd, pinned by checksum. The software is installed with `packaging/install.sh` and used by an ordinary user after a normal login. Every phase adds its features to these tests, and they MUST pass before the phase is done. They fail if SELinux or AppArmor refused anything to our programs or their agents, and first prove that such a refusal would be seen.
+- **TST-05** Complete systems (`make system-test`): the official cloud images of Fedora with SELinux enforcing, Ubuntu with AppArmor's restriction on, Debian and Arch, all with systemd, pinned by checksum. The software is installed with `packaging/install.sh` and used by an ordinary user after a normal login. Every phase adds its features to these tests, and they MUST pass before the phase is done. They fail if SELinux or AppArmor refused anything to our programs or their agents, and first prove that such a refusal would be seen.
 
 ### 10.2 Escape suite (`tests/escape/`)
 Each test runs a hostile action inside a sandbox and asserts that the action failed **and** that the expected event was recorded.

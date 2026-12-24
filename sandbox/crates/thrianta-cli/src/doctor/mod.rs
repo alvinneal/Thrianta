@@ -3,6 +3,7 @@
 
 pub mod bpf;
 mod facts;
+mod program;
 mod report;
 pub mod userns;
 

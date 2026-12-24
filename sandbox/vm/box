@@ -1,13 +1,14 @@
 #!/bin/sh
 # Runs a command in a toolchain container. Nothing is installed on the host.
-#   vm/box IMAGE COMMAND...      IMAGE: fedora, ubuntu or k61
+#   vm/box IMAGE COMMAND...      IMAGE: fedora, ubuntu, k61 or static
 # The container has no capabilities, sees the sources read-only and has no
 # network. THR_NET=1 allows network (downloads only); THR_RW=1 makes the
 # sources writable (formatting and lock file updates only).
+# /static/out holds what vm/build made.
 set -eu
 cd "$(dirname "$0")/.."
 image=$1; shift
-case $image in ubuntu) vol=ubuntu ;; *) vol=fedora ;; esac   # k61 shares Fedora's userspace
+vol=fedora; [ "$image" != static ] || vol=static
 mode=ro; [ "${THR_RW:-0}" = 1 ] && mode=rw
 net=--network=none; [ "${THR_NET:-0}" = 1 ] && net=
 [ -e /dev/kvm ] && kvm="--device /dev/kvm" || kvm=
@@ -15,5 +16,5 @@ tty=; [ "${THR_TTY:-0}" = 1 ] && tty=-t
 # shellcheck disable=SC2086
 exec podman run --rm --init $tty $kvm $net \
   --cap-drop=all --security-opt=no-new-privileges --pids-limit=2048 --memory=6g --cpus="${THR_CPUS:-8}" \
-  -v "$PWD:/src:$mode,z" -v thrianta-sbx-cargo:/cargo:z -v "thrianta-sbx-target-$vol:/target:z" \
+  -v "$PWD:/src:$mode,z" -v thrianta-sbx-cargo:/cargo:z -v "thrianta-sbx-target-$vol:/target:z" -v thrianta-sbx-target-static:/static:ro,z \
   "localhost/thrianta-sbx-dev:$image" "$@"

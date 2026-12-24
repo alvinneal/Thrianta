@@ -767,8 +767,11 @@ dependencies = [
  "serde_json",
  "thrianta-bpf",
  "thrianta-common",
+ "thrianta-init",
+ "thrianta-proxy",
  "thrianta-run",
  "thrianta-sys",
+ "thriantad",
 ]
 
 [[package]]

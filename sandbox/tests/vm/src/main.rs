@@ -38,6 +38,10 @@ fn main() -> ExitCode {
         ("doc04_capabilities_and_hooks", doc04_capabilities_and_hooks),
         ("doc05_unload", doc05_unload),
         (
+            "doc06_who_can_change_the_program",
+            doc06_who_can_change_the_program,
+        ),
+        (
             "bpf05_to_15_every_operation_is_reported",
             observe::bpf05_to_15_every_operation_is_reported,
         ),
@@ -92,12 +96,6 @@ const CLI: &str = "/run/t/thrianta-sandbox";
 fn prepare(cli: &str) {
     fs::create_dir_all("/run/t").unwrap();
     fs::copy(cli, CLI).unwrap();
-    fs::copy(Path::new(cli).with_file_name("thriantad"), daemon::DAEMON).unwrap();
-    fs::copy(
-        Path::new(cli).with_file_name("thrianta-init"),
-        lockdown::INIT,
-    )
-    .unwrap();
     fs::copy("/proc/self/exe", daemon::SELF).unwrap();
     run("mount", &["-t", "tmpfs", "tmpfs", "/var/lib"]);
     if !Path::new("/sys/fs/bpf/.").exists() || !mounted("/sys/fs/bpf") {
@@ -319,6 +317,27 @@ fn pin_sample() -> (libbpf_rs::Object, libbpf_rs::Link) {
         m.pin(path).unwrap();
     }
     (obj, link)
+}
+
+fn doc06_who_can_change_the_program() {
+    let status = || {
+        let r = json(&as_user("ext4", &["doctor", "--json"]));
+        check(&r, "program_file")["status"].clone()
+    };
+    assert_eq!(status(), "ok");
+    for (spoil, repair) in [
+        (["chown", "1000", CLI], ["chown", "0", CLI]),
+        (["chmod", "2755", CLI], ["chmod", "0755", CLI]),
+        (["chmod", "777", "/run/t"], ["chmod", "755", "/run/t"]),
+        (["setcap", "cap_net_raw+ep", CLI], ["setcap", "-r", CLI]),
+    ] {
+        run(spoil[0], &spoil[1..]);
+        let spoiled = status();
+        // First of all, or a failure here would make every later test fail.
+        run(repair[0], &repair[1..]);
+        assert_eq!(spoiled, "warn", "{spoil:?}");
+        assert_eq!(status(), "ok", "{repair:?}");
+    }
 }
 
 fn doc05_unload() {

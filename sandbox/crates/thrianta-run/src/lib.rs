@@ -154,7 +154,7 @@ pub fn run_observed(grant: &str, command: &[OsString]) -> Result<u8, RunError> {
     // Inherited by the stub. The daemon insists on it.
     sys::no_new_privs().map_err(io::Error::from)?;
 
-    let mut stub = stub::fork_stub(|cgroup| {
+    let mut stub = stub::fork_stub(|cgroup, _| {
         // LCH-02 step 3: trust the kernel, not the launcher's word.
         let own = std::fs::read("/proc/self/cgroup").unwrap_or_default();
         if own.strip_prefix(b"0::").and_then(|c| c.strip_suffix(b"\n")) != Some(cgroup) {
@@ -176,8 +176,7 @@ pub fn run_observed(grant: &str, command: &[OsString]) -> Result<u8, RunError> {
         } else {
             126
         }
-    })
-    .map_err(io::Error::from)?;
+    })?;
 
     // The stub is our child and not waited for, so its pid is still its own.
     let pidfd = PidFd::open(stub.pid()).map_err(io::Error::from)?;
@@ -224,6 +223,6 @@ mod tests {
     #[test]
     fn lch02_a_stub_that_is_not_released_runs_nothing() {
         // Single-threaded only: refused here, where the test harness has threads.
-        assert!(stub::fork_stub(|_| 0).is_err());
+        assert!(stub::fork_stub(|_, _| 0).is_err());
     }
 }

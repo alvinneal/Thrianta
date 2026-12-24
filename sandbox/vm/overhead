@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 image=${1:-fedora}
-vm/box "$image" cargo build --offline --locked --quiet --release -p thriantad -p thrianta-cli
+vm/build
 logs=$(mktemp -d)
 for w in "files 60" "build 120"; do
   set -- $w

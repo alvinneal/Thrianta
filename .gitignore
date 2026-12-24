@@ -2,6 +2,7 @@
 /thrianta
 /thrianta.exe
 /dist/
+/sandbox/dist/
 *.test
 *.out
 

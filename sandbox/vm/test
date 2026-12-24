@@ -4,6 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- fedora ubuntu k61 nolsm
+vm/build || exit 1
 logs=$(mktemp -d) || exit 1
 for i in "$@"; do
   image=$i opt=

@@ -1,4 +1,5 @@
 //! `thriantad`: the privileged daemon of the Thrianta sandbox (spec §5.2).
+//! Started as `thrianta-sandbox daemon` (PKG-03).
 //!
 //! Phase 1: it observes sandboxes and records what they do. It blocks nothing.
 //!
@@ -22,6 +23,7 @@ use sandboxes::{Registry, Sandbox};
 use std::{
     collections::HashMap,
     error::Error,
+    ffi::OsString,
     fs::{self, DirBuilder, File, OpenOptions},
     io,
     os::unix::{
@@ -41,7 +43,7 @@ const STATE: &str = "/var/lib/thrianta";
 const RUN: &str = "/run/thrianta";
 const SOCKET: &str = "/run/thrianta/thriantad.sock";
 
-pub struct Shared {
+struct Shared {
     pub slice: Slice,
     pub observer: Observer,
     pub log: Log,
@@ -50,9 +52,11 @@ pub struct Shared {
     pub self_test_cgroup: u64,
 }
 
-fn main() -> ExitCode {
-    if std::env::args_os().len() != 1 {
-        eprintln!("Usage: thriantad\nRuns as root, started by systemd. It takes no options.");
+pub fn main(args: &[OsString]) -> ExitCode {
+    if !args.is_empty() {
+        eprintln!(
+            "Usage: thrianta-sandbox daemon\nRuns as root, started by systemd. It takes no options."
+        );
         return ExitCode::from(2);
     }
     if thrianta_sys::euid() != 0 {
@@ -166,7 +170,7 @@ fn prove_programs_run(slice: &Slice, observer: &Observer) -> Result<u64, Box<dyn
     if observer.counters(cg.id)?.is_none() {
         observer.add(cg.id)?;
     }
-    let mut child = fork_stub(|_| u8::from(File::open("/proc/self/status").is_err()))?;
+    let mut child = fork_stub(|_, _| u8::from(File::open("/proc/self/status").is_err()))?;
     cg.add(child.pid())?;
     child.release("")?;
     let code = child.wait()?;

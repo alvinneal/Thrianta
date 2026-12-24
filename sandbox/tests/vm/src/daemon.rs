@@ -18,7 +18,6 @@ use thrianta_common::{
 use thrianta_run::Client;
 use thrianta_sys::{pidfd::PidFd, stub::fork_stub};
 
-pub const DAEMON: &str = "/run/t/thriantad";
 pub const SELF: &str = "/run/t/vm-tests";
 const AUDIT: &str = "/var/lib/thrianta/audit";
 const STATE: &str = "/var/lib/thrianta/sandboxes";
@@ -65,7 +64,8 @@ fn spawn_daemon() -> Child {
             "--bounding-set=-all,+bpf,+perfmon,+net_admin",
             "--no-new-privs",
             "--",
-            DAEMON,
+            CLI,
+            "daemon",
         ])
         .env_clear()
         .stdout(Stdio::piped())
@@ -726,7 +726,13 @@ fn e22_daemon_restart() {
     agent.wait().unwrap();
 
     // Unknown sandboxes are ended, not adopted.
-    let mut agent = start_agent("import signal; signal.pause()");
+    let mut agent = start_agent("import signal; print('ready', flush=True); signal.pause()");
+    // It is listed before the launcher has the daemon's answer.
+    let mut line = String::new();
+    BufReader::new(agent.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line, "ready\n");
     d.crash();
     let state = fs::read_dir(STATE).unwrap().next().unwrap().unwrap().path();
     fs::remove_file(state).unwrap();
@@ -909,12 +915,12 @@ pub fn hostile() -> ExitCode {
             );
         }
         "reuse" => {
-            let stub = fork_stub(|_| 0).unwrap();
+            let stub = fork_stub(|_, _| 0).unwrap();
             let (pid, old) = (stub.pid(), PidFd::open(stub.pid()).unwrap());
             stub.wait().unwrap(); // closes the pipe, so it exits
             println!("{pid}");
             std::io::stdin().read_line(&mut String::new()).unwrap();
-            let new = fork_stub(|_| 0).unwrap();
+            let new = fork_stub(|_, _| 0).unwrap();
             if new.pid() == pid {
                 println!("reused");
                 ask(GRANT, Some(&old));
@@ -923,7 +929,7 @@ pub fn hostile() -> ExitCode {
             }
         }
         case => {
-            let stub = fork_stub(|_| 0).unwrap();
+            let stub = fork_stub(|_, _| 0).unwrap();
             let fd = PidFd::open(stub.pid()).unwrap();
             match case {
                 "dead" => {

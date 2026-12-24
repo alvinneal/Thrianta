@@ -19,7 +19,7 @@ hmac = { version = "0.13", features = ["zeroize"] }
 libbpf-cargo = "0.28"
 libbpf-rs = "0.28"
 libc = "0.2"
-rustix = { version = "1.1", features = ["event", "fs", "mount", "net", "pipe", "process", "system", "thread", "time"] }
+rustix = { version = "1.1", features = ["event", "fs", "mount", "net", "process", "pty", "stdio", "system", "termios", "thread", "time"] }
 sha2 = "0.11"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -30,8 +30,11 @@ toml = { version = "1.2", default-features = false, features = ["parse", "serde"
 thrianta-audit = { path = "crates/thrianta-audit" }
 thrianta-bpf = { path = "crates/thrianta-bpf" }
 thrianta-common = { path = "crates/thrianta-common" }
+thrianta-init = { path = "crates/thrianta-init" }
+thrianta-proxy = { path = "crates/thrianta-proxy" }
 thrianta-run = { path = "crates/thrianta-run" }
 thrianta-sys = { path = "crates/thrianta-sys" }
+thriantad = { path = "crates/thriantad" }
 
 # SEC-01 and SEC-02. The spec asks for the panic lints in five crates; they
 # apply to the whole workspace because the others parse hostile input too.

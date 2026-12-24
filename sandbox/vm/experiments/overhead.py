@@ -11,7 +11,7 @@ BUDGET = int(sys.argv[1]) if len(sys.argv) > 1 else 60  # seconds of measuring
 CLI, W = "/run/t/thrianta-sandbox", "/run/b"
 sh = lambda *a, **k: subprocess.run(a, check=True, capture_output=True, **k)
 os.makedirs("/run/t"); os.makedirs(W)
-sh("cp", "/target/release/thrianta-sandbox", "/target/release/thriantad", "/run/t")
+sh("cp", "/static/out/thrianta-sandbox", "/run/t")
 subprocess.run(["mount", "-t", "bpf", "bpf", "/sys/fs/bpf"], capture_output=True)
 sh("mount", "-t", "tmpfs", "tmpfs", "/var/lib")
 os.makedirs("/sys/fs/cgroup/thrianta.slice", exist_ok=True)
@@ -64,7 +64,7 @@ def timed(cmd):
 
 def daemon():
     d = subprocess.Popen(["setpriv", "--regid", "1000", "--clear-groups", "--inh-caps=-all",
-        "--bounding-set=-all,+bpf,+perfmon,+net_admin", "--", "/run/t/thriantad"], stdout=subprocess.PIPE, env={})
+        "--bounding-set=-all,+bpf,+perfmon,+net_admin", "--", "/run/t/thrianta-sandbox", "daemon"], stdout=subprocess.PIPE, env={})
     assert d.stdout.readline() == b"thriantad: ready\n"
     return d
 

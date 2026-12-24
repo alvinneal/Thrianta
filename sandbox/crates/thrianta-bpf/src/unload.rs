@@ -48,14 +48,17 @@ pub fn unload() -> Result<Unloaded, BpfError> {
         Err(e) if e == rustix::io::Errno::NOENT => {}
         Err(e) => return Err(BpfError::Io(PIN_ROOT, e.into())),
     }
-    // The kernel frees programs a moment after their last reference is gone.
-    let deadline = Instant::now().checked_add(SETTLE);
-    loop {
-        out.still_loaded = loaded();
-        if out.still_loaded.is_empty() || deadline.is_none_or(|d| Instant::now() >= d) {
-            break;
-        }
+    // The kernel frees programs after their last reference is gone, on some
+    // kernels one by one. Give up only when that has stopped.
+    out.still_loaded = loaded();
+    let mut progress = Instant::now();
+    while !out.still_loaded.is_empty() && progress.elapsed() < SETTLE {
         std::thread::sleep(Duration::from_millis(50));
+        let now = loaded();
+        if now.len() < out.still_loaded.len() {
+            progress = Instant::now();
+        }
+        out.still_loaded = now;
     }
     Ok(out)
 }

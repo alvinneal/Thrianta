@@ -1,71 +1,75 @@
 //! LCH-02: the stub process that waits to be moved into its cgroup.
 
-use crate::pidfd::last_error;
+use crate::{fdstream::FdStream, ns, pidfd::last_error};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io,
-    pipe::{PipeFlags, pipe_with},
-    process::{Pid, Signal, WaitOptions, set_parent_process_death_signal, waitpid},
+    process::Pid,
 };
 use std::{
-    fs::File,
-    io::Read as _,
-    os::fd::OwnedFd,
+    io::{Read as _, Write as _},
+    os::{
+        fd::{BorrowedFd, OwnedFd},
+        unix::net::UnixStream,
+    },
     time::{Duration, Instant},
 };
 
 /// The stub gives up after this long without a reply.
 pub const STUB_TIMEOUT: Duration = Duration::from_secs(5);
 /// Longest release message.
-const MAX_MESSAGE: u64 = 4096;
+const MAX_MESSAGE: usize = 4096;
 
 /// The launcher's side.
 #[derive(Debug)]
 pub struct Stub {
     pid: Pid,
-    go: File,
+    channel: FdStream,
 }
 
-/// Forks. The parent gets `Some(Stub)`; the child runs `then` with the
-/// message of [`Stub::release`] and exits with its result. If no message
-/// arrives in time, or the parent dies, the child exits without running it.
+/// The stub's side: hands descriptors to the launcher.
+#[derive(Debug)]
+pub struct Channel(FdStream);
+
+impl Channel {
+    /// Sends `fd`, with a byte that says what it is.
+    pub fn send(&mut self, what: u8, fd: BorrowedFd<'_>) -> std::io::Result<()> {
+        self.0.send_with_fd(&[what], fd)
+    }
+}
+
+/// Forks. The parent gets the [`Stub`]; the child runs `then` with the message
+/// of [`Stub::release`] and exits with its result. If no message arrives in
+/// time, or the parent dies, the child exits without running it.
 ///
 /// Refuses to run in a process with several threads.
-pub fn fork_stub(then: impl FnOnce(&[u8]) -> u8) -> io::Result<Stub> {
-    let threads = std::fs::read_dir("/proc/self/task").map_or(0, Iterator::count);
-    if threads != 1 {
-        return Err(io::Errno::BUSY);
-    }
+pub fn fork_stub(then: impl FnOnce(&[u8], Channel) -> u8) -> std::io::Result<Stub> {
     let parent = std::process::id();
-    let (wait, go) = pipe_with(PipeFlags::CLOEXEC)?;
-    // SAFETY: this process has one thread, so no lock can be held by a thread
-    // that does not exist in the child, and any code may run there.
-    #[allow(unsafe_code)]
-    let pid = unsafe { libc::fork() };
-    match pid {
-        0 => {
-            drop(go); // or the pipe would never report the parent's death
-            let code = match wait_for_release(parent, wait) {
-                Some(message) => then(&message),
+    let (ours, theirs) = UnixStream::pair()?;
+    match ns::fork()? {
+        None => {
+            drop(ours); // or the parent's death would never show
+            let code = match wait_for_release(parent, theirs) {
+                Some((message, channel)) => then(&message, channel),
                 None => 125,
             };
             std::process::exit(i32::from(code));
         }
-        p => match Pid::from_raw(p).filter(|_| p > 0) {
-            Some(pid) => Ok(Stub { pid, go: go.into() }),
-            None => Err(last_error()),
-        },
+        Some(pid) => Ok(Stub {
+            pid,
+            channel: FdStream::new(ours),
+        }),
     }
 }
 
-fn wait_for_release(parent: u32, wait: OwnedFd) -> Option<Vec<u8>> {
-    set_parent_process_death_signal(Some(Signal::KILL)).ok()?;
+fn wait_for_release(parent: u32, channel: UnixStream) -> Option<(Vec<u8>, Channel)> {
+    ns::die_with_parent().ok()?;
     // The parent may have died before the line above.
     if std::os::unix::process::parent_id() != parent {
         return None;
     }
     let deadline = Instant::now().checked_add(STUB_TIMEOUT)?;
-    let mut wait = File::from(wait);
+    let mut channel = FdStream::new(channel);
     let mut message = Vec::new();
     loop {
         let left = deadline.checked_duration_since(Instant::now())?;
@@ -73,7 +77,7 @@ fn wait_for_release(parent: u32, wait: OwnedFd) -> Option<Vec<u8>> {
             tv_sec: i64::try_from(left.as_secs()).ok()?,
             tv_nsec: left.subsec_nanos().into(),
         };
-        let mut fds = [PollFd::new(&wait, PollFlags::IN)];
+        let mut fds = [PollFd::new(&channel, PollFlags::IN)];
         match poll(&mut fds, Some(&timeout)) {
             Ok(0) => return None,
             Ok(_) => {}
@@ -81,16 +85,16 @@ fn wait_for_release(parent: u32, wait: OwnedFd) -> Option<Vec<u8>> {
             Err(_) => return None,
         }
         let mut chunk = [0u8; 512];
-        let n = wait.read(&mut chunk).ok()?;
+        let n = channel.read(&mut chunk).ok()?;
         if n == 0 {
             // Closed without a complete message: the launcher failed.
             return None;
         }
         message.extend_from_slice(chunk.get(..n)?);
         if let Some(line) = message.strip_suffix(b"\n") {
-            return Some(line.to_vec());
+            return Some((line.to_vec(), Channel(channel)));
         }
-        if u64::try_from(message.len()).ok()? > MAX_MESSAGE {
+        if message.len() > MAX_MESSAGE {
             return None;
         }
     }
@@ -104,30 +108,33 @@ impl Stub {
 
     /// Lets the stub continue, with a one-line message.
     pub fn release(&mut self, message: &str) -> std::io::Result<()> {
-        use std::io::Write as _;
         if message.contains('\n') {
             return Err(io::Errno::INVAL.into());
         }
-        self.go.write_all(format!("{message}\n").as_bytes())
+        self.channel.write_all(format!("{message}\n").as_bytes())
+    }
+
+    /// The next descriptor from the stub, with its byte. `None` when it will
+    /// send no more: it closed its side, or it is gone.
+    pub fn receive(&mut self) -> std::io::Result<Option<(u8, OwnedFd)>> {
+        let mut what = [0u8; 1];
+        match self.channel.read(&mut what) {
+            Ok(0) => Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => Ok(None),
+            Err(e) => Err(e),
+            Ok(_) => {
+                let [what] = what;
+                let fd = self.channel.take_fd().ok_or(io::Errno::BADMSG)?;
+                Ok(Some((what, fd)))
+            }
+        }
     }
 
     /// Waits for the process and returns its exit status as a shell would.
-    /// Dropping `go` first makes an unreleased stub exit.
+    /// Closing the channel first makes an unreleased stub exit.
     pub fn wait(self) -> io::Result<u8> {
-        drop(self.go);
-        loop {
-            match waitpid(Some(self.pid), WaitOptions::empty()) {
-                Err(io::Errno::INTR) => {}
-                Err(e) => return Err(e),
-                Ok(None) => {}
-                Ok(Some((_, s))) => {
-                    let code = s
-                        .exit_status()
-                        .or_else(|| s.terminating_signal().map(|n| n.saturating_add(128)));
-                    return Ok(code.and_then(|c| u8::try_from(c).ok()).unwrap_or(255));
-                }
-            }
-        }
+        drop(self.channel);
+        ns::wait_for(self.pid)
     }
 }
 

@@ -8,14 +8,13 @@ subprocess.run(["mount", "-t", "bpf", "bpf", "/sys/fs/bpf"], capture_output=True
 subprocess.run(["mount", "-t", "tmpfs", "tmpfs", "/var/lib"], check=True)
 os.makedirs("/run/t/home")
 os.chown("/run/t/home", 1000, 1000)
-for name in ("thriantad", "thrianta-sandbox"):
-    shutil.copy(f"/target/debug/{name}", "/run/t/")
+shutil.copy("/static/out/thrianta-sandbox", "/run/t/")
 os.makedirs("/sys/fs/cgroup/thrianta.slice", exist_ok=True)
 
 # As packaging/systemd/thriantad.service starts it.
 daemon = subprocess.Popen(
     ["setpriv", "--regid", "1000", "--clear-groups", "--inh-caps=-all",
-     "--bounding-set=-all,+bpf,+perfmon,+net_admin", "--no-new-privs", "--", "/run/t/thriantad"],
+     "--bounding-set=-all,+bpf,+perfmon,+net_admin", "--no-new-privs", "--", "/run/t/thrianta-sandbox", "daemon"],
     env={}, stdout=subprocess.PIPE, text=True)
 if daemon.stdout.readline() != "thriantad: ready\n":
     sys.exit("the daemon did not start")

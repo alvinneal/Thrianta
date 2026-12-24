@@ -32,6 +32,8 @@ impl Tier {
 pub enum Status {
     Ok,
     Fail,
+    /// Does not stop the sandbox from working, but should be fixed.
+    Warn,
     /// Could not be determined. Counts as a failure.
     Unknown,
     Info,
@@ -106,6 +108,7 @@ pub fn evaluate(f: &Facts) -> Report {
     cgroup(f, &mut c);
     namespaces(f, &mut c);
     project(f, &mut c);
+    program(f, &mut c);
 
     let tier = if c.failed(Needed::Always) {
         Tier::Unsupported
@@ -416,6 +419,24 @@ fn project(f: &Facts, c: &mut Checks) {
     );
 }
 
+/// DOC-06
+fn program(f: &Facts, c: &mut Checks) {
+    let (status, detail) = match f.exe_problems.as_deref() {
+        Some([]) => (Status::Ok, "only root can change it".to_owned()),
+        Some(all) => (Status::Warn, all.join("; ")),
+        None => (Status::Unknown, "could not be checked".to_owned()),
+    };
+    let fix = "The daemon runs this file as root, so whoever can change it is root. Install it as\n\
+               /usr/bin/thrianta-sandbox, owned by root, mode 0755, without setuid or capabilities.";
+    c.add(
+        "program_file",
+        Needed::Informational,
+        status,
+        detail,
+        Some(fix.into()),
+    );
+}
+
 impl Report {
     pub fn human(&self) -> String {
         let mut o = String::new();
@@ -435,6 +456,7 @@ impl Report {
             let mark = match c.status {
                 Status::Ok => "ok     ",
                 Status::Fail => "FAIL   ",
+                Status::Warn => "WARNING",
                 Status::Unknown => "UNKNOWN",
                 Status::Info => "info   ",
             };
@@ -483,6 +505,7 @@ mod tests {
             project: "/home/alice/p".into(),
             project_fs: Some(fsmagic::BTRFS),
             exe: Some("/usr/bin/thrianta-sandbox".into()),
+            exe_problems: Some(vec![]),
             ..Facts::default()
         }
     }
@@ -613,6 +636,26 @@ mod tests {
         assert!(fix.contains("profile thrianta-sandbox /usr/bin/thrianta-sandbox flags"));
         // A strange install path must not end up inside a profile.
         assert!(apparmor_fix(Some("/tmp/a {\n x")).contains("/path/to/"));
+    }
+
+    #[test]
+    fn doc06_a_writable_program_is_a_warning() {
+        assert_eq!(check(&evaluate(&good()), "program_file").status, Status::Ok);
+        let r = evaluate(&Facts {
+            exe_problems: Some(vec!["/home/a/p does not belong to root".into()]),
+            ..good()
+        });
+        assert_eq!(
+            (r.tier, check(&r, "program_file").status),
+            (Tier::Full, Status::Warn)
+        );
+        assert!(
+            r.human().contains("WARNING program_file") && r.human().contains("Fix program_file")
+        );
+        assert_eq!(
+            check(&evaluate(&Facts::default()), "program_file").status,
+            Status::Unknown
+        );
     }
 
     #[test]

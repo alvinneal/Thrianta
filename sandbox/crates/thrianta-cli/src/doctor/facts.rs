@@ -1,6 +1,9 @@
 //! Reads the machine's state. No judgement here; see `report`.
 
-use super::userns::{self, ProbeResult};
+use super::{
+    program,
+    userns::{self, ProbeResult},
+};
 use std::{
     fs,
     io::{BufRead as _, BufReader, Read as _},
@@ -37,6 +40,8 @@ pub struct Facts {
     /// btrfs can only snapshot a subvolume, and its root is always inode 256.
     pub project_is_subvolume: bool,
     pub exe: Option<String>,
+    /// What is wrong with the program file (DOC-06).
+    pub exe_problems: Option<Vec<String>>,
 }
 
 pub fn gather(project: &Path) -> Facts {
@@ -74,6 +79,9 @@ pub fn gather(project: &Path) -> Facts {
             .unwrap_or_else(|_| project.into())
             .to_string_lossy()
             .into_owned(),
+        exe_problems: std::env::current_exe()
+            .and_then(|p| program::problems(&p))
+            .ok(),
         exe: std::env::current_exe()
             .ok()
             .and_then(|p| p.to_str().map(str::to_owned)),

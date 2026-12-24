@@ -1,6 +1,6 @@
 //! PID 1 inside the sandbox (spec §5.5).
 //!
-//!     thrianta-init [--nested-userns] -- COMMAND [ARG...]
+//! `thrianta-sandbox init [--nested-userns] -- COMMAND [ARG...]`
 //!
 //! The launcher has already built the namespaces and mounts and dropped every
 //! capability. This gives up the rest and starts the agent. If anything is not
@@ -18,11 +18,10 @@ use thrianta_sys as sys;
 /// Exit status when the sandbox failed, as opposed to the agent.
 const FAILED: u8 = 125;
 
-fn main() -> ExitCode {
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+pub fn main(args: &[OsString]) -> ExitCode {
     let (nested, command) = match args.split_first() {
         Some((a, rest)) if a == "--nested-userns" => (true, rest),
-        _ => (false, args.as_slice()),
+        _ => (false, args),
     };
     let code = match command.split_first() {
         Some((dashes, command)) if dashes == "--" => match lock_down(nested) {
@@ -33,7 +32,7 @@ fn main() -> ExitCode {
             }
         },
         _ => {
-            eprintln!("usage: thrianta-init [--nested-userns] -- COMMAND [ARG...]");
+            eprintln!("usage: thrianta-sandbox init [--nested-userns] -- COMMAND [ARG...]");
             FAILED
         }
     };

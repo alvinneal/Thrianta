@@ -5,7 +5,7 @@
 
 use std::process::ExitCode;
 
-fn main() -> ExitCode {
+pub fn main() -> ExitCode {
     eprintln!("thrianta-proxy: not implemented yet (phase 2)");
     ExitCode::FAILURE
 }

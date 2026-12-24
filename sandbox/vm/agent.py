@@ -78,8 +78,7 @@ subprocess.run(["mount", "-t", "bpf", "bpf", "/sys/fs/bpf"], capture_output=True
 subprocess.run(["mount", "-t", "tmpfs", "tmpfs", "/var/lib"], check=True)
 os.makedirs(f"{HOME}/.claude")
 os.makedirs(REPO)
-for name in ("thriantad", "thrianta-sandbox"):
-    shutil.copy(f"/target/debug/{name}", "/run/t/")
+shutil.copy("/static/out/thrianta-sandbox", "/run/t/")
 settings = {"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
 if fake:
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
@@ -110,7 +109,7 @@ for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "Start"]):
 os.makedirs("/sys/fs/cgroup/thrianta.slice", exist_ok=True)
 daemon = subprocess.Popen(
     ["setpriv", "--regid", "1000", "--clear-groups", "--inh-caps=-all",
-     "--bounding-set=-all,+bpf,+perfmon,+net_admin", "--no-new-privs", "--", "/run/t/thriantad"],
+     "--bounding-set=-all,+bpf,+perfmon,+net_admin", "--no-new-privs", "--", "/run/t/thrianta-sandbox", "daemon"],
     env={}, stdout=subprocess.PIPE, text=True)
 if daemon.stdout.readline() != "thriantad: ready\n":
     sys.exit("the daemon did not start")

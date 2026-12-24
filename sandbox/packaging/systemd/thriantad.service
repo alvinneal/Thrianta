@@ -9,7 +9,7 @@ Type=exec
 # Creating this takes CAP_DAC_OVERRIDE, which the daemon does not get. "+" runs
 # the command outside the restrictions below.
 ExecStartPre=+/usr/bin/mkdir -p /sys/fs/cgroup/thrianta.slice
-ExecStart=/usr/libexec/thrianta/thriantad
+ExecStart=/usr/bin/thrianta-sandbox daemon
 Restart=on-failure
 RestartSec=1
 

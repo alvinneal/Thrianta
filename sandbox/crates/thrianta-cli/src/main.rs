@@ -1,4 +1,5 @@
-//! `thrianta-sandbox`: the sandbox command line.
+//! `thrianta-sandbox`: the only program of the sandbox. The first argument
+//! picks the role; every role runs as a process of its own (PKG-03).
 
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
@@ -25,16 +26,18 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
                 empty cgroup to measure what the kernel supports, then removes
                 them.
   --unload      Root only. Removes all Thrianta BPF programs and maps, for
-                development. Stop thriantad first: a running one notices,
+                development. Stop the daemon first: a running one notices,
                 loads them again and ends the sandboxes it could not observe.
 
   run           Start an agent. Isolation does not exist yet, so --no-isolate is
                 required: everything the agent does is recorded, and nothing is
-                blocked. Needs a running thriantad.
+                blocked. Needs the running daemon.
   --grant       Task grant (TOML). Its limits apply; its rules do not yet.
   ls            List your running sandboxes.
   events        Print a sandbox's events as JSON, one per line, until it ends.
   kill          End a sandbox and every process in it.
+
+The roles daemon, proxy and init are started by systemd and by `run`.
 
 Exit status of doctor: 0 full, 3 fallback, 4 unsupported, 1 error, 2 wrong
 usage. `run` returns the command's own status, or 125 if it was not started.
@@ -47,6 +50,9 @@ fn main() -> ExitCode {
         .map(|a| a.to_str().unwrap_or("\u{fffd}"))
         .collect();
     let result = match words.as_slice() {
+        ["daemon", ..] => return thriantad::main(args.get(1..).unwrap_or_default()),
+        ["proxy"] => return thrianta_proxy::main(),
+        ["init", ..] => return thrianta_init::main(args.get(1..).unwrap_or_default()),
         // Internal: `doctor` runs itself again to test in a throwaway process.
         ["__probe-userns"] => return doctor::userns::child(),
         ["__probe-caps", mask, tracepoints] => return doctor::bpf::child(mask, tracepoints),

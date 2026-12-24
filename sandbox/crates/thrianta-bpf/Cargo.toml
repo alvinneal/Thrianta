@@ -19,5 +19,8 @@ thrianta-sys.workspace = true
 [build-dependencies]
 libbpf-cargo.workspace = true
 
+[features]
+static = ["libbpf-rs/static"]
+
 [lints]
 workspace = true

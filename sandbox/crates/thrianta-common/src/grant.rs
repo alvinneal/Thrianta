@@ -210,14 +210,52 @@ impl TryFrom<String> for SandboxPath {
     }
 }
 
+/// `HOME` in the sandbox (LCH-04).
+pub const AGENT_HOME: &str = "/home/agent";
+
 /// A host path to bind read-only: absolute, or relative to the user's home
 /// when written as `~/…`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub struct HostPath(String);
 
-/// Home directories that hold credentials, never bound into a sandbox.
-const FORBIDDEN_IN_HOME: [&str; 4] = [".ssh", ".aws", ".gnupg", ".config/gh"];
+/// Files and directories in a home directory that hold credentials or private
+/// data. No part of a sandbox's view may contain one of them (LCH-05).
+pub const SECRETS_IN_HOME: [&str; 33] = [
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".config/gh",
+    ".config/gcloud",
+    ".config/containers",
+    ".config/rclone",
+    ".config/git/credentials",
+    ".config/1Password",
+    ".config/Bitwarden",
+    ".config/BraveSoftware",
+    ".config/chromium",
+    ".config/google-chrome",
+    ".config/microsoft-edge",
+    ".mozilla",
+    ".thunderbird",
+    ".password-store",
+    ".local/share/keyrings",
+    ".local/share/kwalletd",
+    ".local/share/containers",
+    ".git-credentials",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".terraform.d",
+    ".vault-token",
+    ".bash_history",
+    ".zsh_history",
+];
 
 impl TryFrom<String> for HostPath {
     type Error = &'static str;
@@ -247,13 +285,23 @@ impl HostPath {
             None => self.0.clone(),
         };
         let path = PathBuf::from(full);
-        for dir in FORBIDDEN_IN_HOME {
+        for dir in SECRETS_IN_HOME {
             let secret = PathBuf::from(format!("{home}/{dir}"));
             if path.starts_with(&secret) || secret.starts_with(&path) {
                 return Err("would expose a credential directory");
             }
         }
         Ok(path)
+    }
+
+    /// Where it appears in the sandbox: under the agent's home if it was
+    /// written as `~/…`, and otherwise in the same place.
+    #[must_use]
+    pub fn inside(&self) -> PathBuf {
+        match self.0.strip_prefix('~') {
+            Some(rest) => PathBuf::from(format!("{AGENT_HOME}{rest}")),
+            None => PathBuf::from(&self.0),
+        }
     }
 }
 

@@ -7,9 +7,13 @@
 
 pub mod caps;
 pub mod fdstream;
+pub mod mnt;
+pub mod ns;
 pub mod pidfd;
 pub mod seccomp;
+pub mod signals;
 pub mod stub;
+pub mod tty;
 
 use rustix::{
     fs::{self, CWD, Mode, OFlags, ResolveFlags},
@@ -124,6 +128,15 @@ pub fn try_lock(file: impl AsFd) -> io::Result<bool> {
     match fs::flock(file, fs::FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(true),
         Err(io::Errno::WOULDBLOCK) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the file itself, not the target of a symlink, has this attribute.
+pub fn has_xattr(path: &Path, name: &CStr) -> io::Result<bool> {
+    match fs::lgetxattr(path, name, &mut [0u8; 0][..]) {
+        Ok(_) => Ok(true),
+        Err(io::Errno::NODATA | io::Errno::NOTSUP) => Ok(false),
         Err(e) => Err(e),
     }
 }

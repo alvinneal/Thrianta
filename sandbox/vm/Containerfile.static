@@ -1,0 +1,12 @@
+# Builds the program as it ships: one static file for every distribution
+# (PKG-01). Alpine, because its C library is made for static programs. Base
+# image pinned by digest.
+FROM docker.io/library/alpine@sha256:4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1
+RUN apk add --no-cache rust cargo clang23 musl-dev linux-headers make pkgconf \
+      elfutils-dev zlib-dev zlib-static zstd-dev zstd-static file
+# libelf contains its own crc32 under the same name as zlib's. Static programs
+# get both, so rename that one.
+RUN objcopy --redefine-sym crc32=eu_crc32 /usr/lib/libelf.a
+ENV RUSTFLAGS="-C target-feature=+crt-static -L native=/usr/lib -C link-arg=-Wl,-Bstatic -C link-arg=-lzstd"
+ENV CARGO_HOME=/cargo CARGO_TARGET_DIR=/target
+WORKDIR /src

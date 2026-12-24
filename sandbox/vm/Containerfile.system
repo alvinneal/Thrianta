@@ -1,5 +1,7 @@
-# Complete systems for `vm/system`: the official cloud images of Fedora and
-# Ubuntu, pinned by checksum, and what is needed to boot and log in to them.
+# Complete systems for `vm/system`: the official cloud images of Fedora, Ubuntu,
+# Debian and Arch, pinned by checksum, and what is needed to boot and log in to
+# them. Debian and Arch delete old images after some months; then the build
+# fails here and needs a newer one.
 FROM localhost/thrianta-sbx-dev:fedora
 RUN dnf -y --setopt=install_weak_deps=False install qemu-img openssh-clients dosfstools mtools && dnf clean all
 RUN mkdir /images && cd /images \
@@ -8,3 +10,9 @@ RUN mkdir /images && cd /images \
 RUN cd /images \
   && curl -fsSLo ubuntu https://cloud-images.ubuntu.com/releases/26.04/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img \
   && echo "3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0  ubuntu" | sha256sum -c
+RUN cd /images \
+  && curl -fsSLo debian https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-amd64-20261217-2695.qcow2 \
+  && echo "9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96  debian" | sha512sum -c
+RUN cd /images \
+  && curl -fsSLo arch https://geo.mirror.pkgbuild.com/images/v20261215.640028/Arch-Linux-x86_64-cloudimg-20261215.640028.qcow2 \
+  && echo "3de1de012f79d1a1f7b06be245563f37074f02502361016419e3dcb35e64cb29  arch" | sha256sum -c

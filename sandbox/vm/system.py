@@ -4,7 +4,8 @@ import json, os, re, subprocess, sys, time
 if open("/sys/class/dmi/id/product_name").read().strip() != "thrianta-vmtest":
     sys.exit("refusing to run: this is not a Thrianta test VM")
 T = os.path.expanduser("~/t")
-FEDORA = os.path.exists("/sys/fs/selinux/enforce")
+OS = next(l.strip().split("=")[1].strip('"') for l in open("/etc/os-release") if l.startswith("ID="))
+PROGRAM = "/usr/bin/thrianta-sandbox"
 failed = 0
 
 
@@ -26,6 +27,11 @@ def check(name, ok, detail=""):
 def events():
     out = root("sh", "-c", "cat /var/lib/thrianta/audit/audit-*.jsonl")[1]
     return [json.loads(l)["event"] for l in out.splitlines() if l.startswith("{")]
+
+
+def doctor(program):
+    out = sh(program, "doctor", "--json")[1]
+    return {c["id"]: c["status"] for c in json.loads(out)["checks"]} if out.startswith("{") else {}
 
 
 def denials():
@@ -61,25 +67,24 @@ def before():
     print("LSMs:", root("cat", "/sys/kernel/security/lsm")[1])
     # What makes this a complete system. If one of these fails, the rest proves little.
     check("systemd manages the system", sh("systemctl", "is-system-running", "--wait")[1] == "running", sh("systemctl", "--failed")[1])
-    if FEDORA:
+    if OS == "fedora":
         check("SELinux is enforcing", open("/sys/fs/selinux/enforce").read() == "1")
         label = open("/proc/self/attr/current").read().strip("\0\n")
         check("the user has the usual SELinux domain", label.startswith("unconfined_u:unconfined_r:unconfined_t"), label)
-    else:
+    if OS == "ubuntu":
         v = open("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").read().strip()
         check("AppArmor restricts user namespaces", v == "1", v)
     check("the user has a session", os.path.isdir("/run/user/1000") and "user.slice" in open("/proc/self/cgroup").read())
-
+    check("doctor warns that the user can change this copy", doctor(f"{T}/thrianta-sandbox")["program_file"] == "warn")
 
     # Proves that denials() can see one, or finding none later means nothing.
-    if FEDORA:
+    if OS == "fedora":
         # Shows also what the policy refuses silently.
         check("SELinux reports everything", root("semodule", "-DB")[0] == 0)
         sh("cp", "/usr/bin/runcon", f"{T}/thrianta-control")
         root(f"{T}/thrianta-control", "system_u:system_r:httpd_t:s0", "/usr/bin/true")
-    else:
-        sh(f"{T}/thrianta-sandbox", "doctor")  # not at the path in our profile
-    check("a refusal is noticed", wait(denials), root("journalctl", "-b", "-n", "20", "--no-pager")[1])
+    if OS in ("fedora", "ubuntu"):  # on Ubuntu, doctor above was refused: not at the path in our profile
+        check("a refusal is noticed", wait(denials), root("journalctl", "-b", "-n", "20", "--no-pager")[1])
     open(f"{T}/refused-before", "w").write(str(len(denials())))
 
 
@@ -91,16 +96,18 @@ def namespaces():
 def lockdown():
     """The attacks of the kernel tests, here against a complete system."""
     code, out = root("unshare", "--pid", "--fork", "--mount-proc", "setpriv", "--reuid=1000", "--regid=1000", "--clear-groups",
-                     "--inh-caps=-all", "--bounding-set=-all", "--", f"{T}/thrianta-init", "--",
+                     "--inh-caps=-all", "--bounding-set=-all", "--", f"{T}/thrianta-sandbox", "init", "--",
                      "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/lockdown.py").read())
     got = json.loads(out) if code == 0 else {}
     wrong = {k: v for k, v in got.items() if v != k.split(" ")[0]}
-    check(f"thrianta-init stops {len(got)} attacks", len(got) > 60 and not wrong, wrong or out)
+    check(f"init stops {len(got)} attacks", len(got) > 60 and not wrong, wrong or out)
 
 
 def install():
-    code, out = root("sh", f"{T}/src/packaging/install.sh", "install", T, "dev")
+    code, out = root("sh", f"{T}/src/packaging/install.sh", "install", f"{T}/thrianta-sandbox", "dev")
     check("install.sh", code == 0, out)
+    st = os.stat(PROGRAM)
+    check("the program is root's, 0755", (st.st_uid, st.st_gid, st.st_mode & 0o7777) == (0, 0, 0o755), st)
 
 
 def after():
@@ -116,6 +123,7 @@ def after():
     code, out = sh("thrianta-sandbox", "doctor", "--json")
     tier = json.loads(out)["tier"] if out.startswith("{") else out
     check("doctor: tier full", tier == "full", out)
+    check("doctor: only root can change the program", doctor(PROGRAM)["program_file"] == "ok", out)
 
     p, ok = start_agent()
     check("an agent starts", ok, "" if ok else p.communicate()[1] + log())
@@ -146,7 +154,7 @@ def after():
 def remove():
     code, out = root("sh", f"{T}/src/packaging/install.sh", "remove")
     check("remove", code == 0, out)
-    left = [p for p in ("/usr/bin/thrianta-sandbox", "/usr/libexec/thrianta", "/etc/systemd/system/thriantad.service",
+    left = [p for p in (PROGRAM, "/etc/systemd/system/thriantad.service",
                         "/etc/apparmor.d/thrianta-sandbox") if os.path.exists(p)]
     left += [l for l in root("ls", "/sys/fs/bpf")[1].split() if "thrianta" in l]
     check("nothing is left but the log", not left and root("test", "-d", "/var/lib/thrianta/audit")[0] == 0, left)

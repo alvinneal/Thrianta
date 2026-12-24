@@ -4,7 +4,7 @@ use rustix::{
     io,
     thread::{
         CapabilitySet, CapabilitySets, capabilities, capability_is_in_bounding_set,
-        set_capabilities,
+        clear_ambient_capability_set, remove_capability_from_bounding_set, set_capabilities,
     },
 };
 
@@ -27,6 +27,19 @@ pub fn none_left() -> io::Result<bool> {
         }
     }
     Ok(true)
+}
+
+/// Gives up every capability in every set, for good (INI-01).
+pub fn drop_all() -> io::Result<()> {
+    for n in 0..64 {
+        match remove_capability_from_bounding_set(CapabilitySet::from_bits_retain(1u64 << n)) {
+            Ok(()) => {}
+            Err(io::Errno::INVAL) if n > 0 => break,
+            Err(e) => return Err(e),
+        }
+    }
+    clear_ambient_capability_set()?;
+    Caps(0).restrict()
 }
 
 /// Names by capability number, from `linux/capability.h`.

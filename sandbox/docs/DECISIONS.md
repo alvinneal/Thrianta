@@ -537,3 +537,43 @@ without a capability in any set. Then it installs the filter and runs the agent.
 - From reading: the agent keeps the user's supplementary groups, because giving
   them up needs a privilege the launcher does not have. They matter only for
   files that are visible inside, so step 3 must show none that rely on a group.
+
+## 2026-12-24 Stack confirmed, with conditions (PKG-01 to PKG-03, DOC-06, LCH-16)
+The owner confirmed the stack (Rust, BPF C with libbpf, `tokio` and `httparse`
+for the proxy, Cedar in phase 3, `ed25519-dalek` in phase 5) and asked for:
+- One static program file for every distribution, owned by root, no setuid, no
+  file capabilities, read-only in the sandbox, one process per role, and a
+  `doctor` check for it.
+- Debian and Arch next to Fedora and Ubuntu in the complete systems.
+- A warning when `nested_userns` is enabled, and its risk in the README.
+
+Asked by the owner, what HMAC is used for: only for the hash of a command line
+(EVT-05). The key is `/var/lib/thrianta/keys/argv.key`, root, 0400, made and read
+by the daemon only, never logged. The audit chain is plain SHA-256 as in AUD-02,
+and gets Ed25519 signatures in phase 5.
+
+## 2026-12-24 One static program (PKG-01 to PKG-03)
+`vm/build` makes one file of 3.7 MB: static, position independent, no
+interpreter, no shared library. The build fails if that stops being true. All VM
+tests and all complete systems run this one file, built in release mode, so what
+is tested is what ships.
+- Built in Alpine, whose C library (musl) is made for static programs. glibc
+  does not support this fully.
+- libbpf comes from the crate, as before. libelf, zlib and zstd come from Alpine
+  packages. libelf and zlib both contain a function `crc32`; the copy in libelf
+  is renamed in the build image.
+- libelf may be used under GPL-2.0-or-later or LGPL-3.0-or-later. In a static
+  program, LGPL-3.0 asks us to let users link it again with their own version of
+  libelf. That holds while the source is public. A closed product would have to
+  provide object files, or replace libelf.
+- The daemon, proxy and init became libraries of the one program. The parser
+  crates stay separate.
+
+## 2026-12-24 Debian and Arch as complete systems (TST-05)
+Debian 13 (kernel 6.12, ext4, AppArmor without the user namespace restriction)
+and Arch (7.3, no SELinux or AppArmor) join Fedora and Ubuntu. Both have BPF LSM
+in their default kernel, so `doctor` says `full` on all four without any change.
+- Found by Debian: it frees BPF programs one by one, and `doctor --unload` gave
+  up after 3 s. It now waits for as long as their number goes down.
+- Arch's image waits for a time server and a network without limit. The VM
+  answers for both, through systemd's settings from the firmware.

@@ -26,12 +26,12 @@ else
   stty -echo; read -r key; stty echo; echo >&2
   [ -n "$key" ] || exit 2
 fi
-vm/box fedora cargo build --offline --locked --quiet -p thriantad -p thrianta-cli
+vm/build
 # printf is built into the shell, so the key is in no process's arguments.
 # shellcheck disable=SC2086
 printf '%s' "$key" | podman run --rm -i --init --device /dev/kvm $net \
   --cap-drop=all --security-opt=no-new-privileges --pids-limit=2048 --memory=6g --cpus=4 \
-  --tmpfs /key:size=1m,mode=0700 -v "$PWD:/src:ro,z" -v thrianta-sbx-target-fedora:/target:ro,z \
+  --tmpfs /key:size=1m,mode=0700 -v "$PWD:/src:ro,z" -v thrianta-sbx-target-static:/static:ro,z \
   localhost/thrianta-sbx-dev:agents sh -c '
     umask 077; cat >/key/api
     kernel=$(ls -d /usr/lib/modules/*/ | sort -V | head -n 1)
