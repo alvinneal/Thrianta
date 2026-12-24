@@ -10,6 +10,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+serde_json = "1"
 thrianta-common = { path = "../crates/thrianta-common" }
 
 [[bin]]
@@ -29,6 +30,13 @@ bench = false
 [[bin]]
 name = "escape"
 path = "fuzz_targets/escape.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kernel"
+path = "fuzz_targets/kernel.rs"
 test = false
 doc = false
 bench = false

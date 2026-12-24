@@ -11,7 +11,11 @@ publish.workspace = true
 [dependencies]
 libbpf-rs.workspace = true
 serde_json.workspace = true
+thrianta-audit.workspace = true
 thrianta-bpf.workspace = true
+thrianta-common.workspace = true
+thrianta-run.workspace = true
+thrianta-sys.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -1,6 +1,9 @@
 //! TST-02: tests that need root and a real kernel. `make vm-test` runs this
 //! binary as root inside a VM. It refuses to run anywhere else.
 
+mod daemon;
+mod observe;
+
 use libbpf_rs::MapCore as _;
 use serde_json::Value;
 use std::{
@@ -13,6 +16,9 @@ const MARKER: &str = "thrianta.vmtest=1";
 const USER: &str = "1000";
 
 fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("__hostile") {
+        return daemon::hostile();
+    }
     let cmdline = fs::read_to_string("/proc/cmdline").unwrap_or_default();
     if !cmdline.split_whitespace().any(|w| w == MARKER) {
         eprintln!("refusing to run: this is not a Thrianta test VM");
@@ -31,6 +37,10 @@ fn main() -> ExitCode {
         ("doc04_capabilities_and_hooks", doc04_capabilities_and_hooks),
         ("doc05_unload", doc05_unload),
         (
+            "bpf05_to_15_every_operation_is_reported",
+            observe::bpf05_to_15_every_operation_is_reported,
+        ),
+        (
             "doc05_unload_reports_held_programs",
             doc05_unload_reports_held_programs,
         ),
@@ -39,20 +49,31 @@ fn main() -> ExitCode {
             doc_root_only_modes_refuse_users,
         ),
     ];
-    let tests = if bpf_lsm {
-        full
+    let tests: Vec<(&str, fn())> = if bpf_lsm {
+        full.iter().chain(daemon::TESTS).copied().collect()
     } else {
-        &[("doc02_without_bpf_lsm", doc02_without_bpf_lsm as fn())]
+        vec![
+            ("doc02_without_bpf_lsm", doc02_without_bpf_lsm),
+            (
+                "doc02_daemon_refuses_without_bpf_lsm",
+                daemon::doc02_daemon_refuses_without_bpf_lsm,
+            ),
+        ]
     };
     let mut failed = 0;
-    for (name, test) in tests {
+    // For development; a filtered run never counts as passed.
+    let filter = std::env::args().nth(2);
+    for (name, test) in &tests {
+        if filter.as_ref().is_some_and(|f| !name.contains(f.as_str())) {
+            continue;
+        }
         let ok = std::panic::catch_unwind(test).is_ok();
         println!("{} {name}", if ok { "PASS" } else { "FAIL" });
         failed += u32::from(!ok);
     }
     println!("{} tests, {failed} failed", tests.len());
     // Checked by the script outside: a VM that dies early prints no such line.
-    if failed == 0 {
+    if failed == 0 && filter.is_none() {
         println!("VM-TESTS-PASSED");
         ExitCode::SUCCESS
     } else {
@@ -66,6 +87,9 @@ const CLI: &str = "/run/t/thrianta-sandbox";
 fn prepare(cli: &str) {
     fs::create_dir_all("/run/t").unwrap();
     fs::copy(cli, CLI).unwrap();
+    fs::copy(Path::new(cli).with_file_name("thriantad"), daemon::DAEMON).unwrap();
+    fs::copy("/proc/self/exe", daemon::SELF).unwrap();
+    run("mount", &["-t", "tmpfs", "tmpfs", "/var/lib"]);
     if !Path::new("/sys/fs/bpf/.").exists() || !mounted("/sys/fs/bpf") {
         run("mount", &["-t", "bpf", "bpf", "/sys/fs/bpf"]);
     }
@@ -98,25 +122,30 @@ fn run(program: &str, args: &[&str]) {
 }
 
 fn as_user(kind: &str, args: &[&str]) -> Output {
-    let home = format!("/run/t/{kind}/home");
-    Command::new("setpriv")
-        .args([
-            "--reuid",
-            USER,
-            "--regid",
-            USER,
-            "--clear-groups",
-            "--inh-caps=-all",
-            "--",
-            CLI,
-        ])
-        .args(args)
-        .env_clear()
-        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
-        .env("HOME", &home)
-        .current_dir(&home)
+    let mut c = user_command(USER, USER, CLI);
+    c.args(args).current_dir(format!("/run/t/{kind}/home"));
+    c.env("HOME", format!("/run/t/{kind}/home"))
         .output()
         .unwrap()
+}
+
+/// A program run by an ordinary user, with an empty environment.
+fn user_command(uid: &str, gid: &str, program: &str) -> Command {
+    let mut c = Command::new("setpriv");
+    c.args([
+        "--reuid",
+        uid,
+        "--regid",
+        gid,
+        "--clear-groups",
+        "--inh-caps=-all",
+        "--",
+        program,
+    ]);
+    c.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
+    c.env("HOME", "/run/t/ext4/home")
+        .current_dir("/run/t/ext4/home");
+    c
 }
 
 fn as_root(args: &[&str]) -> Output {

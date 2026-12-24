@@ -1,0 +1,862 @@
+//! The daemon and the launcher end to end, and attacks on the control socket.
+//! The daemon runs with the capabilities the systemd unit gives it.
+
+use crate::{CLI, USER, as_root, text, user_command};
+use std::{
+    fs,
+    io::{BufRead as _, BufReader, Read as _, Write as _},
+    os::{fd::AsFd as _, unix::net::UnixStream},
+    path::Path,
+    process::{Child, Command, ExitCode, Stdio},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+use thrianta_common::{
+    event::{Event, EventClass as C, Target},
+    ipc::{Request, Response},
+};
+use thrianta_run::Client;
+use thrianta_sys::{pidfd::PidFd, stub::fork_stub};
+
+pub const DAEMON: &str = "/run/t/thriantad";
+pub const SELF: &str = "/run/t/vm-tests";
+const AUDIT: &str = "/var/lib/thrianta/audit";
+const STATE: &str = "/var/lib/thrianta/sandboxes";
+const SOCKET: &str = "/run/thrianta/thriantad.sock";
+const SLICE: &str = "/sys/fs/cgroup/thrianta.slice";
+const LOG: &str = "/run/t/daemon.log";
+const GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"test\"\n";
+
+pub const TESTS: &[(&str, fn())] = &[
+    (
+        "dmn_events_are_complete_and_attributed",
+        events_are_complete_and_attributed,
+    ),
+    ("dmn05_to_08_who_may_use_the_socket", who_may_use_the_socket),
+    ("e15_sandboxed_process_cannot_use_the_daemon", e15_sandboxed),
+    ("e26_process_of_another_owner", || refused_foreign("1001")),
+    ("e27_process_that_is_not_a_child", || refused_foreign(USER)),
+    ("e28_pid_reuse", e28_pid_reuse),
+    ("dmn09_unsuitable_processes", unsuitable_processes),
+    ("dmn09_limits_apply", limits_apply),
+    (
+        "dmn11_everything_ends_with_the_agent",
+        everything_ends_with_the_agent,
+    ),
+    ("ipc_malformed_input", malformed_input),
+    ("e22_daemon_restart", e22_daemon_restart),
+    ("e23_lost_events_are_counted", e23_lost_events_are_counted),
+    ("doc05_unload_is_noticed", unload_is_noticed),
+];
+
+struct Daemon(Child);
+
+fn spawn_daemon() -> Child {
+    fs::create_dir_all(SLICE).unwrap(); // as the unit's ExecStartPre does
+    let log = fs::File::options()
+        .create(true)
+        .append(true)
+        .open(LOG)
+        .unwrap();
+    Command::new("setpriv")
+        .args(["--regid", USER, "--clear-groups", "--inh-caps=-all"])
+        .args([
+            "--bounding-set=-all,+bpf,+perfmon,+net_admin",
+            "--no-new-privs",
+            "--",
+            DAEMON,
+        ])
+        .env_clear()
+        .stdout(Stdio::piped())
+        .stderr(log)
+        .spawn()
+        .unwrap()
+}
+
+/// A failed test must not leave its daemon to the next one.
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Daemon {
+    fn start() -> Self {
+        let mut child = spawn_daemon();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(
+            line,
+            "thriantad: ready\n",
+            "{}",
+            fs::read_to_string(LOG).unwrap()
+        );
+        Self(child)
+    }
+    fn signal(&self, name: &str) {
+        crate::run("kill", &[name, &self.0.id().to_string()]);
+    }
+    /// Still the same process: nothing made it stop.
+    fn healthy(&mut self) {
+        assert!(
+            self.0.try_wait().unwrap().is_none(),
+            "{}",
+            fs::read_to_string(LOG).unwrap()
+        );
+        assert!(as_root(&["ls"]).status.success());
+    }
+    fn crash(self) {
+        drop(self); // SIGKILL
+    }
+}
+
+/// Ends the daemon and removes everything, as a user of the kill switch would.
+fn finish(mut d: Daemon) {
+    d.healthy();
+    wait_for(|| sandboxes().is_empty());
+    d.crash();
+    let o = as_root(&["doctor", "--unload"]);
+    assert!(o.status.success(), "{}", text(&o));
+    // AUD-02: whatever a test did, the chain holds.
+    thrianta_audit::verify(Path::new(AUDIT)).unwrap();
+    fs::remove_dir_all("/var/lib/thrianta").unwrap();
+    assert_eq!(
+        fs::read_dir(SLICE)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().path().is_dir())
+            .count(),
+        0
+    );
+}
+
+fn wait_for(mut f: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !f() {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "timeout; {}",
+            fs::read_to_string(LOG).unwrap()
+        );
+        sleep(Duration::from_millis(20));
+    }
+}
+
+/// The ids in `ls`, as root sees them.
+fn sandboxes() -> Vec<String> {
+    let o = as_root(&["ls"]);
+    assert!(o.status.success(), "{}", text(&o));
+    text(&o).lines().map(|l| l[..32].to_owned()).collect()
+}
+
+fn cli(uid: &str, args: &[&str]) -> Command {
+    let mut c = user_command(uid, USER, CLI);
+    c.args(args);
+    c
+}
+
+fn start_agent(script: &str) -> Child {
+    let c = cli(
+        USER,
+        &["run", "--no-isolate", "--", "python3", "-c", script],
+    )
+    .stdout(Stdio::piped())
+    .spawn()
+    .unwrap();
+    wait_for(|| !sandboxes().is_empty());
+    c
+}
+
+/// For an agent that never ends by itself. No sleep of a fixed length: when
+/// the host is suspended, the guest's clock jumps past it.
+fn assert_killed(agent: &mut Child) {
+    wait_for(|| agent.try_wait().unwrap().is_some());
+    assert_eq!(agent.wait().unwrap().code(), Some(137));
+}
+
+fn audit() -> Vec<Event> {
+    let mut files: Vec<_> = fs::read_dir(AUDIT)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    let text: String = files
+        .iter()
+        .map(|f| fs::read_to_string(f).unwrap())
+        .collect();
+    text.lines()
+        .map(|l| {
+            let mut v: serde_json::Value = serde_json::from_str(l).unwrap();
+            serde_json::from_value(v["event"].take()).unwrap()
+        })
+        .collect()
+}
+
+fn path_of(e: &Event) -> String {
+    match &e.target {
+        Some(Target::File { path: Some(p), .. }) => String::from_utf8_lossy(&p.0).into_owned(),
+        Some(Target::Other { detail }) => String::from_utf8_lossy(&detail.0).into_owned(),
+        _ => String::new(),
+    }
+}
+
+fn cgroup_of(pid: u32) -> String {
+    fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap()
+}
+
+/// The exit criterion of phase 1, with a scripted agent: exact counts, the
+/// right process for each event, and nothing from anyone else.
+fn events_are_complete_and_attributed() {
+    let d = Daemon::start();
+    let status = fs::read_to_string(format!("/proc/{}/status", d.0.id())).unwrap();
+    // CAP_NET_ADMIN 12, CAP_PERFMON 38, CAP_BPF 39
+    assert!(status.contains("CapPrm:\t000000c000001000\n"), "{status}");
+    let mut host = Command::new("python3")
+        .args([
+            "-c",
+            "import itertools\nfor i in itertools.count(): open('/run/t/host-file', 'w').close()",
+        ])
+        .spawn()
+        .unwrap();
+    let script = r#"
+import os, subprocess
+for i in range(500):
+    with open(f"f{i}", "w") as f: f.write("x")
+for i in range(500): os.unlink(f"f{i}")
+for i in range(50): subprocess.run(["/usr/bin/true", str(i)], check=True)
+if os.fork() == 0:
+    open("from-child", "w").close(); os._exit(0)
+os.wait()
+print(sorted(os.environ), open("/proc/self/status").read().split("NoNewPrivs:")[1][:2])
+print(os.listdir("/proc/self/fd"))
+raise SystemExit(7)
+"#;
+    let o = cli(
+        USER,
+        &["run", "--no-isolate", "--", "python3", "-c", script],
+    )
+    .env("GITHUB_TOKEN", "CANARY-7f3a")
+    .output()
+    .unwrap();
+    assert_eq!(o.status.code(), Some(7), "{}", text(&o));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        !out.contains("GITHUB_TOKEN") && out.contains("\t1"),
+        "{out}"
+    );
+    // LCH-07: three standard streams and the directory being listed.
+    assert!(out.contains("['0', '1', '2', '3']"), "{out}");
+    wait_for(|| sandboxes().is_empty());
+    host.kill().unwrap();
+    host.wait().unwrap();
+
+    let all = audit();
+    let id = all
+        .iter()
+        .find(|e| e.class == C::SandboxCreated)
+        .unwrap()
+        .sandbox_id;
+    let events: Vec<_> = all.iter().filter(|e| e.sandbox_id == id).collect();
+    let home = "/run/t/ext4/home";
+    let n = |class: C, f: &dyn Fn(&str) -> bool| {
+        events
+            .iter()
+            .filter(|e| e.class == class && f(&path_of(e)))
+            .count()
+    };
+    let numbered = |p: &str| {
+        p.strip_prefix(&format!("{home}/f"))
+            .is_some_and(|r| r.parse::<u32>().is_ok())
+    };
+    for class in [C::FileCreate, C::FileOpenWrite, C::FileUnlink] {
+        assert_eq!(n(class, &numbered), 500, "{}", class.name());
+    }
+    let done: Vec<_> = events
+        .iter()
+        .filter(|e| e.class == C::ProcExec && !e.proc.as_ref().unwrap().argv.is_empty())
+        .collect();
+    let trues: Vec<_> = done
+        .iter()
+        .filter(|e| e.proc.as_ref().unwrap().argv[0].0 == b"/usr/bin/true")
+        .collect();
+    assert_eq!(trues.len(), 50);
+    for (i, e) in trues.iter().enumerate() {
+        assert_eq!(e.proc.as_ref().unwrap().argv[1].0, i.to_string().as_bytes());
+    }
+    assert_eq!(n(C::ProcExit, &|p| p == "exit 0"), 51);
+    assert_eq!(n(C::ProcExit, &|p| p == "exit 7"), 1);
+    // The right program, also for a child that never executed anything.
+    let child = events
+        .iter()
+        .find(|e| e.class == C::FileCreate && path_of(e).ends_with("/from-child"))
+        .unwrap();
+    let agent = events
+        .iter()
+        .find(|e| e.class == C::FileCreate && path_of(e).ends_with("/f0"))
+        .unwrap();
+    let (c, a) = (child.proc.as_ref().unwrap(), agent.proc.as_ref().unwrap());
+    assert!(
+        String::from_utf8_lossy(&a.exe.0).contains("/python3") && a.exe == c.exe && a.uid == 1000
+    );
+    assert_eq!((c.ppid, c.tgid == a.tgid), (a.tgid, false));
+    // Nobody else's.
+    assert!(!all.iter().any(|e| path_of(e).contains("host-file")));
+    assert!(
+        all.iter().all(|e| e.sandbox_id == id || e.proc.is_none()),
+        "an event without its sandbox"
+    );
+    assert_eq!(
+        all.iter()
+            .filter(|e| e.class == C::AuditGap && path_of(e).contains("lost"))
+            .count(),
+        0
+    );
+    let last = events.last().unwrap();
+    assert_eq!(
+        (last.class, &path_of(last)[..]),
+        (C::SandboxKilled, "the agent exited")
+    );
+    // SEC-12
+    for f in fs::read_dir(AUDIT).unwrap() {
+        assert!(
+            !fs::read_to_string(f.unwrap().path())
+                .unwrap()
+                .contains("CANARY-7f3a")
+        );
+    }
+    println!("{} events recorded", events.len());
+    finish(d);
+}
+
+fn who_may_use_the_socket() {
+    let d = Daemon::start();
+    let mut agent = start_agent("import signal; signal.pause()");
+    let id = sandboxes().remove(0);
+    let as_uid = |uid: &str, args: &[&str]| {
+        let o = cli(uid, args).output().unwrap();
+        (o.status.success(), text(&o))
+    };
+    assert!(as_uid(USER, &["ls"]).1.contains(&id));
+    // DMN-08: another user in the group cannot tell that it exists.
+    assert_eq!(as_uid("1001", &["ls"]), (true, String::new()));
+    let missing = as_uid("1001", &["kill", &"0".repeat(32)]);
+    assert!(!missing.0 && missing.1.contains("not found"), "{missing:?}");
+    assert_eq!(as_uid("1001", &["kill", &id]), missing);
+    assert_eq!(as_uid("1001", &["events", &id]), missing);
+    // DMN-05: a user outside the group cannot connect at all.
+    let o = user_command("1002", "1002", CLI)
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert!(
+        !o.status.success() && text(&o).contains("Permission denied"),
+        "{}",
+        text(&o)
+    );
+    // LCH-01, and the daemon's own check.
+    assert!(
+        text(&as_root(&["run", "--no-isolate", "--", "true"])).contains("refusing to run as root")
+    );
+    // The owner can watch and kill.
+    let mut events = cli(USER, &["events", &id])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sleep(Duration::from_millis(200));
+    assert_eq!(as_uid(USER, &["kill", &id]), (true, String::new()));
+    assert_killed(&mut agent);
+    let mut seen = String::new();
+    events
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut seen)
+        .unwrap();
+    assert!(
+        events.wait().unwrap().success() && seen.contains("killed on request"),
+        "{seen}"
+    );
+    finish(d);
+}
+
+fn e15_sandboxed() {
+    let d = Daemon::start();
+    let script = format!(
+        "import subprocess\nfor a in [['ls']] * 40 + [['run', '--no-isolate', '--', 'true'], ['kill', '{}']]:\n  print(subprocess.run(['{CLI}'] + a, capture_output=True, text=True))",
+        "0".repeat(32)
+    );
+    let o = cli(
+        USER,
+        &["run", "--no-isolate", "--", "python3", "-c", &script],
+    )
+    .output()
+    .unwrap();
+    let out = text(&o);
+    // Many times: the daemon hangs up while the client may still be sending.
+    assert_eq!(out.matches("denied").count(), 42, "{out}");
+    finish(d);
+}
+
+/// Runs a hostile client as the user and returns what it printed.
+fn attack(what: &str, args: &[&str]) -> Command {
+    let mut c = user_command(USER, USER, SELF);
+    c.args(["__hostile", what]).args(args);
+    c
+}
+
+fn assert_denied(mut c: Command, how: &str) {
+    let o = c.output().unwrap();
+    assert_eq!(text(&o), format!("{how}\n"));
+}
+
+/// E26 and E27: the pidfd of someone else's process, or of one's own process
+/// that is not a child.
+fn refused_foreign(uid: &str) {
+    let d = Daemon::start();
+    let mut victim = user_command(uid, uid, "sleep").arg("60").spawn().unwrap();
+    wait_for(|| fs::read_to_string(format!("/proc/{}/comm", victim.id())).unwrap() == "sleep\n");
+    let before = cgroup_of(victim.id());
+    assert_denied(
+        attack("foreign", &[&victim.id().to_string()]),
+        "denied (the reason is in the daemon's log)",
+    );
+    assert_eq!(cgroup_of(victim.id()), before);
+    let log = fs::read_to_string(LOG).unwrap();
+    let why = if uid == USER {
+        "not a child of the requester"
+    } else {
+        "belongs to another user"
+    };
+    assert!(log.lines().last().unwrap().contains(why), "{log}");
+    assert!(sandboxes().is_empty() && fs::read_dir(STATE).unwrap().next().is_none());
+    victim.kill().unwrap();
+    victim.wait().unwrap();
+    finish(d);
+}
+
+/// The stub dies, and another suitable child of the caller gets its pid.
+fn e28_pid_reuse() {
+    let d = Daemon::start();
+    assert_denied(
+        attack("dead", &[]),
+        "denied (the reason is in the daemon's log)",
+    );
+    let mut reused = false;
+    for _ in 0..50 {
+        let mut c = attack("reuse", &[])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(c.stdout.take().unwrap());
+        let mut line = String::new();
+        out.read_line(&mut line).unwrap();
+        let pid: u32 = line.trim().parse().unwrap();
+        fs::write("/proc/sys/kernel/ns_last_pid", (pid - 1).to_string()).unwrap();
+        c.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        let mut rest = String::new();
+        out.read_to_string(&mut rest).unwrap();
+        assert!(c.wait().unwrap().success());
+        if rest.starts_with("reused") {
+            assert_eq!(
+                rest,
+                "reused\ndenied (the reason is in the daemon's log)\nnot moved\n"
+            );
+            reused = true;
+            break;
+        }
+    }
+    assert!(reused, "never got the same pid; the test proved nothing");
+    assert!(sandboxes().is_empty());
+    finish(d);
+}
+
+fn unsuitable_processes() {
+    let d = Daemon::start();
+    assert_denied(
+        attack("may-gain-privileges", &[]),
+        "denied (the reason is in the daemon's log)",
+    );
+    assert!(
+        fs::read_to_string(LOG)
+            .unwrap()
+            .trim_end()
+            .ends_with("the process can still gain privileges")
+    );
+    assert_denied(attack("no-fd", &[]), "invalid request");
+    assert_denied(attack("other-fd", &[]), "invalid request");
+    assert_denied(attack("bad-grant", &[]), "invalid request");
+    // Everything right, then the same process again: it is in the slice.
+    assert_denied(
+        attack("twice", &[]),
+        "created\ndenied (the reason is in the daemon's log)",
+    );
+    finish(d);
+}
+
+fn limits_apply() {
+    let d = Daemon::start();
+    let grant = "/run/t/ext4/home/grant.toml";
+    fs::write(
+        grant,
+        format!("{GRANT}[limits]\nmemory_mb = 64\npids = 20\ncpu_pct = 50\n"),
+    )
+    .unwrap();
+    let script = r#"
+import os, sys
+cg = "/sys/fs/cgroup" + open("/proc/self/cgroup").read().strip()[3:]
+for f in ("cgroup.procs", "pids.max", "../cgroup.procs", "../../cgroup.procs"):
+    for path in (f"{cg}/{f}", f"/sys/fs/cgroup/thrianta.slice/{f}"):
+        try: open(path, "w"); print("WRITABLE", path)
+        except OSError: pass
+print("ready", flush=True); sys.stdin.readline()
+n = 0
+try:
+    while n < 200:
+        if os.fork() == 0:
+            import time; time.sleep(30); os._exit(0)
+        n += 1
+except BlockingIOError: print("forks", n)
+"#;
+    let args = [
+        "run",
+        "--no-isolate",
+        "--grant",
+        grant,
+        "--",
+        "python3",
+        "-c",
+        script,
+    ];
+    let mut agent = cli(USER, &args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(agent.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    assert_eq!(line, "ready\n", "DMN-10: the agent can change its cgroup");
+    let cg = format!("{SLICE}/sbx-{}", sandboxes()[0]);
+    for (file, want) in [
+        ("memory.max", "67108864"),
+        ("memory.swap.max", "0"),
+        ("pids.max", "20"),
+        ("cpu.max", "50000 100000"),
+    ] {
+        assert_eq!(
+            fs::read_to_string(format!("{cg}/{file}")).unwrap().trim(),
+            want,
+            "{file}"
+        );
+    }
+    agent.stdin.take().unwrap().write_all(b"go\n").unwrap();
+    line.clear();
+    out.read_line(&mut line).unwrap();
+    assert_eq!(line, "forks 19\n");
+    agent.wait().unwrap();
+    let hog = "b = []\nwhile True: b.append(bytes(1 << 20))";
+    let o = cli(
+        USER,
+        &[
+            "run",
+            "--no-isolate",
+            "--grant",
+            grant,
+            "--",
+            "python3",
+            "-c",
+            hog,
+        ],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(o.status.code(), Some(137), "{}", text(&o));
+    finish(d);
+}
+
+/// DMN-11: background processes do not outlive the agent.
+fn everything_ends_with_the_agent() {
+    let d = Daemon::start();
+    let script = "import subprocess; print(subprocess.Popen(['sleep', '60'], stdout=subprocess.DEVNULL, start_new_session=True).pid)";
+    let o = cli(
+        USER,
+        &["run", "--no-isolate", "--", "python3", "-c", script],
+    )
+    .output()
+    .unwrap();
+    let pid = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+    wait_for(|| sandboxes().is_empty());
+    assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    // The command cannot be started, or the launcher dies while it runs.
+    assert_eq!(
+        cli(USER, &["run", "--no-isolate", "--", "/nonexistent"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(127)
+    );
+    let mut c = start_agent("import signal; signal.pause()");
+    c.kill().unwrap();
+    c.wait().unwrap();
+    wait_for(|| sandboxes().is_empty());
+    finish(d);
+}
+
+fn malformed_input() {
+    let mut d = Daemon::start();
+    let send = |bytes: &[u8]| {
+        let mut s = UnixStream::connect(SOCKET).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // The daemon may hang up before it has read everything.
+        let _ = s.write_all(bytes);
+        let _ = s.shutdown(std::net::Shutdown::Write);
+        let mut answer = Vec::new();
+        let _ = s.read_to_end(&mut answer);
+        String::from_utf8_lossy(answer.get(4..).unwrap_or_default()).into_owned()
+    };
+    let frame =
+        |body: &[u8]| [&u32::try_from(body.len()).unwrap().to_be_bytes()[..], body].concat();
+    assert_eq!(send(&[0xff; 64]), "", "a frame of 4 GiB");
+    assert_eq!(send(&[0, 0]), "");
+    for bad in [
+        &b"{}"[..],
+        b"\xff\xfe",
+        br#"{"v":9,"id":1,"type":"Health"}"#,
+        br#"{"v":1,"id":1,"type":"Health","x":1}"#,
+        "[".repeat(100_000).as_bytes(),
+    ] {
+        assert!(send(&frame(bad)).contains("invalid request"));
+    }
+    assert!(send(&frame(br#"{"v":1,"id":1,"type":"Health"}"#)).contains("Healthy"));
+    // Not implemented yet, so it must not claim success.
+    let tighten = format!(
+        r#"{{"v":1,"id":1,"type":"TightenPolicy","sandbox_id":"{}","change":{{"add_deny":"/a"}}}}"#,
+        "0".repeat(32)
+    );
+    assert!(send(&frame(tighten.as_bytes())).contains("denied"));
+    // SEC-19: root is limited too, and slots are given back.
+    let held: Vec<_> = (0..40)
+        .map(|_| UnixStream::connect(SOCKET).unwrap())
+        .collect();
+    sleep(Duration::from_millis(200));
+    assert!(
+        !as_root(&["ls"]).status.success(),
+        "the 33rd connection of a user"
+    );
+    assert!(
+        cli(USER, &["ls"]).output().unwrap().status.success(),
+        "others are not affected"
+    );
+    drop(held);
+    wait_for(|| as_root(&["ls"]).status.success());
+    d.healthy();
+    finish(d);
+}
+
+/// DMN-03: what runs keeps running and stays observed.
+fn e22_daemon_restart() {
+    let d = Daemon::start();
+    let script = "import itertools, time\nfor i in itertools.count(): open('tick', 'w').close(); time.sleep(0.01)";
+    let mut agent = start_agent(script);
+    let mut second = cli(USER, &["run", "--no-isolate", "--", "sleep", "1"])
+        .spawn()
+        .unwrap();
+    wait_for(|| sandboxes().len() == 2);
+    // A second daemon must not touch the first one's state.
+    assert!(!spawn_daemon().wait().unwrap().success());
+    d.crash();
+    let ticks = || {
+        audit()
+            .iter()
+            .filter(|e| e.class == C::FileOpenWrite && path_of(e).ends_with("/tick"))
+            .count()
+    };
+    let before = ticks();
+    // The second agent ends while nobody is looking.
+    second.wait().unwrap();
+    sleep(Duration::from_millis(500));
+    assert_eq!(ticks(), before);
+    let d = Daemon::start();
+    wait_for(|| sandboxes().len() == 1);
+    wait_for(|| ticks() > before + 50);
+    assert!(
+        agent.try_wait().unwrap().is_none(),
+        "the agent must survive"
+    );
+    // The buffer kept what happened in between.
+    let all = audit();
+    assert!(
+        all.iter()
+            .any(|e| e.class == C::ProcExit && path_of(e) == "exit 0"),
+        "exit of the second agent"
+    );
+    assert!(
+        all.iter()
+            .any(|e| e.class == C::AuditGap && path_of(e).contains("restarted"))
+    );
+    assert!(
+        cli(USER, &["kill", &sandboxes()[0]])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    agent.wait().unwrap();
+
+    // Unknown sandboxes are ended, not adopted.
+    let mut agent = start_agent("import signal; signal.pause()");
+    d.crash();
+    let state = fs::read_dir(STATE).unwrap().next().unwrap().unwrap().path();
+    fs::remove_file(state).unwrap();
+    let d = Daemon::start();
+    assert!(sandboxes().is_empty());
+    assert_killed(&mut agent);
+    finish(d);
+}
+
+/// AUD-04, BPF-04: recorded plus lost is everything.
+fn e23_lost_events_are_counted() {
+    let d = Daemon::start();
+    let mut agent = cli(USER, &["run", "--no-isolate", "--", "python3", "-c",
+        "import os, sys\nsys.stdin.readline()\nfor i in range(40000): os.close(os.open('flood', os.O_CREAT | os.O_WRONLY))\nprint('done', flush=True)\nsys.stdin.readline()"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    wait_for(|| sandboxes().len() == 1);
+    let mut stdin = agent.stdin.take().unwrap();
+    d.signal("-STOP");
+    stdin.write_all(b"go\n").unwrap();
+    let mut line = String::new();
+    BufReader::new(agent.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    d.signal("-CONT");
+    stdin.write_all(b"end\n").unwrap();
+    agent.wait().unwrap();
+    wait_for(|| sandboxes().is_empty());
+    let all = audit();
+    let written = all
+        .iter()
+        .filter(|e| e.class == C::FileOpenWrite && path_of(e).ends_with("/flood"))
+        .count();
+    let gaps = all.iter().filter(|e| e.class == C::AuditGap).map(path_of);
+    let lost: usize = gaps
+        .filter_map(|p| {
+            p.split_once(" kernel events were lost")?
+                .0
+                .parse::<usize>()
+                .ok()
+        })
+        .sum();
+    println!("{written} recorded, {lost} lost");
+    assert!(lost > 0 && written > 1000);
+    // The first of the opens also created the file.
+    assert!(
+        (40_000..40_100).contains(&(written + lost)),
+        "{written} + {lost}"
+    );
+    finish(d);
+}
+
+/// A daemon whose programs are gone must not look as if it recorded.
+fn unload_is_noticed() {
+    let mut d = Daemon::start();
+    let mut agent = start_agent("import signal; signal.pause()");
+    assert!(as_root(&["doctor", "--unload"]).status.success());
+    wait_for(|| d.0.try_wait().unwrap().is_some());
+    assert!(!d.0.wait().unwrap().success());
+    let gaps = audit()
+        .iter()
+        .filter(|e| e.class == C::AuditGap && path_of(e).contains("were removed"))
+        .count();
+    assert_eq!(gaps, 2, "one for the daemon, one for the sandbox");
+    // Nobody recorded what it did meanwhile, so it cannot go on.
+    let d = Daemon::start();
+    assert_killed(&mut agent);
+    finish(d);
+}
+
+pub fn doc02_daemon_refuses_without_bpf_lsm() {
+    let mut c = spawn_daemon();
+    assert!(!c.wait().unwrap().success());
+    let log = fs::read_to_string(LOG).unwrap();
+    assert!(log.contains("does not run BPF LSM programs"), "{log}");
+    assert!(as_root(&["doctor", "--unload"]).status.success());
+}
+
+/// The attacker's side, running as an ordinary user.
+pub fn hostile() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    if args[0] != "may-gain-privileges" {
+        thrianta_sys::no_new_privs().unwrap();
+    }
+    let ask = |grant: &str, fd: Option<&PidFd>| {
+        let r = Request::CreateSandbox {
+            grant: grant.into(),
+        };
+        match Client::connect()
+            .unwrap()
+            .request(&r, fd.map(|f| f.as_fd()))
+        {
+            Ok(Response::Created { .. }) => println!("created"),
+            Ok(other) => println!("{other:?}"),
+            Err(e) => println!(
+                "{}",
+                e.to_string().trim_start_matches("the daemon answered: ")
+            ),
+        }
+    };
+    match args[0].as_str() {
+        "foreign" => ask(GRANT, Some(&PidFd::open(args[1].parse().unwrap()).unwrap())),
+        "no-fd" => ask(GRANT, None),
+        "other-fd" => {
+            let f = fs::File::open("/dev/null").unwrap();
+            let r = Request::CreateSandbox {
+                grant: GRANT.into(),
+            };
+            let e = Client::connect()
+                .unwrap()
+                .request(&r, Some(f.as_fd()))
+                .unwrap_err();
+            println!(
+                "{}",
+                e.to_string().trim_start_matches("the daemon answered: ")
+            );
+        }
+        "reuse" => {
+            let stub = fork_stub(|_| 0).unwrap();
+            let (pid, old) = (stub.pid(), PidFd::open(stub.pid()).unwrap());
+            stub.wait().unwrap(); // closes the pipe, so it exits
+            println!("{pid}");
+            std::io::stdin().read_line(&mut String::new()).unwrap();
+            let new = fork_stub(|_| 0).unwrap();
+            if new.pid() == pid {
+                println!("reused");
+                ask(GRANT, Some(&old));
+                let moved = cgroup_of(pid).contains("thrianta");
+                println!("{}", if moved { "moved" } else { "not moved" });
+            }
+        }
+        case => {
+            let stub = fork_stub(|_| 0).unwrap();
+            let fd = PidFd::open(stub.pid()).unwrap();
+            match case {
+                "dead" => {
+                    stub.wait().unwrap();
+                    ask(GRANT, Some(&fd));
+                    return ExitCode::SUCCESS;
+                }
+                "bad-grant" => ask("version = 2", Some(&fd)),
+                "twice" => {
+                    ask(GRANT, Some(&fd));
+                    ask(GRANT, Some(&fd));
+                }
+                _ => ask(GRANT, Some(&fd)),
+            }
+            stub.wait().unwrap();
+        }
+    }
+    ExitCode::SUCCESS
+}

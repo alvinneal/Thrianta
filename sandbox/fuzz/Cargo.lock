@@ -238,6 +238,7 @@ name = "thrianta-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "serde_json",
  "thrianta-common",
 ]
 
