@@ -787,7 +787,7 @@ sys.stdin.readline()
 for a in (["--token", "CANARY"], ["--password=CAN CANARY"], ["-p", "CANARY"], ["--api-key", "CANARY"],
           ["GITHUB_TOKEN=CANARY"], ["-H", "Authorization: Bearer CANARY"], ["-u", "me:CANARY"],
           ["https://me:CANARY@host/"], ["ghp_CANARY123456789012"], ["CANARY9f8e7d6c5b4a3f2e1d0c"],
-          ['{"password": "CANARY"}'], ["-----BEGIN PRIVATE KEY-----\nCANARY"]):
+          ['{"password": "CANARY"}'], ["-----BEGIN %s KEY-----\nCANARY" % "PRIVATE"]):
     subprocess.run(["true"] + a, check=True)
 for a in ("API_KEY=CANARY true --verbose", "true --token 'a CANARY' --verbose", "true -p CANARY"):
     subprocess.run(["sh", "-c", a], check=True)
