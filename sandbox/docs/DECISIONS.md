@@ -875,3 +875,49 @@ Both worked without the questions that stay blocked.
   would write it to a file.
 - Both ask whether to trust the folder at each start, as their home is empty. That
   is harmless and stays.
+
+## 2026-12-24 Phase 3: four questions before building (POL-02, BPF-10, BPF-16, D7 to D10)
+Found by reading §5.3 and §7 against the code of phases 1 and 2. Nothing is built
+yet. **Open until the owner answers.**
+
+**D7. `run` without a grant.** Until now an agent can change everything in its copy
+of the project, as nothing reads `fs.write`. POL-02 says that an empty grant writes
+nothing, so with enforcement `run -- claude` could only read.
+- a) As in the spec: read-only, and `run` says so and names the grants we ship.
+- b) Without a grant, everything in the copy may be written, as now.
+- Proposed: a). What is not granted is denied, also when the grant is missing.
+
+**D8. What a file rule compares.** BPF-16 takes the path from the root of the
+process. With `nested_userns`, an agent can mount `/workspace/a` a second time in
+another place, or change its root. The same file then has a path that no rule names.
+- a) The place within the file system: the kernel object of the project's overlay,
+  and the way from its top to the file. Mounts and roots do not change it.
+- b) As in the spec, and refuse `[fs]` rules together with `nested_userns`.
+- Proposed: a). Without `nested_userns` both give the same answer.
+
+**D9. Servers inside the sandbox.** BPF-10 allows connections only to the proxy at
+127.0.0.1:3128. Test suites start servers on other ports and connect to them.
+- a) Every port on the sandbox's own loopback. It has a network of its own, so
+  nothing of the machine is there; the proxy stays the only way out.
+- b) As in the spec. Then `npm test` fails for many projects.
+- Proposed: a). To every other address: denied, as in the spec.
+
+**D10. The grants we ship.**
+- a) Everything in the copy may be written, but `.git/hooks/` is denied. No questions.
+- b) Also ask for `package.json`, CI files, `.git/config` and the like.
+- Proposed: a). These files are dangerous when they reach the real project, and that
+  is where phase 5 asks. Asking twice teaches people to say yes.
+
+**Corrections that take nothing away**, to be made with the code:
+- E19 (a flood of intent messages) moves to phase 4, which builds that socket.
+- BPF-08: setuid and setgid are also refused for a new file (`mknod`, `open` with a
+  mode, `O_TMPFILE`), not only for `chmod`.
+- BPF-07: a directory that leads to a rule cannot be renamed, and nothing but a
+  directory can be made in its place. Otherwise `mv a b` takes `a/secret` away from
+  its rule, and a symlink named `.git` leads around one for `.git/hooks/`.
+- BPF-09: `allow_workspace = false` also covers the home and `/tmp`, or a copy there
+  would run. No heartbeat is needed: an ask is always a denial first (DMN-13).
+- POL-04: the Cedar policies are fixed text in the program, and a grant only fills in
+  data. So nothing in a grant can be read as policy.
+- BPF-04: the path for a decision must not need room in the event buffer, or a full
+  buffer would decide. Without room for the path: denied.
