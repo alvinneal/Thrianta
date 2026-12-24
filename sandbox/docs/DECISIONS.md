@@ -682,3 +682,44 @@ such request through at a time and to pass the answer only to the sandbox.
   many (29 to 135 in each start of the VM), so the check "AppArmor had nothing to
   refuse" could have missed a refusal. The tests now switch that limit off in the
   VM first (`kernel.printk_ratelimit`), and passed again on all four systems.
+
+## 2026-12-24 Result: real agents work in the sandbox (step 7, phase 2 exit criterion)
+`vm/agent` now uses the sandbox. The task: find out why a test fails, fix the
+code, run the test, write a note, commit with git. Measured on 7.3.
+
+| Agent | Model | Task | Commands in the log | Changed files in the log |
+|---|---|---|---|---|
+| Claude Code 2.1.358 | fake API | done | 2 of 2 | 13 of 13 |
+| Codex 0.180.0 | fake API | done | 3 of 3 | 13 of 13 |
+| Claude Code 2.1.358 | `qwen3.5:4b` in Ollama | done | 8 of 8 | 13 of 13 |
+| Codex 0.180.0 | `qwen3.5:4b` in Ollama | done | 11 of 11 | 13 of 13 |
+
+- In all four the project itself stayed unchanged, no event was lost, and the
+  proxy let through only the connections to the model. Codex also tried
+  `github.com`, `api.github.com`, `chatgpt.com` and `ab.chatgpt.com`. It works
+  without them.
+- Not tested: the real services of Anthropic and OpenAI (no key), logging in from
+  inside, and the interactive form of both programs.
+- Codex's own sandbox does not start in ours: it uses `bwrap`, which fails without
+  `/proc/sys`. It has an option for being run in another sandbox.
+- **`subset=pid` stays.** Of 23 common commands, only `ps aux`, `free` and
+  `uptime` fail because of it (`vm/experiments/tools.py`). Node lists no CPUs in
+  `os.cpus()`, but `os.availableParallelism()` is right.
+- `vm/agent` returned success even when a check had failed. It no longer does.
+
+## 2026-12-24 Result: overhead of the sandbox (PRF-01, PRF-02)
+As before, plus a fourth case: `run` with everything, from the start of the
+sandbox to its end. `npm ci` installs 486 packages from a registry in the same
+VM over TLS, in the sandbox through the proxy. `vm/overhead`, on 7.3:
+
+| Workload | not in a sandbox | observed only | in the sandbox | rounds |
+|---|---|---|---|---|
+| `cargo build` | 0.0 % | +1.0 % | −1.6 % | 4 |
+| `npm ci` | −2.1 % | −2.6 % | +3.7 % | 8 |
+| small files without pause | +6.0 % | +2.8 % | +36.3 % | 8 |
+
+Rounds differ by about ±10 %. The two workloads that PRF-01 names are below the
+target of 5 %. The third one only creates, reads and deletes 4,000 tiny files
+again and again. There the overlay costs time, and the log lost up to 17,000 of
+about 260,000 events per round, all counted. The two others lost none. Not
+measured: real disks, and copying a large project at the start.

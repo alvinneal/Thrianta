@@ -4,7 +4,7 @@ Runs one AI coding agent per task in an isolated Linux environment that is
 observed and controlled from outside. Specification: `docs/SANDBOX_SPEC.md`.
 Decisions and open questions: `docs/DECISIONS.md`.
 
-**Status: phase 2 (isolate) in progress.** An agent runs in a sandbox that
+**Status: phase 2 of 6 (isolate).** An agent runs in a sandbox that
 shows it one project and the programs of the system, and nothing else of the
 machine. It reaches only the hosts that a grant names. So far this has only
 ever run in the test VMs. Do not install it by hand on a machine you care about
@@ -41,8 +41,12 @@ there. The copy is instant and takes no space on btrfs and xfs. ext4 cannot do
 that, so there the agent sees the project itself, read-only, and you should not
 change it in the meantime.
 
-Its home and `/tmp` are empty and disappear at the end. Tools from your home
-directory are shown, read-only, only if a grant names them:
+Its home (256 MB) and `/tmp` (1 GB, `tmp_mb` in a grant) are empty and disappear
+at the end. If a large project's package cache does not fit into the home, put it
+into `/tmp`, for example with `npm ci --cache /tmp/npm`. `ps aux`, `free` and
+`uptime` do not work, as the sandbox does not show the machine's memory and load.
+
+Tools from your home directory are shown, read-only, only if a grant names them:
 
     version = 1
     [task]
@@ -57,6 +61,18 @@ The sandbox has no network of its own, only a proxy on 127.0.0.1:3128, which
 common tools find through `HTTPS_PROXY`. It connects to the listed hosts, unless
 a name leads to a private address or to this machine; for that, a host must be in
 `allow_private` as well. Every attempt is in the log, also the refused ones.
+
+Your settings and logins are not in the sandbox either, so an agent needs its
+key from a variable, and `git commit` a name:
+
+    [env]
+    pass = ["ANTHROPIC_API_KEY", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]
+
+Claude Code and Codex can then do their work (`vm/agent`). Tell them to skip
+their own permission questions and sandbox, which cannot start in this one:
+`claude --dangerously-skip-permissions`, or for Codex
+`codex exec --dangerously-bypass-approvals-and-sandbox`. Do that only in here.
+Both have more hosts that they try to reach. What they do not need stays blocked.
 
 If the sandbox cannot be built, the agent does not start. `run --no-isolate`
 starts one without a sandbox and with all of your permissions, and only records
@@ -127,8 +143,9 @@ nothing uses sudo.
     make system-test # complete Fedora (SELinux), Ubuntu (AppArmor), Debian and Arch
     make fuzz-smoke  # 60 s per target
     make program     # the program as it ships, in dist/
-    vm/overhead      # about four minutes; not part of `make check`
-    vm/agent --fake  # the real Claude Code with a fake API: no key, no cost
+    vm/overhead      # the cost in time; about four minutes, not part of `make check`
+    vm/agent --fake  # the real Claude Code in a sandbox, with a fake API: no key, no cost
+    vm/agent --fake codex
     vm/agent --local # with a model in Ollama on this machine: no key, no cost
     vm/agent         # with the real API; asks for a key, which it never stores
 

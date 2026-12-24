@@ -438,7 +438,7 @@ fn program(f: &Facts, c: &mut Checks) {
     );
 }
 
-/// A crash in the sandbox must not reach a service of the host.
+/// DOC-07: a crash in the sandbox must not reach a service of the host.
 fn crash_handler(f: &Facts, c: &mut Checks) {
     let (status, detail) = match f.crashes_stay_inside {
         Some(true) => (Status::Ok, "crash dumps can be turned off for a sandbox"),
@@ -682,7 +682,7 @@ mod tests {
     }
 
     #[test]
-    fn a_crash_handler_on_a_socket_is_a_warning() {
+    fn doc07_a_crash_handler_on_a_socket_is_a_warning() {
         for (fact, want) in [
             (Some(true), Status::Ok),
             (Some(false), Status::Warn),

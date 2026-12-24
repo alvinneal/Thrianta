@@ -1,21 +1,22 @@
 #!/bin/sh
-# PRF-01, PRF-02: measures both workloads, each in its own VM. Takes three to
-# four minutes. Not part of `make check`: timings do not belong in a pass/fail.
-#   vm/overhead [IMAGE]
+# PRF-01, PRF-02: measures the workloads, each in its own VM. Takes about four
+# minutes. Not part of `make check`: timings do not belong in a pass/fail.
+#   vm/overhead [WORKLOAD...]     files, build, npm; needs the image of vm/agent
 set -eu
 cd "$(dirname "$0")/.."
-image=${1:-fedora}
+[ $# -gt 0 ] || set -- files build npm
+podman image exists localhost/thrianta-sbx-dev:agents || podman build -t thrianta-sbx-dev:agents -f vm/Containerfile.agents vm
 vm/build
 logs=$(mktemp -d)
-for w in "files 60" "build 120"; do
-  set -- $w
+for w in "$@"; do
+  seconds=150; [ "$w" != files ] || seconds=60
   # Packed before the boot: many small files are slow to read from the guest.
-  THR_TTY=1 THR_CPUS=3 timeout -k 5 280 vm/box "$image" sh -c "
-    set -e; tar cf /target/bench-$1.tar -C / cargo/registry src
-    sh vm/guest.sh python3 /src/vm/experiments/overhead.py $2 $1; rm /target/bench-$1.tar" </dev/null >"$logs/$1" 2>&1 &
+  THR_TTY=1 THR_CPUS=3 timeout -k 5 280 vm/box agents sh -c "
+    set -e; export THR_MEM=3G; tar cf /target/bench-$w.tar -C / cargo/registry src
+    sh vm/guest.sh python3 /src/vm/experiments/overhead.py $seconds $w; rm /target/bench-$w.tar" </dev/null >"$logs/$w" 2>&1 &
 done
 wait
-for w in files build; do
+for w in "$@"; do
   tr -d '\r' <"$logs/$w" >"$logs/$w.txt"
   # The last line it prints. Anything less is a failed run: show all of it.
   if grep -q "^RESULT events" "$logs/$w.txt"; then grep "^RESULT" "$logs/$w.txt"; else tail -n 20 "$logs/$w.txt"; fi

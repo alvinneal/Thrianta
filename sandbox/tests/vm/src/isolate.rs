@@ -43,7 +43,7 @@ pub const TESTS: &[(&str, fn())] = &[
         a_refused_namespace,
     ),
     ("lch16_nesting_works_and_warns", nesting_works_and_warns),
-    ("ini03_a_crash_stays_inside", a_crash_stays_inside),
+    ("ini03_lch17_a_crash_stays_inside", a_crash_stays_inside),
     ("lch04_tools_of_the_user", tools_of_the_user),
     ("lch02_ends_with_the_launcher", ends_with_the_launcher),
 ];

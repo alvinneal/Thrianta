@@ -1,5 +1,16 @@
-# The Fedora test image plus real agents, for vm/agent. It holds no keys, and
-# must never be given any: see vm/agent.
+# The Fedora test image plus real agents, for vm/agent, and a project for the
+# measurement of `npm ci` in vm/overhead. It holds no keys, and must never be
+# given any: see vm/agent.
 FROM localhost/thrianta-sbx-dev:fedora
 RUN dnf -y --setopt=install_weak_deps=False install nodejs nodejs-npm && dnf clean all
-RUN npm install -g --no-fund --no-audit @anthropic-ai/claude-code@2.1.358 && npm cache clean --force
+RUN npm install -g --no-fund --no-audit @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0 && npm cache clean --force
+# The packages as files, so that measuring needs no network. --before makes the
+# choice of versions the same every time. Nothing of them is run.
+RUN mkdir -p /bench/npm /bench/registry && cd /bench/npm \
+ && printf '{"name":"bench","version":"1.0.0","private":true}' >package.json \
+ && npm install --package-lock-only --ignore-scripts --no-fund --no-audit --before=2026-12-01 express eslint webpack typescript jest \
+ && grep -o 'https://registry.npmjs.org/[^"]*\.tgz' package-lock.json | sort -u >/bench/list \
+ && while read -r url; do mkdir -p "/bench/registry/$(dirname "${url#https://registry.npmjs.org/}")" \
+      && echo "url = $url" && echo "output = /bench/registry/${url#https://registry.npmjs.org/}"; done </bench/list >/bench/get \
+ && curl -sSf --retry 3 --parallel --parallel-max 16 -K /bench/get && wc -l /bench/list && du -sh /bench/registry
+RUN dnf -y --setopt=install_weak_deps=False install openssl && dnf clean all

@@ -121,7 +121,7 @@ pub fn no_core_dumps() -> io::Result<()> {
     )
 }
 
-/// Whether [`no_core_dumps`] is enough here. Since Linux 6.16 the handler can
+/// LCH-17: whether [`no_core_dumps`] is enough here. Since Linux 6.16 the handler can
 /// also listen on a socket (`core_pattern` starts with `@`), and then the
 /// kernel does not look at the limit at all.
 pub fn crashes_stay_inside() -> std::io::Result<bool> {

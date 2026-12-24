@@ -19,6 +19,8 @@ daemon = subprocess.Popen(
     env={}, stdout=subprocess.PIPE, text=True)
 if daemon.stdout.readline() != "thriantad: ready\n":
     sys.exit("the daemon did not start")
+subprocess.Popen(["/static/out/thrianta-vm-tests", "__proxy-host"])  # what systemd does on a complete system
+while not os.path.exists("/run/thrianta-proxy.sock"): time.sleep(0.05)
 print("\n=== the agent's own output", flush=True)
 run = subprocess.run(
     ["setpriv", "--reuid", "1000", "--regid", "1000", "--clear-groups", "--inh-caps=-all", "--",

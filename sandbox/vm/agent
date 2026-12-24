@@ -1,15 +1,19 @@
 #!/bin/sh
-# Phase 1 exit criterion: runs the real Claude Code on a small repository in a
-# test VM and checks that the log of the daemon is complete.
-#   vm/agent --fake      with a fake API inside the VM: no key, no cost
-#   vm/agent --local     with a model in Ollama on this machine: no key, no cost.
+# Exit criterion of phases 1 and 2: runs the real Claude Code or Codex in a
+# sandbox in a test VM, on a small repository, and checks that it can do its
+# work, that only its copy changes, and that the log of the daemon is complete.
+#   vm/agent --fake [claude|codex]   with a fake API inside the VM: no key, no cost
+#   vm/agent --local [claude|codex]  with a model in Ollama on this machine: no key, no cost.
 #                        Uses the model "thrianta-test", or $THR_MODEL. It needs
 #                        a context of 32k; see README.md.
-#   vm/agent             with the real API; asks for a key and spends at most 1 USD
+#   vm/agent             Claude Code with the real API; asks for a key and spends
+#                        at most 1 USD
 # The key goes through a pipe into memory. It is never an argument, never in an
 # image, a container's settings or a file on disk.
 set -eu
 cd "$(dirname "$0")/.."
+agent=${2:-claude}
+case $agent in claude | codex) ;; *) echo "claude or codex?" >&2; exit 2 ;; esac
 podman image exists localhost/thrianta-sbx-dev:agents || podman build -t thrianta-sbx-dev:agents -f vm/Containerfile.agents vm
 if [ "${1:-}" = --fake ]; then
   key=fake-key-for-the-fake-api net=--network=none guestnet=
@@ -36,4 +40,5 @@ printf '%s' "$key" | podman run --rm -i --init --device /dev/kvm $net \
     umask 077; cat >/key/api
     kernel=$(ls -d /usr/lib/modules/*/ | sort -V | head -n 1)
     exec script -qec "vng -r ${kernel}vmlinuz --force-9p --user root --memory 3G --cpus 4 '"$guestnet"' \
-      --append thrianta.vmtest=1 -e \"python3 /src/vm/agent.py '"${1:-} ${model:-}"'\"" /dev/null </dev/null'
+      --append thrianta.vmtest=1 -e \"python3 /src/vm/agent.py '"$agent ${1:-} ${model:-}"'\"" /dev/null </dev/null' |
+  tee /dev/stderr | grep "^RESULT ALL-PASSED" >/dev/null  # so that a failed check is a failure of this script

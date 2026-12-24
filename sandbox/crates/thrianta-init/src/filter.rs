@@ -17,7 +17,7 @@ const ARCH: u32 = 0xc000_00b7;
 
 /// x86_64 only: marks the x32 variant of a call.
 const X32: u32 = 0x4000_0000;
-/// The libc crate gives it another type for every C library.
+/// LCH-17. The libc crate gives it another type for every C library.
 const RLIMIT_CORE: u32 = 4;
 /// Not in the libc crate yet. The same number on every architecture.
 const SYS_OPEN_TREE_ATTR: c_long = 467;

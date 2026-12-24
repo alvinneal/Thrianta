@@ -11,4 +11,4 @@ cmd="/static/out/thrianta-vm-tests /static/out/thrianta-sandbox"
 if [ "${1:-}" = --part ]; then cmd="$cmd $2"; elif [ $# -gt 0 ]; then cmd=$*; fi
 cd /
 # shellcheck disable=SC2086
-exec vng -r "${kernel}vmlinuz" --force-9p --user root --memory 2G --cpus 2 --append thrianta.vmtest=1 $lsm -e "$cmd"
+exec vng -r "${kernel}vmlinuz" --force-9p --user root --memory "${THR_MEM:-2G}" --cpus 2 --append thrianta.vmtest=1 $lsm -e "$cmd"
