@@ -14,6 +14,7 @@ publish = false
 # Every external crate has a line in docs/DECISIONS.md (SEC-04).
 [workspace.dependencies]
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+cedar-policy = { version = "4.16", default-features = false }
 getrandom = "0.4"
 httparse = "1.10"
 hmac = { version = "0.13", features = ["zeroize"] }
@@ -33,6 +34,7 @@ thrianta-audit = { path = "crates/thrianta-audit" }
 thrianta-bpf = { path = "crates/thrianta-bpf" }
 thrianta-common = { path = "crates/thrianta-common" }
 thrianta-init = { path = "crates/thrianta-init" }
+thrianta-policy = { path = "crates/thrianta-policy" }
 thrianta-proxy = { path = "crates/thrianta-proxy" }
 thrianta-run = { path = "crates/thrianta-run" }
 thrianta-sys = { path = "crates/thrianta-sys" }

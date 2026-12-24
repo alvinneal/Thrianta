@@ -198,13 +198,22 @@ impl SandboxPath {
     /// Whole-component matching (BPF-18): `/workspace/src/` covers
     /// `/workspace/src` and `/workspace/src/a`, never `/workspace/srcx`.
     #[must_use]
-    pub fn covers(&self, path: &str) -> bool {
-        match self.0.strip_suffix('/') {
-            None => path == self.0,
-            Some(dir) => path
-                .strip_prefix(dir)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')),
+    pub fn covers(&self, path: impl AsRef<[u8]>) -> bool {
+        if self.0.ends_with('/') {
+            self.guards(path)
+        } else {
+            path.as_ref() == self.0.as_bytes()
         }
+    }
+
+    /// The same for `deny` and `ask`, where a directory written without the
+    /// slash at the end must not leave open what is in it.
+    #[must_use]
+    pub fn guards(&self, path: impl AsRef<[u8]>) -> bool {
+        let dir = self.0.strip_suffix('/').unwrap_or(&self.0);
+        path.as_ref()
+            .strip_prefix(dir.as_bytes())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
     }
 }
 
@@ -685,6 +694,10 @@ mod tests {
         assert!(
             !file.covers("/workspace/package.json/x") && !file.covers("/workspace/package.json5")
         );
+        assert!(file.guards("/workspace/package.json/x") && file.guards("/workspace/package.json"));
+        assert!(!file.guards("/workspace/package.json5") && !dir.guards("/workspace/srcx"));
+        let all = SandboxPath::try_from("/".to_owned()).unwrap();
+        assert!(all.covers("/") && all.covers("/etc") && all.guards("/etc/x"));
     }
 
     #[test]

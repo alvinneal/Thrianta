@@ -20,6 +20,7 @@ thiserror.workspace = true
 thrianta-audit.workspace = true
 thrianta-bpf.workspace = true
 thrianta-common.workspace = true
+thrianta-policy.workspace = true
 thrianta-sys.workspace = true
 zeroize.workspace = true
 

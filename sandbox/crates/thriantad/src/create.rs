@@ -18,6 +18,7 @@ use thrianta_common::{
     grant::{GrantError, Net, TaskGrant},
     id::{SandboxId, TaskId},
 };
+use thrianta_policy::PolicyError;
 use thrianta_sys::pidfd::PidFd;
 
 /// Details are for the daemon's log only (IPC-05).
@@ -25,6 +26,9 @@ use thrianta_sys::pidfd::PidFd;
 pub enum CreateError {
     #[error("grant: {0}")]
     Grant(#[from] GrantError),
+    /// POL-05
+    #[error("policy: {0}")]
+    Policy(#[from] PolicyError),
     #[error("no usable pidfd came with the request")]
     NoPidfd,
     #[error("root may not create sandboxes")]
@@ -63,6 +67,9 @@ pub fn create(
         .map_err(|_| CreateError::NoPidfd)?;
     // Before anything is created. Repeated right before the move.
     let pid = place::check(&stub, &Proc, peer_pid, peer_uid)?;
+
+    // POL-05: its result goes to the kernel in the next step of phase 3.
+    shared.policy.compile(&grant)?;
 
     let sandbox_id = SandboxId::from_random_bytes(random()?);
     let cgroup = shared.slice.create(sandbox_id, &grant.limits)?;

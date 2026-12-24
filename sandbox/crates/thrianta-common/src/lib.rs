@@ -12,4 +12,5 @@ pub mod ipc;
 pub mod kernel;
 pub mod proxy;
 pub mod redact;
+pub mod sensitive;
 pub mod terminal;

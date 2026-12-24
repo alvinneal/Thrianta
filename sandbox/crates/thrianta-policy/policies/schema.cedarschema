@@ -1,0 +1,44 @@
+// POL-04. The policies next to this file are fixed. A grant only fills the sets
+// of a Task, and its text becomes nothing but the id of a Place or a HostName, so
+// nothing in a grant can be read as policy.
+
+// "/a/b/" is the directory and all that is in it, "/a/b" exactly that name.
+entity Place;
+// "example.org:443" or "*.example.org:443".
+entity HostName;
+
+entity Agent;
+entity Task in [Agent] {
+  read: Set<Place>,
+  write: Set<Place>,
+  ask: Set<Place>,
+  deny: Set<Place>,
+  hosts: Set<HostName>,
+  private_hosts: Set<HostName>,
+  any_program: Bool,
+  programs: Set<Place>,
+  writable_programs: Bool,
+};
+entity Sandbox in [Task] { task: Task };
+
+// `temporary`: in a file system that ends with the sandbox. `leads`: a directory
+// above an entry of `ask` or `deny`. Whoever moves one away, or puts something else
+// in its place, takes what is in it away from its rule.
+entity File in [Place] { path: String, in_workspace: Bool, temporary: Bool, leads: Bool, sensitive_class?: String };
+// `writable`: in a place that the agent can write to.
+entity Binary in [Place] { path: String, writable: Bool };
+// `ip_class`: "loopback", "public" or "private", which is everything else.
+entity Host in [HostName] { name: String, port: Long, ip_class: String };
+entity Change in [Place] { path: String, kind: String, size: Long, mode: Long, sensitive: Bool };
+
+// Moving or linking a file is one request for each of its two names.
+action file_read, file_write, file_create, file_delete, file_rename, file_chmod appliesTo {
+  principal: [Sandbox],
+  resource: [File],
+  // The new file is a directory; the new mode has setuid or setgid.
+  context: { directory: Bool, setid: Bool },
+};
+action exec appliesTo { principal: [Sandbox], resource: [Binary], context: {} };
+// A File is a Unix socket that has a path in the sandbox.
+action net_connect appliesTo { principal: [Sandbox], resource: [Host, File], context: { through_proxy: Bool } };
+action commit_change appliesTo { principal: [Sandbox], resource: [Change], context: {} };

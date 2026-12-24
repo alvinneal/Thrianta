@@ -921,3 +921,125 @@ another place, or change its root. The same file then has a path that no rule na
   data. So nothing in a grant can be read as policy.
 - BPF-04: the path for a decision must not need room in the event buffer, or a full
   buffer would decide. Without room for the path: denied.
+
+## 2026-12-25 D7, D9 and D10 are decided; D8 is not
+Answers of the owner to the questions above.
+- **D7: a).** No grant means read-only and no network.
+- **D9: a), exactly 127.0.0.0/8 and ::1**, in the sandbox's own network, on every
+  port. Unix sockets only under a path in the sandbox. New escape test E37: the agent
+  reaches its own servers and nothing else.
+  - `::ffff:127.0.0.1` is 127.0.0.1 in another spelling, which programs use that have
+    one kind of socket for both. It counts as that.
+  - `0.0.0.0` is not in the list and is refused, although Linux takes it for the
+    machine itself. Abstract Unix sockets are no paths and are refused as well, also
+    the sandbox's own. Both from step 3 on.
+- **D10: a), and `.git/config` asks.** `core.hooksPath`, `core.fsmonitor` and
+  `core.sshCommand` name commands that git runs. The list of CMT-06 applies at commit
+  whatever the grant says. Until phase 5, `diff` marks every sensitive file.
+- **D8** is open until the owner has read the next entry. Nothing that depends on it
+  is built: `KernelRules` holds rules by path and does not say how the kernel finds
+  the files.
+
+## 2026-12-25 D8: what was measured (BPF-16, BPF-19)
+Question of the owner: does "place in the file system" mean (dev, ino) or the path
+in a layer of the overlay? The owner prefers the visible path, with both ends of every
+rename and link checked, and (dev, ino) only for protected files and honeytokens.
+
+It is neither. The project in the sandbox is one overlay file system. D8 a) walks from
+the file up to the top of that file system and compares the names on the way. It never
+looks at the layers. Without `nested_userns`, the result is the visible path.
+
+Measured with `vm/experiments/file_identity.py` on Linux 7.3 and 6.1, on ext4 and
+btrfs, with the same result four times. With `nested_userns`, an agent changes what is
+visible:
+
+| What the agent does | Path the hook sees | Where the file is |
+|---|---|---|
+| binds `.git/hooks` to `src/x` | `/workspace/src/x/real-bind` | `.git/hooks/real-bind` |
+| binds `.git/hooks` to `/tmp/x` | `/tmp/x/real-bind-tmp` | `.git/hooks/real-bind-tmp` |
+| binds `secret` to `/tmp/z` and reads | `/tmp/z/env-canary` | `secret/env-canary` |
+| `chroot /workspace`, with no mount at all | `/workspace/src/real-chroot` | `workspace/src/real-chroot` |
+| unmounts a bind it has open | `/hooks/real-detached` | `.git/hooks/real-detached` |
+
+Checks on both ends of a rename do not help, as nothing is renamed.
+
+The first edit of a file, which moves it from the snapshot to the top layer:
+- The path and the way within the overlay stay the same. The overlay has one entry
+  for the file, before and after.
+- **The inode number changes** as soon as the kernel has dropped the file from its
+  cache: 32390 to 38 on ext4, 310 to 358 on btrfs. So (dev, ino) loses a protected file
+  after its first edit, and an agent can cause that by using memory.
+- `git config` writes a new file and renames it over the old one. The number changes
+  every time, and only the path stays.
+- Honeytokens are in the home, a tmpfs without layers. There, the number is right for
+  as long as the file exists. (dev, ino) stays the way to find them.
+
+Options now:
+- a) The way within the overlay, for all rules in the project. Checks on both ends of
+  every rename and link, as the owner asks. (dev, ino) for honeytokens and programs,
+  not for files of the project.
+- b) The visible path, and `nested_userns` is refused. It is as safe as a). Because of
+  D7 every sandbox has file rules, so no grant could use `nested_userns` any more, and
+  tools that bring their own sandbox would not work.
+- Proposed: a).
+
+Also found: `bpf_d_path`, which BPF-16 wants in `file_open`, gives the path of the
+detached file above without a sign that anything is wrong. The walk of the other hooks
+says "unknown", which is denied. With a) or b), decisions use the walk.
+
+## 2026-12-25 The strictest rule wins: DENY, then ASK, then ALLOW (§7.2)
+The spec had ALLOW before ASK. Then a question for `.git/config` never comes if
+`/workspace/` may be written, which is what D10 asks for. `TightenPolicy {add_ask}`
+(POL-08) would not have had any effect either. With the new order, a rule that is
+added to `ask` or `deny` can only make things stricter.
+- What it costs: "ask everywhere except in `src/`" can no longer be written.
+- The separate check that §7.3 needed for sensitive files is gone. A sensitive file is
+  asked about where the grant allows it, and refused where it does not.
+
+## 2026-12-25 Phase 3, step 1: the policy compiler (POL-02, POL-04 to POL-07)
+- Cedar policies are fixed text in `crates/thrianta-policy/policies`, checked by
+  Cedar's strict validator when the daemon starts. A grant's text only becomes the id
+  of an entity, so nothing in it can be read as policy.
+- "In this directory" is a parent of the entity in Cedar, and a comparison of names in
+  the kernel rules. As the two have no code in common, POL-05 means something: it found
+  a mistake of ours on the first run.
+- POL-05 is stricter than the spec: every entry, something in it, its parent and a
+  neighbour with a similar name are asked about with every action, and both must give
+  the same answer, also when that is a refusal. A difference refuses the sandbox. A
+  normal grant takes 4 ms, the largest possible 0.9 s.
+- `/tmp`, the home, `/dev` and `/proc` may be written without being named. They are the
+  sandbox's own and end with it. `deny` applies there too.
+- `deny` means no access: no reading, running or connecting either. Otherwise
+  `deny = ["/workspace/.env"]` would not do what it says.
+- **Follows from that and D10:** a project's own git hooks do not run in the sandbox, and
+  `git commit` fails there without `--no-verify` ("cannot exec"). The shipped grants
+  say so.
+- `deny` and `ask` for a directory written without the slash at the end cover what is
+  in it. For `write` such an entry stays one exact name.
+- `fs.read` narrower than the project is a rule for the kernel too, though §7.2 did not
+  list it. Otherwise it would be accepted and ignored. Who may write may read.
+- What has two spellings (`//`, `.`, `..`) or is no path is refused.
+- Not enforced yet: the kernel gets the rules in step 2 (files) and step 3 (programs,
+  connections). Until then the daemon only checks them.
+
+## 2026-12-25 Dependency: `cedar-policy` 4.16 (SEC-04)
+Named in the spec, decided on 24 Dec. Without default features (dates, decimals and
+addresses as types). It forbids `unsafe` in its own code.
+- It brings about 70 crates, most of them for its parser and for code generated at
+  build time, and the program grows from 4.9 to 12.6 MB. Only the daemon runs it. It
+  gets the grant after it was parsed by us, and the agent's paths as plain text.
+- `foldhash` has the Zlib license, which is permissive. Allowed for that crate only.
+
+## 2026-12-25 Sensitive files (CMT-06)
+- Entries apply in every directory, not only at the top: `vendor/x/.git/config` and
+  `packages/a/package.json` are as dangerous.
+- `makefile` and `GNUmakefile` are in the list, as `make` takes them too.
+- A symlink or file in the place of a listed directory (`.vscode`) counts as well: it can
+  lead to a `tasks.json` elsewhere.
+- `diff` counts them by name, so that a thousand Makefiles do not hide one git hook.
+- Every change to `package.json` and `pyproject.toml` is marked. Phase 5 compares
+  `scripts` and `[build-system]`.
+- **For the owner, before phase 5.** These run something as well and are not in the list:
+  `.claude/`, `.mcp.json`, `.codex/`, `.cursor/` (settings of agents, which can name
+  commands), `.husky/`, `.pre-commit-config.yaml`, `build.rs`, `setup.py`, `conftest.py`.
+  Each one more is one more question at commit.

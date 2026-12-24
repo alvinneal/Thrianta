@@ -1,7 +1,8 @@
 //! `thriantad`: the privileged daemon of the Thrianta sandbox (spec §5.2).
 //! Started as `thrianta-sandbox daemon` (PKG-03).
 //!
-//! Phase 1: it observes sandboxes and records what they do. It blocks nothing.
+//! It observes sandboxes and records what they do. The rules of a grant for files
+//! and programs are compiled and checked, but not enforced yet (phase 3, step 2).
 //!
 //! Threads instead of tokio: a bounded handful of connections, and one monitor.
 
@@ -46,6 +47,7 @@ use thrianta_common::{
     event::{EventClass, Severity},
     id::SandboxId,
 };
+use thrianta_policy::Engine;
 use thrianta_sys::stub::fork_stub;
 
 const STATE: &str = "/var/lib/thrianta";
@@ -59,6 +61,7 @@ struct Shared {
     pub argv_key: ArgvKey,
     pub sandboxes: Registry,
     pub self_test_cgroup: u64,
+    pub policy: Engine,
 }
 
 pub fn main(args: &[OsString]) -> ExitCode {
@@ -82,6 +85,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
 }
 
 fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
+    let policy = Engine::new()?;
     let mut proxies = store::restored();
     // Until the threads start, this process must stay single-threaded: umask
     // is shared by all threads, and the self test forks.
@@ -117,6 +121,7 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
         argv_key,
         sandboxes: Registry::new(state),
         self_test_cgroup,
+        policy,
     });
     let how = match start {
         Start::Loaded => "daemon started, kernel programs loaded",

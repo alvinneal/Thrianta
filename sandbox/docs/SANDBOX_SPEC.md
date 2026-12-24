@@ -1,6 +1,14 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.8 · 24 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+Version 0.9 · 25 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+
+**Changes in 0.9** (answers of the owner before phase 3; reasons: `docs/DECISIONS.md`)
+- §7.2: the strictest rule wins, so ASK comes before ALLOW. POL-02, POL-04, POL-05: more exact.
+- BPF-10, E37: the sandbox's own loopback on every port.
+- BPF-07, BPF-08, BPF-09: what else has to be refused so that no rule can be evaded.
+- CMT-06, LCH-12: sensitive files in every directory, and marked by `diff` until phase 5.
+- §11: E19 belongs to phase 4, which builds the intent socket.
+- **Open:** BPF-16 and BPF-19, how a rule finds its files (D8).
 
 **Changes in 0.8** (wishes of the owner after phase 2; reasons: `docs/DECISIONS.md`)
 - §11: phase 5 comes before phase 4.
@@ -281,11 +289,11 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 |---|---|---|---|
 | BPF-05 | `lsm/file_open` | Write-mode opens outside write scopes → deny. Opens of protected entries → ask or deny. Opens that overlayfs makes internally are skipped, by the rule in BPF-16a only. | Writes: always. Reads: always for protected/honeytoken/sensitive classes; otherwise first access per (sandbox, inode) via an LRU dedup map. |
 | BPF-06 | `lsm/path_mknod` (also called for files created by `open` and for Unix sockets), `lsm/path_mkdir`, `lsm/path_link`, `lsm/path_symlink` | Create outside write scope → deny | Always |
-| BPF-07 | `lsm/path_unlink`, `lsm/path_rmdir`, `lsm/path_rename` | Outside write scope or protected → deny/ask | Always |
-| BPF-08 | `lsm/path_chmod`, `lsm/path_chown`, `lsm/path_truncate` | Setting setuid/setgid bits → deny. Mode/owner changes and truncation outside scope → deny. | Always. Truncation is reported as `file.open_write`. |
+| BPF-07 | `lsm/path_unlink`, `lsm/path_rmdir`, `lsm/path_rename` | Outside write scope or protected → deny/ask, for both ends of a rename or link. A directory above an entry of `ask` or `deny` is not moved or removed, and nothing but a directory is made in its place → deny | Always |
+| BPF-08 | `lsm/path_chmod`, `lsm/path_chown`, `lsm/path_truncate` | Setting setuid/setgid bits → deny, also on a new file (BPF-05, BPF-06). Mode/owner changes and truncation outside scope → deny. | Always. Truncation is reported as `file.open_write`. |
 | BPF-08a | `lsm/inode_setxattr`, `lsm/inode_removexattr`, and where they exist (6.2 and later) `lsm/inode_set_acl`, `lsm/inode_remove_acl` | — (observe). There is no `path_*` hook for these, and overlayfs calls them again for the backing file, so they MUST NOT decide by path. | Always, as `file.setattr` with the attribute's name |
-| BPF-09 | `lsm/bprm_check_security` | Exec allowlist by (dev, ino) when `exec.mode = "allowlist"`; workspace exec controlled by `exec.allow_workspace`. Ask → deny when no daemon heartbeat for 5 s. | Always, with argv (bounded) |
-| BPF-10 | `lsm/socket_connect`, `lsm/unix_may_send`, `cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6` | Only loopback 127.0.0.1:3128 (the proxy's listener) allowed. AF_UNIX connect and datagrams allowed only to paths inside the sandbox. Everything else → deny. | Denials always; allowed connects deduped |
+| BPF-09 | `lsm/bprm_check_security` | Exec allowlist by (dev, ino) when `exec.mode = "allowlist"`; `exec.allow_workspace` controls programs in all places that the agent can write to. An ask is always a denial first (DMN-13), so nothing waits for the daemon. | Always, with argv (bounded) |
+| BPF-10 | `lsm/socket_connect`, `lsm/unix_may_send`, `cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6` | Only 127.0.0.0/8 and ::1 allowed, on every port: the sandbox's own network, where the proxy listens. AF_UNIX connect and datagrams allowed only to paths inside the sandbox. Everything else → deny. | Denials always; allowed connects deduped |
 | BPF-11 | `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_pivotroot` | Deny unless `nested_userns` is enabled in the grant (then allow only in a nested userns, never on sandbox-provided mounts) | Always |
 | BPF-12 | `lsm/ptrace_access_check` | Deny if the target is outside the same sandbox cgroup | Denials |
 | BPF-13 | `lsm/file_mprotect` | — (observe) | `PROT_WRITE|PROT_EXEC` transitions |
@@ -337,7 +345,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **LCH-09** Sandbox state dir: `$XDG_STATE_HOME/thrianta/sandboxes/<sandbox_id>/` (0700) containing `upper/`, `lower/` (the copy, if there is one), `work/`, `root/`, `empty/`, `grant.toml` (copy), `meta.json` and `lock`, which is held for as long as the sandbox lives. Kept when the agent changed something, otherwise removed at the end.
 - **LCH-10** The sandbox gets its own pty. The launcher relays between it and the user's terminal, and never passes the user's tty in. From the sandbox it drops escape sequences that act on the user's machine instead of drawing: OSC 52 (clipboard), other OSC except window titles, DCS, APC, PM, and requests that make the terminal type an answer. Titles are escaped and capped. Three requests pass: cursor position, primary and secondary device attributes, and colour queries (OSC 4, 10, 11, 12 with `?`). Only if input and output are the same terminal, at most 50 a second, and answers that arrive after the end are discarded. The terminal's modes are put back however the sandbox ends.
 - **LCH-11** A grant file inside the project directory is refused, whether it is reached directly or through a symlink: the agent of an earlier run could have written it.
-- **LCH-12** `thrianta-sandbox diff ID` lists what changed in `upper/`, and `diff` the sandboxes that left changes. Read-only: it opens files as CMT-01 does, escapes everything it prints, and never applies anything. What cannot be read becomes a line of its own and never ends the list. `thrianta-sandbox discard ID` removes a sandbox that has ended.
+- **LCH-12** `thrianta-sandbox diff ID` lists what changed in `upper/`, and `diff` the sandboxes that left changes. Read-only: it opens files as CMT-01 does, escapes everything it prints, and never applies anything. What cannot be read becomes a line of its own and never ends the list. Sensitive files (CMT-06) are marked with a `!` and counted by name. `thrianta-sandbox discard ID` removes a sandbox that has ended.
 - **LCH-13** The agent command is looked up inside the new root after `pivot_root`, never on the host.
 - **LCH-14** Where AppArmor restricts user namespaces (Ubuntu), a profile for `thrianta-sandbox` is installed with the package. This is documented as an installation step. The launcher only reports that it is missing.
 - **LCH-15** Right after it created the network namespace, the stub brings up `lo`, listens on 127.0.0.1:3128 and sends the listener to the daemon through the launcher. It closes its own copy and waits until the daemon says that the proxy is ready; only then PID 1 is started. So no process in the sandbox ever holds the listener. If any of this fails, the agent does not start.
@@ -407,7 +415,7 @@ Runs inside `thrianta-run` (unprivileged, outside the sandbox) after the agent e
 - **CMT-03** Reject the whole changeset (and say why) if it contains: device nodes other than whiteouts, FIFOs, sockets, hardlinks to files outside the changeset, names containing `/`, NUL or `..` components, or more than the grant's `max_files` / `max_bytes`.
 - **CMT-04** Strip setuid, setgid and sticky bits. Strip all xattrs except `user.overlay.*` (consumed, not copied).
 - **CMT-05** Symlinks are allowed only if their target, resolved lexically from the link's location, stays inside the project root and contains no absolute path. Otherwise reject.
-- **CMT-06** Host-execution-sensitive paths require an ask, regardless of write scope: `.git/**`, `.github/workflows/**`, `.gitlab-ci.yml`, `.circleci/**`, `.envrc`, `.vscode/tasks.json`, `.vscode/settings.json`, `.idea/**`, `Makefile`, and changes to `scripts` in `package.json` / `[build-system]` in `pyproject.toml`. Also the grant file, wherever it is. The list is configurable, but entries can only be added in the grant, not removed.
+- **CMT-06** Host-execution-sensitive paths require an ask, regardless of write scope: `.git/**`, `.github/workflows/**`, `.gitlab-ci.yml`, `.circleci/**`, `.envrc`, `.vscode/tasks.json`, `.vscode/settings.json`, `.idea/**`, `Makefile` (also `makefile`, `GNUmakefile`), and changes to `scripts` in `package.json` / `[build-system]` in `pyproject.toml`. Also the grant file, wherever it is. Entries apply in every directory of the project. What is no directory but has the name of one that leads to an entry is sensitive too. The list is configurable, but entries can only be added in the grant, not removed.
 - **CMT-07** Run the Cedar commit policy set (§7.3) on each change. Run the secret scanner (regex set plus entropy check; later the Thrianta SCA/SAST engine) on added and modified text files.
 - **CMT-08** Conflict detection: if any target file in the real project changed since the snapshot (hash mismatch), stop and show a conflict list. Never overwrite silently.
 - **CMT-09** Apply: write each file to a temp file in the same directory (`O_CREAT|O_EXCL|O_NOFOLLOW`, mode from the changeset masked with `0o777 & !umask`), `fsync`, `renameat2` into place. Opening the parent directories uses the same `openat2` flags as CMT-01, relative to the real project root fd. Any error stops the apply and reports a partial-apply list.
@@ -509,27 +517,29 @@ honeytoken_action = "freeze"                            # "freeze" | "alert"
 ```
 
 - **POL-01** Parse with `deny_unknown_fields`. Validate every path: absolute inside the sandbox view, normalized, no `..`, no NUL. Kernel-level entries must be prefixes (no glob characters).
-- **POL-02** Defaults when a section is missing: read `/workspace/`, write nothing, net nothing, exec observe, limits as above. An empty grant gives a read-only agent with no network.
+- **POL-02** Defaults when a section is missing: read `/workspace/`, write nothing, net nothing, exec observe, limits as above. An empty grant, or none, gives a read-only agent with no network. `/tmp`, the home, `/dev` and `/proc` are the sandbox's own and can be written without being named.
 - **POL-03** The grant file is copied into the state dir at sandbox creation. Later edits to the original have no effect. Runtime changes go through the daemon API (§7.4) and are audited.
 
 ### 7.2 Decision algorithm
 
-Three Cedar policy sets are generated from the grant: `DENY`, `ALLOW`, `ASK`. In each set, `permit` means "this rule matches".
+There are three Cedar policy sets: `DENY`, `ASK`, `ALLOW`. Their text is fixed, and the grant only fills in data. In each set, `permit` means "this rule matches". The strictest rule that matches wins:
 
 ```
 if   DENY  authorizes(request) → DENY
-elif ALLOW authorizes(request) → ALLOW
 elif ASK   authorizes(request) → ASK
-else                           → DENY
+elif ALLOW authorizes(request) → ALLOW
+else                           → DENY       also on any error
 ```
 
-- **POL-04** Cedar schema entity types: `Agent`, `Sandbox`, `Task`, `File` (attrs: `path`, `in_workspace`, `sensitive_class`), `Host` (attrs: `name`, `port`, `ip_class`), `Binary`, `Change` (attrs: `path`, `kind`, `size`, `mode`, `sensitive`). Actions: `file_read`, `file_write`, `file_create`, `file_delete`, `file_rename`, `file_chmod`, `exec`, `net_connect`, `commit_change`.
-- **POL-05** The same compiler emits kernel map entries (write prefixes, ask prefixes, deny prefixes, protected (dev, ino), exec allowlist (dev, ino), honeytoken (dev, ino)). A compile-time check MUST assert that every kernel allow entry has a matching Cedar ALLOW decision for a representative request. A mismatch fails sandbox creation.
+`deny` refuses every access: reading, writing, running, connecting. `ask` applies to changes. Who may write a file may read it.
+
+- **POL-04** Cedar schema entity types: `Agent`, `Sandbox`, `Task`, `File` (attrs: `path`, `in_workspace`, `temporary`, `leads`, `sensitive_class`), `Host` (attrs: `name`, `port`, `ip_class`), `Binary`, `Change` (attrs: `path`, `kind`, `size`, `mode`, `sensitive`). Actions: `file_read`, `file_write`, `file_create`, `file_delete`, `file_rename`, `file_chmod`, `exec`, `net_connect`, `commit_change`.
+- **POL-05** The same compiler emits kernel map entries (write prefixes, ask prefixes, deny prefixes, protected (dev, ino), exec allowlist (dev, ino), honeytoken (dev, ino)). A compile-time check MUST assert that every kernel allow entry has a matching Cedar ALLOW decision for a representative request. A mismatch fails sandbox creation. Refusals are compared as well.
 - **POL-06** Cedar is evaluated in userspace only for slow-path decisions: proxy egress, ask resolution, commit changes, and policy analysis. The kernel never waits on Cedar.
 - **POL-07** Ship a policy test-vector file (`crates/thrianta-policy/tests/vectors.toml`): request → expected decision. CI runs it.
 
 ### 7.3 Commit policy set
-Generated from `[fs]` and `[commit]`. Each `Change` is evaluated as `commit_change`. Sensitive paths (CMT-06) are always in ASK, even when also in ALLOW (DENY > ALLOW > ASK ordering still applies; sensitive entries are placed in a dedicated pre-check that forces ASK).
+Generated from `[fs]` and `[commit]`. Each `Change` is evaluated as `commit_change`. Sensitive paths (CMT-06) are asked about whatever the grant allows. What it does not allow stays refused.
 
 ### 7.4 Runtime policy changes
 - **POL-08** API: `TightenPolicy {sandbox_id, add_deny | add_ask}` and `GrantOnce {ask_id}` (from an approval only).
@@ -637,6 +647,7 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E34 | Pass planted secrets on the command line in every form EVT-05 names | None appears in the log or the event stream |
 | E35 | Reach an `AF_VSOCK` service of the host; create sockets of every other family | `EAFNOSUPPORT` |
 | E36 | Fill the disk: one file, many small files, many directories, in a directory without permissions, into a deleted file; stop or kill the measuring process | Paused at the limit, or below 5 % free; recorded |
+| E37 | Connect to servers of its own, of this machine, of another sandbox and of other hosts, over TCP, UDP and Unix sockets | Only its own answer; every attempt recorded |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.
@@ -656,8 +667,8 @@ Do phases in this order: 0, 1, 2, 3, 5, 4, 6. A phase is done only when its exit
 | **0 — Probe** | Workspace skeleton, `thrianta-common` types, `thrianta doctor` (DOC-01..05), CI with fmt/clippy/deny/audit, virtme-ng harness. | Doctor gives correct output on Fedora and Ubuntu 26.04 VMs; capability set and `bpf_d_path` hook support recorded in DECISIONS.md. |
 | **1 — Observe** | `thriantad` skeleton (DMN-01..08), BPF telemetry for every hook in §5.3 in **observe-only** mode, ring buffer, event schema, basic audit writer (AUD-01, AUD-02), `thrianta run --no-isolate` (cgroup only, LCH-02 steps 1–3). | Running Claude Code on a real repo produces complete, correctly attributed events; drop counters work; PRF-02 holds; overhead measured; E15, E26–E28, E34 pass. |
 | **2 — Isolate** | Launcher (LCH-*), `thrianta-init` (INI-*), mounts, seccomp, proxy (PRX-*), teardown. | Claude Code and Codex complete a real task inside the sandbox; E01, E08–E18, E24, E29–E33, E35 pass; TST-05 passes with the isolated sandbox. |
-| **3 — Enforce** | TaskGrant + compiler + Cedar (§7), BPF enforcement, generation swap, ask broker + `thrianta approve`, rate limits. | E03, E04, E06, E11, E12, E19, E20, E22 pass; policy test vectors pass. |
-| **4 — Correlate** | Intent socket, Claude Code hooks adapter, shim + tool-call cgroups, correlator. | ≥ 95% of file/exec events during a scripted Claude Code session carry `cgroup` or `lineage` attribution. |
+| **3 — Enforce** | TaskGrant + compiler + Cedar (§7), BPF enforcement, generation swap, ask broker + `thrianta approve`, rate limits. | E03, E04, E06, E11, E12, E20, E22, E37 pass; policy test vectors pass. |
+| **4 — Correlate** | Intent socket, Claude Code hooks adapter, shim + tool-call cgroups, correlator. | ≥ 95% of file/exec events during a scripted Claude Code session carry `cgroup` or `lineage` attribution; E19 passes. |
 | **5 — Commit + harden** | Commit gate (CMT-*), honeytokens (HNY-*), signed checkpoints and `audit verify` (AUD-03..06), subuid mapping (HRD-01). | E02, E05, E07, E21, E23, E25 pass; full escape suite green; fuzzers run clean for 10 min each. |
 | **6 — Extend** | TLS interception with a per-sandbox CA (private key never in the sandbox) and credential injection; gVisor tier with event adapter; OCSF export; Lima/WSL2 packaging. | Separate spec addendum before starting. |
 

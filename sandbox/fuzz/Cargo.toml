@@ -13,6 +13,7 @@ httparse = "1.10"
 libfuzzer-sys = "0.4"
 serde_json = "1"
 thrianta-common = { path = "../crates/thrianta-common" }
+thrianta-policy = { path = "../crates/thrianta-policy" }
 thrianta-proxy = { path = "../crates/thrianta-proxy" }
 
 [[bin]]
@@ -60,6 +61,13 @@ bench = false
 [[bin]]
 name = "proxy"
 path = "fuzz_targets/proxy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy"
+path = "fuzz_targets/policy.rs"
 test = false
 doc = false
 bench = false

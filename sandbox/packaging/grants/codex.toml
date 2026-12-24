@@ -6,6 +6,16 @@ version = 1
 description = ""
 agent = "codex"
 
+[fs]
+# These three are checked, but not enforced yet. See the README.
+# Everything in its copy of the project. Your project itself is never touched.
+write = ["/workspace/"]
+# Git runs commands that are named in this file.
+ask = ["/workspace/.git/config"]
+# Not to be read, changed or run. If your project has hooks of its own, the agent
+# commits with `git commit --no-verify`.
+deny = ["/workspace/.git/hooks/"]
+
 [net]
 # The first is all it needs. Add what the task needs, for example:
 #   "registry.npmjs.org:443", "github.com:443"
