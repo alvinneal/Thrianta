@@ -9,14 +9,13 @@ use crate::{
 use std::{
     io,
     os::fd::OwnedFd,
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, Mutex, atomic::Ordering},
 };
 use thrianta_bpf::BpfError;
 use thrianta_common::{
     event::{EventClass, Severity},
-    grant::{GrantError, TaskGrant},
+    grant::{GrantError, Net, TaskGrant},
     id::{SandboxId, TaskId},
-    ipc::Response,
 };
 use thrianta_sys::pidfd::PidFd;
 
@@ -53,7 +52,7 @@ pub fn create(
     peer_uid: u32,
     grant: &str,
     pidfd: Option<OwnedFd>,
-) -> Result<Response, CreateError> {
+) -> Result<(Arc<Sandbox>, Net), CreateError> {
     if peer_uid == 0 {
         return Err(CreateError::Root);
     }
@@ -96,6 +95,8 @@ pub fn create(
         agent: Some(stub),
         placed: false.into(),
         kill: false.into(),
+        ending: false.into(),
+        proxy: Mutex::default(),
     });
     match shared.sandboxes.insert(sandbox.clone()) {
         Ok(true) => {}
@@ -123,10 +124,7 @@ pub fn create(
     }
     sandbox.placed.store(true, Ordering::Release);
     placed?;
-    Ok(Response::Created {
-        sandbox_id,
-        cgroup: cgroup.name,
-    })
+    Ok((sandbox, grant.net))
 }
 
 fn place_agent(s: &Sandbox, peer_pid: u32, peer_uid: u32) -> Result<(), Refusal> {

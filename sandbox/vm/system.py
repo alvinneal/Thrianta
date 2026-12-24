@@ -237,14 +237,69 @@ print("certificates:", max(c.cert_store_stats()["x509_ca"], len(by_name)))""")
     check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
 
 
+def network():
+    """The proxy as systemd starts it, with real name lookups, and what a restart does to it."""
+    internet = subprocess.Popen(["sudo", "python3", "-I", f"{T}/src/tests/vm/src/internet.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    check("the test network is up", internet.stdout.readline() == "ready\n")
+    grant = os.path.expanduser("~/network.toml")
+    open(grant, "w").write("""version = 1
+[task]
+description = ""
+agent = "test"
+[net]
+allow_hosts = ["good.example:443", "good.example:80", "rebind.example:8443", "own.example:8443", "loop.example:8443"]
+""")
+    log = lambda: root("journalctl", "-u", "thriantad", "-u", "thrianta-proxy@*", "-u", "thrianta-proxy.socket", "--no-pager", "-n", "40")[1]
+    asked = "good.example:443 other.example:443 own.example:8443 loop.example:8443 169.254.169.254:80"
+    p = subprocess.Popen(["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/network.py").read(), asked, "stay"],
+                         cwd=PROJECT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    line = p.stdout.readline()
+    check("the agent reaches the proxy", line.startswith("{"), "" if line else p.communicate()[1] + log())
+    r = json.loads(line)
+    got = [v[:3] for v in r["tunnels"].values()]
+    check("only what the grant names can be reached", got == ["200", "403", "403", "403", "403"], r["tunnels"])
+    check("there is no other way out", {v for k, v in r["direct"].items() if "1.1.1.1" in k or "2606" in k or "8.8.8.8" in k} == {"ENETUNREACH"}, r["direct"])
+    check("this machine cannot be reached, whatever a name leads to", "THIS-MACHINE" not in line and {v[:3] for v in r["rebind"]} == {"200", "403"}, r["rebind"])
+    check("much data passes unchanged, and 64 connections at once", r["large"] is True and r["at once"] == 64, [r["large"], r["at once"]])
+
+    pids = root("pgrep", "-u", "thrianta-proxy")[1].split()
+    status = root("cat", f"/proc/{pids[0]}/status")[1] if pids else ""
+    find = lambda key: re.search(rf"^{key}:\s*(\S+)", status, re.M)[1]
+    check("one proxy, without privileges", len(pids) == 1 and int(find("CapBnd"), 16) == int(find("CapEff"), 16) == 0 and find("Seccomp") == "2" and find("NoNewPrivs") == "1", [pids, status])
+    check("only root can start one", root("stat", "-c", "%a %U", "/run/thrianta-proxy.sock")[1] == "600 root")
+
+    def again():
+        p.stdin.write("good.example:443\n"); p.stdin.flush()
+        return p.stdout.readline()
+    for how, args in (("restarted", ("systemctl", "restart", "thriantad")), ("killed", ("systemctl", "kill", "-s", "KILL", "thriantad"))):
+        count = len(events())
+        root(*args)
+        check(f"the network survives when the daemon is {how}", "200 INTERNET" in again() and root("pgrep", "-u", "thrianta-proxy")[1].split() == pids, log())
+        new = lambda: [e for e in events()[count:] if e["class"] == "net.egress"]
+        check("and is still recorded", wait(new), log())
+        wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
+    root("systemctl", "stop", "thriantad")
+    out = again()
+    check("without a daemon, nothing gets out", "200" not in out, out)
+    root("systemctl", "start", "thriantad")
+    wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
+    p.stdin.close()
+    check("the agent ends", p.wait(20) == 0, log())
+    check("and its proxy with it", wait(lambda: not root("pgrep", "-u", "thrianta-proxy")[1]), log())
+    check("no failed service is left", sh("systemctl", "--failed", "--no-legend", "--plain")[1] == "", sh("systemctl", "--failed")[1])
+    internet.stdin.close(); internet.wait(20)
+    new = denials()[int(open(f"{T}/refused-before").read()):]
+    check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
+
+
 def remove():
     code, out = root("sh", f"{T}/src/packaging/install.sh", "remove")
     check("remove", code == 0, out)
-    left = [p for p in (PROGRAM, "/etc/systemd/system/thriantad.service",
-                        "/etc/apparmor.d/thrianta-sandbox") if os.path.exists(p)]
+    left = [p for p in (PROGRAM, "/etc/apparmor.d/thrianta-sandbox", "/run/thrianta-proxy.sock") if os.path.exists(p)]
+    left += [f for f in os.listdir("/etc/systemd/system") if "thrianta" in f]
     left += [l for l in root("ls", "/sys/fs/bpf")[1].split() if "thrianta" in l]
     check("nothing is left but the log", not left and root("test", "-d", "/var/lib/thrianta/audit")[0] == 0, left)
 
 
-{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "remove": remove}[sys.argv[1]]()
+{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "network": network, "remove": remove}[sys.argv[1]]()
 sys.exit(1 if failed else 0)

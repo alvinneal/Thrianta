@@ -81,6 +81,11 @@ pub enum Request {
     CreateSandbox {
         grant: String,
     },
+    /// Comes with the listener of LCH-15, on the connection that created the
+    /// sandbox. The answer means that its proxy is running (DMN-17).
+    SetListener {
+        sandbox_id: SandboxId,
+    },
     ListSandboxes {},
     KillSandbox {
         sandbox_id: SandboxId,

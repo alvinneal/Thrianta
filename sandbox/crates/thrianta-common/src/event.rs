@@ -165,10 +165,23 @@ pub enum Target {
         host: Option<RawBytes>,
         port: u16,
         ip: Option<IpAddr>,
+        /// PRX-06: set in a second event, when the connection has ended.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended: Option<Traffic>,
     },
     Other {
         detail: RawBytes,
     },
+}
+
+/// What went through a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Traffic {
+    /// From the sandbox.
+    pub bytes_up: u64,
+    pub bytes_down: u64,
+    pub duration_ms: u64,
 }
 
 macro_rules! classes {

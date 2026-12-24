@@ -101,6 +101,8 @@ fn grant(extra: &str) -> &'static str {
 
 /// Every entry of LCH-05, as far as this machine can have it.
 fn the_view() {
+    const PROXY: &str = "http://127.0.0.1:3128";
+    const LOCAL: &str = "localhost,127.0.0.1,::1";
     let d = Daemon::start();
     plant();
     let sockets = [
@@ -254,7 +256,9 @@ fn the_view() {
     assert_eq!(
         r["env"],
         json!({"HOME": "/home/agent", "USER": "agent", "LOGNAME": "agent",
-               "PATH": "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin"})
+               "PATH": "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin",
+               "HTTP_PROXY": PROXY, "HTTPS_PROXY": PROXY, "NO_PROXY": LOCAL,
+               "http_proxy": PROXY, "https_proxy": PROXY, "no_proxy": LOCAL})
     );
     let open: Vec<_> = r["fds"].as_object().unwrap().keys().collect();
     assert_eq!(open, ["0", "1", "2"], "{}", r["fds"]);

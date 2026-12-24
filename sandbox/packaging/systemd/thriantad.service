@@ -3,6 +3,8 @@
 Description=Thrianta sandbox daemon
 Documentation=https://github.com/alvinneal/Thrianta
 RequiresMountsFor=/sys/fs/bpf /sys/fs/cgroup /var/lib/thrianta
+Wants=thrianta-proxy.socket
+After=thrianta-proxy.socket
 
 [Service]
 Type=exec
@@ -12,6 +14,10 @@ ExecStartPre=+/usr/bin/mkdir -p /sys/fs/cgroup/thrianta.slice
 ExecStart=/usr/bin/thrianta-sandbox daemon
 Restart=on-failure
 RestartSec=1
+# DMN-03: systemd holds the connections to the proxies while the daemon
+# restarts, so running sandboxes keep their network.
+NotifyAccess=main
+FileDescriptorStoreMax=256
 
 # DMN-05: the control socket gets this group. Its members may create sandboxes.
 User=root

@@ -1,0 +1,19 @@
+# Installed by packaging/install.sh. The daemon connects here once for each
+# sandbox, and systemd starts a proxy for it (DMN-17). So the daemon needs no
+# privilege to run something as another user.
+[Unit]
+Description=Thrianta sandbox proxies
+Documentation=https://github.com/alvinneal/Thrianta
+
+[Socket]
+ListenSequentialPacket=/run/thrianta-proxy.sock
+# Only root, which the daemon is.
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+Accept=yes
+MaxConnections=256
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

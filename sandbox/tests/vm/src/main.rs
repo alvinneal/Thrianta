@@ -5,6 +5,7 @@ mod copies;
 mod daemon;
 mod isolate;
 mod lockdown;
+mod network;
 mod observe;
 
 use libbpf_rs::MapCore as _;
@@ -19,8 +20,11 @@ const MARKER: &str = "thrianta.vmtest=1";
 const USER: &str = "1000";
 
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("__hostile") {
-        return daemon::hostile();
+    match std::env::args().nth(1).as_deref() {
+        Some("__hostile") => return daemon::hostile(),
+        Some("__proxy-host") => return network::proxy_host(),
+        Some("__listener") => return network::listener_attacks(),
+        _ => {}
     }
     let cmdline = fs::read_to_string("/proc/cmdline").unwrap_or_default();
     if !cmdline.split_whitespace().any(|w| w == MARKER) {
@@ -62,6 +66,7 @@ fn main() -> ExitCode {
             .chain(lockdown::TESTS)
             .chain(isolate::TESTS)
             .chain(copies::TESTS)
+            .chain(network::TESTS)
             .copied()
             .collect()
     } else {
@@ -127,6 +132,7 @@ fn prepare(cli: &str) {
         fs::create_dir(format!("{dir}/home")).unwrap();
         run("chown", &["1000:1000", &format!("{dir}/home")]);
     }
+    network::start_proxy_host();
 }
 
 fn mounted(path: &str) -> bool {

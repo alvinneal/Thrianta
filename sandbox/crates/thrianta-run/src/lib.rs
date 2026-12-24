@@ -31,6 +31,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::File,
     io::{self, Read as _},
+    net::TcpListener,
     os::{
         fd::{AsFd as _, OwnedFd},
         unix::{net::UnixStream, process::CommandExt as _},
@@ -48,7 +49,7 @@ use thrianta_common::{
 use thrianta_sys::{
     self as sys, caps,
     fdstream::FdStream,
-    mnt, ns,
+    mnt, net, ns,
     pidfd::PidFd,
     seccomp::Refusals,
     stub::{self, Channel, Stub},
@@ -64,6 +65,8 @@ const TERMINAL: u8 = b'T';
 const PIPES: [u8; 3] = *b"012";
 /// All of them were sent and are in use.
 const READY: u8 = b'R';
+/// The proxy's listener (LCH-15). The stub waits until a proxy has it.
+const LISTENER: u8 = b'L';
 /// A program was refused a user namespace (INI-05).
 const NAMESPACE: u8 = b'N';
 
@@ -77,6 +80,10 @@ pub enum RunError {
     Refused(&'static str),
     #[error("unexpected answer from the daemon")]
     Unexpected,
+    #[error(
+        "cannot connect the sandbox to its proxy: {0}. Is thrianta-proxy.socket running? See: systemctl status thrianta-proxy.socket"
+    )]
+    Network(Box<RunError>),
     #[error("protocol: {0}")]
     Ipc(#[from] IpcError),
     #[error("grant: {0}")]
@@ -153,13 +160,13 @@ fn prepare(grant: &str) -> Result<TaskGrant, RunError> {
 }
 
 /// LCH-02, step 2: asks the daemon to put the stub into a sandbox.
-fn create(stub: &Stub, grant: &str) -> Result<(SandboxId, String), RunError> {
+fn create(client: &mut Client, stub: &Stub, grant: &str) -> Result<(SandboxId, String), RunError> {
     // The stub is our child and not waited for, so its pid is still its own.
     let pidfd = PidFd::open(stub.pid()).map_err(io::Error::from)?;
     let request = Request::CreateSandbox {
         grant: grant.to_owned(),
     };
-    match Client::connect()?.request(&request, Some(pidfd.as_fd()))? {
+    match client.request(&request, Some(pidfd.as_fd()))? {
         Response::Created { sandbox_id, cgroup } => Ok((sandbox_id, cgroup)),
         _ => Err(RunError::Unexpected),
     }
@@ -234,7 +241,8 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
         environment: environment(&grant, &home, std::env::vars_os()),
     };
     let mut stub = stub::fork_stub(|message, channel| plan.stub(message, channel))?;
-    let (sandbox_id, cgroup) = create(&stub, &task.grant)?;
+    let mut client = Client::connect()?;
+    let (sandbox_id, cgroup) = create(&mut client, &stub, &task.grant)?;
     state.name(sandbox_id)?;
     eprintln!("thrianta-sandbox: sandbox {sandbox_id}");
     let pidfd = PidFd::open(stub.pid()).map_err(io::Error::from)?;
@@ -243,6 +251,14 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
     let mut ends = Ends::default();
     let stopped = loop {
         match stub.receive()? {
+            Some((LISTENER, Some(fd))) => {
+                // LCH-15. If this fails, the stub never starts the agent.
+                let request = Request::SetListener { sandbox_id };
+                client
+                    .request(&request, Some(fd.as_fd()))
+                    .map_err(|e| RunError::Network(Box::new(e)))?;
+                stub.go_on()?;
+            }
             Some((TERMINAL, fd @ Some(_))) => ends.terminal = fd,
             Some((READY, None)) => break relay::relay(ends, &pidfd)?,
             Some((n, fd @ Some(_))) => {
@@ -404,7 +420,7 @@ struct Plan<'a> {
 impl Plan<'_> {
     /// LCH-02, step 5, in the stub.
     fn stub(&self, message: &[u8], mut channel: Channel) -> u8 {
-        let start = || -> io::Result<_> {
+        let mut start = || -> io::Result<_> {
             let text = std::str::from_utf8(message).map_err(io::Error::other)?;
             let (cgroup, id) = text.split_once(' ').ok_or(io::ErrorKind::InvalidData)?;
             in_cgroup(cgroup.as_bytes())?;
@@ -416,11 +432,16 @@ impl Plan<'_> {
                 ns::no_more_user_namespaces()?;
             }
             ns::set_hostname("sandbox")?;
+            // LCH-15. This copy is closed here, and the launcher closes its
+            // own, so no process in the sandbox ever has one.
+            net::loopback_up()?;
+            channel.send(LISTENER, TcpListener::bind(net::PROXY_ADDRESS)?.as_fd())?;
+            channel.wait()?;
             Ok(self.base.join(id.to_string()))
         };
         let state = match start() {
             Ok(s) => s,
-            Err(e) => return refuse(&format_args!("cannot create the namespaces: {e}")),
+            Err(e) => return refuse(&format_args!("cannot set up the sandbox: {e}")),
         };
         let mut start = || -> io::Result<u8> {
             let (ours, theirs) = UnixStream::pair()?;
@@ -557,6 +578,16 @@ fn refuse_namespaces(first: Pid, from_init: UnixStream, channel: &mut Channel) -
     }
 }
 
+/// Where programs look for a proxy. There is no agreement about the case.
+/// Servers that the agent starts itself are reached directly.
+fn proxy_variables() -> impl Iterator<Item = (&'static str, OsString)> {
+    let (ip, port) = net::PROXY_ADDRESS;
+    let proxy = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"];
+    let proxy = proxy.map(|n| (n, OsString::from(format!("http://{ip}:{port}"))));
+    let direct = ["NO_PROXY", "no_proxy"].map(|n| (n, "localhost,127.0.0.1,::1".into()));
+    proxy.into_iter().chain(direct)
+}
+
 /// Variables that pass without being named in the grant.
 const PASS: [&str; 3] = ["LANG", "TERM", "TZ"];
 
@@ -578,8 +609,10 @@ fn environment(
             search_path(&host_path, home, &grant.fs.extra_ro_binds),
         ),
     ]
+    .into_iter()
+    .chain(proxy_variables())
     .map(|(n, v): (&str, OsString)| (n.into(), v))
-    .into();
+    .collect();
     let passed = all.iter().filter(|(name, _)| {
         name.to_str()
             .is_some_and(|n| PASS.contains(&n) || grant.env.pass.iter().any(|p| p == n))
@@ -636,7 +669,7 @@ pub fn run_observed(grant: &str, command: &[OsString]) -> Result<u8, RunError> {
             126
         }
     })?;
-    let (sandbox_id, cgroup) = create(&stub, grant)?;
+    let (sandbox_id, cgroup) = create(&mut Client::connect()?, &stub, grant)?;
     eprintln!("thrianta-sandbox: sandbox {sandbox_id}: observed only, nothing is blocked");
     stub::ignore_terminal_signals();
     stub.release(&cgroup)?;
@@ -663,6 +696,7 @@ mod tests {
             ("DBUS_SESSION_BUS_ADDRESS", "v"),
             ("XDG_RUNTIME_DIR", "v"),
             ("TERMX", "v"),
+            ("https_proxy", "http://other:1"),
         ];
         environment(
             &grant,
@@ -699,10 +733,20 @@ mod tests {
             let e = environment_of(extra, "/usr/bin");
             e.into_iter().map(|(n, _)| n).collect()
         };
-        assert_eq!(names(""), ["HOME", "USER", "LOGNAME", "PATH", "TERM"]);
+        let own: Vec<_> = ["HOME", "USER", "LOGNAME", "PATH"]
+            .map(String::from)
+            .into_iter()
+            .chain(proxy_variables().map(|(n, _)| n.to_owned()))
+            .chain(["TERM".to_owned()])
+            .collect();
+        assert_eq!(names(""), own);
         let with = names("[env]\npass = [\"MY_KEY\", \"HOME\"]\n");
-        assert_eq!(with, ["HOME", "USER", "LOGNAME", "PATH", "TERM", "MY_KEY"]);
-        let e = environment_of("[env]\npass = [\"HOME\", \"PATH\"]\n", "/usr/bin");
+        assert_eq!(with, [own, vec!["MY_KEY".into()]].concat());
+        let e = environment_of(
+            "[env]\npass = [\"HOME\", \"PATH\", \"https_proxy\"]\n",
+            "/usr/bin",
+        );
+        assert!(e.contains(&("https_proxy".into(), "http://127.0.0.1:3128".into())));
         assert!(e.contains(&("HOME".into(), AGENT_HOME.into())), "{e:?}");
         assert!(e.contains(&("USER".into(), "agent".into())));
     }

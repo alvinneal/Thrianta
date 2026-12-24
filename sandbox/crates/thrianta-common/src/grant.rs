@@ -4,7 +4,7 @@
 //! has always been validated (POL-01). Defaults grant nothing (POL-02).
 
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, net::IpAddr, path::PathBuf};
+use std::{collections::BTreeSet, fmt, net::IpAddr, path::PathBuf};
 
 /// Larger files are rejected before parsing.
 pub const MAX_GRANT_BYTES: usize = 64 * 1024;
@@ -334,12 +334,52 @@ pub enum HostPattern {
     Ip(IpAddr),
 }
 
+impl fmt::Display for HostPattern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Exact(name) => f.write_str(name),
+            Self::Suffix(name) => write!(f, "*.{name}"),
+            Self::Ip(IpAddr::V4(ip)) => write!(f, "{ip}"),
+            Self::Ip(IpAddr::V6(ip)) => write!(f, "[{ip}]"),
+        }
+    }
+}
+
 /// `host:port` from `[net]` (PRX-03). Host names are lower case.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
-#[serde(try_from = "String")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct HostRule {
     pub host: HostPattern,
     pub port: u16,
+}
+
+impl fmt::Display for HostRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.host, self.port)
+    }
+}
+
+impl From<HostRule> for String {
+    fn from(r: HostRule) -> Self {
+        r.to_string()
+    }
+}
+
+impl HostRule {
+    /// Whether this rule allows `target`, which is one host and no wildcard.
+    #[must_use]
+    pub fn covers(&self, target: &Self) -> bool {
+        let host = match (&self.host, &target.host) {
+            (HostPattern::Exact(a), HostPattern::Exact(b)) => a == b,
+            (HostPattern::Suffix(a), HostPattern::Exact(b)) => b
+                .strip_suffix(a.as_str())
+                .is_some_and(|sub| sub.ends_with('.') && sub.len() > 1),
+            // 1.1.1.1 can also be written as ::ffff:1.1.1.1.
+            (HostPattern::Ip(a), HostPattern::Ip(b)) => a.to_canonical() == b.to_canonical(),
+            _ => false,
+        };
+        host && self.port == target.port
+    }
 }
 
 impl TryFrom<String> for HostRule {
@@ -724,5 +764,27 @@ mod tests {
             assert!(parse(&format!("[env]\npass = [\"{e}\"]")).is_err(), "{e}");
         }
         assert!(parse("[env]\npass = [\"A\",\"A\"]").is_err());
+    }
+
+    #[test]
+    fn prx03_which_hosts_a_rule_covers() {
+        let rule = |s: &str| HostRule::try_from(s.to_owned()).unwrap();
+        for (r, t, yes) in [
+            ("a.example.org:443", "A.example.org:443", true),
+            ("a.example.org:443", "a.example.org:80", false),
+            ("a.example.org:443", "b.a.example.org:443", false),
+            ("*.example.org:443", "a.example.org:443", true),
+            ("*.example.org:443", "a.b.example.org:443", true),
+            ("*.example.org:443", "example.org:443", false),
+            ("*.example.org:443", "evilexample.org:443", false),
+            ("*.example.org:443", "a.example.org.evil.org:443", false),
+            ("*.example.org:443", "*.example.org:443", false),
+            ("1.1.1.1:443", "1.1.1.1:443", true),
+            ("1.1.1.1:443", "[::ffff:1.1.1.1]:443", true),
+            ("1.1.1.1:443", "1.1.1.2:443", false),
+        ] {
+            assert_eq!(rule(r).covers(&rule(t)), yes, "{r} {t}");
+            assert_eq!(rule(&rule(r).to_string()), rule(r));
+        }
     }
 }

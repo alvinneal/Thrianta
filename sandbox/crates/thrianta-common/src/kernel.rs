@@ -269,6 +269,7 @@ fn net(r: &Reader<'_>) -> Result<Target, BadRecord> {
         host: None,
         port,
         ip: Some(ip),
+        ended: None,
     })
 }
 
@@ -404,7 +405,8 @@ mod tests {
             Target::Net {
                 host: None,
                 port: 443,
-                ip: Some("1.1.1.1".parse().unwrap())
+                ip: Some("1.1.1.1".parse().unwrap()),
+                ended: None,
             }
         );
         r[56..58].copy_from_slice(&1u16.to_ne_bytes());

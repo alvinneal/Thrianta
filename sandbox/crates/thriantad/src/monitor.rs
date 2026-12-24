@@ -5,6 +5,7 @@
 use crate::{
     Shared,
     log::{now, now_ns},
+    proxy,
     sandboxes::Sandbox,
 };
 use std::{
@@ -272,8 +273,9 @@ impl Monitor<'_> {
             since: Instant::now(),
             complained: false,
         });
-        let (why, slow) = (ending.why, ending.since.elapsed() >= SLOW_END);
-        let problem = match self.try_end(s, why, read) {
+        let (why, since) = (ending.why, ending.since);
+        let slow = since.elapsed() >= SLOW_END;
+        let problem = match self.try_end(s, why, since, read) {
             Ok(true) => {
                 self.ending.remove(&id);
                 return;
@@ -296,11 +298,15 @@ impl Monitor<'_> {
         &mut self,
         s: &Arc<Sandbox>,
         why: &str,
+        since: Instant,
         mut read: impl FnMut() -> (i32, Batch),
     ) -> Result<bool, Box<dyn std::error::Error>> {
         // Again on every call: nothing that joined since the last one stays.
         s.cgroup.kill()?;
         if s.cgroup.populated()? {
+            return Ok(false);
+        }
+        if !proxy::end(s, since) {
             return Ok(false);
         }
         let live = self.shared.sandboxes.all();

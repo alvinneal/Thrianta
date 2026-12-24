@@ -6,6 +6,8 @@ use crate::{
     create::{CreateError, create},
     log::lock,
     place::{ByPid as _, Handle, Proc},
+    proxy,
+    sandboxes::Sandbox,
 };
 use std::{
     collections::HashMap,
@@ -17,6 +19,7 @@ use std::{
 };
 use thrianta_common::{
     escape::escape_str,
+    grant::Net,
     ipc::{self, IpcError, PeerError, Request, Response, SandboxInfo},
 };
 use thrianta_sys::{fdstream::FdStream, pidfd::PidFd};
@@ -143,7 +146,7 @@ pub fn serve(listener: &UnixListener, shared: &Arc<Shared>) -> ! {
     }
 }
 
-fn connection(stream: UnixStream, shared: &Shared) -> Result<(), Box<dyn std::error::Error>> {
+fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn std::error::Error>> {
     stream.set_read_timeout(Some(IDLE))?;
     stream.set_write_timeout(Some(SEND))?;
     let peer = Peer::of(&stream)?;
@@ -159,6 +162,8 @@ fn connection(stream: UnixStream, shared: &Shared) -> Result<(), Box<dyn std::er
         )?;
         return Err(e.into());
     }
+    // DMN-17: only who created a sandbox may give it a network, and only once.
+    let mut without_network: Option<(Arc<Sandbox>, Net)> = None;
     loop {
         let body = match ipc::read_frame(&mut stream) {
             Ok(Some(b)) => b,
@@ -218,7 +223,14 @@ fn connection(stream: UnixStream, shared: &Shared) -> Result<(), Box<dyn std::er
         }
         let answer = match request {
             Request::CreateSandbox { grant } => match create(shared, pid, peer.uid, &grant, fd) {
-                Ok(r) => r,
+                Ok(created) => {
+                    let answer = Response::Created {
+                        sandbox_id: created.0.meta.sandbox_id,
+                        cgroup: created.0.cgroup.name.clone(),
+                    };
+                    without_network = Some(created);
+                    answer
+                }
                 Err(e) => {
                     eprintln!(
                         "thriantad: sandbox for uid {}: {}",
@@ -232,6 +244,26 @@ fn connection(stream: UnixStream, shared: &Shared) -> Result<(), Box<dyn std::er
                     Response::Error { error }
                 }
             },
+            Request::SetListener { sandbox_id } => {
+                let of = without_network.take();
+                let of = of.filter(|(s, _)| s.meta.sandbox_id == sandbox_id);
+                match (of, fd) {
+                    (Some((sandbox, net)), Some(fd)) => {
+                        match proxy::start(shared, &sandbox, &net, fd) {
+                            Ok(()) => Response::Done {},
+                            Err(e) => {
+                                eprintln!("thriantad: network of sandbox {sandbox_id}: {e}");
+                                Response::Error {
+                                    error: PeerError::Denied,
+                                }
+                            }
+                        }
+                    }
+                    _ => Response::Error {
+                        error: PeerError::InvalidRequest,
+                    },
+                }
+            }
             other => simple(shared, &peer, &other),
         };
         reply(&mut stream, id, &answer)?;
@@ -275,7 +307,7 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
         Request::ResolveAsk { .. } => error(PeerError::NotFound),
         // Phase 3. Must not look as if it had been applied.
         Request::TightenPolicy { .. } => error(PeerError::Denied),
-        Request::CreateSandbox { .. } | Request::Subscribe { .. } => {
+        Request::CreateSandbox { .. } | Request::SetListener { .. } | Request::Subscribe { .. } => {
             error(PeerError::InvalidRequest)
         }
     }

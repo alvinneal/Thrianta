@@ -1,6 +1,11 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.6 · 24 Dec 2026 · Status: Phase 1 done, Phase 2 in progress
+Version 0.7 · 24 Dec 2026 · Status: Phase 1 done, Phase 2 in progress
+
+**Changes in 0.7** (found while building step 5; reasons: `docs/DECISIONS.md`)
+- DMN-17, PRX-01: systemd starts one proxy process for each sandbox, and keeps their connections while the daemon restarts.
+- LCH-15: the agent starts only after its proxy has said that it is ready. LCH-06: the proxy variables, in both spellings.
+- PRX-02 to PRX-06: exact rules for requests, addresses and records. Nothing of the agent leaves before the connection is recorded.
 
 **Changes in 0.6** (found while building step 3; reasons: `docs/DECISIONS.md`)
 - LCH-07, LCH-10: no descriptor of the user's enters the sandbox, not even a pipe or a file.
@@ -140,7 +145,7 @@ G1 read secrets outside scope · G2 write outside scope · G3 exfiltrate data ov
 | `thriantad` | root, systemd unit | Loads BPF, owns maps, creates cgroups, brokers asks, writes audit. |
 | `thrianta-run` | invoking user | Builds namespaces/mounts, spawns `thrianta-init` into the sandbox cgroup, runs commit. |
 | `thrianta-init` | inside sandbox | PID 1: hardening, seccomp, reaps zombies, execs the agent. |
-| `thrianta-proxy` | dedicated user `thrianta-proxy` | HTTP CONNECT/forward proxy; asks the daemon for egress decisions. |
+| `thrianta-proxy` | dedicated user `thrianta-proxy` | HTTP CONNECT/forward proxy; reports to the daemon. One process per sandbox. |
 | `thrianta` CLI | invoking user | `doctor`, `run`, `approve`, `sandbox ls|kill|commit|discard`, `audit verify`. |
 | BPF programs | kernel | Enforcement and telemetry. |
 
@@ -243,7 +248,11 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **DMN-16** Everything the sandbox controls (paths, argv, hostnames, tool names, intent text) MUST be escaped before display (§9.6).
 
 **Network**
-- **DMN-17** The daemon accepts the listener of LCH-15 once per sandbox, and only from the launcher that created it. It checks that it is a listening TCP socket on 127.0.0.1:3128 in another network namespace than its own (`SO_NETNS_COOKIE`), and passes it to the proxy together with the sandbox's id and network rules. When the sandbox ends, every copy is closed; the network namespace lives as long as one is open.
+- **DMN-17** The daemon accepts the listener of LCH-15 (`SetListener`) once per sandbox, and only on the connection that created the sandbox. It checks that it is a listening TCP socket on 127.0.0.1:3128 in another network namespace than its own (`SO_NETNS_COOKIE`).
+  - It then connects to `/run/thrianta-proxy.sock` (root only, mode 0600), for which systemd starts one proxy process (`Accept=yes`). So the daemon needs no privilege to run something as another user. It sends the listener, the sandbox's id and its network rules, closes its own copy, and waits for the proxy to be ready.
+  - systemd's descriptor store holds these connections while the daemon restarts (DMN-03).
+  - When the sandbox's processes are gone, the daemon closes the connection, waits up to 3 s for the last records, and the proxy ends. The network namespace lives for as long as a copy of the listener is open.
+  - If a proxy ends early, its sandbox has no network any more, and this is recorded. It is not started again.
 
 ### 5.3 BPF programs
 
@@ -303,7 +312,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 | extra ro binds | from the grant (`~/.cargo/bin`, `~/.nvm/...`), `~` becomes `/home/agent`. Directories as a read-only overlay, so that sockets in them lead nowhere; single regular files as a bind; nothing else | ro, nosuid, nodev |
 
 - **LCH-05** MUST NOT mount `/sys`, the host `/proc`, the host home directory, `/run/user/<uid>`, the D-Bus socket, the Docker/Podman socket, the SSH agent socket, the GPG agent socket, `thriantad.sock`, `/tmp/.X11-unix`, `/run/podman`, `/var/run/libvirt`, containerd sockets, `~/.kube`, `~/.docker`, or the devices `/dev/kvm`, `/dev/dri`, `/dev/input`, `/dev/snd` and `/dev/fuse`. A test checks the full list (E30). A project or an extra bind that would show one of them, or a directory that contains one, is refused. This is checked by identity (device and inode) on the very descriptor that is mounted, so that no symlink or second name helps.
-- **LCH-06** Environment is cleared and rebuilt from an allowlist: `PATH HOME=/home/agent USER LANG TERM TZ HTTP_PROXY HTTPS_PROXY NO_PROXY` plus variables declared in the grant. `SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`, `*_TOKEN`, `*_KEY`, `*_SECRET` are never forwarded unless named explicitly in the grant (and then logged).
+- **LCH-06** Environment is cleared and rebuilt from an allowlist: `PATH HOME=/home/agent USER LANG TERM TZ`, `HTTP_PROXY HTTPS_PROXY NO_PROXY` in upper and lower case, plus variables declared in the grant, which cannot replace those that are set here. `SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`, `*_TOKEN`, `*_KEY`, `*_SECRET` are never forwarded unless named explicitly in the grant (and then logged).
 - **LCH-07** No descriptor of the user's enters the sandbox: through `/proc/self/fd/0`, the agent could open a file again for writing that it was given for reading. Its 0 to 2 are its own terminal (LCH-10) or its own pipes, and the launcher copies the bytes. `close_range(3, ~0, CLOEXEC)` before exec; init closes the one descriptor it needs (INI-05) before it starts the agent.
 - **LCH-08** Snapshot, the best that the file system can do:
   - The project is a btrfs subvolume without others inside: a read-only snapshot.
@@ -317,7 +326,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **LCH-12** `thrianta-sandbox diff ID` lists what changed in `upper/`, and `diff` the sandboxes that left changes. Read-only: it opens files as CMT-01 does, escapes everything it prints, and never applies anything. What cannot be read becomes a line of its own and never ends the list. `thrianta-sandbox discard ID` removes a sandbox that has ended.
 - **LCH-13** The agent command is looked up inside the new root after `pivot_root`, never on the host.
 - **LCH-14** Where AppArmor restricts user namespaces (Ubuntu), a profile for `thrianta-sandbox` is installed with the package. This is documented as an installation step. The launcher only reports that it is missing.
-- **LCH-15** Right after it created the network namespace, the stub brings up `lo`, listens on 127.0.0.1:3128 and sends the listener to the daemon through the launcher. It closes its own copy before PID 1 is started, so no process in the sandbox ever holds it. If any of this fails, the sandbox does not start.
+- **LCH-15** Right after it created the network namespace, the stub brings up `lo`, listens on 127.0.0.1:3128 and sends the listener to the daemon through the launcher. It closes its own copy and waits until the daemon says that the proxy is ready; only then PID 1 is started. So no process in the sandbox ever holds the listener. If any of this fails, the agent does not start.
 - **LCH-16** `nested_userns` is off by default. When a grant enables it, the launcher prints a warning before the agent starts: the agent can then reach much more kernel code, such as mounting and network configuration, where most sandbox escapes were found.
 - **LCH-17** A crash in the sandbox MUST NOT start the host's crash handler, which runs as root. `RLIMIT_CORE` is 1, which the kernel takes as "no dump" also when the handler is a program; INI-03 keeps the agent from lowering it. A handler on a socket (`core_pattern` with `@`, Linux 6.16 and later) is contacted in spite of that. The launcher says so, `doctor` names the fix (DOC-07), and phase 3 denies the connection with a BPF rule.
 
@@ -347,12 +356,12 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 
 ### 5.6 `thrianta-proxy`
 
-- **PRX-01** Runs as system user `thrianta-proxy`, no capabilities. Accepts connections only from the listener of LCH-15, which it gets from the daemon. The listener tells which sandbox a connection belongs to. Its own connections leave through the host's network.
-- **PRX-02** Supports `CONNECT host:port` and absolute-URI HTTP requests. Max request line + headers 16 KiB. Header parsing uses a maintained crate (`httparse`). Malformed → 400 and close.
-- **PRX-03** Decision per (sandbox, host, port). `allow_hosts` entries are exact hostnames or `*.suffix` with port. IP literals are denied unless listed explicitly. Unlisted → ask through the daemon (the connection is held until decided or timed out).
-- **PRX-04** The proxy resolves DNS itself. After resolving, it rejects loopback, link-local, RFC 1918, CGNAT, multicast and metadata addresses (169.254.169.254, fd00:ec2::254), unless the grant explicitly allows a private host. It connects to the IP it checked (no second lookup).
-- **PRX-05** Limits per sandbox: concurrent connections (default 64), idle timeout (300 s). Bytes up/down are recorded per connection.
-- **PRX-06** Every connection produces a `net.egress` event: host, port, resolved IP, decision, bytes, duration.
+- **PRX-01** One process per sandbox, as system user `thrianta-proxy`, without capabilities, not traceable, and with the restrictions in `packaging/systemd/thrianta-proxy@.service`. It refuses to run with privileges, or if it was not started by root. Accepts connections only from the listener of LCH-15, which it gets from the daemon and checks again. Its own connections leave through the host's network.
+- **PRX-02** Supports `CONNECT host:port` and absolute-URI HTTP requests. Max request line + headers 16 KiB, within 30 s. Header parsing uses a maintained crate (`httparse`). Malformed → 400 and close. A plain request is rebuilt from what was understood, with the checked host as its `Host`, without headers meant for the proxy, and with `Connection: close`: one request per connection. A body with an ambiguous length is refused.
+- **PRX-03** Decision per (sandbox, host, port). `allow_hosts` entries are exact hostnames or `*.suffix` with port. IP literals are denied unless listed explicitly, and unusual spellings of them always. Unlisted → 403, without looking up the name, and from phase 3 on: ask through the daemon (the connection is held until decided or timed out).
+- **PRX-04** The proxy resolves DNS itself. After resolving, it rejects every address that is not public: loopback, link-local, RFC 1918, CGNAT, multicast, reserved, metadata addresses (169.254.169.254, fd00:ec2::254, 168.63.129.16), IPv6 forms that contain such an IPv4 address, and the public addresses of the host itself. Exception: the host is in `allow_hosts` and also in `allow_private`. It connects to the IP it checked (no second lookup).
+- **PRX-05** Limits per sandbox: 64 concurrent connections (more wait), idle timeout 300 s, and after a burst of 200 at most 50 new connections per second, as each is written to the log. Bytes up/down are recorded per connection.
+- **PRX-06** Every connection produces a `net.egress` event: host, port, resolved IP, decision, and the entry of the grant that decided. The proxy passes on nothing before the daemon has recorded it; without an answer in 10 s it refuses (503). When an allowed connection ends, a second event adds bytes and duration. The names of hosts that are denied are recorded too.
 
 ### 5.7 Policy engine — see §7.
 

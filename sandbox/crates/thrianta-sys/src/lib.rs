@@ -9,6 +9,7 @@ pub mod btrfs;
 pub mod caps;
 pub mod fdstream;
 pub mod mnt;
+pub mod net;
 pub mod ns;
 pub mod pidfd;
 pub mod seccomp;

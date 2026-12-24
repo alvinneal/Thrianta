@@ -109,6 +109,9 @@ impl Daemon {
         );
         assert!(as_root(&["ls"]).status.success());
     }
+    pub fn log(&self) -> String {
+        fs::read_to_string(LOG).unwrap()
+    }
     pub fn crash(self) {
         drop(self); // SIGKILL
     }

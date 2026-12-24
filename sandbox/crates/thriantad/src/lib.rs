@@ -13,8 +13,10 @@ mod create;
 mod log;
 mod monitor;
 mod place;
+mod proxy;
 mod sandboxes;
 mod server;
+mod store;
 
 use argv::ArgvKey;
 use cgroup::Slice;
@@ -26,17 +28,23 @@ use std::{
     ffi::OsString,
     fs::{self, DirBuilder, File, OpenOptions},
     io,
-    os::unix::{
-        fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _},
-        net::UnixListener,
+    os::{
+        fd::OwnedFd,
+        unix::{
+            fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _},
+            net::UnixListener,
+        },
     },
     path::Path,
     process::ExitCode,
-    sync::Arc,
+    sync::{Arc, Mutex},
     thread,
 };
 use thrianta_bpf::observe::{Observer, Start};
-use thrianta_common::event::{EventClass, Severity};
+use thrianta_common::{
+    event::{EventClass, Severity},
+    id::SandboxId,
+};
 use thrianta_sys::stub::fork_stub;
 
 const STATE: &str = "/var/lib/thrianta";
@@ -73,6 +81,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
 }
 
 fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
+    let mut proxies = store::restored();
     // Until the threads start, this process must stay single-threaded: umask
     // is shared by all threads, and the self test forks.
     thrianta_sys::umask(0o077); // DMN-02
@@ -115,9 +124,15 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     shared
         .log
         .daemon(None, EventClass::AuditGap, Severity::Low, how);
-    reconcile(&shared)?;
-
+    // Before `reconcile`, which starts threads: this changes the umask. Who
+    // connects already now waits until `serve`.
     let listener = listen()?;
+    reconcile(&shared, &mut proxies)?;
+    // Of sandboxes that are gone. Closing them ends their proxies.
+    for id in proxies.into_keys() {
+        store::forget(id);
+    }
+
     let monitored = shared.clone();
     thread::Builder::new()
         .name("monitor".into())
@@ -186,7 +201,10 @@ fn prove_programs_run(slice: &Slice, observer: &Observer) -> Result<u64, Box<dyn
 
 /// DMN-03: takes over the sandboxes that are still running, and ends those it
 /// cannot vouch for.
-fn reconcile(shared: &Shared) -> Result<(), Box<dyn Error>> {
+fn reconcile(
+    shared: &Arc<Shared>,
+    proxies: &mut HashMap<SandboxId, OwnedFd>,
+) -> Result<(), Box<dyn Error>> {
     let mut saved: HashMap<_, _> = shared
         .sandboxes
         .saved()?
@@ -205,13 +223,19 @@ fn reconcile(shared: &Shared) -> Result<(), Box<dyn Error>> {
                 kept.push(cg.id);
                 let ids = (id, meta.task_id);
                 let agent = sandboxes::find_agent(&meta);
-                shared.sandboxes.resume(Arc::new(Sandbox {
+                let sandbox = Arc::new(Sandbox {
                     meta,
                     cgroup: cg,
                     agent,
                     placed: true.into(),
                     kill: false.into(),
-                }));
+                    ending: false.into(),
+                    proxy: Mutex::default(),
+                });
+                shared.sandboxes.resume(sandbox.clone());
+                if let Some(socket) = proxies.remove(&id) {
+                    proxy::follow(shared, &sandbox, socket)?;
+                }
                 let what = "daemon restarted; events from before the restart may be missing";
                 shared
                     .log

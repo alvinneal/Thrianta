@@ -6,9 +6,9 @@ Decisions and open questions: `docs/DECISIONS.md`.
 
 **Status: phase 2 (isolate) in progress.** An agent runs in a sandbox that
 shows it one project and the programs of the system, and nothing else of the
-machine. It has no network yet, not even to its model: the proxy comes next. So
-far this has only ever run in the test VMs. Do not install it by hand on a
-machine you care about (`docs/DECISIONS.md`, Q10).
+machine. It reaches only the hosts that a grant names. So far this has only
+ever run in the test VMs. Do not install it by hand on a machine you care about
+(`docs/DECISIONS.md`, Q10).
 
 ## Check a machine
 
@@ -50,6 +50,13 @@ directory are shown, read-only, only if a grant names them:
     agent = "claude"
     [fs]
     extra_ro_binds = ["~/.nvm"]
+    [net]
+    allow_hosts = ["api.anthropic.com:443", "registry.npmjs.org:443", "*.example.org:443"]
+
+The sandbox has no network of its own, only a proxy on 127.0.0.1:3128, which
+common tools find through `HTTPS_PROXY`. It connects to the listed hosts, unless
+a name leads to a private address or to this machine; for that, a host must be in
+`allow_private` as well. Every attempt is in the log, also the refused ones.
 
 If the sandbox cannot be built, the agent does not start. `run --no-isolate`
 starts one without a sandbox and with all of your permissions, and only records
@@ -73,6 +80,9 @@ Debian and Arch systems. The agent cannot
 - see or change files outside of the project: keys, browser data, other projects;
 - change the project itself;
 - reach a service of the machine: Docker, D-Bus, ssh and GPG agents, the display;
+- reach a host that the grant does not name, your local network, the metadata
+  service of a cloud, or a server on this machine, directly or through a name;
+- look up names, or connect to anything without a record in the log;
 - see or signal other programs, or trace the first process of the sandbox;
 - type into your terminal, fill your clipboard, or make the terminal answer;
 - gain privileges, mount, load kernel code, or use the kernel interfaces that
@@ -98,6 +108,8 @@ The first three will always be true. Later phases improve the others.
 - **Being told about a crash.** On systems where a service receives crash reports
   on a socket (Arch today), that service hears of crashes in the sandbox. `run`
   and `doctor` say when this is so.
+- **Protocols other than HTTP and TLS through a proxy.** Tools that ignore the
+  proxy settings, such as `git` over ssh, have no network.
 - **Filling your disk.** What the agent writes into the project is not limited.
 - **Reading its own API key**, if you pass one in with `env.pass`.
 
@@ -150,11 +162,12 @@ because the daemon runs it as root. `packaging/install.sh` does that, and
 | `crates/thrianta-bpf` | BPF programs and loader | feasibility probe, observe-only programs |
 | `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `diff`, `discard` |
 | `crates/thriantad` | the privileged daemon | observes and records |
-| `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal, project copy; no network yet |
+| `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal, project copy |
 | `crates/thrianta-audit` | hash-chained log | unsigned (signatures: phase 5) |
 | `crates/thrianta-init` | first process in the sandbox: gives up privileges, filters system calls | in use |
-| `crates/thrianta-proxy`, `-policy`, `-commit` | later | skeletons |
-| `packaging` | systemd unit, AppArmor profile, installer | used in the test VMs only |
+| `crates/thrianta-proxy` | the only way to the network, one process per sandbox | in use |
+| `crates/thrianta-policy`, `-commit` | later | skeletons |
+| `packaging` | systemd units, AppArmor profile, installer | used in the test VMs only |
 | `tests/vm` | privileged tests, run only in a VM | |
 | `fuzz` | fuzz targets for every parser | |
 | `vm` | container and VM scripts, experiments | |

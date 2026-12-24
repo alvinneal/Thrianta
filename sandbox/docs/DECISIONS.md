@@ -631,3 +631,33 @@ such request through at a time and to pass the answer only to the sandbox.
 - Not limited: how much an agent writes into `/workspace`. It can fill the disk
   that holds the user's state directory, as any program of the user can. A limit
   needs a quota or an image file. For the owner to decide.
+
+## 2026-12-24 The proxy (step 5: LCH-15, DMN-17, PRX-01 to PRX-06)
+- **How it is started.** The daemon must not get the privilege to become another
+  user. systemd already has it: a socket unit with `Accept=yes` starts one proxy
+  per connection, as `thrianta-proxy`, each in its own cgroup and with systemd's
+  restrictions. Alternatives: one proxy for all sandboxes (a user could block it
+  for the others, see D3), or one that forks (our own code instead of systemd's).
+- **Restarts.** The daemon keeps its connections to the proxies in systemd's
+  descriptor store. An unfinished message would confuse a new daemon, so the
+  sockets are of a type that keeps messages apart (`SOCK_SEQPACKET`).
+- **Recorded first.** The proxy connects, asks the daemon to record it, and then
+  passes on the agent's bytes. While the daemon is down, connections wait 10 s
+  and are then refused. Open connections go on.
+- **The host's own public address** is refused like 127.0.0.1. The spec did not
+  name it, but services that listen on all addresses can be reached through it.
+  The kernel tells it without sending anything: a connected UDP socket has the
+  same address on both ends.
+- **`allow_private` alone allows nothing.** The host must be in `allow_hosts` too.
+- **Names that are not allowed are not looked up**, as the lookup alone can carry
+  data out.
+- Not limited: how much is sent to an allowed host.
+- `tokio` (features `io-util`, `macros`, `net`, `rt`, `sync`, `time`): up to 64
+  connections with several time limits each are easier to get right with it than
+  with threads. One thread, no work stealing. It brings `mio`, `socket2`, `bytes`
+  and `tokio-macros`. Only the proxy uses it.
+- `httparse`: named in the spec. It is what `hyper` uses.
+- `AsyncFd::new` is deprecated as unsound and its replacement is `unsafe`, so the
+  proxy uses `tokio::net::UnixStream` with its own packet calls.
+- Found while writing it: a sandbox that is killed while its proxy starts would
+  have left that proxy running forever. Both sides now decide under one lock.

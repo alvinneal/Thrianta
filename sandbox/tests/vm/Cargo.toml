@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 libbpf-rs.workspace = true
+rustix.workspace = true
 serde_json.workspace = true
 thrianta-audit.workspace = true
 thrianta-bpf.workspace = true

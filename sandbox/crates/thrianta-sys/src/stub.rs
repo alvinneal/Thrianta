@@ -41,6 +41,11 @@ impl Channel {
     pub fn tell(&mut self, what: u8) -> std::io::Result<()> {
         self.0.write_all(&[what])
     }
+
+    /// Waits for [`Stub::go_on`]. An error if the launcher gave up.
+    pub fn wait(&mut self) -> std::io::Result<()> {
+        self.0.read_exact(&mut [0u8; 1])
+    }
 }
 
 /// Forks. The parent gets the [`Stub`]; the child runs `then` with the message
@@ -117,6 +122,11 @@ impl Stub {
             return Err(io::Errno::INVAL.into());
         }
         self.channel.write_all(format!("{message}\n").as_bytes())
+    }
+
+    /// Answers the stub's [`Channel::wait`].
+    pub fn go_on(&mut self) -> std::io::Result<()> {
+        self.channel.write_all(b"\n")
     }
 
     /// The next byte from the stub, with the descriptor that came with it.

@@ -1,6 +1,6 @@
 //! The registry of live sandboxes and its copy on disk (DMN-03).
 
-use crate::{cgroup::Cgroup, log::lock, place};
+use crate::{cgroup::Cgroup, log::lock, place, proxy::Link};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -47,6 +47,10 @@ pub struct Sandbox {
     /// not mean that the sandbox has ended.
     pub placed: AtomicBool,
     pub kill: AtomicBool,
+    /// Its processes are gone, and its network is being closed.
+    pub ending: AtomicBool,
+    /// Set once it has a network (DMN-17).
+    pub proxy: Mutex<Option<Arc<Link>>>,
 }
 
 impl Sandbox {
@@ -225,6 +229,8 @@ mod tests {
             agent: PidFd::open(std::process::id()).ok(),
             placed: true.into(),
             kill: false.into(),
+            ending: false.into(),
+            proxy: Mutex::default(),
         })
     }
 
