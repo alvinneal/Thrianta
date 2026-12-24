@@ -90,8 +90,9 @@ download or send anything.
 | `crates/thriantad` | the privileged daemon | observes and records |
 | `crates/thrianta-run` | launcher and client library, runs as the user | no isolation yet |
 | `crates/thrianta-audit` | hash-chained log | unsigned (signatures: phase 5) |
-| `crates/thrianta-init`, `-proxy`, `-policy`, `-commit` | later phases | skeletons |
-| `packaging` | systemd unit | never installed or run |
+| `crates/thrianta-init` | first process in the sandbox: gives up privileges, filters system calls | tested, not used by `run` yet |
+| `crates/thrianta-proxy`, `-policy`, `-commit` | later | skeletons |
+| `packaging` | systemd unit, AppArmor profile, installer | used in the test VMs only |
 | `tests/vm` | privileged tests, run only in a VM | |
 | `fuzz` | fuzz targets for every parser | |
 | `vm` | container and VM scripts, experiments | |

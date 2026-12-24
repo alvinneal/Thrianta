@@ -88,6 +88,16 @@ def namespaces():
     print("refused:", *denials(), sep="\n  ")
 
 
+def lockdown():
+    """The attacks of the kernel tests, here against a complete system."""
+    code, out = root("unshare", "--pid", "--fork", "--mount-proc", "setpriv", "--reuid=1000", "--regid=1000", "--clear-groups",
+                     "--inh-caps=-all", "--bounding-set=-all", "--", f"{T}/thrianta-init", "--",
+                     "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/lockdown.py").read())
+    got = json.loads(out) if code == 0 else {}
+    wrong = {k: v for k, v in got.items() if v != k.split(" ")[0]}
+    check(f"thrianta-init stops {len(got)} attacks", len(got) > 60 and not wrong, wrong or out)
+
+
 def install():
     code, out = root("sh", f"{T}/src/packaging/install.sh", "install", T, "dev")
     check("install.sh", code == 0, out)
@@ -142,5 +152,5 @@ def remove():
     check("nothing is left but the log", not left and root("test", "-d", "/var/lib/thrianta/audit")[0] == 0, left)
 
 
-{"before": before, "namespaces": namespaces, "install": install, "after": after, "remove": remove}[sys.argv[1]]()
+{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "remove": remove}[sys.argv[1]]()
 sys.exit(1 if failed else 0)

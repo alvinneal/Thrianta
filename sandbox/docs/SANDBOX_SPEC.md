@@ -306,8 +306,8 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   6. Reap children; exit with the agent's status.
 - **INI-02** Removed in 0.4, see LCH-15.
 - **INI-03** Seccomp, default allow with explicit errno denials (EPERM):
-  - Always denied: `kexec_load`, `kexec_file_load`, `init_module`, `finit_module`, `delete_module`, `bpf`, `perf_event_open`, `keyctl`, `add_key`, `request_key`, `userfaultfd`, `uselib`, `kcmp`, `memfd_secret`, `open_by_handle_at`, `name_to_handle_at`, `swapon`, `swapoff`, `reboot`, `settimeofday`, `clock_settime`, `adjtimex`, `acct`, `quotactl`, `lookup_dcookie`, `vm86`, `vm86old`, `syslog`, `setns`.
-  - Mount family (`mount`, `umount2`, `pivot_root`, `fsopen`, `fsconfig`, `fsmount`, `move_mount`, `open_tree`, `mount_setattr`) and `unshare`/`clone*` with `CLONE_NEWUSER`: denied unless the grant sets `nested_userns = true`.
+  - Always denied: `kexec_load`, `kexec_file_load`, `init_module`, `finit_module`, `delete_module`, `bpf`, `perf_event_open`, `keyctl`, `add_key`, `request_key`, `userfaultfd`, `uselib`, `kcmp`, `memfd_secret`, `open_by_handle_at`, `name_to_handle_at`, `swapon`, `swapoff`, `reboot`, `settimeofday`, `clock_settime`, `adjtimex`, `clock_adjtime`, `acct`, `quotactl`, `quotactl_fd`, `lookup_dcookie`, `vm86`, `vm86old`, `syslog`, `setns`.
+  - Mount family (`mount`, `umount2`, `pivot_root`, `fsopen`, `fsconfig`, `fsmount`, `move_mount`, `open_tree`, `open_tree_attr`, `fspick`, `mount_setattr`) and `unshare`/`clone*` with `CLONE_NEWUSER`: denied unless the grant sets `nested_userns = true`.
   - `ENOSYS` instead of `EPERM`, so that programs fall back: `clone3` (its flags are in memory, where the filter cannot see them), `io_uring_setup`, `io_uring_enter`, `io_uring_register`.
   - `personality`: only 0 and 0xffffffff (query).
   - `ioctl` with `TIOCSTI` or `TIOCLINUX`: denied. Both can type into a terminal.

@@ -2,8 +2,32 @@
 
 use rustix::{
     io,
-    thread::{CapabilitySet, CapabilitySets, capabilities, set_capabilities},
+    thread::{
+        CapabilitySet, CapabilitySets, capabilities, capability_is_in_bounding_set,
+        set_capabilities,
+    },
 };
+
+/// Whether this process has no capability in any set, and so can never get one
+/// back (INI-01).
+pub fn none_left() -> io::Result<bool> {
+    let c = capabilities(None)?;
+    if !(c.effective | c.permitted | c.inheritable).is_empty() {
+        return Ok(false);
+    }
+    for n in 0..64 {
+        let one = CapabilitySet::from_bits_retain(1u64 << n);
+        match capability_is_in_bounding_set(one) {
+            Ok(false) => {}
+            Ok(true) => return Ok(false),
+            // The first number this kernel does not know. There is always a
+            // first one it does know.
+            Err(io::Errno::INVAL) if n > 0 => return Ok(true),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
+}
 
 /// Names by capability number, from `linux/capability.h`.
 const NAMES: [&str; 41] = [

@@ -2,6 +2,7 @@
 //! binary as root inside a VM. It refuses to run anywhere else.
 
 mod daemon;
+mod lockdown;
 mod observe;
 
 use libbpf_rs::MapCore as _;
@@ -50,7 +51,11 @@ fn main() -> ExitCode {
         ),
     ];
     let tests: Vec<(&str, fn())> = if bpf_lsm {
-        full.iter().chain(daemon::TESTS).copied().collect()
+        full.iter()
+            .chain(daemon::TESTS)
+            .chain(lockdown::TESTS)
+            .copied()
+            .collect()
     } else {
         vec![
             ("doc02_without_bpf_lsm", doc02_without_bpf_lsm),
@@ -88,6 +93,11 @@ fn prepare(cli: &str) {
     fs::create_dir_all("/run/t").unwrap();
     fs::copy(cli, CLI).unwrap();
     fs::copy(Path::new(cli).with_file_name("thriantad"), daemon::DAEMON).unwrap();
+    fs::copy(
+        Path::new(cli).with_file_name("thrianta-init"),
+        lockdown::INIT,
+    )
+    .unwrap();
     fs::copy("/proc/self/exe", daemon::SELF).unwrap();
     run("mount", &["-t", "tmpfs", "tmpfs", "/var/lib"]);
     if !Path::new("/sys/fs/bpf/.").exists() || !mounted("/sys/fs/bpf") {

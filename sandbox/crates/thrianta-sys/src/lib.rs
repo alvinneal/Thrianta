@@ -8,6 +8,7 @@
 pub mod caps;
 pub mod fdstream;
 pub mod pidfd;
+pub mod seccomp;
 pub mod stub;
 
 use rustix::{
