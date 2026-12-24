@@ -8,12 +8,16 @@
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
 mod client;
+mod diff;
 mod paths;
 mod relay;
 mod state;
+mod tree;
 mod view;
 
 pub use client::{Client, SOCKET};
+pub use diff::{Change, What};
+pub use state::{Meta, Snapshot};
 
 use paths::Secrets;
 use relay::Ends;
@@ -36,7 +40,7 @@ use std::{
     rc::Rc,
 };
 use thrianta_common::{
-    escape::escape_str,
+    escape::{escape, escape_str},
     grant::{AGENT_HOME, GrantError, HostPath, MAX_GRANT_BYTES, TaskGrant},
     id::SandboxId,
     ipc::{IpcError, Request, Response},
@@ -85,6 +89,10 @@ pub enum RunError {
     GrantInProject(String),
     #[error("{0} would show {1} to the agent; choose a smaller directory")]
     Exposes(String, String),
+    #[error(
+        "{1} is mounted inside {0}. The kernel does not let a sandbox show a directory without the file systems in it. Unmount it, or choose another directory"
+    )]
+    Mounted(String, String),
     #[error("HOME must name your home directory")]
     Home,
     #[error("{0}")]
@@ -196,13 +204,32 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
     }
     let base = state::base(&home)?;
     let project = check(&home, &base, task.project, &grant.fs.extra_ro_binds)?;
-    let mut state = State::prepare(&base, &task.grant, &project)?;
+    if let Err(e) = state::tidy(&base) {
+        eprintln!("thrianta-sandbox: cleaning up {}: {e}", base.display());
+    }
+    let from = open_project(&home, &base, &project)?;
+    let mut state = State::prepare(&base, &task.grant, &project, &from).map_err(|e| {
+        RunError::File(
+            format!("cannot copy the project into {}", base.display()),
+            e,
+        )
+    })?;
+    if state.snapshot == Snapshot::Live
+        && let Some(mount) = paths::mounted_inside(&project)?
+    {
+        return Err(RunError::Mounted(
+            project.display().to_string(),
+            mount.display().to_string(),
+        ));
+    }
+    explain(&state);
 
     let plan = Plan {
         grant: &grant,
         home: &home,
         project: &project,
         base: &base,
+        copied: state.snapshot != Snapshot::Live,
         command: task.command,
         environment: environment(&grant, &home, std::env::vars_os()),
     };
@@ -235,7 +262,7 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
         // Wait for the daemon to see it before the directory is judged.
         let _ = pidfd.kill();
         stub.wait().map_err(io::Error::from)?;
-        state.keep();
+        finish(&mut state, sandbox_id);
         let code = u8::try_from(signal).unwrap_or(0).saturating_add(128);
         return Ok(Outcome { code, sandbox_id });
     }
@@ -247,10 +274,57 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
         );
     }
     let code = stub.wait().map_err(io::Error::from)?;
-    if state.changed()? {
-        state.keep();
-    }
+    finish(&mut state, sandbox_id);
     Ok(Outcome { code, sandbox_id })
+}
+
+/// LCH-08: what the user has to know about the copy.
+fn explain(state: &State) {
+    if state.snapshot == Snapshot::Live {
+        eprintln!(
+            "thrianta-sandbox: this file system cannot make an instant copy, so the agent sees the\n\
+             project itself, read-only. Do not change it while the agent works: the agent might\n\
+             see half of a change."
+        );
+    }
+    if let Some((path, why)) = &state.skipped.first {
+        eprintln!(
+            "thrianta-sandbox: {} files of the project are not shown to the agent. The first: {}: {}",
+            state.skipped.count,
+            escape(tree::bytes(path), 200),
+            escape_str(why)
+        );
+    }
+}
+
+/// Keeps what the agent changed, or removes the directory if that is nothing.
+fn finish(state: &mut State, id: SandboxId) {
+    if state.changed() {
+        state.keep();
+        eprintln!(
+            "thrianta-sandbox: the agent changed files, and the project is as it was. To see them:\n\
+             \x20   thrianta-sandbox diff {id}\n\
+             \x20   thrianta-sandbox discard {id}     removes them"
+        );
+    }
+}
+
+/// LCH-12: reports what the agent changed.
+pub fn changes(id: SandboxId, report: impl FnMut(Change)) -> Result<Meta, RunError> {
+    let kept = state::Kept::open(&state::base(&home()?)?, id)
+        .map_err(|e| RunError::File(id.to_string(), e))?;
+    diff::changes(&kept, report)?;
+    Ok(kept.meta)
+}
+
+/// All sandboxes of this user that left changes.
+pub fn kept() -> Result<Vec<Meta>, RunError> {
+    Ok(state::all_kept(&state::base(&home()?)?)?)
+}
+
+/// Removes what a sandbox left, with all changes.
+pub fn discard(id: SandboxId) -> Result<(), RunError> {
+    state::discard(&state::base(&home()?)?, id).map_err(|e| RunError::File(id.to_string(), e))
 }
 
 /// Repeated by the stub on what it really mounts. Here it is for an answer
@@ -276,7 +350,16 @@ fn check(
             .map_err(|e| {
                 RunError::File(bind.inside().display().to_string(), io::Error::other(e))
             })?;
-        look(&path)?;
+        let path = look(&path)?;
+        // On /usr it is a bind mount, for which this does not matter.
+        if !path.starts_with("/usr")
+            && let Some(mount) = paths::mounted_inside(&path)?
+        {
+            return Err(RunError::Mounted(
+                path.display().to_string(),
+                mount.display().to_string(),
+            ));
+        }
     }
     let project = look(project)?;
     if project.is_dir() {
@@ -286,6 +369,17 @@ fn check(
             project.display().to_string(),
             io::ErrorKind::NotADirectory.into(),
         ))
+    }
+}
+
+/// What is copied never reaches the check of the stub, so this checks the
+/// directory itself and not again its path.
+fn open_project(home: &Path, base: &Path, project: &Path) -> Result<OwnedFd, RunError> {
+    let name = || project.display().to_string();
+    let fd = sys::open_trusted_dir(project).map_err(|e| RunError::File(name(), e.into()))?;
+    match Secrets::of(home, &[base])?.exposed_by(&fd)? {
+        Some(secret) => Err(RunError::Exposes(name(), secret.display().to_string())),
+        None => Ok(fd),
     }
 }
 
@@ -302,6 +396,7 @@ struct Plan<'a> {
     home: &'a Path,
     project: &'a Path,
     base: &'a Path,
+    copied: bool,
     command: &'a [OsString],
     environment: Vec<(OsString, OsString)>,
 }
@@ -352,6 +447,7 @@ impl Plan<'_> {
             home: self.home,
             project: self.project,
             state,
+            copied: self.copied,
             binds: &self.grant.fs.extra_ro_binds,
             tmp_mb: self.grant.limits.tmp_mb,
         }
@@ -576,6 +672,25 @@ mod tests {
         .into_iter()
         .map(|(n, v)| (n.into_string().unwrap(), v.into_string().unwrap()))
         .collect()
+    }
+
+    #[test]
+    fn e01_a_project_swapped_after_the_check_is_not_copied() {
+        let top = std::env::temp_dir().join(format!("thr-swap-{}", std::process::id()));
+        let (home, base) = (top.join("home"), top.join("state"));
+        for d in [&home.join(".ssh/keys"), &home.join("work"), &base] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let project = check(&home, &base, &home.join("work"), &[]).unwrap();
+        assert!(open_project(&home, &base, &project).is_ok());
+        for secret in [".ssh", ".ssh/keys", "."] {
+            let _ = std::fs::remove_dir(&project);
+            let _ = std::fs::remove_file(&project);
+            std::os::unix::fs::symlink(home.join(secret), &project).unwrap();
+            let refused = open_project(&home, &base, &project);
+            assert!(matches!(refused, Err(RunError::Exposes(..))), "{secret}");
+        }
+        std::fs::remove_dir_all(top).unwrap();
     }
 
     #[test]

@@ -16,6 +16,8 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox ls
        thrianta-sandbox events ID
        thrianta-sandbox kill ID
+       thrianta-sandbox diff [ID]
+       thrianta-sandbox discard ID
 
   doctor        Check whether this machine can run the sandbox. Run it as your
                 normal user. It needs no privileges and changes no settings; it
@@ -39,6 +41,9 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
   ls            List your running sandboxes.
   events        Print a sandbox's events as JSON, one per line, until it ends.
   kill          End a sandbox and every process in it.
+  diff          List what the agent added, changed and deleted. Without an ID,
+                list the sandboxes that left changes. Changes nothing.
+  discard       Remove a sandbox that has ended, with all its changes.
 
 The roles daemon, proxy and init are started by systemd and by `run`.
 
@@ -75,6 +80,9 @@ fn main() -> ExitCode {
         ["ls"] => sandbox::list(),
         ["events", id] => sandbox::events(id),
         ["kill", id] => sandbox::kill(id),
+        ["diff"] => sandbox::diff(None),
+        ["diff", id] => sandbox::diff(Some(id)),
+        ["discard", id] => sandbox::discard(id),
         ["--help" | "-h" | "help"] => {
             print(USAGE);
             return ExitCode::SUCCESS;

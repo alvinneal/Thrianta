@@ -171,6 +171,33 @@ fn parts(path: &Path) -> VecDeque<OsString> {
         .collect()
 }
 
+/// The first mount point below `dir`, which must be a real path.
+pub fn mounted_inside(dir: &Path) -> io::Result<Option<PathBuf>> {
+    let all = std::fs::read("/proc/self/mountinfo")?;
+    Ok(all
+        .split(|b| *b == b'\n')
+        .filter_map(|line| line.split(|b| *b == b' ').nth(4))
+        .map(|field| PathBuf::from(OsString::from_vec(unescape(field))))
+        .find(|at| at != dir && at.starts_with(dir)))
+}
+
+/// In that file, space, tab, newline and backslash are written as `\040`.
+fn unescape(field: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(field.len());
+    let mut rest = field;
+    while let Some((first, more)) = rest.split_first() {
+        let code = more.get(..3).filter(|_| *first == b'\\');
+        let code = code.and_then(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 8).ok());
+        out.push(code.unwrap_or(*first));
+        rest = if code.is_some() {
+            more.get(3..).unwrap_or_default()
+        } else {
+            more
+        };
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,5 +307,13 @@ mod tests {
             assert_eq!(ok(good).unwrap(), Some(other.join("g")), "{good}");
         }
         assert!(ok("self").is_err() && ok("missing").is_err());
+    }
+
+    #[test]
+    fn mount_points_are_found_by_their_real_name() {
+        assert_eq!(unescape(b"/a\\040b\\134c\\"), b"/a b\\c\\");
+        assert_eq!(unescape(b"\\9\\0"), b"\\9\\0");
+        assert!(mounted_inside(Path::new("/")).unwrap().is_some());
+        assert_eq!(mounted_inside(Path::new("/proc/self/fd")).unwrap(), None);
     }
 }

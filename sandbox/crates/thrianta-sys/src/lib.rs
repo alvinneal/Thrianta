@@ -5,6 +5,7 @@
 //! (SEC-06). Where rustix already has a safe API it is used as is, so only a
 //! handful of calls here are unsafe.
 
+pub mod btrfs;
 pub mod caps;
 pub mod fdstream;
 pub mod mnt;
@@ -81,6 +82,12 @@ pub fn fs_magic(path: &Path) -> io::Result<u64> {
     // Widths and signs of f_type differ per architecture.
     #[allow(clippy::unnecessary_cast, clippy::cast_sign_loss)]
     fs::statfs(path).map(|s| s.f_type as u64)
+}
+
+/// The same of an open file.
+pub fn fs_magic_of(file: impl AsFd) -> io::Result<u64> {
+    #[allow(clippy::unnecessary_cast, clippy::cast_sign_loss)]
+    fs::fstatfs(file).map(|s| s.f_type as u64)
 }
 
 #[must_use]

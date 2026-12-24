@@ -610,3 +610,24 @@ Open, for the owner: LCH-10 drops every request that makes the terminal answer.
 Programs that ask for the position of the cursor (`ESC [ 6 n`) at the start, as
 Codex does in its interactive form, may not work. A safe way would be to let one
 such request through at a time and to pass the answer only to the sandbox.
+
+## 2026-12-24 The copy of the project (step 4: LCH-08, LCH-09, LCH-12)
+- Most projects on btrfs are ordinary directories, of which there are no
+  snapshots. They get a reflink copy, file by file. ext4, the default on Debian
+  and Ubuntu, can do neither, so there the agent sees the project itself.
+- A user can delete a snapshot by deleting what is in it. That fails if it holds
+  a directory with content that belongs to someone else. `discard` then prints
+  the command for root. A reflink copy never has this problem.
+- `discard` was not in the plan. Without it, a user would have to know about
+  directories without permissions that overlayfs and agents leave behind.
+- Found by the tests: `chmod 000 /workspace` made the check for changes fail, and
+  the clean-up would have deleted the agent's work. In doubt it now keeps it. A
+  directory nested deeper than a path can be long ended the list of `diff`, so an
+  agent could have hidden the rest. Both have tests, with few descriptors, a small
+  stack and little memory.
+- The stub checks what it mounts for secrets such as `~/.ssh`. With a copy, it
+  would only see the copy. So the launcher checks the directory it has opened,
+  and copies from that descriptor, never from the path a second time.
+- Not limited: how much an agent writes into `/workspace`. It can fill the disk
+  that holds the user's state directory, as any program of the user can. A limit
+  needs a quota or an image file. For the owner to decide.

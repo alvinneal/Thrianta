@@ -1,6 +1,7 @@
 //! TST-02: tests that need root and a real kernel. `make vm-test` runs this
 //! binary as root inside a VM. It refuses to run anywhere else.
 
+mod copies;
 mod daemon;
 mod isolate;
 mod lockdown;
@@ -60,6 +61,7 @@ fn main() -> ExitCode {
             .chain(daemon::TESTS)
             .chain(lockdown::TESTS)
             .chain(isolate::TESTS)
+            .chain(copies::TESTS)
             .copied()
             .collect()
     } else {

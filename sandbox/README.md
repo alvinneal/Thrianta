@@ -30,9 +30,17 @@ of the group `thrianta`.
     thrianta-sandbox ls
     thrianta-sandbox events ID           # JSON lines, live
     thrianta-sandbox kill ID
+    thrianta-sandbox diff                # sandboxes that left changes
+    thrianta-sandbox diff ID             # what the agent changed
+    thrianta-sandbox discard ID          # delete that
 
-The agent sees the project as `/workspace`. What it changes there goes to
-`~/.local/state/thrianta/sandboxes/ID/upper`; the project itself stays as it is.
+The agent sees a copy of the project as `/workspace`, and the project itself
+stays as it is. Its changes are in `~/.local/state/thrianta/sandboxes/ID/upper`.
+Applying them for you comes in a later phase; until then, copy what you want from
+there. The copy is instant and takes no space on btrfs and xfs. ext4 cannot do
+that, so there the agent sees the project itself, read-only, and you should not
+change it in the meantime.
+
 Its home and `/tmp` are empty and disappear at the end. Tools from your home
 directory are shown, read-only, only if a grant names them:
 
@@ -90,6 +98,7 @@ The first three will always be true. Later phases improve the others.
 - **Being told about a crash.** On systems where a service receives crash reports
   on a socket (Arch today), that service hears of crashes in the sandbox. `run`
   and `doctor` say when this is so.
+- **Filling your disk.** What the agent writes into the project is not limited.
 - **Reading its own API key**, if you pass one in with `env.pass`.
 
 ## Develop
@@ -139,9 +148,9 @@ because the daemon runs it as root. `packaging/install.sh` does that, and
 | `crates/thrianta-common` | events, TaskGrant, IPC messages, display escaping | in use |
 | `crates/thrianta-sys` | system calls; the only crate that may use `unsafe` | grows per phase |
 | `crates/thrianta-bpf` | BPF programs and loader | feasibility probe, observe-only programs |
-| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill` |
+| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `diff`, `discard` |
 | `crates/thriantad` | the privileged daemon | observes and records |
-| `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal; no network yet |
+| `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal, project copy; no network yet |
 | `crates/thrianta-audit` | hash-chained log | unsigned (signatures: phase 5) |
 | `crates/thrianta-init` | first process in the sandbox: gives up privileges, filters system calls | in use |
 | `crates/thrianta-proxy`, `-policy`, `-commit` | later | skeletons |

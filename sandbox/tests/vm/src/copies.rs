@@ -1,0 +1,318 @@
+//! The agent's copy of the project (LCH-08, LCH-09, LCH-12).
+
+use crate::{
+    USER,
+    daemon::{Daemon, finish, sandboxes, wait_for},
+    isolate::{GRANT, HOME, PROJECT, command, forget_states, plant, states, stdout, tree},
+    run, text, user_command,
+};
+use std::{
+    fs,
+    io::{BufRead as _, BufReader, Write as _},
+    path::Path,
+    process::{Command, Output, Stdio},
+    time::Instant,
+};
+
+const CHANGES: &str = include_str!("copies.py");
+
+pub const TESTS: &[(&str, fn())] = &[
+    ("lch08_a_project_on_ext4", || {
+        every_change("/run/t/ext4/home", "live", false);
+    }),
+    ("lch08_a_project_on_btrfs", || {
+        every_change("/run/t/btrfs/home", "reflink", false);
+    }),
+    ("lch08_a_btrfs_subvolume", || {
+        every_change("/run/t/btrfs/home", "btrfs", true);
+    }),
+    ("lch12_hostile_trees", hostile_trees),
+    ("lch09_state_directories", state_directories),
+];
+
+/// What `diff` must say about copies.py, whatever the file system.
+const EXPECTED: &str = r"changed  changed
+added    closed/
+special  closed  Permission denied (os error 13)
+added    dir-after/
+added    dir-after/f
+deleted  dir-before/
+changed  dir-to-file
+changed  file-to-dir/
+changed  file-to-link  -> /etc/passwd
+added    evil\x1b[2K\x0aadded    README\u{202e}
+deleted  gone
+added    linked
+added    new-dir/
+added    new-dir/a/
+added    new-dir/a/b/
+added    new-dir/a/b/f
+added    not-utf8-\xff
+deleted  old-dir/
+mode     only-mode  mode 600
+special  pipe  Fifo
+changed  same-size
+added    setuid  mode 4755
+added    space 
+deleted  swapped/lost
+deleted  swapped/sub/
+changed  swapped/kept
+added    swapped/new
+";
+
+fn at(home: &str, args: &[&str]) -> Command {
+    let mut c = command(args);
+    c.env("HOME", home).current_dir(home);
+    c
+}
+
+fn every_change(home: &str, kind: &str, subvolume: bool) {
+    let d = Daemon::start();
+    let project = format!("{home}/work");
+    if subvolume {
+        run("btrfs", &["-q", "subvolume", "create", &project]);
+    } else {
+        fs::create_dir(&project).unwrap();
+    }
+    for name in [
+        "changed",
+        "same-size",
+        "untouched",
+        "only-mode",
+        "gone",
+        "old-dir/f",
+        "old-dir/sub/f",
+        "swapped/kept",
+        "swapped/lost",
+        "swapped/sub/f",
+        "dir-before/f",
+        "file-to-link",
+        "file-to-dir",
+        "dir-to-file/f",
+        "nested/a",
+        "shared",
+    ] {
+        let path = format!("{project}/{name}");
+        fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
+        fs::write(path, "content").unwrap();
+    }
+    // The disk has 256 MB, so a real copy of this does not fit.
+    fs::write(format!("{project}/large"), vec![b'x'; 120 << 20]).unwrap();
+    std::os::unix::fs::symlink("/etc/shadow", format!("{project}/link")).unwrap();
+    run("chown", &["-Rh", "1000:1000", &project]);
+    run("mkdir", &["-p", &format!("{project}/nested/mounted")]);
+    run(
+        "mount",
+        &["-t", "tmpfs", "tmpfs", &format!("{project}/nested/mounted")],
+    );
+    fs::write(format!("{project}/nested/mounted/hidden"), "").unwrap();
+    // Belongs to root, as a container may leave it behind.
+    run("chmod", &["700", &format!("{project}/nested/mounted")]);
+    fs::write(format!("{project}/root-only"), "").unwrap();
+    run("chmod", &["600", &format!("{project}/root-only")]);
+    let before = tree(&project);
+    if kind == "live" {
+        let o = at(home, &["run", "--project", "work", "--", "true"])
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(125));
+        assert!(
+            text(&o).contains("/work/nested/mounted is mounted inside"),
+            "{}",
+            text(&o)
+        );
+        run("umount", &[&format!("{project}/nested/mounted")]);
+    }
+    let before = if kind == "live" {
+        tree(&project)
+    } else {
+        before
+    };
+
+    let mut agent = at(
+        home,
+        &[
+            "run",
+            "--project",
+            "work",
+            "--",
+            "python3",
+            "-I",
+            "-c",
+            CHANGES,
+        ],
+    )
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+    let mut out = BufReader::new(agent.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    if line.is_empty() {
+        panic!("{}", text(&agent.wait_with_output().unwrap()));
+    }
+    assert_eq!(line, "content and more False ['a', 'mounted']\n");
+    assert_eq!(tree(&project), before, "the project is as it was");
+
+    let id = sandboxes()[0].clone();
+    let refused = at(home, &["discard", &id]).output().unwrap();
+    assert!(!refused.status.success() && text(&refused).contains("still running"));
+    // The user goes on working. The agent has its copy, if there is one.
+    fs::write(format!("{project}/shared"), "changed by the user").unwrap();
+    agent.stdin.take().unwrap().write_all(b"\n").unwrap();
+    line.clear();
+    out.read_line(&mut line).unwrap();
+    let seen = if kind == "live" {
+        "changed by the user"
+    } else {
+        "content"
+    };
+    assert_eq!(line, format!("{seen} False\n"));
+    let said = text(&agent.wait_with_output().unwrap());
+    assert_eq!(
+        said.contains("cannot make an instant copy"),
+        kind == "live",
+        "{said}"
+    );
+    assert_eq!(said.contains("not shown"), kind == "reflink", "{said}");
+    assert!(said.contains(&format!("diff {id}")), "{said}");
+    fs::write(format!("{project}/shared"), "content").unwrap();
+
+    let state = format!("{home}/.local/state/thrianta/sandboxes/{id}");
+    let meta: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(format!("{state}/meta.json")).unwrap()).unwrap();
+    assert_eq!(meta["snapshot"], kind, "{meta}");
+    assert_eq!(meta["project"]["text"], project);
+    let listed = at(home, &["diff"]).output().unwrap();
+    assert_eq!(stdout(&listed), format!("{id}  {project}\n"));
+    let upper = tree(&format!("{state}/upper"));
+    let o = at(home, &["diff", &id]).output().unwrap();
+    assert_eq!(sorted(&stdout(&o)), sorted(EXPECTED), "{}", text(&o));
+    assert_eq!(tree(&format!("{state}/upper")), upper, "diff only reads");
+    let o = at(home, &["discard", &id]).output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(!Path::new(&state).exists());
+    assert!(!at(home, &["diff", &id]).output().unwrap().status.success());
+
+    if kind != "live" {
+        run("umount", &[&format!("{project}/nested/mounted")]);
+    }
+    if subvolume {
+        run("btrfs", &["-q", "subvolume", "delete", &project]);
+    } else {
+        fs::remove_dir_all(&project).unwrap();
+    }
+    finish(d);
+}
+
+fn sorted(s: &str) -> Vec<&str> {
+    let mut lines: Vec<_> = s.lines().collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// Trees made to break the tools that look at them.
+fn hostile_trees() {
+    let d = Daemon::start();
+    plant();
+    let script = "import os\n\
+        top = os.getcwd()\n\
+        for i in range(3000):\n\
+        \x20 os.mkdir('deep'); os.symlink('/', 'up'); os.chdir('deep')\n\
+        os.chdir(top)\n\
+        os.mkdir('wide')\n\
+        for i in range(20000): os.symlink('x', f'wide/{i}')\n\
+        os.truncate(os.open('sparse', os.O_CREAT | os.O_WRONLY), 1 << 40)\n\
+        os.chmod('.', 0)";
+    let o = command(&["run", "--", "python3", "-I", "-c", script])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    let state = states().remove(0);
+    let id = state.rsplit('/').next().unwrap();
+    let limited = |args: &[&str]| -> Output {
+        // Few descriptors, little memory, little stack.
+        let mut c = user_command(USER, USER, "prlimit");
+        c.args(["--nofile=32", "--stack=262144", "--as=100000000", "--"]);
+        c.arg(crate::CLI).args(args).output().unwrap()
+    };
+    let begun = Instant::now();
+    let o = limited(&["diff", id]);
+    let hint = format!("chmod 700 {state}/upper");
+    assert!(
+        !o.status.success() && text(&o).contains(&hint),
+        "{}",
+        text(&o)
+    );
+    run("chmod", &["700", &format!("{state}/upper")]);
+    let o = limited(&["diff", id]);
+    assert!(o.status.success(), "{}", text(&o));
+    let out = stdout(&o);
+    assert_eq!(out.matches("  -> x\n").count(), 20000);
+    assert!(out.contains("added    sparse\n"));
+    let too_deep = |l: &str| l.starts_with("special  deep/deep/") && l.len() > 4000;
+    assert!(out.lines().any(too_deep), "the end of `deep` is mentioned");
+    let o = limited(&["discard", id]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(!Path::new(&state).exists());
+    println!("{:?} for both", begun.elapsed());
+    assert!(begun.elapsed().as_secs() < 60);
+    finish(d);
+}
+
+fn state_directories() {
+    let d = Daemon::start();
+    plant();
+    // Without changes, nothing is left.
+    let o = command(&["run", "--", "true"]).output().unwrap();
+    assert!(o.status.success() && states().is_empty(), "{}", text(&o));
+    // What killed launchers leave behind goes away with the next start, but
+    // not what is in use, and not what holds changes.
+    let start = |script: &str| {
+        let mut c = command(&["run", "--", "sh", "-c", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(c.stdout.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, "ready\n");
+        c
+    };
+    let mut dead = start("echo ready; sleep 100");
+    let mut changed = start("echo x >file; echo ready; sleep 100");
+    for c in [&mut dead, &mut changed] {
+        c.kill().unwrap();
+        c.wait().unwrap();
+    }
+    wait_for(|| sandboxes().is_empty());
+    let mut running = start("echo ready; sleep 100");
+    assert_eq!(states().len(), 2, "{:?}", states());
+    assert!(command(&["run", "--", "true"]).status().unwrap().success());
+    assert_eq!(states().len(), 2, "{:?}", states());
+    running.kill().unwrap();
+    running.wait().unwrap();
+    wait_for(|| sandboxes().is_empty());
+    // Someone else can read it: refused.
+    let base = format!("{HOME}/.local/state/thrianta/sandboxes");
+    run("chmod", &["755", &base]);
+    let o = command(&["run", "--", "echo", "started"]).output().unwrap();
+    assert_eq!(o.status.code(), Some(125));
+    assert!(text(&o).contains("yours alone"), "{}", text(&o));
+    run("chmod", &["700", &base]);
+    // Names that are no ids lead nowhere.
+    for id in ["..", "../../..", "", "x/../..", &"g".repeat(32)] {
+        for what in ["diff", "discard"] {
+            let o = command(&[what, id]).output().unwrap();
+            assert!(!o.status.success(), "{what} {id}");
+        }
+    }
+    assert!(Path::new(PROJECT).exists() && GRANT.contains("version"));
+    forget_states();
+    finish(d);
+}

@@ -192,6 +192,13 @@ def isolated():
     kept = os.listdir(state)
     check("the changes are kept", len(kept) == 1 and open(f"{state}/{kept[0]}/upper/new/dir/f").read() == "made by the agent", kept)
 
+    copied = json.load(open(f"{state}/{kept[0]}/meta.json"))["snapshot"]
+    check("the project is copied where the file system can", copied == {"btrfs": "reflink"}.get(sh("findmnt", "-no", "FSTYPE", "-T", home)[1], "live"), copied)
+    code, out = sh("thrianta-sandbox", "diff", kept[0])
+    check("diff lists the changes", code == 0 and {"added    new/dir/f", "changed  README", "deleted  delete-me"} <= set(out.splitlines()), out)
+    code, out = sh("thrianta-sandbox", "discard", kept[0])
+    check("discard removes them", code == 0 and os.listdir(state) == [], out)
+
     code, out = run("python3", "-I", "-c", """
 import os, ssl
 c = ssl.create_default_context()

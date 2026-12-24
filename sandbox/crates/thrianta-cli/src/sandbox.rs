@@ -1,12 +1,12 @@
-//! `run`, `ls`, `events` and `kill`.
+//! `run`, `ls`, `events`, `kill`, `diff` and `discard`.
 
 use crate::print;
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 use thrianta_common::{
-    escape::{ascii_json, escape_str},
+    escape::{ascii_json, escape, escape_str},
     ipc::{Request, Response},
 };
-use thrianta_run::{Client, Task, read_grant, run_observed};
+use thrianta_run::{Client, Snapshot, Task, What, read_grant, run_observed};
 
 const DEFAULT_GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"unnamed\"\n";
 
@@ -115,6 +115,52 @@ pub fn kill(id: &str) -> Result<ExitCode, String> {
         Response::Done {} => Ok(ExitCode::SUCCESS),
         _ => Err("unexpected answer from the daemon".into()),
     }
+}
+
+/// Longest path that is printed. The kernel's limit, with room for escapes.
+const MAX_PATH: usize = 16 * 1024;
+
+/// LCH-12. Without an id: which sandboxes left changes.
+pub fn diff(id: Option<&str>) -> Result<ExitCode, String> {
+    let Some(id) = id else {
+        for m in thrianta_run::kept().map_err(|e| e.to_string())? {
+            let project = escape(&m.project.0, MAX_PATH);
+            print(&format!("{}  {project}\n", m.sandbox_id));
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+    let id = id.parse().map_err(|_| "that is not a sandbox id")?;
+    let mut any = false;
+    let meta = thrianta_run::changes(id, |c| {
+        any = true;
+        let what = match c.what {
+            What::Added => "added",
+            What::Changed => "changed",
+            What::Deleted => "deleted",
+            What::Mode => "mode",
+            What::Other => "special",
+        };
+        // SEC-14: names and targets are the agent's.
+        let (path, note) = (escape(&c.path, MAX_PATH), escape(&c.note, MAX_PATH));
+        let gap = if note.is_empty() { "" } else { "  " };
+        print(&format!("{what:8} {path}{gap}{note}\n"));
+    })
+    .map_err(|e| e.to_string())?;
+    if !any {
+        eprintln!("thrianta-sandbox: no changes");
+    }
+    if meta.snapshot == Snapshot::Live {
+        eprintln!(
+            "thrianta-sandbox: compared with the project as it is now, which you may have changed"
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn discard(id: &str) -> Result<ExitCode, String> {
+    let id = id.parse().map_err(|_| "that is not a sandbox id")?;
+    thrianta_run::discard(id).map_err(|e| e.to_string())?;
+    Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]

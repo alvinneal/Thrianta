@@ -24,9 +24,9 @@ const INSIDE: &str = include_str!("isolate.py");
 const TERMINAL: &str = include_str!("terminal.py");
 /// Not a secret: made up here, and planted where secrets are.
 const MARKER: &str = "planted-by-the-test-4711";
-const HOME: &str = "/run/t/ext4/home";
-const PROJECT: &str = "/run/t/ext4/home/project";
-const GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"test\"\n";
+pub const HOME: &str = "/run/t/ext4/home";
+pub const PROJECT: &str = "/run/t/ext4/home/project";
+pub const GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"test\"\n";
 
 pub const TESTS: &[(&str, fn())] = &[
     ("e01_e11_e13_e14_e15_e30_the_view", the_view),
@@ -49,7 +49,7 @@ pub const TESTS: &[(&str, fn())] = &[
 ];
 
 /// A project, and a home full of things that are nobody's business.
-fn plant() {
+pub fn plant() {
     let _ = fs::remove_dir_all(PROJECT);
     forget_states();
     fs::create_dir_all(PROJECT).unwrap();
@@ -77,7 +77,7 @@ fn plant() {
     crate::run("chown", &["-R", "1000:1000", HOME]);
 }
 
-fn command(args: &[&str]) -> Command {
+pub fn command(args: &[&str]) -> Command {
     let mut c = cli(USER, &[]);
     c.args(args).current_dir(PROJECT);
     c
@@ -89,7 +89,7 @@ fn sandboxed(command_line: &[&str]) -> Output {
     c.args(command_line).stdin(Stdio::null()).output().unwrap()
 }
 
-fn stdout(o: &Output) -> String {
+pub fn stdout(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
@@ -330,7 +330,7 @@ fn mounts(all: &Value) {
 }
 
 /// Names, kinds, sizes, times and content.
-fn tree(dir: &str) -> String {
+pub fn tree(dir: &str) -> String {
     let o = Command::new("find")
         .args([dir, "-printf", "%p %y %m %s %T@ %C@\n"])
         .output()
@@ -344,7 +344,7 @@ fn tree(dir: &str) -> String {
 
 const STATES: &str = "/run/t/ext4/home/.local/state/thrianta/sandboxes";
 
-fn states() -> Vec<String> {
+pub fn states() -> Vec<String> {
     let Ok(dir) = fs::read_dir(STATES) else {
         return Vec::new();
     };
@@ -358,7 +358,7 @@ fn only_state() -> String {
     all[0].clone()
 }
 
-fn forget_states() {
+pub fn forget_states() {
     let _ = fs::remove_dir_all(STATES);
 }
 
@@ -528,7 +528,8 @@ fn standard_descriptors() {
     assert_eq!(stdout(&o), "abc");
     // A directory is no way out.
     let o = shell("\"$1\" run -- ls /proc/self/fd/0/ <.. ");
-    assert!(!text(&o).contains("project"), "{}", text(&o));
+    assert_eq!(stdout(&o), "", "{}", text(&o));
+    assert!(text(&o).contains("Not a directory"), "{}", text(&o));
     // Binary data passes unchanged when it is not for a terminal.
     let o = shell("\"$1\" run -- printf '\\033]52;c;x\\007\\377'");
     assert_eq!(o.stdout, b"\x1b]52;c;x\x07\xff");

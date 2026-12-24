@@ -96,6 +96,8 @@ pub struct View<'a> {
     pub project: &'a Path,
     /// This sandbox's directory (LCH-09).
     pub state: &'a Path,
+    /// The state directory has a copy of the project.
+    pub copied: bool,
     pub binds: &'a [HostPath],
     pub tmp_mb: u32,
 }
@@ -106,9 +108,13 @@ impl View<'_> {
         mnt::detach_from_others().during("leaving the host's mounts")?;
         // Opened first: later the host's paths are gone, or hidden.
         let secrets = Secrets::of(self.home, &[self.state]).during("looking for secrets")?;
-        let project = open(self.project, &secrets)?;
         let program = own_program().during("this program")?;
         let state = |name: &str| mnt::locate(&self.state.join(name)).during(name);
+        let project = if self.copied {
+            state("lower")?
+        } else {
+            open(self.project, &secrets)?
+        };
         let (upper, work, empty) = (state("upper")?, state("work")?, state("empty")?);
 
         let mount = tmpfs("64m", "0755", PLAIN).during("the root")?;
