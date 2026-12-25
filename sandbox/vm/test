@@ -10,9 +10,9 @@ logs=$(mktemp -d) || exit 1
 parts=1/1
 [ "$(nproc)" -lt 12 ] || parts="1/2 2/2"
 # Each VM has two processors and needs up to 1.5 GB. A machine that has to swap
-# makes the tests fail that measure time, so the other VMs wait. 1.5 GB stay free
+# makes the tests fail that measure time, so the other VMs wait. 3 GB stay free
 # for the user's programs.
-free=$((($(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo) - 1500000) / 1500000))
+free=$((($(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo) - 3000000) / 1500000))
 at_once=$(($(nproc) / 2))
 [ "$free" -ge "$at_once" ] || at_once=$free
 [ "$at_once" -ge 1 ] || at_once=1
