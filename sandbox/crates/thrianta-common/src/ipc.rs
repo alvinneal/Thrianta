@@ -88,8 +88,13 @@ pub enum Request {
     SetListener {
         sandbox_id: SandboxId,
     },
+    /// Comes with a descriptor of a program that `exec.allow` names, as it was
+    /// found in the sandbox, on the same connection. Before `SetProject`.
+    SetProgram {
+        sandbox_id: SandboxId,
+    },
     /// Comes with a descriptor of the project's file system in the sandbox, on
-    /// the same connection. The answer means that the rules for files are in
+    /// the same connection. The answer means that the rules of the grant are in
     /// force. Until then, the kernel starts no program in the sandbox.
     SetProject {
         sandbox_id: SandboxId,

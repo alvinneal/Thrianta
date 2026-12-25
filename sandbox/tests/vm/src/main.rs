@@ -10,6 +10,7 @@ mod limits;
 mod lockdown;
 mod network;
 mod observe;
+mod programs;
 
 use libbpf_rs::MapCore as _;
 use serde_json::Value;
@@ -55,6 +56,7 @@ fn main() -> ExitCode {
             "bpf05_to_15_every_operation_is_reported",
             observe::bpf05_to_15_every_operation_is_reported,
         ),
+        ("e44_the_rules_alone", observe::the_rules_alone),
         (
             "doc05_unload_reports_held_programs",
             doc05_unload_reports_held_programs,
@@ -71,6 +73,7 @@ fn main() -> ExitCode {
             .chain(isolate::TESTS)
             .chain(copies::TESTS)
             .chain(files::TESTS)
+            .chain(programs::TESTS)
             .chain(network::TESTS)
             .chain(disk::TESTS)
             .chain(limits::TESTS)

@@ -111,7 +111,13 @@ fn run(command: &[OsString]) -> u8 {
     let agent = match Command::new(program).args(args).spawn() {
         Ok(child) => i32::try_from(child.id()).ok().and_then(Pid::from_raw),
         Err(e) => {
-            eprintln!("thrianta-init: cannot start the agent: {e}");
+            // BPF-09. Nothing else gives this answer for a program that exists.
+            let why = if e.raw_os_error() == Some(Errno::PERM.raw_os_error()) {
+                ". The grant does not let it start: see exec.allow and fs.deny"
+            } else {
+                ""
+            };
+            eprintln!("thrianta-init: cannot start the agent: {e}{why}");
             let found = e.kind() != io::ErrorKind::NotFound;
             return if found { 126 } else { 127 };
         }

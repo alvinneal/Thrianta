@@ -25,6 +25,7 @@ use paths::Secrets;
 use relay::{Ends, Stopped};
 use rustix::{
     event::{PollFd, PollFlags, poll},
+    fs::FileType,
     io::Errno,
     process::Pid,
 };
@@ -44,7 +45,10 @@ use std::{
 };
 use thrianta_common::{
     escape::{escape, escape_str},
-    grant::{AGENT_HOME, GrantError, HostPath, MAX_GRANT_BYTES, PROJECT, TaskGrant},
+    grant::{
+        AGENT_HOME, ExecMode, GrantError, HostPath, MAX_GRANT_BYTES, PROJECT, SandboxPath,
+        TaskGrant,
+    },
     id::SandboxId,
     ipc::{IpcError, Paused, Request, Response, Usage},
 };
@@ -69,6 +73,8 @@ const PIPES: [u8; 3] = *b"012";
 const READY: u8 = b'R';
 /// The proxy's listener (LCH-15). The stub waits until a proxy has it.
 const LISTENER: u8 = b'L';
+/// A program that the grant lists (BPF-09), as it is in the sandbox.
+const LISTED: u8 = b'X';
 /// The project's file system in the sandbox (DMN-19). The stub waits until the
 /// rules for it are in force.
 const PROJECT_FILES: u8 = b'P';
@@ -288,6 +294,12 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
                     .request(&request, Some(fd.as_fd()))
                     .map_err(|e| RunError::Network(Box::new(e)))?;
                 stub.go_on()?;
+            }
+            Some((LISTED, Some(fd))) => {
+                let request = Request::SetProgram { sandbox_id };
+                client
+                    .request(&request, Some(fd.as_fd()))
+                    .map_err(|e| RunError::Rules(Box::new(e)))?;
             }
             Some((PROJECT_FILES, Some(fd))) => {
                 // If this fails, the stub never starts the agent, and the kernel
@@ -530,6 +542,9 @@ impl Plan<'_> {
         }
         .enter()?;
         let project = mnt::locate(Path::new(PROJECT)).map_err(io::Error::from)?;
+        if self.grant.exec.mode == ExecMode::Allowlist {
+            programs(&self.grant.exec.allow, &project, channel)?;
+        }
         channel.send(PROJECT_FILES, project.as_fd())?;
         drop(project);
         channel.wait()?;
@@ -551,6 +566,33 @@ impl Plan<'_> {
         caps::drop_all().map_err(io::Error::from)?;
         Err(RunError::File(PROGRAM.into(), init.exec()))
     }
+}
+
+/// BPF-09: hands over the programs that may be started, and `thrianta-init`, which
+/// starts the first one. What is not there now can never be started.
+fn programs(allow: &[SandboxPath], project: &OwnedFd, channel: &mut Channel) -> io::Result<()> {
+    for path in allow {
+        // A link in the project was not made by the user, perhaps, and could lead
+        // to a program that the grant does not name.
+        let found = match Path::new(path.as_str()).strip_prefix(PROJECT) {
+            Ok(below) => mnt::locate_beneath(project, below),
+            Err(_) => mnt::locate(Path::new(path.as_str())),
+        };
+        let why = match found.and_then(|file| Ok((view::kind(&file)?, file))) {
+            Ok((FileType::RegularFile, file)) => {
+                channel.send(LISTED, file.as_fd())?;
+                continue;
+            }
+            Ok(_) => "not a regular file".to_owned(),
+            Err(e) => e.to_string(),
+        };
+        eprintln!(
+            "thrianta-sandbox: exec.allow: {}: {why}; the agent cannot start it",
+            escape_str(path.as_str())
+        );
+    }
+    let init = mnt::locate(Path::new(PROGRAM)).map_err(io::Error::from)?;
+    channel.send(LISTED, init.as_fd())
 }
 
 /// LCH-07, LCH-10: descriptors 0 to 2 of the sandbox. A terminal of its own

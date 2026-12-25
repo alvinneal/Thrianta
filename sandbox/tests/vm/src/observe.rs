@@ -284,6 +284,132 @@ pub fn bpf05_to_15_every_operation_is_reported() {
     }
 }
 
+/// E44: BPF-09 to BPF-12 and BPF-14 without the other walls. This is root of the
+/// machine, with every capability, in the machine's own namespaces, and without a
+/// filter for system calls.
+pub fn the_rules_alone() {
+    // Cedar needs more stack than musl says the first thread has.
+    let run = std::thread::Builder::new().stack_size(16 << 20);
+    let result = run.spawn(rules_alone).unwrap().join();
+    result.unwrap_or_else(|e| std::panic::resume_unwind(e));
+}
+
+fn rules_alone() {
+    use thrianta_common::{event::Decision, rules::ProgramRules};
+    fs::create_dir_all(format!("{SLICE}/sbx-r")).unwrap();
+    let slice = File::open(SLICE).unwrap();
+    let (o, _) = Observer::start(&slice, false).unwrap();
+    let sbx = format!("{SLICE}/sbx-r");
+    let id = fs::metadata(&sbx).unwrap().ino();
+    o.add(id, true).unwrap();
+    let engine = thrianta_policy::Engine::new().unwrap();
+    let grant = thrianta_common::grant::TaskGrant::parse(crate::isolate::GRANT.as_bytes()).unwrap();
+    let files = engine.compile(&grant).unwrap().kernel.files;
+    let project = "/run/t/ext4";
+    let (device, _) = o.identify(File::open(project).unwrap()).unwrap();
+    // The kernel's numbers are those of stat, except on btrfs.
+    let file = File::open("/run/t/thrianta-sandbox").unwrap();
+    let inode = file.metadata().unwrap().ino();
+    assert_eq!(o.identify(&file).unwrap().1, inode);
+    o.enforce(id, device, &files, &ProgramRules::Any).unwrap();
+
+    let host = std::os::unix::net::UnixListener::bind("/run/t/alone.sock").unwrap();
+    let datagrams = std::os::unix::net::UnixDatagram::bind("/run/t/alone.dgram").unwrap();
+    let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = tcp.local_addr().unwrap().port().to_string();
+    let out = "/run/t/ext4/alone.json";
+    let events = record(&o, &sbx, &["python3", "-c", ALONE, out, &port]);
+    let r: serde_json::Value = serde_json::from_slice(&fs::read(out).unwrap()).unwrap();
+    println!("{r}");
+    let r = r.as_object().unwrap();
+    assert_eq!(r.len(), 13);
+    // The answer of /proc for the same refusal.
+    let expected = |what: &str| {
+        if what.starts_with("memory") {
+            "EACCES"
+        } else {
+            "EPERM"
+        }
+    };
+    assert!(r.iter().all(|(what, v)| v == expected(what)), "{r:#?}");
+    host.set_nonblocking(true).unwrap();
+    tcp.set_nonblocking(true).unwrap();
+    datagrams.set_nonblocking(true).unwrap();
+    assert!(datagrams.recv(&mut [0; 9]).is_err());
+    assert!(host.accept().is_err() && tcp.accept().is_err());
+    for (class, rule) in [
+        (C::SysMount, "mounts"),
+        (C::SysBpf, "kernel interface"),
+        (C::SysModule, "kernel interface"),
+        (C::ProcPtrace, "process outside of the sandbox"),
+        (C::NetConnect, "nothing allows it"),
+        (C::NetConnect, "socket from outside of the sandbox"),
+    ] {
+        let found = events
+            .iter()
+            .any(|e| e.class == class && e.decision == Decision::Deny && e.rule == Some(rule));
+        assert!(found, "{class:?} {rule}: {events:#?}");
+    }
+    // A program that the rules do not name, for the same root.
+    let only = ProgramRules::Only {
+        files: [o.identify(File::open("/usr/bin/python3").unwrap()).unwrap()].into(),
+        writable: false,
+    };
+    o.enforce(id, device, &files, &only).unwrap();
+    record(
+        &o,
+        &sbx,
+        &[
+            "python3",
+            "-c",
+            "import os\ntry: os.execv('/usr/bin/env', ['env'])\nexcept PermissionError: pass\nelse: raise SystemExit(1)",
+        ],
+    );
+    drop(o);
+    assert!(
+        thrianta_bpf::unload::unload()
+            .unwrap()
+            .still_loaded
+            .is_empty()
+    );
+    for d in [sbx, SLICE.into()] {
+        fs::remove_dir(d).unwrap();
+    }
+}
+
+const ALONE: &str = r#"
+import ctypes, errno, json, os, socket, struct, sys
+libc = ctypes.CDLL(None, use_errno=True)
+r = {}
+def call(what, f):
+    ctypes.set_errno(0)
+    try:
+        n = f()
+        r[what] = "ok" if n is None or n >= 0 else errno.errorcode[ctypes.get_errno()]
+    except OSError as e: r[what] = errno.errorcode[e.errno]
+os.makedirs("/run/t/ext4/alone-mnt", exist_ok=True)
+call("mount", lambda: libc.mount(b"t", b"/run/t/ext4/alone-mnt", b"tmpfs", 0, None))
+call("bind mount", lambda: libc.mount(b"/tmp", b"/run/t/ext4/alone-mnt", None, 4096, None))
+tree = libc.syscall(428, -100, b"/tmp", 1)  # open_tree, a copy
+assert tree >= 0
+call("move_mount", lambda: libc.syscall(429, tree, b"", -100, b"/run/t/ext4/alone-mnt", 4))
+call("pivot_root", lambda: libc.syscall(155, b"/run/t", b"/run/t/ext4/alone-mnt"))
+call("bpf", lambda: libc.syscall(321, 0, struct.pack("<IIIII", 1, 4, 4, 1, 0) + bytes(100), 120))
+call("perf_event_open", lambda: libc.syscall(298, struct.pack("<IIQ", 1, 128, 0) + bytes(112), 0, -1, -1, 0))
+call("ptrace", lambda: libc.ptrace(0x4206, 1, 0, 0))
+call("memory of process 1", lambda: os.close(os.open("/proc/1/mem", os.O_RDONLY)))
+call("socket", lambda: socket.socket(socket.AF_UNIX).connect("/run/t/alone.sock"))
+datagram = lambda: socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+call("datagram", lambda: datagram().sendto(b"x", "/run/t/alone.dgram"))
+call("datagram, after connect", lambda: datagram().connect("/run/t/alone.dgram"))
+call("the machine's loopback", lambda: socket.socket().connect(("127.0.0.1", int(sys.argv[2]))))
+call("the same, udp", lambda: socket.socket(type=socket.SOCK_DGRAM).sendto(b"x", ("127.0.0.1", 9)))
+try: socket.socket(9, socket.SOCK_SEQPACKET)  # X.25, for which there is a module
+except OSError: pass
+with open(sys.argv[1], "w") as f:
+    json.dump(r, f)
+"#;
+
 fn record_in(o: &Observer, sbx: &str, inner: &str) -> Vec<KernelEvent> {
     // Joins the sandbox first, then its child.
     record(o, sbx, &["python3", "-c", ENTER, inner, "true"])

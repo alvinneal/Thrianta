@@ -9,6 +9,7 @@ use crate::{
     sandboxes::{Meta, Sandbox},
 };
 use std::{
+    collections::BTreeSet,
     io,
     os::fd::{AsFd, OwnedFd},
     sync::{Arc, Mutex, atomic::Ordering},
@@ -18,9 +19,9 @@ use thrianta_common::{
     event::{EventClass, Severity},
     grant::{GrantError, Net, TaskGrant},
     id::{SandboxId, TaskId},
-    rules::FileRules,
+    rules::ProgramRules,
 };
-use thrianta_policy::PolicyError;
+use thrianta_policy::{KernelRules, PolicyError};
 use thrianta_sys::{fs_magic_of, fsmagic, pidfd::PidFd};
 
 /// Details are for the daemon's log only (IPC-05).
@@ -43,6 +44,8 @@ pub enum CreateError {
     Bpf(#[from] BpfError),
     #[error("the descriptor is not the project's file system in the sandbox")]
     Project,
+    #[error("the descriptor is not a program that the grant lists")]
+    Program,
     #[error("no random numbers")]
     Random,
     #[error("i/o: {0}")]
@@ -56,14 +59,37 @@ pub struct Created {
     /// For the listener of LCH-15.
     pub net: Option<Net>,
     /// For the project's file system. `None` if nothing is to be enforced.
-    pub files: Option<FileRules>,
+    pub rules: Option<Rules>,
 }
 
-/// DMN-19: puts the rules for files in force.
+/// The rules of a grant, before they are in force.
+pub struct Rules {
+    kernel: KernelRules,
+    /// The programs of `exec.allow`: device and inode number.
+    programs: BTreeSet<(u32, u64)>,
+}
+
+impl Rules {
+    /// BPF-19: one of the programs that the grant lists, or `thrianta-init`. The
+    /// launcher looked them up, as only it sees the sandbox. It belongs to the
+    /// user, who also wrote the grant.
+    pub fn add_program(&mut self, shared: &Shared, file: impl AsFd) -> Result<(), CreateError> {
+        let listed = self.kernel.programs.as_ref().ok_or(CreateError::Program)?;
+        let stat = rustix::fs::fstat(&file).map_err(io::Error::from)?;
+        let kind = rustix::fs::FileType::from_raw_mode(stat.st_mode);
+        if kind != rustix::fs::FileType::RegularFile || self.programs.len() > listed.allow.len() {
+            return Err(CreateError::Program);
+        }
+        self.programs.insert(shared.observer.identify(file)?);
+        Ok(())
+    }
+}
+
+/// DMN-19: puts the rules in force.
 pub fn enforce(
     shared: &Shared,
     sandbox: &Sandbox,
-    files: &FileRules,
+    rules: Rules,
     project: impl AsFd,
 ) -> Result<(), CreateError> {
     let stat = rustix::fs::fstat(&project).map_err(io::Error::from)?;
@@ -74,9 +100,16 @@ pub fn enforce(
         return Err(CreateError::Project);
     }
     let device = kernel_device(stat.st_dev).ok_or(CreateError::Project)?;
+    let programs = match rules.kernel.programs {
+        None => ProgramRules::Any,
+        Some(p) => ProgramRules::Only {
+            files: rules.programs,
+            writable: p.writable,
+        },
+    };
     shared
         .observer
-        .enforce(sandbox.cgroup.id, device, files)
+        .enforce(sandbox.cgroup.id, device, &rules.kernel.files, &programs)
         .map_err(Into::into)
 }
 
@@ -163,7 +196,7 @@ pub fn create(
         "uid {peer_uid}, agent {}, {}, environment passed: [{}]",
         grant.task.agent,
         if isolated {
-            "file rules enforced"
+            "grant enforced"
         } else {
             "kernel rules only observe"
         },
@@ -187,7 +220,10 @@ pub fn create(
     Ok(Created {
         sandbox,
         net: Some(grant.net),
-        files: isolated.then_some(policy.kernel.files),
+        rules: isolated.then_some(Rules {
+            kernel: policy.kernel,
+            programs: BTreeSet::new(),
+        }),
     })
 }
 

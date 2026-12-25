@@ -222,7 +222,7 @@ fn open(path: &Path, secrets: &Secrets) -> Result<OwnedFd, ViewError> {
     }
 }
 
-fn kind(fd: impl AsFd) -> Result<FileType, Errno> {
+pub(crate) fn kind(fd: impl AsFd) -> Result<FileType, Errno> {
     Ok(FileType::from_raw_mode(fs::fstat(fd)?.st_mode))
 }
 

@@ -1,6 +1,9 @@
 //! What the kernel is told, and what it answers.
 
-use crate::{FileAction, PROJECT, PolicyError, Request, TEMPORARY, Verdict, is_normal, within};
+use crate::{
+    FileAction, PROJECT, PolicyError, Request, Verdict, is_normal, is_temporary, is_writable,
+    read_only_binds,
+};
 use thrianta_common::{
     grant::{ExecMode, Fs, SandboxPath, TaskGrant},
     rules::{FileRules, mark},
@@ -21,6 +24,7 @@ pub struct Programs {
     pub allow: Vec<SandboxPath>,
     /// Also programs where the agent can write.
     pub writable: bool,
+    read_only_binds: Vec<String>,
 }
 
 fn files(fs: &Fs) -> Option<FileRules> {
@@ -65,6 +69,7 @@ impl KernelRules {
                 ExecMode::Allowlist => Some(Programs {
                     allow: exec.allow.clone(),
                     writable: exec.allow_workspace,
+                    read_only_binds: read_only_binds(&grant.fs),
                 }),
             },
         })
@@ -124,7 +129,7 @@ impl KernelRules {
         }
         allow_if(self.programs.as_ref().is_none_or(|p| {
             p.allow.iter().any(|r| r.covers(path))
-                || (p.writable && (within(path, PROJECT) || is_temporary(path)))
+                || (p.writable && is_writable(path, &p.read_only_binds))
         }))
     }
 }
@@ -170,8 +175,4 @@ fn judge(marks: u32, action: FileAction, directory: bool) -> Verdict {
 
 fn allow_if(yes: bool) -> Verdict {
     if yes { Verdict::Allow } else { Verdict::Deny }
-}
-
-fn is_temporary(path: &[u8]) -> bool {
-    TEMPORARY.iter().any(|dir| within(path, dir))
 }

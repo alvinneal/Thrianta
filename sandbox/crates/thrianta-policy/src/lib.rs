@@ -9,12 +9,12 @@ mod check;
 mod kernel;
 
 pub use cedar::{Engine, Policy};
-pub use kernel::KernelRules;
+pub use kernel::{KernelRules, Programs};
 
 use std::{fmt, net::IpAddr};
 use thrianta_common::{
     escape::{DEFAULT_MAX, escape},
-    grant::{AGENT_HOME, HostRule, PROJECT},
+    grant::{AGENT_HOME, Fs, HostPath, HostRule, PROJECT},
 };
 
 /// Longest path that is decided about. The kernel's own limit.
@@ -146,6 +146,22 @@ const TEMPORARY: [&str; 4] = [AGENT_HOME, "/tmp", "/dev", "/proc"];
 fn within(path: &[u8], dir: &str) -> bool {
     path.strip_prefix(dir.as_bytes())
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
+}
+
+/// Where the agent can put a program of its own. `binds` are shown read-only,
+/// also in its home.
+fn is_writable(path: &[u8], binds: &[String]) -> bool {
+    (within(path, PROJECT) || is_temporary(path)) && !binds.iter().any(|b| within(path, b))
+}
+
+fn is_temporary(path: &[u8]) -> bool {
+    TEMPORARY.iter().any(|dir| within(path, dir))
+}
+
+/// The places of `fs.extra_ro_binds` in the sandbox.
+fn read_only_binds(fs: &Fs) -> Vec<String> {
+    let inside = |b: &HostPath| b.inside().to_string_lossy().into_owned();
+    fs.extra_ro_binds.iter().map(inside).collect()
 }
 
 /// Everything else has more than one name for the same file, and is refused.

@@ -11,7 +11,7 @@ use crate::{
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// `THR_ABI`. Records of any other version are refused.
-pub const ABI: u16 = 3;
+pub const ABI: u16 = 4;
 const HEADER: usize = 56;
 const PATH: usize = 512;
 const PATH_ROOM: usize = 768;
@@ -237,7 +237,7 @@ fn class(op: u8) -> Result<EventClass, BadRecord> {
 
 /// `enum thr_why`.
 fn rule(why: u32) -> Result<Option<&'static str>, BadRecord> {
-    const NAMES: [&str; 15] = [
+    const NAMES: [&str; 25] = [
         "fs.deny",
         "fs.read_only",
         "setuid",
@@ -253,6 +253,16 @@ fn rule(why: u32) -> Result<Option<&'static str>, BadRecord> {
         "file system of the host",
         "no rules yet",
         "overlay on top of another",
+        "exec.mode",
+        "exec.allow",
+        "exec.allow_workspace",
+        "own loopback",
+        "own sockets",
+        "socket from outside of the sandbox",
+        "options.nested_userns",
+        "mounts",
+        "process outside of the sandbox",
+        "kernel interface",
     ];
     let index = usize::try_from(why).map_err(|_| BadRecord)?.checked_sub(1);
     match index {
@@ -482,8 +492,8 @@ mod tests {
             decided(2 << 16 | 5 << 24).unwrap(),
             (Decision::Ask, Some("fs.ask"), none)
         );
-        assert!(decided(15 << 24).is_ok());
-        for bad in [4 << 16, 16 << 24, 0xff << 24, 1 << 15] {
+        assert!(decided(25 << 24).is_ok());
+        for bad in [4 << 16, 26 << 24, 0xff << 24, 1 << 15] {
             assert!(decided(bad).is_err(), "{bad:#x}");
         }
     }

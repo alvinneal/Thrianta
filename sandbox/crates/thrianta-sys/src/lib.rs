@@ -5,6 +5,7 @@
 //! (SEC-06). Where rustix already has a safe API it is used as is, so only a
 //! handful of calls here are unsafe.
 
+pub mod bpf;
 pub mod btrfs;
 pub mod caps;
 pub mod fdstream;

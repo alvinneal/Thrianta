@@ -206,8 +206,8 @@ def isolated():
     r = subprocess.run(["thrianta-sandbox", "run", "--grant", MAY_WRITE, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/own_servers.py").read(), "127.0.0.1:22", "1.1.1.1:443", "2606:4700::7:443"],
                        cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     got = json.loads(r.stdout) if r.stdout.startswith("{") else {"own": {"": r.stderr}, "other": {}}
-    check("the agent reaches its own servers", len(got["own"]) == 17 and set(got["own"].values()) == {"own"}, got["own"])
-    check("and no others", list(got["other"].values()) == ["ECONNREFUSED"] * 2 + ["ENETUNREACH"] * 4, got["other"])
+    check("the agent reaches its own servers", len(got["own"]) == 20 and set(got["own"].values()) == {"own"}, got["own"])
+    check("and no others", list(got["other"].values()) == ["ECONNREFUSED"] * 2 + ["TimeoutError", "ECONNREFUSED"] + ["EPERM"] * 8, got["other"])
     for other in set(os.listdir(state)) - set(kept):
         sh("thrianta-sandbox", "discard", other)
     code, out = sh("thrianta-sandbox", "diff", kept[0])
@@ -343,6 +343,43 @@ for line in sys.stdin:
     check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
 
 
+def programs():
+    """What the kernel refuses to start, with a grant that lists programs."""
+    grants()
+    script = open(f"{T}/src/tests/vm/src/programs.py").read()
+    root("rm", "-rf", PROJECT, os.path.expanduser("~/.local/state/thrianta/sandboxes"))
+    for name, first in {"src/a": "", "tools/run": "#!/usr/bin/python3 -I\n", "tools/for-another": "#!/usr/bin/setpriv\n"}.items():
+        os.makedirs(os.path.dirname(f"{PROJECT}/{name}"), exist_ok=True)
+        open(f"{PROJECT}/{name}", "w").write(first); os.chmod(f"{PROJECT}/{name}", 0o755)
+    os.symlink("/usr/bin/setpriv", f"{PROJECT}/tools/link")
+    grant = os.path.expanduser("~/programs.toml")
+
+    def agent(what, fs, more, *command):
+        listed = [f"/workspace/tools/{n}" for n in ("run", "for-another", "link")] if fs else []
+        open(grant, "w").write(open(MAY_WRITE).read() + fs + '[exec]\nmode = "allowlist"\n' + more
+                               + "allow = " + json.dumps(["/usr/bin/python3", "/usr/bin/unshare", *listed]) + "\n")
+        code, out = sh("thrianta-sandbox", "run", "--grant", grant, "--", *(command or ["python3", "-I", "-c", script, what]), cwd=PROJECT)
+        last = next((l for l in out.splitlines() if l.startswith("{")), "")
+        return code, out, json.loads(last) if last else {"no answer": out}
+
+    protected = 'read_only = ["/workspace/tools/"]\n'
+    _, out, got = agent("only_listed", protected, "")
+    wrong = {k: v for k, v in got.items() if v != ("EPERM" if k == "listed script for another" or not k.startswith("listed") else "ok")}
+    check("only listed programs start, whatever the agent makes of others", len(got) > 20 and wrong == {"on a mount without programs": "EACCES"}, wrong)
+    check("a link in the project names no program", "exec.allow: /workspace/tools/link: " in out, out)
+    _, _, got = agent("copies", "", "allow_workspace = true\n")
+    wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(("copy", "script in", "in memory")) else "EPERM")}
+    check("the agent's own programs start if the grant says so, and no others", len(got) > 14 and wrong == {"on a mount without programs": "EACCES"}, wrong)
+    code, out, _ = agent("", protected, "", "setpriv", "--version")
+    check("an agent that is not listed does not start, and it says why", code == 126 and "see exec.allow" in out, out)
+    seen = [e["rule_id"] for e in events() if e["class"] == "proc.exec" and e["decision"] == "deny"]
+    check("the log has the refusals", seen.count("nothing allows it") > 10, seen[:9])
+    os.remove(grant)
+    root("rm", "-rf", PROJECT, os.path.expanduser("~/.local/state/thrianta/sandboxes")); os.makedirs(PROJECT)
+    new = denials()[int(open(f"{T}/refused-before").read()):]
+    check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
+
+
 def network():
     """The proxy as systemd starts it, with real name lookups, and what a restart does to it."""
     internet = subprocess.Popen(["sudo", "python3", "-I", f"{T}/src/tests/vm/src/internet.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -364,7 +401,7 @@ allow_hosts = ["good.example:443", "good.example:80", "rebind.example:8443", "ow
     r = json.loads(line)
     got = [v[:3] for v in r["tunnels"].values()]
     check("only what the grant names can be reached", got == ["200", "403", "403", "403", "403"], r["tunnels"])
-    check("there is no other way out", {v for k, v in r["direct"].items() if "1.1.1.1" in k or "2606" in k or "8.8.8.8" in k} == {"ENETUNREACH"}, r["direct"])
+    check("there is no other way out", {v for k, v in r["direct"].items() if "1.1.1.1" in k or "2606" in k or "8.8.8.8" in k} == {"EPERM"}, r["direct"])
     check("this machine cannot be reached, whatever a name leads to", "THIS-MACHINE" not in line and {v[:3] for v in r["rebind"]} == {"200", "403"}, r["rebind"])
     check("much data passes unchanged, and 64 connections at once", r["large"] is True and r["at once"] == 64, [r["large"], r["at once"]])
 
@@ -479,5 +516,5 @@ def remove():
     check("nothing is left but the log", not left and root("test", "-d", "/var/lib/thrianta/audit")[0] == 0, left)
 
 
-{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "files": files, "network": network, "limits": limits, "remove": remove}[sys.argv[1]]()
+{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "files": files, "programs": programs, "network": network, "limits": limits, "remove": remove}[sys.argv[1]]()
 sys.exit(1 if failed else 0)

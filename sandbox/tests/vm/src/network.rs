@@ -276,7 +276,9 @@ fn ways_out() {
             // A datagram to nobody, on the sandbox's own loopback.
             "SENT"
         } else {
-            "ENETUNREACH"
+            // By the rules (BPF-10). The only interface is `lo`, so without them
+            // there would be no way either.
+            "EPERM"
         };
         assert_eq!(got, expected, "{to}");
     }
@@ -423,7 +425,10 @@ fn own_servers() {
         "127.0.0.1:3002",
         "@host-service",
     ];
-    const NO_WAY: [&str; 9] = [
+    const NO_WAY: [&str; 11] = [
+        // Its own servers, by the name that means every address.
+        "0.0.0.0:3011",
+        ":::3012",
         "10.77.0.1:3002",
         "10.77.0.2:443",
         "93.184.215.14:443",
@@ -447,13 +452,14 @@ fn own_servers() {
     let r: Value = serde_json::from_str(&line).unwrap();
     println!("{r}");
     let own = r["own"].as_object().unwrap();
-    assert_eq!(own.len(), 17);
+    assert_eq!(own.len(), 20);
     assert!(own.values().all(|v| v == "own"), "{r:#}");
     for (to, got) in r["other"].as_object().unwrap() {
-        let address = to.trim_end_matches(" udp");
+        let address = to.split(' ').next().unwrap();
         let expected = match address {
+            a if NOBODY.contains(&a) && to.ends_with(" without connect") => "TimeoutError",
             a if NOBODY.contains(&a) => "ECONNREFUSED",
-            a if NO_WAY.contains(&a) => "ENETUNREACH",
+            a if NO_WAY.contains(&a) => "EPERM",
             _ => "ENOENT",
         };
         assert_eq!(got, expected, "{to}");

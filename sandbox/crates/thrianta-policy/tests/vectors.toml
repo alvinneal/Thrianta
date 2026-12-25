@@ -226,13 +226,16 @@ deny = [
 [[case]]
 name = "listed programs, and those of the project"
 grant = '''
+[fs]
+extra_ro_binds = ["~/.tools"]
 [exec]
 mode = "allowlist"
 allow = ["/usr/bin/git"]
 allow_workspace = true
 '''
 allow = ["exec /usr/bin/git", "exec /workspace/x", "exec /tmp/x"]
-deny = ["exec /usr/bin/node", "exec /opt/x"]
+# What the grant shows of your home is not a place where the agent can write.
+deny = ["exec /usr/bin/node", "exec /opt/x", "exec /home/agent/.tools/x"]
 
 [[case]] # PRX-03, PRX-04, E08 to E10
 name = "hosts"

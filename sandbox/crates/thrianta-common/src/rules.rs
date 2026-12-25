@@ -1,13 +1,13 @@
-//! The file rules of a grant, in the form that the kernel holds
-//! (`thrianta-bpf/bpf/rules.h`; change both together).
+//! The rules of a grant for files and programs, in the form that the kernel
+//! holds (`thrianta-bpf/bpf/rules.h`; change both together).
 //!
-//! A tree of names, from the top of the project's file system down. The kernel
+//! For files, a tree of names, from the top of the project's file system down. The kernel
 //! goes from the top towards a file, name by name, for as long as the tree has
 //! the next one, and collects the marks on the way (BPF-16). Names are compared
 //! in full, so nothing else can pass for a rule.
 
 use crate::grant::{MAX_RULE_DEPTH, MAX_RULE_NAME, SandboxPath};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Which rule marks a name. The first two of each pair: only that name, or also
 /// everything in it.
@@ -33,6 +33,11 @@ pub mod mark {
 pub const NAME_ROOM: usize = MAX_RULE_NAME + 1;
 pub const KEY_SIZE: usize = 4 + NAME_ROOM;
 pub const VALUE_SIZE: usize = 8;
+
+pub type Entry = ([u8; KEY_SIZE], [u8; VALUE_SIZE]);
+
+/// The directory of the tree, which it does not have, where programs are.
+const PROGRAMS: u32 = u32::MAX;
 
 /// Where the way starts. Its own marks are stored under the empty name, which
 /// no file has.
@@ -103,22 +108,59 @@ impl FileRules {
     }
 
     /// Keys and values for the kernel's map.
-    pub fn entries(&self) -> impl ExactSizeIterator<Item = ([u8; KEY_SIZE], [u8; VALUE_SIZE])> {
+    pub fn entries(&self) -> impl ExactSizeIterator<Item = Entry> {
         let closed = self.nodes.values().any(|n| n.marks & mark::DENY != 0);
         self.nodes.iter().map(move |((directory, name), node)| {
             let open = name.is_empty() && node.marks & mark::READ_ALL != 0 && !closed;
             let marks = node.marks | if open { mark::OPEN } else { 0 };
-            let (mut key, mut value) = ([0; KEY_SIZE], [0; VALUE_SIZE]);
-            let text = directory.to_ne_bytes().into_iter().chain(name.clone());
-            for (to, from) in key.iter_mut().zip(text) {
-                *to = from;
-            }
-            let text = [node.id, marks].into_iter().flat_map(u32::to_ne_bytes);
-            for (to, from) in value.iter_mut().zip(text) {
-                *to = from;
-            }
-            (key, value)
+            entry(*directory, name, [node.id, marks])
         })
+    }
+}
+
+fn entry(directory: u32, name: &[u8], node: [u32; 2]) -> Entry {
+    let (mut key, mut value) = ([0; KEY_SIZE], [0; VALUE_SIZE]);
+    let text = directory.to_ne_bytes().into_iter();
+    for (to, from) in key.iter_mut().zip(text.chain(name.iter().copied())) {
+        *to = from;
+    }
+    let text = node.into_iter().flat_map(u32::to_ne_bytes);
+    for (to, from) in value.iter_mut().zip(text) {
+        *to = from;
+    }
+    (key, value)
+}
+
+/// Which programs may be started (BPF-09).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgramRules {
+    Any,
+    Only {
+        /// Device and inode number, as the kernel has them.
+        files: BTreeSet<(u32, u64)>,
+        /// Also what lies where the agent can write.
+        writable: bool,
+    },
+}
+
+impl ProgramRules {
+    /// Keys and values for the same map. The first says which others count.
+    #[must_use]
+    pub fn entries(&self) -> Vec<Entry> {
+        const ANY: u32 = 1;
+        const WRITABLE: u32 = 1 << 1;
+        let (marks, files) = match self {
+            Self::Any => (ANY, None),
+            Self::Only { files, writable } => (if *writable { WRITABLE } else { 0 }, Some(files)),
+        };
+        let listed = files.into_iter().flatten().map(|(device, inode)| {
+            let name = [&device.to_ne_bytes()[..], &inode.to_ne_bytes()].concat();
+            entry(PROGRAMS, &name, [0, 0])
+        });
+        [entry(PROGRAMS, b"", [0, marks])]
+            .into_iter()
+            .chain(listed)
+            .collect()
     }
 }
 
@@ -162,6 +204,26 @@ mod tests {
         assert!(rules.add(&deep(32), DENY, 0) && !rules.add(&deep(33), DENY, 0));
         let long = |n: usize| rule(&format!("/workspace/{}", "a".repeat(n)));
         assert!(rules.add(&long(127), DENY, 0) && !rules.add(&long(128), DENY, 0));
+    }
+
+    #[test]
+    fn bpf09_layout_of_the_programs() {
+        let any = ProgramRules::Any.entries();
+        assert_eq!((any.len(), &any[0].1[4..]), (1, &1u32.to_ne_bytes()[..]));
+        let only = |writable| ProgramRules::Only {
+            files: [(0x0102_0304, 0x0506_0708_090a_0b0c)].into(),
+            writable,
+        };
+        let entries = only(false).entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].0[..8], [255, 255, 255, 255, 0, 0, 0, 0]);
+        assert_eq!(entries[0].1, [0; VALUE_SIZE]);
+        let key = entries[1].0;
+        assert_eq!(key[..4], [255; 4]);
+        assert_eq!(key[4..8], 0x0102_0304u32.to_ne_bytes());
+        assert_eq!(key[8..16], 0x0506_0708_090a_0b0cu64.to_ne_bytes());
+        assert_eq!(key[16..], [0; KEY_SIZE - 16]);
+        assert_eq!(only(true).entries()[0].1[4..], 2u32.to_ne_bytes());
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! The Cedar form of a grant, and decisions by it.
 
 use crate::{
-    ChangeKind, FileAction, KernelRules, PROJECT, PolicyError, Request, Ruling, TEMPORARY, Verdict,
-    check, is_normal, within,
+    ChangeKind, FileAction, KernelRules, PROJECT, PolicyError, Request, Ruling, Verdict, check,
+    is_normal, is_temporary, is_writable, read_only_binds, within,
 };
 use cedar_policy::{
     Authorizer, Context, Entities, Entity, EntityId, EntityTypeName, EntityUid, PolicySet,
@@ -38,6 +38,7 @@ pub struct Engine {
 pub struct Policy {
     pub kernel: KernelRules,
     extra_sensitive: Vec<String>,
+    read_only_binds: Vec<String>,
     above_ask: BTreeSet<String>,
     above_refusal: BTreeSet<String>,
     /// The sandbox and its task.
@@ -222,6 +223,7 @@ impl Engine {
         let policy = Policy {
             kernel: KernelRules::of(grant)?,
             extra_sensitive: grant.commit.extra_sensitive.clone(),
+            read_only_binds: read_only_binds(fs),
             above_ask: above(&fs.ask),
             above_refusal: above(&[&fs.read_only[..], &fs.deny].concat()),
             entities: entities().map_err(|e| PolicyError::Grant(e.to_string()))?,
@@ -342,7 +344,7 @@ fn resource(policy: &Policy, request: &Request<'_>) -> Result<Entity> {
         } => file(policy, path, Extent::Content),
         Request::File { path, .. } | Request::Socket { path } => file(policy, path, Extent::Itself),
         Request::Exec { path } => {
-            let writable = within(path, PROJECT) || is_temporary(path);
+            let writable = is_writable(path, &policy.read_only_binds);
             let more = [("writable", flag(writable))];
             at("Binary", path, Extent::Itself, more)
         }
@@ -381,10 +383,6 @@ fn resource(policy: &Policy, request: &Request<'_>) -> Result<Entity> {
             at("Change", path, Extent::Itself, more)
         }
     }
-}
-
-fn is_temporary(path: &[u8]) -> bool {
-    TEMPORARY.iter().any(|dir| within(path, dir))
 }
 
 fn file(policy: &Policy, path: &[u8], extent: Extent) -> Result<Entity> {

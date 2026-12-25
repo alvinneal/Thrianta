@@ -4,7 +4,7 @@
 use crate::{
     USER,
     daemon::{Daemon, SELF, audit, finish, sandboxes, wait_for},
-    isolate::{GRANT, PROJECT, command, forget_states, plant, states, stdout},
+    isolate::{GRANT, HOME, PROJECT, command, forget_states, plant, states, stdout},
     run, text,
 };
 use serde_json::{Value, json};
@@ -12,6 +12,7 @@ use std::{
     collections::BTreeMap,
     ffi::OsStr,
     fs,
+    net::SocketAddr,
     os::{fd::AsFd as _, unix::ffi::OsStrExt as _},
     path::{Path, PathBuf},
     process::{ExitCode, Stdio},
@@ -31,7 +32,9 @@ const AGENT: &str = include_str!("files.py");
 const VECTORS: &str = include_str!("../../../crates/thrianta-policy/tests/vectors.toml");
 const CLAUDE: &str = include_str!("../../../packaging/grants/claude-code.toml");
 const CODEX: &str = include_str!("../../../packaging/grants/codex.toml");
-const TASK: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"test\"\n";
+/// To put it into a list of programs.
+const PYTHON: &str = "\nallow = [\"/usr/bin/python3\"";
+pub const TASK: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"test\"\n";
 
 pub const TESTS: &[(&str, fn())] = &[
     ("pol07_the_kernel_answers_the_vectors_1", || vectors(0)),
@@ -47,7 +50,7 @@ pub const TESTS: &[(&str, fn())] = &[
 ];
 
 /// Makes the project, with these files and (with a slash at the end) directories.
-fn project(names: &[&[u8]]) {
+pub fn project(names: &[&[u8]]) {
     plant();
     for name in names {
         let path = Path::new(PROJECT).join(OsStr::from_bytes(name));
@@ -132,6 +135,11 @@ fn within(path: &[u8], dir: &[u8]) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
 }
 
+fn is_path(path: &[u8]) -> bool {
+    let mut names = path.strip_prefix(b"/").unwrap_or(b"").split(|b| *b == b'/');
+    !path.contains(&0) && !names.any(|n| matches!(n, b"" | b"." | b".."))
+}
+
 impl<'a> Question<'a> {
     fn new(line: &'a str, expected: Verdict) -> Option<Self> {
         let words: Vec<_> = line.split(' ').collect();
@@ -141,16 +149,21 @@ impl<'a> Question<'a> {
             path.push(u8::from_str_radix(&p[..2], 16).unwrap());
             path.extend(&p.as_bytes()[2..]);
         }
-        // The rest is for later steps, or no path that the kernel would see.
-        let normal = path.starts_with(b"/")
-            && !path.contains(&0)
-            && !path[1..]
-                .split(|b| *b == b'/')
-                .any(|n| matches!(n, b"" | b"." | b".."));
+        // The rest is for the proxy and for later steps, or no path that the
+        // kernel would see.
+        let normal = match words[0] {
+            "connect" => true,
+            "proxy" | "commit" => false,
+            "socket" if path.starts_with(b"@") => true,
+            _ => is_path(&path),
+        };
+        if !normal {
+            return None;
+        }
         Some(Self {
             line,
             expected,
-            action: words[0].strip_prefix("file_").filter(|_| normal)?,
+            action: words[0].strip_prefix("file_").unwrap_or(words[0]),
             path,
             directory: words.contains(&"dir"),
             setid: words.contains(&"setid"),
@@ -214,7 +227,7 @@ impl<'a> Group<'a> {
         need(
             &q.path,
             match (q.action, q.directory) {
-                ("create", _) => Needs::Nothing,
+                ("create" | "socket", _) => Needs::Nothing,
                 (_, true) => Needs::Directory,
                 _ => Needs::File,
             },
@@ -223,7 +236,7 @@ impl<'a> Group<'a> {
             need(&to, Needs::Nothing);
         }
         // What is refused changes nothing. What is outside is made for each question.
-        let changes = matches!(q.action, "create" | "delete" | "rename")
+        let changes = matches!(q.action, "create" | "delete" | "rename" | "socket")
             && q.expected == Verdict::Allow
             && within(&q.path, b"/workspace");
         let moving = if changes {
@@ -307,6 +320,10 @@ fn half_of_vectors(half: usize) {
                 })
                 .collect();
             project(&names.iter().map(Vec::as_slice).collect::<Vec<_>>());
+            run("chmod", &["-R", "a+x", PROJECT]);
+            // Shown by one of the grants.
+            fs::create_dir_all(format!("{HOME}/.tools")).unwrap();
+            fs::copy("/usr/bin/true", format!("{HOME}/.tools/x")).unwrap();
             let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
             let questions: Vec<_> = g
                 .questions
@@ -314,6 +331,11 @@ fn half_of_vectors(half: usize) {
                 .map(|(q, to)| json!([q.action, hex(&q.path), q.directory, q.setid, hex(to)]))
                 .collect();
             let before = audit().len();
+            // The script itself has to start.
+            let grant = grant.replace(
+                "\nallow = [\"/usr/bin/git\"",
+                &format!("{PYTHON}, \"/usr/bin/git\""),
+            );
             let answers = agent(&grant, &["vectors", &json!(questions).to_string()]);
             let events = &audit()[before..];
             for ((q, _), got) in g.questions.iter().zip(answers.as_array().unwrap()) {
@@ -321,6 +343,16 @@ fn half_of_vectors(half: usize) {
                 let got = got.as_str().unwrap();
                 let inside = q.path.starts_with(b"/workspace/");
                 let right = match q.expected {
+                    // Allowed, and then there is no server, or no program in the file.
+                    Verdict::Allow if q.action == "connect" => matches!(got, "ok" | "ECONNREFUSED"),
+                    Verdict::Allow if q.action == "socket" => {
+                        matches!(got, "ok" | "ECONNREFUSED" | "ENOENT")
+                    }
+                    // The agent made it just now, so it is not the one that is listed.
+                    Verdict::Allow if q.action == "exec" && q.path.starts_with(b"/home/agent/") => {
+                        got == "EPERM" && refused(events, q)
+                    }
+                    Verdict::Allow if q.action == "exec" && got == "ENOEXEC" => true,
                     // This machine does not have every file that is named.
                     Verdict::Allow if !inside && got == "ENOENT" => {
                         not_here += 1;
@@ -329,6 +361,14 @@ fn half_of_vectors(half: usize) {
                     // The overlay does not move directories of the layer below;
                     // our answer came before that.
                     Verdict::Allow => got == "ok" || (q.directory && got == "EXDEV"),
+                    // No socket can be made there, so there is none to connect to.
+                    _ if q.action == "socket" => matches!(got, "ECONNREFUSED" | "ENOENT"),
+                    _ if q.action == "connect" => got == "EPERM" && refused(events, q),
+                    // Not there, or a mount without programs.
+                    _ if q.action == "exec" && matches!(got, "ENOENT" | "ENOTDIR" | "EACCES") => {
+                        !inside && !q.path.starts_with(b"/tmp/")
+                    }
+                    _ if q.action == "exec" => got == "EPERM" && refused(events, q),
                     // Mounted read-only as well, or the root of a mount.
                     _ if !inside => got != "ok",
                     _ => got == "EPERM" && recorded(events, q, &engine, &policy),
@@ -346,6 +386,25 @@ fn half_of_vectors(half: usize) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(asked > 40 && not_here < 10);
     finish(d);
+}
+
+/// The log has the denial of a program or a connection.
+fn refused(events: &[Event], q: &Question<'_>) -> bool {
+    let address = String::from_utf8_lossy(&q.path).parse::<SocketAddr>().ok();
+    events.iter().any(|e| {
+        let of_it = match &e.target {
+            Some(Target::File { path: Some(p), .. }) => p.0 == q.path,
+            Some(Target::Net { ip, port, .. }) => {
+                address.is_some_and(|a| *ip == Some(a.ip()) && *port == a.port())
+            }
+            _ => false,
+        };
+        // A file that may not even be read is refused before that.
+        let rule = e.rule_id.as_deref();
+        of_it
+            && e.decision == Decision::Deny
+            && matches!(rule, Some("nothing allows it" | "fs.deny"))
+    })
 }
 
 fn about<'e>(events: &'e [Event], q: &Question<'_>) -> impl Iterator<Item = &'e Event> {
@@ -591,7 +650,7 @@ fn rules_first() {
 pub fn project_attacks() -> ExitCode {
     use thrianta_run::Client;
     thrianta_sys::no_new_privs().unwrap(); // or the daemon refuses its stubs
-    let new = || {
+    let new_with = |grant: &str| {
         // 0 if a program could be started in the sandbox.
         let stub = fork_stub(|_, _| {
             let run = std::process::Command::new("/usr/bin/true").status();
@@ -601,7 +660,7 @@ pub fn project_attacks() -> ExitCode {
         let pidfd = PidFd::open(stub.pid()).unwrap();
         let mut client = Client::connect().unwrap();
         let request = Ipc::CreateSandbox {
-            grant: GRANT.into(),
+            grant: grant.into(),
             isolated: true,
         };
         let answer = client.request(&request, Some(pidfd.as_fd())).unwrap();
@@ -609,6 +668,13 @@ pub fn project_attacks() -> ExitCode {
             panic!("{answer:?}")
         };
         (stub, client, Ipc::SetProject { sandbox_id })
+    };
+    let new = || new_with(GRANT);
+    let program = |set: &Ipc| match set {
+        Ipc::SetProject { sandbox_id } => Ipc::SetProgram {
+            sandbox_id: *sandbox_id,
+        },
+        other => panic!("{other:?}"),
     };
     let starts = |mut stub: Stub| {
         stub.release("").unwrap();
@@ -647,6 +713,59 @@ pub fn project_attacks() -> ExitCode {
     client.request(&set, Some(overlay.as_fd())).unwrap();
     assert!(client.request(&set, Some(overlay.as_fd())).is_err());
     assert!(starts(stub), "with rules");
+
+    // BPF-09: programs only for a grant that lists some, only programs, not more
+    // than it lists (and thrianta-init), and not after the rules.
+    let open = |path: &str| fs::File::open(path).unwrap();
+    let (stub, mut client, set) = new();
+    assert!(
+        client
+            .request(&program(&set), Some(open("/usr/bin/true").as_fd()))
+            .is_err()
+    );
+    assert!(client.request(&set, Some(overlay.as_fd())).is_err());
+    assert!(!starts(stub), "programs without a list");
+    let listed = format!("{GRANT}[exec]\nmode = \"allowlist\"\nallow = [\"/usr/bin/true\"]\n");
+    for other in [Some("/dev/null"), Some("/usr/bin"), None] {
+        let (stub, mut client, set) = new_with(&listed);
+        let file = other.map(open);
+        let fd = file.as_ref().map(|f| f.as_fd());
+        assert!(client.request(&program(&set), fd).is_err(), "{other:?}");
+        assert!(client.request(&set, Some(overlay.as_fd())).is_err());
+        assert!(!starts(stub), "{other:?}");
+    }
+    let (stub, mut client, set) = new_with(&listed);
+    for path in ["/usr/bin/unshare", "/usr/bin/setpriv"] {
+        client
+            .request(&program(&set), Some(open(path).as_fd()))
+            .unwrap();
+    }
+    assert!(
+        client
+            .request(&program(&set), Some(open("/usr/bin/python3").as_fd()))
+            .is_err()
+    );
+    assert!(!starts(stub), "too many");
+    let (stub, mut client, set) = new_with(&listed);
+    let mut other = Client::connect().unwrap();
+    assert!(
+        other
+            .request(&program(&set), Some(open("/usr/bin/true").as_fd()))
+            .is_err()
+    );
+    client.request(&set, Some(overlay.as_fd())).unwrap();
+    assert!(
+        client
+            .request(&program(&set), Some(open("/usr/bin/true").as_fd()))
+            .is_err()
+    );
+    assert!(!starts(stub), "after the rules");
+    let (stub, mut client, set) = new_with(&listed);
+    client
+        .request(&program(&set), Some(open("/usr/bin/true").as_fd()))
+        .unwrap();
+    client.request(&set, Some(overlay.as_fd())).unwrap();
+    assert!(starts(stub), "listed");
     println!("fine");
     ExitCode::SUCCESS
 }

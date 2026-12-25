@@ -3,8 +3,8 @@
 
 use crate::{BpfError, PIN_ROOT, unload};
 use libbpf_rs::{
-    Link, MapCore as _, MapFlags, MapHandle, MapType, ObjectBuilder, PrintLevel, RingBuffer,
-    RingBufferBuilder,
+    Link, MapCore as _, MapFlags, MapHandle, MapType, ObjectBuilder, PrintLevel, Program,
+    RingBuffer, RingBufferBuilder,
     btf::{Btf, types::Func},
     libbpf_sys::bpf_map_create_opts,
     query::LinkTypeInfo,
@@ -15,12 +15,12 @@ use std::{
     fmt::Write as _,
     fs::{DirBuilder, File},
     os::{
-        fd::{AsFd as _, AsRawFd as _},
+        fd::{AsFd, AsRawFd as _, OwnedFd},
         unix::fs::{DirBuilderExt as _, MetadataExt as _},
     },
     path::{Path, PathBuf},
 };
-use thrianta_common::rules::{FileRules, KEY_SIZE, VALUE_SIZE};
+use thrianta_common::rules::{FileRules, KEY_SIZE, ProgramRules, VALUE_SIZE};
 
 #[repr(C, align(16))]
 struct Aligned<T: ?Sized>(T);
@@ -31,8 +31,10 @@ const SANDBOXES: &str = "thr_sandboxes";
 const EVENTS: &str = "thr_events";
 const RULES: &str = "thr_rules";
 const PROJECTS: &str = "thr_projects";
-/// Programs in `observe.bpf.c` that every kernel can run.
-const PROGRAMS: usize = 33;
+/// Attached to nothing. The daemon runs it itself.
+const IDENTIFY: &str = "thr_identify";
+/// Programs in `observe.bpf.c` that are attached on every kernel.
+const PROGRAMS: usize = 34;
 /// Programs for hooks that only newer kernels have, with the hook.
 const OPTIONAL: [(&str, &str); 2] = [
     ("thr_set_acl", "bpf_lsm_inode_set_acl"),
@@ -57,6 +59,7 @@ pub struct Observer {
     events: MapHandle,
     rules: MapHandle,
     projects: MapHandle,
+    identify: OwnedFd,
     dir: PathBuf,
     slice_id: u64,
     /// How many must be attached. Fewer pins mean an interrupted load.
@@ -157,6 +160,7 @@ impl Observer {
             events: MapHandle::from_pinned_path(dir.join(EVENTS))?,
             rules: MapHandle::from_pinned_path(dir.join(RULES))?,
             projects: MapHandle::from_pinned_path(dir.join(PROJECTS))?,
+            identify: Program::fd_from_pinned_path(dir.join(IDENTIFY))?,
         })
     }
 
@@ -196,7 +200,12 @@ impl Observer {
                 .map_err(|e| BpfError::Step("pin", name_of(map.name()), e))?;
         }
         let mut count: usize = 0;
-        for prog in obj.progs_mut().filter(|p| p.autoload()) {
+        for mut prog in obj.progs_mut().filter(|p| p.autoload()) {
+            if prog.name() == IDENTIFY {
+                prog.pin(dir.join(IDENTIFY))
+                    .map_err(|e| BpfError::Step("pin", name_of(prog.name()), e))?;
+                continue;
+            }
             let is_cgroup = prog
                 .name()
                 .to_str()
@@ -235,8 +244,14 @@ impl Observer {
 
     /// Puts rules in force, all of them in the same moment (BPF-03). `project`
     /// is the device number of the project's file system, as the kernel has it.
-    pub fn enforce(&self, cgroup: u64, project: u32, files: &FileRules) -> Result<(), BpfError> {
-        let entries = files.entries();
+    pub fn enforce(
+        &self,
+        cgroup: u64,
+        project: u32,
+        files: &FileRules,
+        programs: &ProgramRules,
+    ) -> Result<(), BpfError> {
+        let entries: Vec<_> = files.entries().chain(programs.entries()).collect();
         let size = |n: usize| u32::try_from(n).map_err(|_| BpfError::Other("too many rules"));
         let new = MapHandle::create(
             MapType::Hash,
@@ -259,6 +274,25 @@ impl Observer {
         Ok(self
             .rules
             .update(&cgroup.to_ne_bytes(), &fd, MapFlags::ANY)?)
+    }
+
+    /// Device and inode number of an open file, as the kernel's programs see
+    /// them (BPF-19). On btrfs, `stat` reports another device.
+    pub fn identify(&self, file: impl AsFd) -> Result<(u32, u64), BpfError> {
+        // struct identify
+        let mut asked = [0u8; 16];
+        let fd = file.as_fd().as_raw_fd().to_ne_bytes();
+        for (to, from) in asked.iter_mut().zip(fd) {
+            *to = from;
+        }
+        let failed = |e| BpfError::Io("ask the kernel which file this is", e);
+        let answer = thrianta_sys::bpf::run(self.identify.as_fd(), &mut asked)
+            .map_err(|e| failed(e.into()))?;
+        let [_, _, _, _, a, b, c, d, inode @ ..] = asked;
+        match (answer, u32::from_ne_bytes([a, b, c, d])) {
+            (0, device @ 1..) => Ok((device, u64::from_ne_bytes(inode))),
+            _ => Err(failed(std::io::ErrorKind::InvalidData.into())),
+        }
     }
 
     /// Only when nothing runs in the cgroup any more. Also fine if it is not

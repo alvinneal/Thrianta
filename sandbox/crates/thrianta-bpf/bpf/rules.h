@@ -32,6 +32,14 @@
 #define M_OPEN (1u << 9)
 #define M_INHERITED (M_READ_ALL | M_WRITE_ALL | M_ASK | M_READ_ONLY | M_DENY)
 
+/* Which programs may be started. In the same map, so that they change together with
+ * the rules for files: in the directory PROGRAMS, which the tree does not have, a
+ * program's name is its device and inode number. The marks under the empty name: */
+#define PROGRAMS (~0u)
+#define M_ANY_PROGRAM (1u << 0)		/* all of them */
+#define M_WRITABLE_PROGRAMS (1u << 1)	/* also where the agent can write */
+#define WHY_PROJECT_PROGRAM 255		/* never leaves the kernel */
+
 /* `in` is the number of the directory, 0 for the top. The marks of the top itself
  * are under the empty name. */
 struct rule_key {
@@ -86,6 +94,8 @@ enum action { READ, WRITE, CREATE, DELETE, RENAME, CHMOD };
 #define S_ISGID 0002000
 #define S_CASEFOLD (1u << 15)
 #define SB_KERNMOUNT (1ul << 22)
+#define SB_RDONLY 1ul
+#define MNT_READONLY 0x40
 
 struct climb {
 	struct dentry *at;
@@ -254,6 +264,56 @@ __noinline __u32 decide(__u64 sandbox, __u64 file, __u32 action, __u32 more)
 	if (s.unknown)
 		return DECIDED(V_DENY, WHY_UNKNOWN);
 	return judge(s.marks, action, more);
+}
+
+/* Whether the agent can write to this place. */
+static __always_inline int writable(__u64 *sandbox, struct vfsmount *mnt, struct super_block *sb)
+{
+	unsigned long flags = BPF_CORE_READ(sb, s_flags);
+
+	if (in_project(sandbox, sb) || flags & SB_KERNMOUNT)
+		return 1;
+	return BPF_CORE_READ(sb, s_user_ns, level) && !(flags & SB_RDONLY) &&
+	       !(BPF_CORE_READ(mnt, mnt_flags) & MNT_READONLY);
+}
+
+/*
+ * BPF-09: whether a program may be started. It was opened before this, so the rules
+ * for files are already obeyed. What counts is the file, whatever its name: a copy
+ * of an allowed program is another file, and so is what has taken its place.
+ *
+ * Not static, as above. `file` is a struct file. The answer WHY_PROJECT_PROGRAM
+ * still needs the check in `judged_program`, for which there is no stack left here.
+ */
+__noinline __u32 may_run(__u64 sandbox, __u64 file)
+{
+	struct file *f = (void *)file;
+	struct inode *inode = BPF_CORE_READ(f, f_inode);
+	struct super_block *sb = BPF_CORE_READ(inode, i_sb);
+	void *rules = bpf_map_lookup_elem(&thr_rules, &sandbox);
+	struct rule_key key = { .in = PROGRAMS };
+	__u32 dev = BPF_CORE_READ(sb, s_dev);
+	__u64 ino = BPF_CORE_READ(inode, i_ino);
+	struct rule *all;
+	__u32 marks;
+
+	/* Whatever goes wrong while a sandbox is set up, no agent starts without
+	 * rules. */
+	if (!rules)
+		return DECIDED(V_DENY, WHY_EARLY);
+	all = bpf_map_lookup_elem(rules, &key);
+	if (!all)
+		return DECIDED(V_DENY, WHY_UNKNOWN);
+	marks = all->marks;
+	if (marks & M_ANY_PROGRAM)
+		return DECIDED(V_ALLOW, WHY_ANY_PROGRAM);
+	__builtin_memcpy(key.name, &dev, sizeof(dev));
+	__builtin_memcpy(key.name + sizeof(dev), &ino, sizeof(ino));
+	if (marks & M_WRITABLE_PROGRAMS && writable(&sandbox, BPF_CORE_READ(f, f_path.mnt), sb))
+		return DECIDED(V_ALLOW, WHY_WRITABLE);
+	if (!bpf_map_lookup_elem(rules, &key))
+		return DECIDED(V_DENY, WHY_NOTHING);
+	return DECIDED(V_ALLOW, in_project(&sandbox, sb) ? WHY_PROJECT_PROGRAM : WHY_PROGRAM);
 }
 
 #endif

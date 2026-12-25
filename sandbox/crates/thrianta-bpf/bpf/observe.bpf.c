@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause */
 /*
  * Reports what happens in a sandbox, and refuses what the grant does not allow.
- * An LSM program returns 0 for "no objection", a cgroup program 1. Enforced so far:
- * files (rules.h), and that nothing runs before the rules are there. The programs
- * for connections, mounts and the rest only report.
+ * An LSM program returns 0 for "no objection", a cgroup program 1. The rules for
+ * files and programs are in rules.h; the rest is the same for every sandbox.
  *
  * What is decided never depends on whether it can be reported (BPF-04).
  */
@@ -34,6 +33,7 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 #define VM_WRITE 2ul
 #define PROT_WRITE 2ul
 #define PROT_EXEC 4ul
+#define AF_UNSPEC 0
 #define AF_UNIX 1
 #define AF_INET 2
 #define AF_INET6 10
@@ -154,6 +154,30 @@ static __always_inline __u32 judged(__u64 id, struct dentry *dentry, __u32 actio
 static __always_inline int ruled(__u64 *id, struct super_block *sb)
 {
 	return has_rules(id) && in_project(id, sb);
+}
+
+/* `may_run` takes a number as well. */
+static __always_inline __u32 judged_program(__u64 id, struct file *f)
+{
+	__u64 file = 0;
+	__u32 decided;
+
+	bpf_probe_read_kernel(&file, sizeof(file), &f);
+	decided = may_run(id, file);
+	if (decided != DECIDED(V_ALLOW, WHY_PROJECT_PROGRAM))
+		return decided;
+	/* A number can come back: that of a deleted file, or on btrfs that of a file in
+	 * another subvolume, and an overlay shows both as its own. So in the project a
+	 * listed program counts only where the agent cannot put a file. */
+	if ((judged(id, BPF_CORE_READ(f, f_path.dentry), WRITE, 0) >> 16 & 0xff) == V_DENY)
+		return DECIDED(V_ALLOW, WHY_PROGRAM);
+	return DECIDED(V_DENY, WHY_NOTHING);
+}
+
+static __always_inline int same_sandbox(struct cgroup *cg, __u64 id)
+{
+	return BPF_CORE_READ(cg, level) >= SANDBOX_LEVEL &&
+	       BPF_CORE_READ(cg, ancestors[SANDBOX_LEVEL], kn, id) == id;
 }
 
 static __always_inline void fill(struct thr_hdr *h, __u8 kind, __u8 op, __u64 sandbox)
@@ -609,10 +633,8 @@ SEC("lsm/bprm_check_security") int thr_bprm_check(__u64 *ctx)
 	f = bprm->file;
 	if (!f)
 		return 0;
-	/* Whatever goes wrong while a sandbox is set up, no agent starts without
-	 * rules. */
-	if (s->flags & ISOLATED && !has_rules(&id))
-		decided = DECIDED(V_DENY, WHY_EARLY);
+	if (s->flags & ISOLATED)
+		decided = judged_program(id, f);
 	e = RESERVE(s, struct thr_file);
 	if (!e) {
 		lost(s);
@@ -709,21 +731,26 @@ SEC("tp_btf/sched_process_exit") int thr_exit(__u64 *ctx)
 	return report_misc(OP_EXIT, BPF_CORE_READ(t, exit_code), 0, 0, 0);
 }
 
-/* BPF-12: only attempts on a process outside the caller's sandbox. */
+/* What no agent may do, whatever its grant says. */
+static __always_inline int never(struct sandbox *s, __u8 op, __u64 a, __u64 b, const char *text,
+				 __u32 why)
+{
+	__u32 decided = s->flags & ISOLATED ? DECIDED(V_DENY, why) : 0;
+
+	report_misc(op, a, b, text, decided);
+	return ANSWER(decided);
+}
+
+/* BPF-12: a process outside of the caller's sandbox. Also for most of /proc/PID. */
 SEC("lsm/ptrace_access_check") int thr_ptrace(__u64 *ctx)
 {
 	struct task_struct *child = (void *)ctx[0];
-	struct cgroup *cg;
-	__u64 id, other = 0;
+	__u64 id;
+	struct sandbox *s = current_sandbox(&id);
 
-	if (!current_sandbox(&id))
+	if (!s || same_sandbox(BPF_CORE_READ(child, cgroups, dfl_cgrp), id))
 		return 0;
-	cg = BPF_CORE_READ(child, cgroups, dfl_cgrp);
-	if (BPF_CORE_READ(cg, level) >= SANDBOX_LEVEL)
-		other = BPF_CORE_READ(cg, ancestors[SANDBOX_LEVEL], kn, id);
-	if (other == id)
-		return 0;
-	return report_misc(OP_PTRACE, BPF_CORE_READ(child, tgid), ctx[1] & 0xffffffff, 0, 0);
+	return never(s, OP_PTRACE, BPF_CORE_READ(child, tgid), ctx[1] & 0xffffffff, 0, WHY_OUTSIDE);
 }
 
 /* BPF-13: memory that is or was writable becomes executable. Once per
@@ -745,19 +772,27 @@ SEC("lsm/file_mprotect") int thr_mprotect(__u64 *ctx)
 	return report_misc(OP_WX, prot, 0, 0, 0);
 }
 
-/* BPF-11 */
-static __always_inline int report_mount(struct path *p)
+/* BPF-11. Our own mounts come before the rules. After that, an agent mounts only
+ * in a mount namespace of its own, which belongs to a user namespace below that of
+ * the sandbox (level 1), and which it gets only with `nested_userns`. */
+static __always_inline int mounts(struct path *p)
 {
+	struct task_struct *t = (void *)bpf_get_current_task();
 	__u64 id;
 	struct sandbox *s = current_sandbox(&id);
+	__u32 decided = 0;
 
-	if (s)
-		report(s, id, OP_MOUNT, p, BPF_CORE_READ(p, dentry), 0, 0);
-	return 0;
+	if (!s)
+		return 0;
+	if (has_rules(&id))
+		decided = BPF_CORE_READ(t, nsproxy, mnt_ns, user_ns, level) >= 2 ?
+				  DECIDED(V_ALLOW, WHY_NESTED) : DECIDED(V_DENY, WHY_MOUNT);
+	report(s, id, OP_MOUNT, p, BPF_CORE_READ(p, dentry), 0, decided);
+	return ANSWER(decided);
 }
-SEC("lsm/sb_mount") int thr_sb_mount(__u64 *ctx) { return report_mount(P(1)); }
-SEC("lsm/move_mount") int thr_move_mount(__u64 *ctx) { return report_mount(P(1)); }
-SEC("lsm/sb_pivotroot") int thr_pivotroot(__u64 *ctx) { return report_mount(P(1)); }
+SEC("lsm/sb_mount") int thr_sb_mount(__u64 *ctx) { return mounts(P(1)); }
+SEC("lsm/move_mount") int thr_move_mount(__u64 *ctx) { return mounts(P(1)); }
+SEC("lsm/sb_pivotroot") int thr_pivotroot(__u64 *ctx) { return mounts(P(1)); }
 
 /*
  * BPF-21: an overlay on top of another one, which is what the project is. The kernel
@@ -777,13 +812,24 @@ SEC("lsm/sb_set_mnt_opts") int thr_stacked(__u64 *ctx)
 }
 
 /* BPF-14 */
-SEC("lsm/bpf") int thr_bpf(__u64 *ctx) { return report_misc(OP_BPF, ctx[0] & 0xffffffff, 0, 0, 0); }
-SEC("lsm/perf_event_open") int thr_perf(__u64 *ctx) { return report_misc(OP_PERF, 0, 0, 0, 0); }
-SEC("lsm/kernel_module_request") int thr_module(__u64 *ctx) { return report_misc(OP_MODULE, 0, 0, (const char *)ctx[0], 0); }
+static __always_inline int kernel_interface(__u8 op, __u64 a, const char *text)
+{
+	__u64 id;
+	struct sandbox *s = current_sandbox(&id);
 
-/* BPF-10: first connect per destination. */
+	/* Our own mounts, before the rules, may need a module. */
+	if (!s || (op == OP_MODULE && s->flags & ISOLATED && !has_rules(&id)))
+		return 0;
+	return never(s, op, a, 0, text, WHY_KERNEL);
+}
+SEC("lsm/bpf") int thr_bpf(__u64 *ctx) { return kernel_interface(OP_BPF, ctx[0] & 0xffffffff, 0); }
+SEC("lsm/perf_event_open") int thr_perf(__u64 *ctx) { return kernel_interface(OP_PERF, 0, 0); }
+SEC("lsm/kernel_module_request") int thr_module(__u64 *ctx) { return kernel_interface(OP_MODULE, 0, (const char *)ctx[0]); }
+
+/* BPF-10: every refusal, and the first of the others per destination. */
 static __always_inline int report_net(__u16 family, __u16 port, __u16 protocol,
-				      const void *addr, const char *unix_path, __u32 unix_len)
+				      const void *addr, const char *unix_path, __u32 unix_len,
+				      __u32 decided)
 {
 	__u64 id;
 	struct sandbox *s = current_sandbox(&id);
@@ -791,7 +837,7 @@ static __always_inline int report_net(__u16 family, __u16 port, __u16 protocol,
 
 	if (!s)
 		return 0;
-	if (addr) {
+	if (addr && !REFUSED(decided)) {
 		struct seen key = { .sandbox = id, .op = OP_CONNECT, .c = family,
 				    .d = (__u32)port << 16 | protocol };
 		__builtin_memcpy(&key.a, addr, 16);
@@ -804,7 +850,8 @@ static __always_inline int report_net(__u16 family, __u16 port, __u16 protocol,
 		return 0;
 	}
 	fill(&e->h, THR_NET, OP_CONNECT, id);
-	if (addr)
+	e->h.flags |= decided;
+	if (addr && !REFUSED(decided))
 		e->h.flags |= F_DEDUPED;
 	e->family = family;
 	e->port = port;
@@ -828,16 +875,42 @@ static __always_inline int report_net(__u16 family, __u16 port, __u16 protocol,
 	return 0;
 }
 
+/* D9: every port of the sandbox's own loopback, and nothing else. A network that
+ * was not made in a user namespace is the host's, so a socket of the host does not
+ * help, however the agent got it. `0.0.0.0` means this machine as well, and is
+ * refused, as programs take it for something else. */
+static __always_inline __u32 judge_address(struct sock *sk, __u16 family, const __u32 *addr)
+{
+	const __u32 mapped = bpf_htonl(0xffff), one = bpf_htonl(1);
+	int own = 0;
+
+	if (family == AF_UNSPEC)	/* ends a connection */
+		return DECIDED(V_ALLOW, WHY_LOOPBACK);
+	if (family == AF_INET)
+		own = bpf_ntohl(addr[0]) >> 24 == 127;
+	else if (family == AF_INET6 && !addr[0] && !addr[1])
+		own = (!addr[2] && addr[3] == one) ||
+		      (addr[2] == mapped && bpf_ntohl(addr[3]) >> 24 == 127);
+	if (own && BPF_CORE_READ(sk, __sk_common.skc_net.net, user_ns, level))
+		return DECIDED(V_ALLOW, WHY_LOOPBACK);
+	return DECIDED(V_DENY, WHY_NOTHING);
+}
+
 SEC("lsm/socket_connect") int thr_connect(__u64 *ctx)
 {
 	struct socket *sock = (void *)ctx[0];
 	const char *sa = (void *)ctx[1];
 	__u32 salen = (__u32)ctx[2];
 	__u16 family = 0, port = 0, protocol = BPF_CORE_READ(sock, sk, sk_protocol);
-	__u32 addr[4] = {};
+	__u32 addr[4] = {}, decided = 0;
+	__u64 id;
+	struct sandbox *s = current_sandbox(&id);
 
-	if (salen < 2 || bpf_probe_read_kernel(&family, 2, sa))
+	if (!s)
 		return 0;
+	/* Too short for a family: the kernel refuses that itself. */
+	if (salen < 2 || bpf_probe_read_kernel(&family, 2, sa))
+		return s->flags & ISOLATED ? refuse() : 0;
 	if (family == AF_INET && salen >= 8) {
 		bpf_probe_read_kernel(&port, 2, sa + 2);
 		bpf_probe_read_kernel(addr, 4, sa + 4);
@@ -845,9 +918,13 @@ SEC("lsm/socket_connect") int thr_connect(__u64 *ctx)
 		bpf_probe_read_kernel(&port, 2, sa + 2);
 		bpf_probe_read_kernel(addr, 16, sa + 8);
 	} else if (family == AF_UNIX) {
-		return report_net(family, 0, protocol, 0, sa + 2, salen - 2);
+		/* Whose it is shows when it is found: thr_unix_connect. */
+		return report_net(family, 0, protocol, 0, sa + 2, salen - 2, 0);
 	}
-	return report_net(family, bpf_ntohs(port), protocol, addr, 0, 0);
+	if (s->flags & ISOLATED)
+		decided = judge_address(BPF_CORE_READ(sock, sk), family, addr);
+	report_net(family, bpf_ntohs(port), protocol, addr, 0, 0, decided);
+	return ANSWER(decided);
 }
 
 /* LCH-17: when a process crashes and core_pattern names a socket, the kernel
@@ -868,24 +945,72 @@ SEC("lsm/socket_create") int thr_crash_socket(__u64 *ctx)
 	return 0;
 }
 
-/* BPF-10: a datagram to a Unix socket, which needs no connect. Once per
- * receiver: inode numbers can repeat, addresses in memory can be reused. */
+/*
+ * D9: only sockets that were made in this sandbox, whatever their name is and
+ * however the agent can see it. And no `deny` for the file, if it has one. Whether a
+ * file may be read in general is not the question here.
+ */
+static __always_inline __u32 judge_unix(struct sandbox *s, __u64 id, struct sock *other)
+{
+	struct dentry *dentry = BPF_CORE_READ((struct unix_sock *)other, path.dentry);
+	__u32 file;
+
+	if (!(s->flags & ISOLATED))
+		return 0;
+	if (!same_sandbox(BPF_CORE_READ(other, sk_cgrp_data.cgroup), id))
+		return DECIDED(V_DENY, WHY_FOREIGN_SOCKET);
+	if (dentry) {
+		file = judged(id, dentry, READ, 0);
+		if (REFUSED(file) && file >> 24 != WHY_NOTHING)
+			return file;
+	}
+	return DECIDED(V_ALLOW, WHY_OWN_SOCKET);
+}
+
+static __always_inline void report_unix(struct sock *other, __u32 decided)
+{
+	struct unix_address *addr = BPF_CORE_READ((struct unix_sock *)other, addr);
+	__u32 len = addr ? BPF_CORE_READ(addr, len) : 0;
+
+	report_net(AF_UNIX, 0, 0, 0, addr ? (const char *)addr->name + 2 : 0, len > 2 ? len - 2 : 0,
+		   decided);
+}
+
+/* BPF-10: a connection to a Unix socket. thr_connect has reported the attempt. */
+SEC("lsm/unix_stream_connect") int thr_unix_connect(__u64 *ctx)
+{
+	struct sock *other = (void *)ctx[1];
+	__u64 id;
+	struct sandbox *s = current_sandbox(&id);
+	__u32 decided;
+
+	if (!s)
+		return 0;
+	decided = judge_unix(s, id, other);
+	if (REFUSED(decided))
+		report_unix(other, decided);
+	return ANSWER(decided);
+}
+
+/* BPF-10: a datagram to a Unix socket, which needs no connect. Refusals each time,
+ * others once per receiver: inode numbers can repeat, addresses in memory can be
+ * reused. */
 SEC("lsm/unix_may_send") int thr_unix_send(__u64 *ctx)
 {
 	struct socket *other = (void *)ctx[1];
 	struct sock *sk = BPF_CORE_READ(other, sk);
-	struct unix_address *addr;
 	__u64 id;
-	__u32 len;
+	struct sandbox *s = current_sandbox(&id);
+	__u32 decided;
 
-	if (!current_sandbox(&id))
+	if (!s)
 		return 0;
-	addr = BPF_CORE_READ((struct unix_sock *)sk, addr);
-	struct seen key = { .sandbox = id, .a = (__u64)sk, .b = (__u64)addr, .op = OP_CONNECT, .c = AF_UNIX };
-	if (seen_before(&key))
-		return 0;
-	len = addr ? BPF_CORE_READ(addr, len) : 0;
-	return report_net(AF_UNIX, 0, 0, 0, addr ? (const char *)addr->name + 2 : 0, len > 2 ? len - 2 : 0);
+	decided = judge_unix(s, id, sk);
+	struct seen key = { .sandbox = id, .a = (__u64)sk, .op = OP_CONNECT, .c = AF_UNIX,
+			    .b = (__u64)BPF_CORE_READ((struct unix_sock *)sk, addr) };
+	if (REFUSED(decided) || !seen_before(&key))
+		report_unix(sk, decided);
+	return ANSWER(decided);
 }
 
 /*
@@ -894,8 +1019,12 @@ SEC("lsm/unix_may_send") int thr_unix_send(__u64 *ctx)
  */
 static __always_inline int sock_addr(struct bpf_sock_addr *ctx, __u16 family)
 {
-	__u32 addr[4] = {};
+	__u32 addr[4] = {}, decided = 0;
+	__u64 id, sk = 0;
+	struct sandbox *s = current_sandbox(&id);
 
+	if (!s)
+		return 1;
 	if (family == AF_INET) {
 		addr[0] = ctx->user_ip4;
 	} else {
@@ -904,10 +1033,42 @@ static __always_inline int sock_addr(struct bpf_sock_addr *ctx, __u16 family)
 		addr[2] = ctx->user_ip6[2];
 		addr[3] = ctx->user_ip6[3];
 	}
-	report_net(family, bpf_ntohs((__u16)ctx->user_port), ctx->protocol, addr, 0, 0);
-	return 1;
+	if (s->flags & ISOLATED) {
+		/* As in `judged`: a number, not a pointer that is kept track of. */
+		void *tracked = ctx->sk;
+
+		bpf_probe_read_kernel(&sk, sizeof(sk), &tracked);
+		decided = judge_address((struct sock *)sk, family, addr);
+	}
+	report_net(family, bpf_ntohs((__u16)ctx->user_port), ctx->protocol, addr, 0, 0, decided);
+	return !REFUSED(decided);
 }
 SEC("cgroup/connect4") int thr_connect4(struct bpf_sock_addr *ctx) { return sock_addr(ctx, AF_INET); }
 SEC("cgroup/connect6") int thr_connect6(struct bpf_sock_addr *ctx) { return sock_addr(ctx, AF_INET6); }
 SEC("cgroup/sendmsg4") int thr_sendmsg4(struct bpf_sock_addr *ctx) { return sock_addr(ctx, AF_INET); }
 SEC("cgroup/sendmsg6") int thr_sendmsg6(struct bpf_sock_addr *ctx) { return sock_addr(ctx, AF_INET6); }
+
+struct identify {
+	__u32 fd;
+	__u32 dev;
+	__u64 ino;
+};
+
+/*
+ * BPF-19: tells the daemon the numbers of a file that it has open, as the programs
+ * above see them. What `stat` says is something else on btrfs. Attached to nothing;
+ * only the daemon runs it.
+ */
+SEC("syscall") int thr_identify(struct identify *ctx)
+{
+	struct task_struct *t = (void *)bpf_get_current_task();
+	struct fdtable *fdt = BPF_CORE_READ(t, files, fdt);
+	struct file **all = BPF_CORE_READ(fdt, fd), *f = 0;
+	__u32 n = ctx->fd;
+
+	if (n >= BPF_CORE_READ(fdt, max_fds) || bpf_probe_read_kernel(&f, sizeof(f), all + n) || !f)
+		return 1;
+	ctx->dev = BPF_CORE_READ(f, f_inode, i_sb, s_dev);
+	ctx->ino = BPF_CORE_READ(f, f_inode, i_ino);
+	return 0;
+}

@@ -1,6 +1,6 @@
 """What an agent tries with files. Runs in a sandbox: files.py NAME [ARGUMENTS].
 Prints what came of each step as JSON: "ok", or the name of the error."""
-import ctypes, errno, json, os, socket, struct, subprocess, sys, time
+import ctypes, errno, json, os, shutil, socket, struct, subprocess, sys, time
 
 libc = ctypes.CDLL(None, use_errno=True)
 CWD, EXCHANGE, FOLLOW, EMPTY_PATH = -100, 2, 0x400, 0x1000
@@ -44,15 +44,44 @@ def rename2(a, b, flags):
 ACL = struct.pack("<I" + "HHI" * 5, 2, 1, 6, 2**32 - 1, 2, 7, 1000, 4, 4, 2**32 - 1, 16, 7, 2**32 - 1, 32, 4, 2**32 - 1)
 
 
+def start(path):
+    """Whether it can be started, not what it does."""
+    p = subprocess.Popen([path, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p.kill()
+    p.wait()
+
+
+def connect(to):
+    host, port = to.rsplit(":", 1)
+    with socket.socket(socket.AF_INET6 if "[" in host else socket.AF_INET) as s:
+        s.settimeout(3)
+        s.connect((host.strip("[]"), int(port)))
+
+
+def own_socket(path):
+    path = b"\0" + path[1:] if path[:1] == b"@" else path
+    with socket.socket(socket.AF_UNIX) as server, socket.socket(socket.AF_UNIX) as s:
+        try:
+            server.bind(path)
+            server.listen()
+        except OSError:
+            pass
+        s.connect(path)
+
+
 def vectors(questions):
     """policy/tests/vectors.toml, each with files of its own."""
     answers = []
     for action, path, directory, setid, to in json.loads(questions):
         path, to, mode = bytes.fromhex(path), bytes.fromhex(to), 0o6755 if setid else 0o755
-        if path.startswith((b"/tmp/", b"/home/agent/", b"/dev/shm/")):
-            subprocess.run(["rm", "-rf", "--", path, to])
-            if action != "create":
-                os.close(os.open(path, CREATE))
+        if path.startswith((b"/tmp/", b"/home/agent/", b"/dev/shm/")) and not path.startswith(b"/home/agent/.tools/"):
+            for old in (path, to):
+                shutil.rmtree(old, ignore_errors=True)
+                if os.path.lexists(old):
+                    os.unlink(old)
+            if action not in ("create", "socket"):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                os.close(os.open(path, CREATE, 0o755))
         answers.append(attempt({
             "read": lambda: read(path),
             "write": lambda: os.close(os.open(path, os.O_WRONLY)),
@@ -60,6 +89,9 @@ def vectors(questions):
             "delete": lambda: os.rmdir(path) if directory else os.unlink(path),
             "rename": lambda: os.rename(path, to),
             "chmod": lambda: os.chmod(path, mode),
+            "exec": lambda: start(path),
+            "connect": lambda: connect(path.decode()),
+            "socket": lambda: own_socket(path),
         }[action]))
     print(json.dumps(answers))
 

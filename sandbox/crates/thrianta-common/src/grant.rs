@@ -548,6 +548,21 @@ impl TaskGrant {
         if self.exec.allow.iter().any(|p| p.as_str().ends_with('/')) {
             return bad("exec.allow", "entries are files, not directories");
         }
+        // What is listed is the file, so new content is allowed as well.
+        let fs = &self.fs;
+        let changes = |p: &SandboxPath| {
+            (fs.write.iter().any(|r| r.covers(&p.0)) || fs.ask.iter().any(|r| r.guards(&p.0)))
+                && !fs.read_only.iter().chain(&fs.deny).any(|r| r.guards(&p.0))
+        };
+        let exec = &self.exec;
+        let lists = exec.mode == ExecMode::Allowlist && !exec.allow_workspace;
+        if lists && exec.allow.iter().any(changes) {
+            return bad(
+                "exec.allow",
+                "names a file that the agent can change into any other program; add it to \
+                 fs.read_only, or set allow_workspace",
+            );
+        }
         if self
             .net
             .allow_private
@@ -787,6 +802,34 @@ mod tests {
             Err(GrantError::TooLarge)
         );
         assert_eq!(TaskGrant::parse(b"\xff"), Err(GrantError::NotUtf8));
+    }
+
+    #[test]
+    fn bpf09_listed_programs_stay_what_they_are() {
+        let list = |fs: &str, exec: &str| {
+            let exec = format!("mode = \"allowlist\"\nallow = [\"/workspace/tools/x\"]\n{exec}");
+            parse(&format!("[fs]\n{fs}\n[exec]\n{exec}"))
+        };
+        let all = "write = [\"/workspace/\"]";
+        for bad in [
+            all,
+            "write = [\"/workspace/tools/\"]",
+            "write = [\"/workspace/tools/x\"]",
+            "ask = [\"/workspace/tools\"]",
+            "write = [\"/workspace/\"]\nread_only = [\"/workspace/tools/xy\"]",
+        ] {
+            assert!(list(bad, "").is_err(), "{bad}");
+            assert!(list(bad, "allow_workspace = true").is_ok(), "{bad}");
+        }
+        for fine in [
+            "",
+            "write = [\"/workspace/src/\"]",
+            "write = [\"/workspace/\"]\nread_only = [\"/workspace/tools/\"]",
+            "write = [\"/workspace/\"]\ndeny = [\"/workspace/tools/x\"]",
+        ] {
+            assert!(list(fine, "").is_ok(), "{fine}");
+        }
+        assert!(parse(&format!("[fs]\n{all}\n[exec]\nallow = [\"/workspace/x\"]")).is_ok());
     }
 
     #[test]

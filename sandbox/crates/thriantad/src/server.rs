@@ -268,10 +268,32 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
                     },
                 }
             }
+            Request::SetProgram { sandbox_id } => {
+                // Put back only if all is well. Without rules, nothing can start.
+                match (completes(&mut created, sandbox_id, |c| c.rules.take()), fd) {
+                    (Some((_, mut rules)), Some(fd)) => match rules.add_program(shared, &fd) {
+                        Ok(()) => {
+                            if let Some(c) = &mut created {
+                                c.rules = Some(rules);
+                            }
+                            Response::Done {}
+                        }
+                        Err(e) => {
+                            eprintln!("thriantad: programs of sandbox {sandbox_id}: {e}");
+                            Response::Error {
+                                error: PeerError::Denied,
+                            }
+                        }
+                    },
+                    _ => Response::Error {
+                        error: PeerError::InvalidRequest,
+                    },
+                }
+            }
             Request::SetProject { sandbox_id } => {
-                match (completes(&mut created, sandbox_id, |c| c.files.take()), fd) {
-                    (Some((sandbox, files)), Some(fd)) => {
-                        match create::enforce(shared, &sandbox, &files, &fd) {
+                match (completes(&mut created, sandbox_id, |c| c.rules.take()), fd) {
+                    (Some((sandbox, rules)), Some(fd)) => {
+                        match create::enforce(shared, &sandbox, rules, &fd) {
                             Ok(()) => Response::Done {},
                             Err(e) => {
                                 eprintln!("thriantad: rules of sandbox {sandbox_id}: {e}");
@@ -356,6 +378,7 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
         Request::TightenPolicy { .. } => error(PeerError::Denied),
         Request::CreateSandbox { .. }
         | Request::SetListener { .. }
+        | Request::SetProgram { .. }
         | Request::SetProject { .. }
         | Request::Subscribe { .. } => error(PeerError::InvalidRequest),
     }
