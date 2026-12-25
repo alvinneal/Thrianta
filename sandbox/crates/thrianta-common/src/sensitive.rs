@@ -3,10 +3,14 @@
 
 /// Each applies in every directory, not only at the top, and to everything
 /// below it. The first that matches gives the name.
-const PATHS: [&str; 15] = [
+const PATHS: [&str; 18] = [
     ".git/hooks",
     ".git/config",
     ".git",
+    // Hooks outside of .git. Phase 5 adds the directory that `core.hooksPath` names.
+    ".husky",
+    ".pre-commit-config.yaml",
+    "lefthook.yml",
     ".github/workflows",
     ".gitlab-ci.yml",
     ".circleci",
@@ -67,6 +71,11 @@ mod tests {
             // A worktree or submodule: names another directory.
             (".git", ".git"),
             ("vendor/x/.git/config", ".git/config"),
+            (".husky/pre-commit", ".husky"),
+            ("web/.husky/_/h", ".husky"),
+            (".husky", ".husky"),
+            (".pre-commit-config.yaml", ".pre-commit-config.yaml"),
+            ("lefthook.yml", "lefthook.yml"),
             (".git/modules/x/config", ".git"),
             (".github/workflows/ci.yml", ".github/workflows"),
             (".gitlab-ci.yml", ".gitlab-ci.yml"),
@@ -91,6 +100,8 @@ mod tests {
             "src/main.rs",
             ".gitignore",
             ".git2/config",
+            ".huskyx/pre-commit",
+            "lefthook.yml.md",
             "x.git/config",
             ".github/CODEOWNERS",
             ".vscode/launch.json",
