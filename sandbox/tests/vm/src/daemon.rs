@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use thrianta_common::{
-    event::{Event, EventClass as C, Flags, Target},
+    event::{Decision, Event, EventClass as C, Flags, Target},
     ipc::{Request, Response},
 };
 use thrianta_run::Client;
@@ -103,7 +103,7 @@ impl Daemon {
         );
         Self(child)
     }
-    fn signal(&self, name: &str) {
+    pub fn signal(&self, name: &str) {
         crate::run("kill", &[name, &self.0.id().to_string()]);
     }
     /// Still the same process: nothing made it stop.
@@ -202,6 +202,80 @@ pub fn audit() -> Vec<Event> {
             serde_json::from_value(v["event"].take()).unwrap()
         })
         .collect()
+}
+
+/// After a failed test, what may explain it. Some failures come once in hundreds of
+/// runs, so the first one has to be enough.
+pub fn evidence(took: Duration) {
+    let read = |path: &str| fs::read_to_string(path).unwrap_or_default();
+    let uptime = read("/proc/uptime");
+    let now: f32 = uptime
+        .split(' ')
+        .next()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.0);
+    eprintln!(
+        "it ran from {:.1} to {now:.1} s after the start of this machine\nload {}{}",
+        now - took.as_secs_f32(),
+        read("/proc/loadavg"),
+        read("/proc/meminfo")
+            .lines()
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    eprintln!("the daemon recorded, without files, connections and forks:");
+    let events = std::panic::catch_unwind(audit).unwrap_or_default();
+    let mut programs = std::collections::HashSet::new();
+    let mut lines = Vec::new();
+    for e in &events {
+        let pid = e.proc.as_ref().map_or(0, |p| p.tgid);
+        let tell = match e.class {
+            C::ProcExec if e.flags.contains(Flags::EXEC_CHECK) => e.decision == Decision::Deny,
+            C::ProcExec => {
+                programs.insert(pid);
+                true
+            }
+            // Of those that started a program. A fork bomb has thousands of others.
+            C::ProcExit => programs.remove(&pid),
+            // The launcher makes many mounts.
+            C::SysMount => e.decision == Decision::Deny,
+            c => ["sandbox.", "audit.", "sys."]
+                .iter()
+                .any(|p| c.name().starts_with(p)),
+        };
+        if tell {
+            lines.push(format!(
+                "  {} ms {} {} pid {pid} {:?} {}",
+                e.ts_mono_ns / 1_000_000,
+                &e.sandbox_id.to_string()[..8],
+                e.class.name(),
+                e.decision,
+                path_of(e)
+            ));
+        }
+    }
+    eprintln!("{}", lines[lines.len().saturating_sub(30)..].join("\n"));
+    match Command::new("dmesg").output() {
+        Ok(o) => {
+            let all = text(&o);
+            let lines: Vec<_> = all.lines().collect();
+            let end = lines.len().saturating_sub(15);
+            eprintln!("the kernel said last:\n{}", lines[end..].join("\n"));
+        }
+        Err(e) => eprintln!("dmesg: {e}"),
+    }
+}
+
+/// How a program ended, for a test that did not expect it to.
+pub fn ending(c: &mut Child) -> String {
+    for _ in 0..100 {
+        if let Some(s) = c.try_wait().unwrap() {
+            return s.to_string();
+        }
+        sleep(Duration::from_millis(50));
+    }
+    "still running".into()
 }
 
 pub fn path_of(e: &Event) -> String {

@@ -264,24 +264,36 @@ def nested():
 
 
 def flood():
-    """E42: more events than there is room for. The answers must stay right."""
-    end = time.monotonic() + 0.8
+    """E42: more events than there is room for. The answers must stay right. The test
+    stops the daemon meanwhile, so nobody empties the buffer: it has room for 19,600."""
+    seen = {}
+
+    def attempts():
+        for what, f in (("hook", lambda: os.open(".git/hooks/pre-commit", os.O_WRONLY)), ("move", lambda: os.rename(".git", "src/g")),
+                        ("work", lambda: os.close(os.open("src/a", os.O_WRONLY)))):
+            seen.setdefault(what, set()).add(attempt(f))
+
+    print("ready", flush=True)
+    sys.stdin.readline()
     children = []
     for n in range(4):
         children.append(os.fork())
         if children[-1] == 0:
             write(f"src/{n}", CREATE)
-            while time.monotonic() < end:
-                for _ in range(500):
-                    os.close(os.open(f"src/{n}", os.O_WRONLY))
+            for _ in range(8000):
+                os.close(os.open(f"src/{n}", os.O_WRONLY))
             os._exit(0)
-    seen = {}
-    while time.monotonic() < end:
-        for what, f in (("hook", lambda: os.open(".git/hooks/pre-commit", os.O_WRONLY)), ("move", lambda: os.rename(".git", "src/g")),
-                        ("work", lambda: os.close(os.open("src/a", os.O_WRONLY)))):
-            seen.setdefault(what, set()).add(attempt(f))
+    r["children"] = []
+    for c in children:
+        while not (ended := os.waitpid(c, os.WNOHANG))[0]:
+            attempts()
+        r["children"].append(ended[1])
+    # Now it is full for certain.
+    for _ in range(100):
+        attempts()
+    print("full", flush=True)
+    sys.stdin.readline()
     r.update({k: sorted(v) for k, v in seen.items()})
-    r["children"] = [os.waitpid(c, 0)[1] for c in children]
 
 
 def long_and_deep():

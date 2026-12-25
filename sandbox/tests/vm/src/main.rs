@@ -105,6 +105,9 @@ fn main() -> ExitCode {
         }
         let start = std::time::Instant::now();
         let ok = std::panic::catch_unwind(test).is_ok();
+        if !ok {
+            daemon::evidence(start.elapsed());
+        }
         let time = start.elapsed().as_secs_f32();
         println!("{} {name} ({time:.1} s)", if ok { "PASS" } else { "FAIL" });
         ran += 1;

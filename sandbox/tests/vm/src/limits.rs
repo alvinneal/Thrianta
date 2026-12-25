@@ -3,7 +3,7 @@
 
 use crate::{
     USER,
-    daemon::{Daemon, audit, finish, path_of, sandboxes, wait_for},
+    daemon::{Daemon, audit, ending, finish, path_of, sandboxes, wait_for},
     isolate::{GRANT, HOME, PROJECT, command, forget_states, plant, states, stdout},
     network::{networks, proxies},
     run, text,
@@ -52,24 +52,31 @@ fn fork_bomb() {
         \x20try: os.fork()\n\
         \x20except OSError: pass";
     let said = format!("{HOME}/said");
-    let mut c = command(&["run", "--grant", &grant, "--", "python3", "-I", "-c", bomb])
+    let c = command(&["run", "--grant", &grant, "--", "python3", "-I", "-c", bomb])
         .stderr(fs::File::create(&said).unwrap())
         .spawn()
         .unwrap();
+    let c = std::cell::RefCell::new(c);
     wait_for(|| !sandboxes().is_empty());
     let id = sandboxes().remove(0);
     let cgroup = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}");
-    let number = |file: &str| -> u64 {
-        let text = fs::read_to_string(format!("{cgroup}/{file}")).unwrap_or_else(|e| {
+    let read = |file: &str| {
+        fs::read_to_string(format!("{cgroup}/{file}")).unwrap_or_else(|e| {
+            // It happened once that the sandbox had ended by itself here, and this
+            // did not say why (DECISIONS, 2026-12-25).
+            let launcher = ending(&mut c.borrow_mut());
             let said = fs::read_to_string(&said).unwrap();
-            panic!("{file}: {e}. The sandbox ended: {}. {said}", last_end())
-        });
+            panic!(
+                "{file}: {e}. The launcher: {launcher}. The daemon: {}. Printed: {said}",
+                last_end()
+            )
+        })
+    };
+    let number = |file: &str| -> u64 {
+        let text = read(file);
         text.trim().trim_start_matches("max ").parse().unwrap()
     };
-    let processes = || {
-        let all = fs::read_to_string(format!("{cgroup}/cgroup.threads")).unwrap();
-        all.lines().count()
-    };
+    let processes = || read("cgroup.threads").lines().count();
     // It is at the limit, and stays there.
     wait_for(|| number("pids.events") > 100);
     // Others can still start processes, and do not wait long for it.
@@ -87,7 +94,7 @@ fn fork_bomb() {
     );
     let o = command(&["kill", &id]).output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
-    assert_eq!(c.wait().unwrap().code(), Some(137));
+    assert_eq!(c.borrow_mut().wait().unwrap().code(), Some(137));
     wait_for(|| sandboxes().is_empty());
     assert!(last_end().contains("process limit"), "{}", last_end());
     forget_states();

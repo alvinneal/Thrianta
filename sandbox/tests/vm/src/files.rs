@@ -12,6 +12,7 @@ use std::{
     collections::BTreeMap,
     ffi::OsStr,
     fs,
+    io::{BufRead as _, BufReader, Write as _},
     net::SocketAddr,
     os::{fd::AsFd as _, unix::ffi::OsStrExt as _},
     path::{Path, PathBuf},
@@ -557,8 +558,27 @@ fn full_buffer() {
     let d = Daemon::start();
     project(&[b".git/hooks/pre-commit", b"src/a"]);
     let before = audit().len();
-    let r = agent(CLAUDE, &["flood"]);
+    let path = "/run/t/ext4/files.toml";
+    fs::write(path, CLAUDE).unwrap();
+    let mut a = command(&["run", "--grant", path, "--", "python3", "-I", "-c", AGENT])
+        .arg("flood")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut keys = a.stdin.take().unwrap();
+    let mut out = BufReader::new(a.stdout.take().unwrap()).lines();
+    let mut line = || out.next().unwrap().unwrap();
+    assert_eq!(line(), "ready");
+    d.signal("-STOP");
+    keys.write_all(b"go\n").unwrap();
+    assert_eq!(line(), "full");
+    d.signal("-CONT");
+    keys.write_all(b"end\n").unwrap();
+    let r: Value = serde_json::from_str(&line()).unwrap();
     println!("{r}");
+    assert!(a.wait().unwrap().success());
+    wait_for(|| sandboxes().is_empty());
     let expected =
         json!({"hook": ["EPERM"], "move": ["EPERM"], "work": ["ok"], "children": [0, 0, 0, 0]});
     assert_eq!(r, expected);
