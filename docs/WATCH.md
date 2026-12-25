@@ -1,5 +1,8 @@
 # Warnings about what an agent does
 
+To be asked *before* something happens in Claude Code, see [HOOK.md](HOOK.md). It uses
+the same rules.
+
 `thrianta watch` reads the event log of the [sandbox](../sandbox/README.md) and
 warns about risky actions. **It only advises. It blocks nothing**, and a missing
 warning is no proof that all is well. Stopping an agent is the sandbox's job.

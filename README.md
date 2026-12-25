@@ -129,6 +129,7 @@ Results are grouped, and each group says what it holds:
 | `changes [--since <scan-id>] [--all]` | Differences between scans. `--all` includes process start/stop. |
 | `coverage [--all] [--scan <scan-id>]` | What the scan could not see, most serious first. `--all` also lists the checks that were complete. |
 | `watch [FILE]` | Warn about risky actions in the event log of the [sandbox](sandbox/README.md). Only advises, blocks nothing. See [docs/WATCH.md](docs/WATCH.md). |
+| `hook` | For Claude Code: pause and ask you before a risky action. `hook --settings` prints how to set it up. See [docs/HOOK.md](docs/HOOK.md). |
 | `thrianta-textcheck [FILE]` | A separate program: warn if a text gives orders to an agent, with a small model on this computer. See [docs/TEXTCHECK.md](docs/TEXTCHECK.md). |
 | `schema [<name>]` | The data contracts: list, field table, or JSON Schema with `--json`. |
 | `audit verify` | Recompute the audit log's hash chain and compare it with the database. |

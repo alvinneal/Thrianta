@@ -44,7 +44,7 @@ internal/store/               SQLite persistence and migrations
 internal/audit/               hash-chained audit log and verifier
 internal/contracts/           the data types (Entity, Edge, Evidence, Coverage, Change, Event)
 internal/schema/              JSON Schema generation for the contracts
-internal/watch/               warnings from the sandbox's event log (docs/WATCH.md)
+internal/watch/               warnings from the sandbox's event log (docs/WATCH.md), and before an action of Claude Code (docs/HOOK.md)
 cmd/thrianta-textcheck/       separate program: is a text giving orders to the agent (docs/TEXTCHECK.md)
 internal/textcheck/           its text cleaning, tokenizer and model
 internal/supplychain/         Phase 2 interfaces (stubs; no network)

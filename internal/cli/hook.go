@@ -1,0 +1,109 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/alvinneal/Thrianta/internal/watch"
+)
+
+const (
+	maxCall    = 32 << 20
+	maxReasons = 3
+)
+
+// cmdHook is started by Claude Code before each use of a tool. It says nothing
+// if the action looks harmless: then Claude Code decides as it always does. It
+// never allows anything, and asks if it cannot tell.
+func (a *App) cmdHook(args []string) error {
+	fs := a.flags("hook")
+	settings := fs.Bool("settings", false, "print the settings for Claude Code")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usageError{"hook: no arguments expected"}
+	}
+	if *settings {
+		return a.hookSettings()
+	}
+	in := a.In
+	if in == nil {
+		in = os.Stdin
+	}
+	event, why := a.judge(in)
+	if why == "" {
+		return nil
+	}
+	decision := "ask"
+	if event == "PreSkillShellCommand" { // nobody can be asked there
+		decision = "deny"
+	}
+	b, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
+		"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why}})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(a.Out, string(b))
+	return nil
+}
+
+func (a *App) judge(in io.Reader) (event, why string) {
+	const unsure = "Thrianta could not check this action, so look at it yourself before you allow it."
+	defer func() {
+		if recover() != nil {
+			why = unsure
+		}
+	}()
+	b, err := io.ReadAll(io.LimitReader(in, maxCall+1))
+	var c struct {
+		watch.Call
+		Event string `json:"hook_event_name"`
+	}
+	if err != nil || len(b) > maxCall || json.Unmarshal(b, &c) != nil || c.Tool == "" {
+		return "", unsure
+	}
+	if c.Home = a.Env["HOME"]; c.Home == "" {
+		c.Home, _ = os.UserHomeDir()
+	}
+	l, err := watch.Ask(c.Call)
+	if len(l) == 0 {
+		if err != nil {
+			return c.Event, unsure
+		}
+		return c.Event, ""
+	}
+	var s strings.Builder
+	s.WriteString("Thrianta paused this action, because it")
+	for i, w := range l {
+		if i == maxReasons {
+			fmt.Fprintf(&s, "\n- and %d more", len(l)-i)
+			break
+		}
+		s.WriteString("\n- " + w.Before())
+	}
+	s.WriteString("\nAllow it only if you expected this.")
+	return c.Event, s.String()
+}
+
+func (a *App) hookSettings() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	type object = map[string]any
+	hook := func(matcher string) []object {
+		return []object{{"matcher": matcher, "hooks": []object{{"type": "command", "command": exe, "args": []string{"hook"}, "timeout": 10, "onFailure": "block"}}}}
+	}
+	e := json.NewEncoder(a.Out)
+	e.SetIndent("", "  ")
+	e.SetEscapeHTML(false)
+	return e.Encode(object{"hooks": object{
+		"PreToolUse":           hook("Bash|Monitor|Read|Grep|Write|Edit|NotebookEdit|mcp__.*"),
+		"PreSkillShellCommand": hook("Bash"),
+	}})
+}

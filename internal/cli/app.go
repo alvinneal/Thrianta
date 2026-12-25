@@ -22,6 +22,7 @@ import (
 // App holds CLI state. Tests construct it directly with a custom
 // environment and data dir.
 type App struct {
+	In       io.Reader // nil: standard input
 	Out, Err io.Writer
 	Env      map[string]string
 	GOOS     string
@@ -63,6 +64,7 @@ Usage:
   thrianta coverage [--scan <scan-id>] [--json]
   thrianta audit verify [--json]
   thrianta watch [FILE] [--json]        warn about risky actions in a sandbox's event log (default: standard input)
+  thrianta hook [--settings]            for Claude Code: ask before a risky action (--settings prints how to set it up)
   thrianta schema [<name>] [--json]     data contracts: field table, or JSON Schema with --json
 
 Global flags (accepted by every command):
@@ -119,6 +121,8 @@ func (a *App) dispatch(args []string) error {
 		return a.cmdCoverage(rest)
 	case "watch":
 		return a.cmdWatch(rest)
+	case "hook":
+		return a.cmdHook(rest)
 	case "schema":
 		return a.cmdSchema(rest)
 	case "audit":

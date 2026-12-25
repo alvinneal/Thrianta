@@ -136,6 +136,12 @@ var commandRules = []struct {
 		args: regexp.MustCompile(`(?i)(?:registry|index-url|find-links|(?:^| )-i)[= ]+https?://`)},
 	{level: Medium, rule: "package-check", what: "turns off a check of downloaded packages", why: "a changed package would not be noticed", programs: set("npm pnpm yarn pip git curl wget"),
 		args: regexp.MustCompile(`(?:^| )(?:--trusted-host|strict-ssl[= ]false|http\.sslVerify[= ]false)`)},
+	{level: High, rule: "reads-secret", what: "reads passwords from the system's keychain", why: "what an agent reads can end up at its model provider, in a file or on the internet", programs: set("security"),
+		args: regexp.MustCompile(`^find-(?:generic|internet)-password (?:.* )?-[a-zA-Z]*[gw]|^dump-keychain|^export\b`)},
+	{level: High, rule: "autostart", what: "sets something up to start by itself", why: "it keeps running after the agent has ended", programs: set("crontab"),
+		args: regexp.MustCompile(`^(?:-u [^ ]+ )?(?:-$|[^-])`)},
+	{level: High, rule: "autostart", what: "sets something up to start by itself", why: "it keeps running after the agent has ended", programs: set("launchctl"),
+		args: regexp.MustCompile(`^(?:load|bootstrap|submit|enable)\b`)},
 	{level: Low, rule: "admin-rights", what: "asks for administrator rights", why: "agents rarely need them", programs: set("sudo su doas pkexec"),
 		args: regexp.MustCompile(``)},
 }

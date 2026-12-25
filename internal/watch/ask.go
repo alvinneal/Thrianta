@@ -1,0 +1,612 @@
+package watch
+
+import (
+	"encoding/json"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Call is what an agent wants to do next: one use of a tool of Claude Code.
+type Call struct {
+	Tool  string          `json:"tool_name"`
+	Input json.RawMessage `json:"tool_input"`
+	Cwd   string          `json:"cwd"`
+	Home  string          `json:"-"`
+}
+
+// Ask returns why a person should be asked before the call runs: the warnings
+// that Read would give afterwards. For that it turns the call into the programs
+// that would start. An error means that the call could not be judged.
+func Ask(c Call) ([]Warning, error) {
+	var out []Warning
+	d := &detector{warn: func(w Warning) {
+		if w.Level != Low {
+			out = append(out, w)
+		}
+	}}
+	w := &planned{home: strings.TrimRight(slashes(c.Home), "/"), cwd: slashes(c.Cwd), vars: map[string][]string{}}
+	w.b = &box{agent: &proc{}, fetched: map[string]bool{}, written: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
+	w.say = func(p *proc, level, rule, what, why string) { d.say(w.b, &event{}, p, level, rule, what, why) }
+	w.shell = &proc{up: w.b.agent}
+
+	var in struct {
+		Command  string `json:"command"`
+		FilePath string `json:"file_path"`
+		Notebook string `json:"notebook_path"`
+		Path     string `json:"path"`
+	}
+	if strings.HasPrefix(c.Tool, "mcp__") {
+		var v any
+		if err := json.Unmarshal(c.Input, &v); err != nil {
+			return nil, err
+		}
+		w.anyInput(v)
+		return order(out), nil
+	}
+	if err := json.Unmarshal(c.Input, &in); err != nil {
+		return nil, err
+	}
+	switch c.Tool {
+	case "Bash", "Monitor":
+		if err := w.text(in.Command, 0); err != nil {
+			return order(out), err
+		}
+	case "Read", "Grep":
+		for _, f := range real(in.FilePath + in.Path) {
+			w.reads(w.start("cat"), f)
+		}
+	case "Write", "Edit", "MultiEdit", "NotebookEdit":
+		for _, f := range real(in.FilePath + in.Notebook) {
+			w.writes(w.start("tee"), f)
+		}
+	}
+	return order(out), nil
+}
+
+// order puts the most serious first, and leaves out that a secret is read if it
+// is also sent.
+func order(l []Warning) []Warning {
+	if slices.ContainsFunc(l, func(w Warning) bool { return w.Rule == "sends-secret" }) {
+		l = slices.DeleteFunc(l, func(w Warning) bool { return w.Rule == "reads-secret" })
+	}
+	slices.SortStableFunc(l, func(a, b Warning) int { return strings.Compare(a.Level, b.Level) }) // high before medium
+	return l
+}
+
+func slashes(s string) string { return strings.ReplaceAll(s, `\`, "/") }
+
+// real returns a file and what it is a link to.
+func real(f string) []string {
+	out := []string{path.Clean(slashes(f))}
+	if to, err := filepath.EvalSymlinks(f); err == nil && slashes(to) != out[0] {
+		out = append(out, slashes(to))
+	}
+	return out
+}
+
+type planned struct {
+	b         *box
+	say       sayFunc
+	home, cwd string
+	shell     *proc
+	vars      map[string][]string
+	ns        uint64
+	// Work done so far. A command could be built to take longer than the agent
+	// waits for an answer.
+	programs, size int
+}
+
+const (
+	maxPrograms = 20_000
+	maxSize     = 16 << 20 // characters after variables are put in
+)
+
+func (w *planned) tooMuch() bool { return w.programs > maxPrograms || w.size > maxSize }
+
+func (w *planned) start(argv ...string) *proc {
+	w.ns++
+	exe := argv[0]
+	if !strings.Contains(exe, "/") {
+		exe = "/usr/bin/" + exe
+	}
+	return &proc{up: w.shell, exe: exe, argv: argv, started: w.ns}
+}
+
+// text judges a shell command.
+func (w *planned) text(s string, depth int) error {
+	l, err := parseShell(s, depth)
+	if err != nil {
+		return err
+	}
+	if err = w.list(l, depth); err == nil && w.tooMuch() {
+		err = errShell
+	}
+	return err
+}
+
+func (w *planned) list(l []pipeline, depth int) error {
+	if depth > maxNesting {
+		return errShell
+	}
+	for _, line := range l {
+		// The programs of a pipe have the same parent, and no others have it.
+		up := &proc{up: w.shell}
+		decoded := false
+		for _, c := range line {
+			for _, s := range c.subs {
+				if err := w.list(s, depth+1); err != nil {
+					return err
+				}
+			}
+			ps, err := w.command(c, up, depth)
+			if err != nil {
+				return err
+			}
+			for _, p := range ps {
+				if file, ok := p.script(); ok && file == "" && decoded && shells[p.name()] {
+					w.say(p, High, "hidden-command", "runs commands that are hidden in an encoded text", "they were made unreadable, so nobody can see what they do")
+				}
+				decoded = decoded || decoder(p)
+			}
+		}
+	}
+	return nil
+}
+
+func decoder(p *proc) bool {
+	n := p.name()
+	return (n == "base64" || n == "base32" || n == "openssl" || n == "xxd") &&
+		slices.ContainsFunc(p.argv[1:], func(a string) bool { return a == "-d" || a == "-D" || a == "--decode" || a == "-r" || a == "-di" })
+}
+
+// Programs that start the program in their arguments, with those of their
+// options that have a value.
+var wrappers = map[string]map[string]bool{
+	"sudo": set("-u -g -h -p -C -T -U -D -R"), "doas": set("-u -C"), "env": set("-u -C -S"), "nohup": nil, "time": set("-f -o"), "command": nil,
+	"builtin": nil, "exec": set("-a"), "nice": set("-n"), "ionice": set("-c -n"), "timeout": set("-k -s --signal --kill-after"), "gtimeout": set("-k -s"),
+	"xargs": set("-I -n -P -L -d -s -E -a -J -R"), "stdbuf": set("-i -o -e"), "setsid": nil, "caffeinate": set("-t -w"), "noglob": nil, "chronic": nil,
+}
+
+var assignRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// command judges one program, and those it starts itself.
+func (w *planned) command(c *command, up *proc, depth int) ([]*proc, error) {
+	var argv []string
+	for i, x := range c.words {
+		if len(argv) == 0 && assignRE.MatchString(x) {
+			name, v, _ := strings.Cut(x, "=")
+			if len(c.words) == i+1 || assignRE.MatchString(c.words[len(c.words)-1]) {
+				w.vars[name] = w.expand(v)
+			}
+			continue
+		}
+		argv = append(argv, w.expand(x)...)
+	}
+	c.input = strings.Join(w.expand(c.input), " ")
+	for i := range c.redir {
+		c.redir[i].file = strings.Join(w.expand(c.redir[i].file), " ")
+	}
+	if len(argv) == 0 {
+		argv = []string{"cat"} // "> file", "$(…)"
+		if len(c.redir) == 0 {
+			return nil, nil
+		}
+	}
+	switch argv[0] {
+	case "for", "select", "case", "function":
+		if argv[0] == "for" && len(argv) > 3 && argv[2] == "in" {
+			w.vars[argv[1]] = argv[3:]
+		}
+		return nil, nil
+	case "export", "declare", "local", "readonly", "typeset":
+		for _, a := range argv[1:] {
+			if name, v, ok := strings.Cut(a, "="); ok {
+				w.vars[name] = []string{v}
+			}
+		}
+		return nil, nil
+	case "cd", "pushd":
+		w.cwd = w.home
+		if len(argv) > 1 && argv[len(argv)-1] != "-" {
+			w.cwd = w.abs(argv[len(argv)-1])
+		}
+		return nil, nil
+	}
+	return w.program(c, argv, up, depth)
+}
+
+func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*proc, error) {
+	if w.programs++; depth > maxNesting || w.tooMuch() {
+		return nil, errShell
+	}
+	p := w.start(argv...)
+	p.up = up
+	n := p.name()
+	all := []*proc{p}
+	inner := func(text string) error {
+		old := w.shell
+		w.shell = p
+		defer func() { w.shell = old }()
+		return w.text(text, depth+1)
+	}
+
+	// What it starts itself.
+	if values, ok := wrappers[path.Base(argv[0])]; ok {
+		i := 1
+		for i < len(argv) && (strings.HasPrefix(argv[i], "-") || n == "env" && assignRE.MatchString(argv[i])) {
+			if argv[i] == "--" {
+				i++
+				break
+			}
+			if values[argv[i]] {
+				i++
+			}
+			i++
+		}
+		if strings.HasSuffix(path.Base(argv[0]), "timeout") {
+			i++
+		}
+		if i < len(argv) {
+			return w.program(c, argv[i:], up, depth+1)
+		}
+	}
+	base := baseName(argv[0])
+	switch {
+	case base == "eval":
+		if err := inner(strings.Join(argv[1:], " ")); err != nil && len(c.subs) == 0 {
+			return nil, err
+		}
+		p.exe, p.argv = "/bin/sh", argv[:1]
+		if len(c.subs) == 0 {
+			return nil, nil
+		}
+	case base == "source" || base == ".":
+		p.exe = "/bin/sh"
+	case shells[base] || base == "su":
+		for i, a := range argv[1:] {
+			if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.HasSuffix(a, "c") && i+2 < len(argv) {
+				if err := inner(argv[i+2]); err != nil {
+					return nil, err
+				}
+				if len(c.subs) > 0 { // sh -c "$(curl …)"
+					p.argv = argv[:1]
+				}
+				break
+			}
+		}
+		if file, ok := p.script(); ok && file == "" && c.input != "" {
+			if err := inner(c.input); err != nil {
+				return nil, err
+			}
+		}
+	case base == "find":
+		for i, a := range argv {
+			if (a == "-exec" || a == "-execdir" || a == "-ok") && i+1 < len(argv) {
+				end := i + 1
+				for end < len(argv) && argv[end] != ";" && argv[end] != "+" {
+					end++
+				}
+				if end > i+1 {
+					ps, err := w.program(&command{}, argv[i+1:end], up, depth+1)
+					if err != nil {
+						return nil, err
+					}
+					all = append(all, ps...)
+				}
+			}
+		}
+	case interpreter[base]:
+		// Program text: only the names of files in it can be judged.
+		code := c.input
+		for i, a := range argv[1:] {
+			if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a, "ceEp") && i+2 < len(argv) {
+				code += "\n" + argv[i+2]
+			}
+		}
+		for _, x := range strings.FieldsFunc(code, func(r rune) bool { return strings.ContainsRune(" \t\n'\"`(),;[]{}<>|", r) }) {
+			if s := secretIn(x); s != nil && strings.Contains(x, "/") && !w.temp(x) {
+				w.b.secret(p, s, quote(x), w.say)
+			}
+		}
+	}
+	defer w.files(p, n, c)()
+
+	// A download that a shell reads through $( ) or <( ) is like one in a pipe.
+	if file, ok := p.script(); ok && (file == "" || strings.HasPrefix(file, "/dev/fd/")) && len(c.subs) > 0 && shells[baseName(p.exe)] {
+		p.argv = p.argv[:1]
+		for _, l := range c.subs {
+			for _, line := range l {
+				for _, x := range line {
+					if len(x.words) > 0 && fetchers[path.Base(x.words[0])] {
+						q := w.start(strings.Fields(strings.Join(w.expand(strings.Join(x.words, " ")), " "))...)
+						q.up = up
+						w.b.pipe(q, q.name(), w.say)
+					}
+					if len(x.words) > 0 && decoder(w.start(x.words...)) {
+						w.say(p, High, "hidden-command", "runs commands that are hidden in an encoded text", "they were made unreadable, so nobody can see what they do")
+					}
+				}
+			}
+		}
+	}
+	w.b.exec(p, w.say)
+	return all, nil
+}
+
+// files finds the files that a program reads, writes and starts, since there are
+// no events for that yet. It changes the arguments to what the rules expect.
+func (w *planned) files(p *proc, n string, c *command) (after func()) {
+	after = func() {}
+	if strings.Contains(p.argv[0], "/") {
+		w.b.runsFile(p, w.abs(p.argv[0]), w.say)
+	}
+	for _, r := range c.redir {
+		switch {
+		case strings.HasPrefix(r.file, "/dev/tcp/") || strings.HasPrefix(r.file, "/dev/udp/"):
+			if host := strings.Split(r.file, "/")[3]; remote("nc", host) != "" {
+				if shells[baseName(p.exe)] {
+					w.say(p, High, "remote-control", "lets another computer give commands to this one ("+quote(host)+")", "whoever is there can do everything that you can")
+				}
+				after = func() { w.b.sends(p, quote(host), w.say) } // when its arguments are known
+			}
+		case r.op == "<":
+			w.reads(p, r.file)
+		default:
+			w.writes(p, r.file)
+		}
+	}
+
+	var plain []string // arguments that are no options
+	for i, a := range p.argv[1:] {
+		if !strings.HasPrefix(a, "-") {
+			plain = append(plain, a)
+		}
+		prev := p.argv[i]
+		switch {
+		case fetchers[n] && (prev == "-o" && n == "curl" || prev == "--output" || prev == "-O" && n == "wget"):
+			w.writes(p, a)
+		case fetchers[n] && strings.Contains(a, "://") && (n == "wget" || slices.ContainsFunc(p.argv, func(o string) bool {
+			return o == "--remote-name" || strings.HasPrefix(o, "-") && !strings.HasPrefix(o, "--") && strings.Contains(o, "O")
+		})):
+			w.writes(p, path.Base(strings.SplitN(a, "?", 2)[0]))
+		case n == "dd" && strings.HasPrefix(a, "of="):
+			w.writes(p, a[3:])
+		case (n == "nc" || n == "ncat" || n == "netcat") && (a == "-e" || a == "-c"):
+			w.say(p, High, "remote-control", "lets another computer give commands to this one", "whoever is there can do everything that you can")
+		case n == "scp" && prev != "-i" && secretIn(a) != nil && !w.temp(a):
+			w.say(p, High, "sends-secret", "copies "+secretIn(a).name+" to or from another computer ("+quote(a)+")", "the secret can end up there")
+		}
+	}
+	last := len(plain) - 1
+	switch n {
+	case "tee":
+		for _, f := range plain {
+			w.writes(p, f)
+		}
+	case "sed", "perl":
+		if slices.ContainsFunc(p.argv[1:], func(a string) bool {
+			return strings.HasPrefix(a, "-i") || strings.HasPrefix(a, "--in-place") || a == "-pi"
+		}) {
+			for _, f := range plain {
+				w.writes(p, f)
+			}
+		}
+	case "cp", "mv", "ln", "install", "rsync":
+		if last > 0 {
+			for _, f := range plain[:last] {
+				w.writes(p, plain[last]+"/"+path.Base(f))
+				if n == "ln" {
+					w.reads(p, f)
+				}
+			}
+			w.writes(p, plain[last])
+		}
+	case "chmod":
+		if last > 0 && setuidRE.MatchString(plain[0]) {
+			w.b.setuid(p, plain[1], w.say)
+		}
+	case "rm":
+		w.removes(p)
+	}
+	if viewers[n] || senders[n] {
+		for i, a := range p.argv[1:] {
+			if w.temp(a) {
+				p.argv[i+1] = "a-temporary-file"
+			} else {
+				p.argv[i+1] = secretMeant(a)
+			}
+		}
+	}
+	return after
+}
+
+var setuidRE = regexp.MustCompile(`^[ugoa]*\+[rwxX]*s|^0?[2467][0-7]{3}$`)
+
+// removes writes the folders to delete in full, and leaves out temporary ones.
+func (w *planned) removes(p *proc) {
+	argv := []string{p.argv[0]}
+	for _, a := range p.argv[1:] {
+		if strings.HasPrefix(a, "-") {
+			argv = append(argv, a)
+			continue
+		}
+		if a = w.abs(a); w.temp(a) {
+			continue
+		}
+		for path.Base(a) == "*" || path.Base(a) == ".*" { // everything in it
+			a = path.Dir(a)
+		}
+		argv = append(argv, strings.ReplaceAll(a, " ", "_"))
+	}
+	p.argv = argv
+}
+
+func (w *planned) reads(p *proc, f string) {
+	f = w.abs(f)
+	if s := secretIn(secretMeant(f)); s != nil && !w.temp(f) {
+		w.b.secret(p, s, quote(f), w.say)
+	}
+}
+
+func (w *planned) writes(p *proc, f string) {
+	f = w.abs(f)
+	if w.temp(f) {
+		if fetchers[p.name()] {
+			w.b.remember(w.b.fetched, f)
+		}
+		return
+	}
+	w.b.write(p, f, w.say)
+}
+
+// temp reports whether a file is in a folder for temporary files. Secrets and
+// settings there belong to tests.
+func (w *planned) temp(f string) bool {
+	f = w.abs(f)
+	for _, d := range []string{"/tmp/", "/private/tmp/", "/var/tmp/", "/var/folders/", "/private/var/folders/"} {
+		if strings.HasPrefix(f, d) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *planned) abs(f string) string {
+	if !path.IsAbs(f) {
+		f = w.cwd + "/" + f
+	}
+	return path.Clean(f)
+}
+
+// secretFiles are examples of secrets, to find out what a folder or a pattern means.
+var secretFiles = strings.Fields(".ssh/id_rsa .ssh/id_ed25519 .aws/credentials .gnupg/private-keys-v1.d/x .kube/config .azure/accessTokens.json .config/gh/hosts.yml .docker/config.json .git-credentials .netrc .npmrc .pypirc .env")
+
+// secretMeant returns the secret in a folder, or that a pattern such as id_*
+// stands for. Otherwise it returns the argument.
+func secretMeant(a string) string {
+	dir, base := path.Split(strings.TrimRight(a, "/"))
+	pattern := strings.ContainsAny(base, "*?[")
+	for _, s := range secretFiles {
+		in, name := path.Split(s)
+		if in != "" && (base == strings.TrimRight(in, "/")) {
+			return strings.TrimRight(a, "/") + "/" + name
+		}
+		if ok, _ := path.Match(base, name); pattern && ok && base != "*" && strings.HasSuffix(dir, in) || pattern && base == "*" && in != "" && strings.HasSuffix(dir, "/"+in) {
+			return dir + name
+		}
+	}
+	return a
+}
+
+// expand puts in variables whose value is known, the home folder and {a,b}. The
+// result is several words if a variable has several values.
+func (w *planned) expand(s string) []string {
+	out := []string{""}
+	for s != "" {
+		i := strings.IndexRune(s, markVar)
+		if i < 0 {
+			i = len(s)
+		}
+		for j := range out {
+			out[j] += s[:i]
+		}
+		if s = s[i:]; s == "" {
+			break
+		}
+		name, rest, _ := strings.Cut(s[len(string(markVar)):], string(markVarEnd))
+		s = rest
+		values, ok := w.vars[name]
+		switch {
+		case ok:
+		case name == "HOME":
+			values = []string{w.home}
+		case name == "PWD":
+			values = []string{w.cwd}
+		default:
+			values = []string{"$" + name}
+		}
+		var more []string
+		for _, o := range out {
+			for _, v := range values {
+				if w.size += len(o) + len(v); len(more) < 100 && !w.tooMuch() {
+					more = append(more, o+v)
+				}
+			}
+		}
+		out = more
+	}
+	var all []string
+	for _, o := range out {
+		for _, x := range braces(o, 0) {
+			// ~name is the home folder of somebody else.
+			if i := strings.IndexRune(x, markTilde); i >= 0 {
+				if rest := x[i+len(string(markTilde)):]; rest == "" || rest[0] == '/' || rest[0] == ':' {
+					x = x[:i] + w.home + rest
+				}
+			}
+			x = strings.NewReplacer(string(markTilde), "~", string(markOpen), "{", string(markComma), ",", string(markClose), "}").Replace(x)
+			if !slices.Contains(all, x) { // nested braces give the same word twice
+				all = append(all, x)
+			}
+		}
+	}
+	return all
+}
+
+func braces(s string, depth int) []string {
+	end := strings.IndexRune(s, markClose)
+	if end < 0 || depth > 5 {
+		return []string{s}
+	}
+	start := strings.LastIndex(s[:end], string(markOpen))
+	if start < 0 || !strings.ContainsRune(s[start:end], markComma) {
+		return []string{s}
+	}
+	n := len(string(markOpen))
+	var out []string
+	for _, x := range strings.Split(s[start+n:end], string(markComma)) {
+		if len(out) < 100 {
+			out = append(out, braces(s[:start]+x+s[end+n:], depth+1)...)
+		}
+	}
+	return out
+}
+
+// anyInput looks at the input of a tool that is not known.
+func (w *planned) anyInput(v any) {
+	switch v := v.(type) {
+	case string:
+		if f := path.Clean(slashes(v)); len(v) < 4096 && !strings.Contains(v, "\n") && strings.Contains(f, "/") {
+			if s := secretIn(secretMeant(f)); s != nil && !w.temp(f) {
+				w.b.secret(w.start("cat"), s, quote(f), w.say)
+			}
+		}
+	case []any:
+		for _, x := range v {
+			w.anyInput(x)
+		}
+	case map[string]any:
+		for _, x := range v {
+			w.anyInput(x)
+		}
+	}
+}
+
+// Before says what a warning is about as something that has not happened yet.
+func (w Warning) Before() string {
+	what, detail, _ := strings.Cut(w.What, ` ("`)
+	for _, r := range [][2]string{{"the same command read ", "reads "}, {"read ", "reads "}, {"changed ", "changes "}, {"ran ", "runs "}, {"sent ", "sends "}, {"made ", "makes "}, {"set ", "sets "}, {"contacted ", "contacts "}} {
+		if strings.HasPrefix(what, r[0]) {
+			what = r[1] + what[len(r[0]):]
+			break
+		}
+	}
+	what = strings.NewReplacer(" and contacted ", " and contacts ", "which was just downloaded", "which it just downloaded").Replace(what)
+	if detail != "" {
+		what += ` ("` + detail
+	}
+	return what + ": " + strings.Replace(w.Why, "the secret can have been sent there", "the secret can end up there", 1)
+}
