@@ -203,7 +203,7 @@ classes! {
     FileMkdir = "file.mkdir", FileLink = "file.link", FileSymlink = "file.symlink",
     FileUnlink = "file.unlink", FileRmdir = "file.rmdir", FileRename = "file.rename",
     FileSetattr = "file.setattr", ProcExec = "proc.exec", ProcExit = "proc.exit",
-    ProcPtrace = "proc.ptrace", MemWx = "mem.wx", NetConnect = "net.connect",
+    ProcPtrace = "proc.ptrace", MemWx = "mem.wx", MemMapExec = "mem.map_exec", NetConnect = "net.connect",
     NetEgress = "net.egress", SysMount = "sys.mount", SysBpf = "sys.bpf",
     SysModule = "sys.module", SandboxCreated = "sandbox.created", SandboxFrozen = "sandbox.frozen",
     SandboxThawed = "sandbox.thawed", SandboxKilled = "sandbox.killed", AskRaised = "ask.raised",
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn evt04_class_names_match_serialization() {
-        assert_eq!(EventClass::ALL.len(), 33);
+        assert_eq!(EventClass::ALL.len(), 34);
         for c in EventClass::ALL {
             assert_eq!(serde_json::to_value(c).unwrap(), c.name());
         }

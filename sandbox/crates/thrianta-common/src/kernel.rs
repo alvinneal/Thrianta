@@ -11,7 +11,7 @@ use crate::{
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// `THR_ABI`. Records of any other version are refused.
-pub const ABI: u16 = 4;
+pub const ABI: u16 = 5;
 const HEADER: usize = 56;
 const PATH: usize = 512;
 const PATH_ROOM: usize = 768;
@@ -231,6 +231,7 @@ fn class(op: u8) -> Result<EventClass, BadRecord> {
         16 => C::SysMount,
         17 | 18 => C::SysBpf,
         19 => C::SysModule,
+        22 => C::MemMapExec,
         _ => return Err(BadRecord),
     })
 }

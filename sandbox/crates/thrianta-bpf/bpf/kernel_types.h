@@ -98,6 +98,12 @@ struct file {
 	struct path f_path;
 };
 
+/* What a mapping of an overlay's file has, since 6.5. `user_path`: since 6.7. */
+struct backing_file {
+	struct file file;
+	struct path user_path;
+};
+
 struct fdtable {
 	unsigned int max_fds;
 	struct file **fd;

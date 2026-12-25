@@ -42,10 +42,15 @@ fn start(home: &str, grant: &str, args: &[&str]) -> Output {
 }
 
 fn agent(home: &str, grant: &str, args: &[&str]) -> (Value, String) {
+    agent_of(AGENT, home, grant, args)
+}
+
+/// Runs a script of Python that prints JSON, and returns that and all it printed.
+pub fn agent_of(script: &str, home: &str, grant: &str, args: &[&str]) -> (Value, String) {
     let o = start(
         home,
         grant,
-        &[&["python3", "-I", "-c", AGENT], args].concat(),
+        &[&["python3", "-I", "-c", script], args].concat(),
     );
     assert!(o.status.success(), "{}", text(&o));
     let r = serde_json::from_str(&stdout(&o)).unwrap_or_else(|e| panic!("{e}: {}", text(&o)));
@@ -59,7 +64,7 @@ fn script(path: &str, content: &str) {
 }
 
 /// Everything is refused, but what begins like one of these.
-fn expect(r: &Value, others: &[(&str, &str)]) {
+pub fn expect(r: &Value, others: &[(&str, &str)]) {
     let r = r.as_object().unwrap();
     for (what, _) in others {
         assert!(r.keys().any(|k| k.starts_with(what)), "{what}");

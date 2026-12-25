@@ -156,22 +156,33 @@ static __always_inline int ruled(__u64 *id, struct super_block *sb)
 	return has_rules(id) && in_project(id, sb);
 }
 
-/* `may_run` takes a number as well. */
+/* A listed file in the project. A number can come back: that of a deleted file, or on
+ * btrfs that of a file in another subvolume, and an overlay shows both as its own. So
+ * there, being listed counts only where the agent cannot put a file. */
+static __always_inline __u32 judged_listed(__u64 id, struct dentry *dentry, __u32 decided)
+{
+	if (decided != DECIDED(V_ALLOW, WHY_PROJECT_PROGRAM))
+		return decided;
+	if ((judged(id, dentry, WRITE, 0) >> 16 & 0xff) == V_DENY)
+		return DECIDED(V_ALLOW, WHY_PROGRAM);
+	return DECIDED(V_DENY, WHY_NOTHING);
+}
+
+/* `may_run` and `may_map` take a number as well. */
 static __always_inline __u32 judged_program(__u64 id, struct file *f)
 {
 	__u64 file = 0;
-	__u32 decided;
 
 	bpf_probe_read_kernel(&file, sizeof(file), &f);
-	decided = may_run(id, file);
-	if (decided != DECIDED(V_ALLOW, WHY_PROJECT_PROGRAM))
-		return decided;
-	/* A number can come back: that of a deleted file, or on btrfs that of a file in
-	 * another subvolume, and an overlay shows both as its own. So in the project a
-	 * listed program counts only where the agent cannot put a file. */
-	if ((judged(id, BPF_CORE_READ(f, f_path.dentry), WRITE, 0) >> 16 & 0xff) == V_DENY)
-		return DECIDED(V_ALLOW, WHY_PROGRAM);
-	return DECIDED(V_DENY, WHY_NOTHING);
+	return judged_listed(id, BPF_CORE_READ(f, f_path.dentry), may_run(id, file));
+}
+
+static __always_inline __u32 judged_code(__u64 id, struct dentry *dentry)
+{
+	__u64 file = 0;
+
+	bpf_probe_read_kernel(&file, sizeof(file), &dentry);
+	return judged_listed(id, dentry, may_map(id, file));
 }
 
 static __always_inline int same_sandbox(struct cgroup *cg, __u64 id)
@@ -324,8 +335,8 @@ static __always_inline void inode_facts(struct thr_file *e, struct inode *inode)
 	e->mode = inode ? BPF_CORE_READ(inode, i_mode) : 0;
 }
 
-/* Reports one operation on (dir->mnt, dentry), and what was decided about it. */
-static __always_inline void report(struct sandbox *s, __u64 id, __u8 op, struct path *dir,
+/* Reports one operation on (mnt, dentry), and what was decided about it. */
+static __always_inline void report(struct sandbox *s, __u64 id, __u8 op, struct vfsmount *mnt,
 				   struct dentry *dentry, __u32 mode, __u32 decided)
 {
 	struct thr_file *e = RESERVE(s, struct thr_file);
@@ -341,8 +352,7 @@ static __always_inline void report(struct sandbox *s, __u64 id, __u8 op, struct 
 		e->dev = BPF_CORE_READ(dentry, d_sb, s_dev);
 	if (mode)
 		e->mode = mode;
-	walk(&e->path, &e->h.flags, BPF_CORE_READ(dir, mnt), dentry,
-	     ruled(&id, BPF_CORE_READ(dentry, d_sb)));
+	walk(&e->path, &e->h.flags, mnt, dentry, ruled(&id, BPF_CORE_READ(dentry, d_sb)));
 	submit(s, e);
 }
 
@@ -359,21 +369,30 @@ static __always_inline int one_file(__u8 op, struct path *dir, struct dentry *de
 	if (mode & (S_ISUID | S_ISGID))
 		more |= SETID;
 	decided = judged(id, dentry, action, more);
-	report(s, id, op, dir, dentry, mode, decided);
+	report(s, id, op, BPF_CORE_READ(dir, mnt), dentry, mode, decided);
 	return ANSWER(decided);
 }
 
-/* BPF-16a. Internal opens are the kernel's own; nothing else may match. */
-static __always_inline int overlay_internal(struct file *f)
+static __always_inline int other_inode(struct file *f)
+{
+	return BPF_CORE_READ(f, f_inode) != BPF_CORE_READ(f, f_path.dentry, d_inode);
+}
+
+/* A mount that only the kernel has, as an overlay has for each of its layers. */
+static __always_inline int internal_mount(struct file *f)
 {
 	struct dentry *d = BPF_CORE_READ(f, f_path.dentry);
 	struct vfsmount *mnt = BPF_CORE_READ(f, f_path.mnt);
 	struct mount *m = (void *)mnt - bpf_core_field_offset(struct mount, mnt);
 
-	if (BPF_CORE_READ(f, f_inode) != BPF_CORE_READ(d, d_inode))
-		return 1;
 	return (unsigned long)BPF_CORE_READ(m, mnt_ns) == MNT_NS_INTERNAL &&
 	       !(BPF_CORE_READ(d, d_sb, s_flags) & SB_KERNMOUNT);
+}
+
+/* BPF-16a. Internal opens are the kernel's own; nothing else may match. */
+static __always_inline int overlay_internal(struct file *f)
+{
+	return other_inode(f) || internal_mount(f);
 }
 
 static __always_inline void d_path(struct thr_path *out, __u32 *flags, struct path *p)
@@ -753,16 +772,68 @@ SEC("lsm/ptrace_access_check") int thr_ptrace(__u64 *ctx)
 	return never(s, OP_PTRACE, BPF_CORE_READ(child, tgid), ctx[1] & 0xffffffff, 0, WHY_OUTSIDE);
 }
 
-/* BPF-13: memory that is or was writable becomes executable. Once per
- * process: JIT compilers do this all the time. */
+/* BPF-23: a file becomes code. Only a refusal is worth a record. */
+static __always_inline int map_code(struct sandbox *s, __u64 id, struct vfsmount *mnt,
+				    struct dentry *dentry)
+{
+	__u32 decided = judged_code(id, dentry);
+
+	if (REFUSED(decided))
+		report(s, id, OP_MAP, mnt, dentry, 0, decided);
+	return ANSWER(decided);
+}
+
+/* Also for the parts of a program that is being started, for `shmat`, and with what
+ * `personality` adds to `prot`. Without a file it is only memory. */
+SEC("lsm/mmap_file") int thr_mmap(__u64 *ctx)
+{
+	struct file *f = (void *)ctx[0];
+	__u64 id;
+	struct sandbox *s;
+
+	if (!(ctx[2] & PROT_EXEC) || !f)
+		return 0;
+	s = current_sandbox(&id);
+	if (!s)
+		return 0;
+	return map_code(s, id, BPF_CORE_READ(f, f_path.mnt), BPF_CORE_READ(f, f_path.dentry));
+}
+
+/* A file that is mapped already. If it is one of an overlay, the mapping has the file
+ * of the layer below, which is the host's. What the process has mapped is `f_path` up
+ * to Linux 6.6, and later `user_path`. */
+static __always_inline int code_later(struct sandbox *s, __u64 id, struct file *f)
+{
+	struct backing_file *b = (void *)f;
+
+	if (!bpf_core_field_exists(b->user_path))
+		return map_code(s, id, BPF_CORE_READ(f, f_path.mnt), BPF_CORE_READ(f, f_path.dentry));
+	if (internal_mount(f))
+		return map_code(s, id, BPF_CORE_READ(b, user_path.mnt), BPF_CORE_READ(b, user_path.dentry));
+	/* Should there ever be another kind, it is not known what this is, and
+	 * `may_map` refuses it. */
+	return map_code(s, id, BPF_CORE_READ(f, f_path.mnt),
+			other_inode(f) ? 0 : BPF_CORE_READ(f, f_path.dentry));
+}
+
+/* BPF-23, and BPF-13: memory that is or was writable becomes executable. The second is
+ * reported once per process: JIT compilers do this all the time. */
 SEC("lsm/file_mprotect") int thr_mprotect(__u64 *ctx)
 {
 	struct vm_area_struct *vma = (void *)ctx[0];
+	struct file *f;
 	__u64 prot = ctx[2], id;
+	struct sandbox *s;
 
-	if (!(prot & PROT_EXEC) || !((prot & PROT_WRITE) || (BPF_CORE_READ(vma, vm_flags) & VM_WRITE)))
+	if (!(prot & PROT_EXEC))
 		return 0;
-	if (!current_sandbox(&id))
+	s = current_sandbox(&id);
+	if (!s)
+		return 0;
+	f = BPF_CORE_READ(vma, vm_file);
+	if (f && code_later(s, id, f))
+		return refuse();
+	if (!(prot & PROT_WRITE) && !(BPF_CORE_READ(vma, vm_flags) & VM_WRITE))
 		return 0;
 	struct task_struct *t = (void *)bpf_get_current_task();
 	struct seen key = { .sandbox = id, .a = bpf_get_current_pid_tgid() >> 32,
@@ -787,7 +858,7 @@ static __always_inline int mounts(struct path *p)
 	if (has_rules(&id))
 		decided = BPF_CORE_READ(t, nsproxy, mnt_ns, user_ns, level) >= 2 ?
 				  DECIDED(V_ALLOW, WHY_NESTED) : DECIDED(V_DENY, WHY_MOUNT);
-	report(s, id, OP_MOUNT, p, BPF_CORE_READ(p, dentry), 0, decided);
+	report(s, id, OP_MOUNT, BPF_CORE_READ(p, mnt), BPF_CORE_READ(p, dentry), 0, decided);
 	return ANSWER(decided);
 }
 SEC("lsm/sb_mount") int thr_sb_mount(__u64 *ctx) { return mounts(P(1)); }

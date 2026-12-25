@@ -277,6 +277,32 @@ static __always_inline int writable(__u64 *sandbox, struct vfsmount *mnt, struct
 	       !(BPF_CORE_READ(mnt, mnt_flags) & MNT_READONLY);
 }
 
+/* Whether the agent never could: a file system of the host, or one that the launcher
+ * made read-only. This is not the opposite of `writable`. With `nested_userns`, an
+ * agent can mount /tmp again, read-only, or write to a file system of its own and then
+ * make that read-only. So mounts say nothing here, and what it mounts itself belongs to
+ * a user namespace below that of the sandbox (level 1). */
+static __always_inline int never_writable(__u64 *sandbox, struct super_block *sb)
+{
+	unsigned long flags = BPF_CORE_READ(sb, s_flags);
+	__u32 level = BPF_CORE_READ(sb, s_user_ns, level);
+
+	if (in_project(sandbox, sb) || flags & SB_KERNMOUNT)
+		return 0;
+	return !level || (level == 1 && flags & SB_RDONLY);
+}
+
+static __always_inline int listed(void *rules, struct super_block *sb, struct inode *inode)
+{
+	struct rule_key key = { .in = PROGRAMS };
+	__u32 dev = BPF_CORE_READ(sb, s_dev);
+	__u64 ino = BPF_CORE_READ(inode, i_ino);
+
+	__builtin_memcpy(key.name, &dev, sizeof(dev));
+	__builtin_memcpy(key.name + sizeof(dev), &ino, sizeof(ino));
+	return !!bpf_map_lookup_elem(rules, &key);
+}
+
 /*
  * BPF-09: whether a program may be started. It was opened before this, so the rules
  * for files are already obeyed. What counts is the file, whatever its name: a copy
@@ -292,8 +318,6 @@ __noinline __u32 may_run(__u64 sandbox, __u64 file)
 	struct super_block *sb = BPF_CORE_READ(inode, i_sb);
 	void *rules = bpf_map_lookup_elem(&thr_rules, &sandbox);
 	struct rule_key key = { .in = PROGRAMS };
-	__u32 dev = BPF_CORE_READ(sb, s_dev);
-	__u64 ino = BPF_CORE_READ(inode, i_ino);
 	struct rule *all;
 	__u32 marks;
 
@@ -307,13 +331,45 @@ __noinline __u32 may_run(__u64 sandbox, __u64 file)
 	marks = all->marks;
 	if (marks & M_ANY_PROGRAM)
 		return DECIDED(V_ALLOW, WHY_ANY_PROGRAM);
-	__builtin_memcpy(key.name, &dev, sizeof(dev));
-	__builtin_memcpy(key.name + sizeof(dev), &ino, sizeof(ino));
 	if (marks & M_WRITABLE_PROGRAMS && writable(&sandbox, BPF_CORE_READ(f, f_path.mnt), sb))
 		return DECIDED(V_ALLOW, WHY_WRITABLE);
-	if (!bpf_map_lookup_elem(rules, &key))
+	if (!listed(rules, sb, inode))
 		return DECIDED(V_DENY, WHY_NOTHING);
 	return DECIDED(V_ALLOW, in_project(&sandbox, sb) ? WHY_PROJECT_PROGRAM : WHY_PROGRAM);
+}
+
+/*
+ * BPF-23: whether a file may be mapped as code, which is how a program loads a library.
+ * It runs with everything that the program may do, so where the grant lists programs, a
+ * library that the agent could have written is one more program. One in the project can
+ * be listed as well. `file` is a struct dentry; the rest is as above.
+ */
+__noinline __u32 may_map(__u64 sandbox, __u64 file)
+{
+	struct dentry *dentry = (void *)file;
+	struct super_block *sb = BPF_CORE_READ(dentry, d_sb);
+	void *rules = bpf_map_lookup_elem(&thr_rules, &sandbox);
+	struct rule_key key = { .in = PROGRAMS };
+	struct rule *all;
+
+	/* Only the launcher runs before there are rules. */
+	if (!rules)
+		return 0;
+	all = bpf_map_lookup_elem(rules, &key);
+	if (!all)
+		return DECIDED(V_DENY, WHY_UNKNOWN);
+	if (all->marks & M_ANY_PROGRAM)
+		return DECIDED(V_ALLOW, WHY_ANY_PROGRAM);
+	if (all->marks & M_WRITABLE_PROGRAMS)
+		return DECIDED(V_ALLOW, WHY_WRITABLE);
+	/* What cannot be read is 0, and an owner at level 0 is the host. */
+	if (!dentry || !sb || !BPF_CORE_READ(sb, s_user_ns))
+		return DECIDED(V_DENY, WHY_UNKNOWN);
+	if (never_writable(&sandbox, sb))
+		return DECIDED(V_ALLOW, WHY_SHOWN);
+	if (in_project(&sandbox, sb) && listed(rules, sb, BPF_CORE_READ(dentry, d_inode)))
+		return DECIDED(V_ALLOW, WHY_PROJECT_PROGRAM);
+	return DECIDED(V_DENY, WHY_WRITABLE);
 }
 
 #endif

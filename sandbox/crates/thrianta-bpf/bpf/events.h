@@ -7,7 +7,7 @@
 #ifndef THRIANTA_EVENTS_H
 #define THRIANTA_EVENTS_H
 
-#define THR_ABI 4
+#define THR_ABI 5
 
 enum thr_kind { THR_FILE = 1, THR_FILE2, THR_EXEC, THR_NET, THR_MISC };
 
@@ -16,6 +16,7 @@ enum thr_op {
 	OP_UNLINK, OP_RMDIR, OP_RENAME, OP_SETATTR, OP_EXEC, OP_EXIT, OP_PTRACE,
 	OP_WX, OP_CONNECT, OP_MOUNT, OP_BPF, OP_PERF, OP_MODULE, OP_XATTR,
 	OP_FORK,	/* for the daemon only; not an event of its own */
+	OP_MAP,
 };
 
 /* The lower half has the same bits as Event.flags (spec section 6). Above them are

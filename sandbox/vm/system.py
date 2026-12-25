@@ -370,6 +370,14 @@ def programs():
     _, _, got = agent("copies", "", "allow_workspace = true\n")
     wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(("copy", "script in", "in memory")) else "EPERM")}
     check("the agent's own programs start if the grant says so, and no others", len(got) > 14 and wrong == {"on a mount without programs": "EACCES"}, wrong)
+    ways = ["python3", "-I", "-c", "".join(open(f"{T}/src/tests/vm/src/{n}.py").read() for n in ("library", "code")), "ways"]
+    harmless = "system: ", "no file", "library without code in its file"
+    _, _, got = agent("", protected, "", *ways)
+    wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(harmless) else "EPERM")}
+    check("no library or compiled module of the agent's gets into a listed program", len(got) > 45 and not wrong, wrong)
+    _, _, got = agent("", "", "allow_workspace = true\n", *ways)
+    wrong = {k: v for k, v in got.items() if v != "ok"}
+    check("and they do if the grant says so", len(got) > 45 and not wrong, wrong)
     code, out, _ = agent("", protected, "", "setpriv", "--version")
     check("an agent that is not listed does not start, and it says why", code == 126 and "see exec.allow" in out, out)
     seen = [e["rule_id"] for e in events() if e["class"] == "proc.exec" and e["decision"] == "deny"]
