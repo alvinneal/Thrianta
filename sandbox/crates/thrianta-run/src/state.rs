@@ -3,7 +3,7 @@
 
 use crate::tree::{self, Skipped};
 use rustix::{
-    fs::{Mode, OFlags},
+    fs::{FlockOperation, Mode, OFlags},
     io::Errno,
 };
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,9 @@ const PARTS: [&str; 4] = ["upper", "work", "root", "empty"];
 const LOWER: &str = "lower";
 /// Locked for as long as the launcher or the stub lives.
 const LOCK: &str = "lock";
+/// How the name of a directory begins whose sandbox has no id yet, and of one that
+/// is being removed. So it holds nothing that anyone wants to keep.
+const UNNAMED: &str = "new-";
 const META: &str = "meta.json";
 const MAX_META: u64 = 64 * 1024;
 /// The copy of the grant (POL-03).
@@ -103,8 +106,8 @@ impl State {
     /// Before the sandbox has an id. `from` is the project, opened and checked:
     /// its path alone could lead somewhere else by now.
     pub fn prepare(base: &Path, grant: &str, project: &Path, from: &OwnedFd) -> io::Result<Self> {
-        let name = format!("new-{}-{}", std::process::id(), sys::monotonic_ns());
-        let dir = base.join(name);
+        let dir = base.join(unnamed());
+        let entrance = entrance(base)?;
         DirBuilder::new().mode(0o700).create(&dir)?;
         let lock = File::options()
             .write(true)
@@ -114,6 +117,7 @@ impl State {
         if !sys::try_lock(&lock)? {
             return Err(Errno::BUSY.into());
         }
+        drop(entrance);
         let mut state = Self {
             dir,
             keep: false,
@@ -240,8 +244,35 @@ fn remove(dir: &Path) -> io::Result<()> {
         Err(Errno::NOENT) => {}
         Err(e) => return Err(e.into()),
     }
+    // If this process is killed from here on, `tidy` does the rest. The lock goes
+    // last, so that nobody else begins with it meanwhile.
+    let gone = dir.with_file_name(unnamed());
+    fs::rename(dir, &gone)?;
+    tree::empty_except(&top, Some(LOCK))?;
+    let _entrance = entrance(gone.parent().unwrap_or(dir))?;
     tree::empty(&top)?;
-    fs::remove_dir(dir)
+    fs::remove_dir(gone)
+}
+
+fn unnamed() -> String {
+    format!("{UNNAMED}{}-{}", std::process::id(), sys::monotonic_ns())
+}
+
+fn is_unnamed(dir: &Path) -> bool {
+    let name = dir.file_name().unwrap_or_default();
+    name.as_encoded_bytes().starts_with(UNNAMED.as_bytes())
+}
+
+/// Held for the moments in which a directory in `base` exists without its lock.
+fn entrance(base: &Path) -> io::Result<OwnedFd> {
+    let dir = sys::open_trusted_dir(base)?;
+    loop {
+        match rustix::fs::flock(&dir, FlockOperation::LockExclusive) {
+            Ok(()) => return Ok(dir),
+            Err(Errno::INTR) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 /// The directory of an earlier sandbox, for reading.
@@ -319,8 +350,21 @@ pub fn all_kept(base: &Path) -> io::Result<Vec<Meta>> {
 /// the result keeps others from removing it at the same time.
 fn unused(dir: &Path) -> io::Result<Option<File>> {
     let top = sys::open_trusted_dir(dir)?;
-    let flags = OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let lock = File::from(rustix::fs::openat(&top, LOCK, flags, Mode::empty())?);
+    let mut flags = OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    // Its launcher may have been killed before it made the lock.
+    let _entrance = match dir.parent() {
+        Some(base) if is_unnamed(dir) => {
+            flags |= OFlags::CREATE;
+            Some(entrance(base)?)
+        }
+        _ => None,
+    };
+    let lock = File::from(rustix::fs::openat(
+        &top,
+        LOCK,
+        flags,
+        Mode::RUSR | Mode::WUSR,
+    )?);
     Ok(sys::try_lock(&lock)?.then_some(lock))
 }
 
@@ -340,7 +384,7 @@ pub fn discard(base: &Path, id: SandboxId) -> io::Result<()> {
 pub fn tidy(base: &Path) -> io::Result<()> {
     for entry in fs::read_dir(base)? {
         let dir = entry?.path();
-        if !changed(&dir)
+        if (is_unnamed(&dir) || !changed(&dir))
             && let Ok(Some(_lock)) = unused(&dir)
         {
             remove(&dir)?;
@@ -357,5 +401,72 @@ pub fn is_opaque(dir: &OwnedFd) -> io::Result<bool> {
         // Another value means something else and is longer.
         Err(Errno::NODATA | Errno::RANGE | Errno::NOTSUP) => Ok(false),
         Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lch08_what_killed_launchers_leave_is_removed() {
+        let base = std::env::temp_dir().join(format!("thr-state-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let make = |name: &str, parts: &[&str]| {
+            let dir = base.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            for p in parts {
+                match p.strip_suffix('/') {
+                    Some(d) => fs::create_dir_all(dir.join(d)).unwrap(),
+                    None => fs::write(dir.join(p), "").unwrap(),
+                }
+            }
+            dir
+        };
+        // Killed at every moment of a start, and while removing one with changes.
+        make("new-1-1", &[]);
+        make("new-1-2", &["lock"]);
+        make("new-1-3", &["lock", "upper/", "work/"]);
+        make("new-1-4", &["lock", "upper/x/"]);
+        make("new-1-5", &["upper/x/", "upper/f"]);
+        make("aa", &["lock", "upper/", "work/", "meta.json"]);
+        // Changes, or perhaps.
+        make("bb", &["lock", "upper/x/", "meta.json"]);
+        make("cc", &["lock", "meta.json"]);
+        // In use.
+        let dirs = ["new-1-6", "dd"].map(|n| make(n, &["lock", "upper/"]));
+        let held = dirs.map(|d| File::options().write(true).open(d.join(LOCK)).unwrap());
+        assert!(held.iter().all(|f| sys::try_lock(f).unwrap()));
+        let left = || {
+            let all = fs::read_dir(&base).unwrap();
+            let mut all: Vec<_> = all.map(|e| e.unwrap().file_name()).collect();
+            all.sort();
+            all
+        };
+        tidy(&base).unwrap();
+        assert_eq!(left(), ["bb", "cc", "dd", "new-1-6"]);
+        drop(held);
+        tidy(&base).unwrap();
+        assert_eq!(left(), ["bb", "cc"]);
+
+        // Many starts and clean-ups at the same time, and none disturbs another.
+        let project = base.with_extension("project");
+        fs::create_dir_all(&project).unwrap();
+        let from = sys::open_trusted_dir(&project).unwrap();
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for _ in 0..50 {
+                        let new = State::prepare(&base, "", &project, &from);
+                        tidy(&base).unwrap();
+                        assert!(new.unwrap().dir.join("upper").is_dir());
+                    }
+                });
+            }
+        });
+        assert_eq!(left(), ["bb", "cc"]);
+        for dir in [base, project] {
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 }

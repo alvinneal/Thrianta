@@ -250,12 +250,20 @@ fn times(s: &Stat) -> Timestamps {
 /// Removes everything in `top`, whatever it is and however deep. Directories
 /// inside directories are first moved up, so there is only ever one level.
 pub fn empty(top: &OwnedFd) -> io::Result<()> {
+    empty_except(top, None)
+}
+
+/// The same, but leaves this one file in `top`.
+pub fn empty_except(top: &OwnedFd, kept: Option<&str>) -> io::Result<()> {
     let mut next: u64 = 0;
     let mut todo = vec![OsString::from(".")];
     while let Some(name) = todo.pop() {
         let own = name == ".";
         let dir = sys::open_dir_beneath(top, Path::new(&name))?;
         for inner in names(&dir)? {
+            if own && kept.is_some_and(|k| inner == k) {
+                continue;
+            }
             match fs::unlinkat(&dir, &inner, AtFlags::empty()) {
                 Ok(()) | Err(Errno::NOENT) => continue,
                 Err(Errno::ISDIR | Errno::PERM) => {}
