@@ -142,8 +142,13 @@ impl Cgroup {
         }
     }
 
+    /// DMN-11. A killed process still needs some processor time to end, and gets
+    /// none for as long as the sandbox has used up its share. After a pause of a
+    /// virtual machine, which counts as used, that can take minutes. So the
+    /// limit ends as well, once nothing in there can run its own code any more.
     pub fn kill(&self) -> io::Result<()> {
-        gone_is_fine(write(&self.path.join("cgroup.kill"), "1"))
+        gone_is_fine(write(&self.path.join("cgroup.kill"), "1"))?;
+        gone_is_fine(write(&self.path.join("cpu.max"), "max"))
     }
 
     /// DMN-18. Stops everything inside, or lets it go on. Killing works on a

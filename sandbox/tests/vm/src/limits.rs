@@ -21,6 +21,7 @@ use thrianta_common::event::EventClass;
 
 pub const TESTS: &[(&str, fn())] = &[
     ("e16_fork_bomb", fork_bomb),
+    ("dmn11_kill_without_processor_time", kill_without_time),
     ("e17_e18_memory_and_disk", memory_and_disk),
     ("lch_killed_at_any_moment", launcher_killed),
     ("dmn_killed_at_any_moment", daemon_killed),
@@ -50,16 +51,24 @@ fn fork_bomb() {
         while True:\n\
         \x20try: os.fork()\n\
         \x20except OSError: pass";
+    let said = format!("{HOME}/said");
     let mut c = command(&["run", "--grant", &grant, "--", "python3", "-I", "-c", bomb])
-        .stderr(Stdio::null())
+        .stderr(fs::File::create(&said).unwrap())
         .spawn()
         .unwrap();
     wait_for(|| !sandboxes().is_empty());
     let id = sandboxes().remove(0);
     let cgroup = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}");
     let number = |file: &str| -> u64 {
-        let text = fs::read_to_string(format!("{cgroup}/{file}")).unwrap();
+        let text = fs::read_to_string(format!("{cgroup}/{file}")).unwrap_or_else(|e| {
+            let said = fs::read_to_string(&said).unwrap();
+            panic!("{file}: {e}. The sandbox ended: {}. {said}", last_end())
+        });
         text.trim().trim_start_matches("max ").parse().unwrap()
+    };
+    let processes = || {
+        let all = fs::read_to_string(format!("{cgroup}/cgroup.threads")).unwrap();
+        all.lines().count()
     };
     // It is at the limit, and stays there.
     wait_for(|| number("pids.events") > 100);
@@ -67,7 +76,9 @@ fn fork_bomb() {
     let begun = Instant::now();
     for _ in 0..50 {
         run("true", &[]);
-        assert!(number("pids.current") <= 150);
+        // Not `pids.current`: the kernel adds a process there before it looks at
+        // the limit, and takes it away again.
+        assert!(processes() <= 150);
     }
     assert!(
         begun.elapsed() < Duration::from_secs(10),
@@ -79,6 +90,43 @@ fn fork_bomb() {
     assert_eq!(c.wait().unwrap().code(), Some(137));
     wait_for(|| sandboxes().is_empty());
     assert!(last_end().contains("process limit"), "{}", last_end());
+    forget_states();
+    finish(d);
+}
+
+/// A sandbox that has used up its processor time must still end at once.
+fn kill_without_time() {
+    let d = Daemon::start();
+    plant();
+    let grant = grant("pids = 200\ncpu_pct = 400\n");
+    let busy = "import os\n\
+        for _ in range(7): os.fork()\n\
+        while True: pass";
+    let mut c = command(&["run", "--grant", &grant, "--", "python3", "-I", "-c", busy])
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for(|| !sandboxes().is_empty());
+    let id = sandboxes().remove(0);
+    let cgroup = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}");
+    let processes = || {
+        let all = fs::read_to_string(format!("{cgroup}/cgroup.procs")).unwrap_or_default();
+        all.lines().count()
+    };
+    wait_for(|| processes() > 128);
+    // 1 ms per second, for all of them together.
+    fs::write(format!("{cgroup}/cpu.max"), "1000 1000000").unwrap();
+    sleep(Duration::from_secs(2));
+    let begun = Instant::now();
+    let o = command(&["kill", &id]).output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        begun.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        begun.elapsed()
+    );
+    assert_eq!(c.wait().unwrap().code(), Some(137));
+    wait_for(|| sandboxes().is_empty());
     forget_states();
     finish(d);
 }
