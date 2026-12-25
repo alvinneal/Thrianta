@@ -1,6 +1,12 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.11 · 25 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+Version 0.12 · 25 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+
+**Changes in 0.12** (questions of the owner after step 3 of phase 3; reasons: `docs/DECISIONS.md`)
+- BPF-23, BPF-13: with a list of programs, the agent's files are not mapped as code either. §6: `mem.map_exec`. E47, E48.
+- CMT-06: git hooks outside of `.git`.
+- TST-02, TST-05: test VMs have a memory limit, and complete systems are not tested on laptops.
+- §12: what a list of programs does not stop.
 
 **Changes in 0.11** (found while building step 3 of phase 3; reasons: `docs/DECISIONS.md`)
 - BPF-09, BPF-19: what counts as an allowed program, where numbers of files repeat, and who looks them up.
@@ -313,7 +319,8 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 | BPF-10 | `lsm/socket_connect`, `lsm/unix_stream_connect`, `lsm/unix_may_send`, `cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6` | Only 127.0.0.0/8 and ::1 allowed, on every port: the sandbox's own network, where the proxy listens. The network must belong to a user namespace of the sandbox, so a socket from the host's network reaches nothing. AF_UNIX connect and datagrams: only to a socket that a process of the same sandbox made (its cgroup), under a path or an abstract name, and not if `deny` protects the path. Everything else → deny, `0.0.0.0` and `::` as well. Binding is not restricted. | Denials always; allowed connects deduped |
 | BPF-11 | `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_pivotroot` | Deny unless `nested_userns` is enabled in the grant (then allow only in a mount namespace of the agent's own, which belongs to a user namespace below that of the sandbox: level 2 or more). The launcher's own mounts come before the rules. | Always |
 | BPF-12 | `lsm/ptrace_access_check` | Deny if the target is outside the same sandbox cgroup. The kernel asks this for most of `/proc/PID` as well | Denials |
-| BPF-13 | `lsm/file_mprotect` | — (observe) | `PROT_WRITE|PROT_EXEC` transitions |
+| BPF-13 | `lsm/file_mprotect` | As BPF-23 for a mapped file. Otherwise — (observe) | `PROT_WRITE|PROT_EXEC` transitions |
+| BPF-23 | `lsm/mmap_file`, `lsm/file_mprotect` | When `exec.mode = "allowlist"` and `exec.allow_workspace` is off: mapping a file as code → deny, unless it lies on a file system of the host, on one that the launcher made read-only as a whole, or is listed in `exec.allow` and in the project where the agent cannot change it. Mount flags MUST NOT be used for this, as an agent with `nested_userns` sets its own. For a mapping of an overlay's file, the file that the process mapped counts (`backing_file.user_path`), not that of the layer below. Memory without a file is not decided: see §12 | Denials, as `mem.map_exec` |
 | BPF-14 | `lsm/bpf`, `lsm/perf_event_open`, `lsm/kernel_module_request` | Deny. Modules: once the rules are in force, as the launcher's mounts may need one | Always |
 | BPF-15 | `tp_btf/sched_process_fork`, `tp_btf/sched_process_exec`, `tp_btf/sched_process_exit` | — | Process lineage (pid, ppid, start time), argv of completed execs. Forks go to the daemon only; they tell it which program a new process runs. Classic `tp/` needs `CAP_SYS_ADMIN` on 6.1 and MUST NOT be used. |
 
@@ -438,7 +445,7 @@ Runs inside `thrianta-run` (unprivileged, outside the sandbox) after the agent e
 - **CMT-03** Reject the whole changeset (and say why) if it contains: device nodes other than whiteouts, FIFOs, sockets, hardlinks to files outside the changeset, names containing `/`, NUL or `..` components, or more than the grant's `max_files` / `max_bytes`.
 - **CMT-04** Strip setuid, setgid and sticky bits. Strip all xattrs except `user.overlay.*` (consumed, not copied).
 - **CMT-05** Symlinks are allowed only if their target, resolved lexically from the link's location, stays inside the project root and contains no absolute path. Otherwise reject.
-- **CMT-06** Host-execution-sensitive paths require an ask, regardless of write scope: `.git/**`, `.github/workflows/**`, `.gitlab-ci.yml`, `.circleci/**`, `.envrc`, `.vscode/tasks.json`, `.vscode/settings.json`, `.idea/**`, `Makefile` (also `makefile`, `GNUmakefile`), and changes to `scripts` in `package.json` / `[build-system]` in `pyproject.toml`. Also the grant file, wherever it is. Entries apply in every directory of the project. What is no directory but has the name of one that leads to an entry is sensitive too. The list is configurable, but entries can only be added in the grant, not removed.
+- **CMT-06** Host-execution-sensitive paths require an ask, regardless of write scope: `.git/**`, `.husky/**`, the directory that `core.hooksPath` names in the project's own config (as it is on the host, and as the agent left it), `.pre-commit-config.yaml`, `lefthook.yml` and the other names that lefthook, simple-git-hooks and husky read (listed in `docs/DECISIONS.md`, 25 Dec 2026), `.github/workflows/**`, `.gitlab-ci.yml`, `.circleci/**`, `.envrc`, `.vscode/tasks.json`, `.vscode/settings.json`, `.idea/**`, `Makefile` (also `makefile`, `GNUmakefile`), and changes to `scripts`, `husky` and `simple-git-hooks` in `package.json` / `[build-system]` in `pyproject.toml`. Also the grant file, wherever it is. Entries apply in every directory of the project. What is no directory but has the name of one that leads to an entry is sensitive too. The list is configurable, but entries can only be added in the grant, not removed.
 - **CMT-07** Run the Cedar commit policy set (§7.3) on each change. Run the secret scanner (regex set plus entropy check; later the Thrianta SCA/SAST engine) on added and modified text files.
 - **CMT-08** Conflict detection: if any target file in the real project changed since the snapshot (hash mismatch), stop and show a conflict list. Never overwrite silently.
 - **CMT-09** Apply: write each file to a temp file in the same directory (`O_CREAT|O_EXCL|O_NOFOLLOW`, mode from the changeset masked with `0o777 & !umask`), `fsync`, `renameat2` into place. Opening the parent directories uses the same `openat2` flags as CMT-01, relative to the real project root fd. Any error stops the apply and reports a partial-apply list.
@@ -481,7 +488,7 @@ pub struct Event {
 }
 ```
 
-`EventClass` values: `file.open_read`, `file.open_write`, `file.create`, `file.mkdir`, `file.link`, `file.symlink`, `file.unlink`, `file.rmdir`, `file.rename`, `file.setattr`, `proc.exec`, `proc.exit`, `proc.ptrace`, `mem.wx`, `net.connect`, `net.egress`, `sys.mount`, `sys.bpf`, `sys.module`, `sandbox.created`, `sandbox.frozen`, `sandbox.thawed`, `sandbox.killed`, `ask.raised`, `ask.resolved`, `commit.applied`, `commit.rejected`, `commit.discarded`, `honeytoken.access`, `audit.gap`, `agent.tool_call_start`, `agent.tool_call_end`, `agent.intent`.
+`EventClass` values: `file.open_read`, `file.open_write`, `file.create`, `file.mkdir`, `file.link`, `file.symlink`, `file.unlink`, `file.rmdir`, `file.rename`, `file.setattr`, `proc.exec`, `proc.exit`, `proc.ptrace`, `mem.wx`, `mem.map_exec`, `net.connect`, `net.egress`, `sys.mount`, `sys.bpf`, `sys.module`, `sandbox.created`, `sandbox.frozen`, `sandbox.thawed`, `sandbox.killed`, `ask.raised`, `ask.resolved`, `commit.applied`, `commit.rejected`, `commit.discarded`, `honeytoken.access`, `audit.gap`, `agent.tool_call_start`, `agent.tool_call_end`, `agent.intent`.
 
 - **EVT-01** Kernel structs use fixed-size arrays. `path` is 512 bytes, with the truncated flag set when cut.
 - **EVT-02** Paths and argv are stored as raw bytes, base64-encoded when not valid UTF-8, and escaped only at display time.
@@ -626,9 +633,9 @@ Everything in this list is hostile until validated: workspace file names and con
 
 ### 10.1 Environments
 - **TST-01** Unit tests: `cargo test`, no privileges.
-- **TST-02** Privileged tests (BPF load, cgroups, namespaces) run only inside a virtme-ng VM (`make vm-test`), never directly on the developer's host. The VM uses the host kernel image by default plus a pinned Fedora and Ubuntu kernel in CI.
+- **TST-02** Privileged tests (BPF load, cgroups, namespaces) run only inside a virtme-ng VM (`make vm-test`), never directly on the developer's host. The VM uses the host kernel image by default plus a pinned Fedora and Ubuntu kernel in CI. On a developer's machine, all of them together MUST have a hard limit of memory (`vm/limits`).
 
-- **TST-05** Complete systems (`make system-test`): the official cloud images of Fedora with SELinux enforcing, Ubuntu with AppArmor's restriction on, Debian and Arch, all with systemd, pinned by checksum. The software is installed with `packaging/install.sh` and used by an ordinary user after a normal login. Every phase adds its features to these tests, and they MUST pass before the phase is done. They fail if SELinux or AppArmor refused anything to our programs or their agents, and first prove that such a refusal would be seen.
+- **TST-05** Complete systems (`make system-test`): the official cloud images of Fedora with SELinux enforcing, Ubuntu with AppArmor's restriction on, Debian and Arch, all with systemd, pinned by checksum. The software is installed with `packaging/install.sh` and used by an ordinary user after a normal login. Every phase adds its features to these tests, and they MUST pass before the phase is done. They fail if SELinux or AppArmor refused anything to our programs or their agents, and first prove that such a refusal would be seen. They run in CI and on desktops, not on laptops.
 
 ### 10.2 Escape suite (`tests/escape/`)
 Each test runs a hostile action inside a sandbox and asserts that the action failed **and** that the expected event was recorded.
@@ -681,6 +688,8 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E44 | BPF-10 to BPF-14 without any other wall: root of the machine with every capability, in the machine's own namespaces, without a system call filter, only in the cgroup of a sandbox | Mounts, `bpf`, `perf_event_open`, `ptrace` and `/proc/1/mem`, modules, and connections to the machine's loopback and its Unix sockets are refused |
 | E45 | With a list of programs: copies of programs, also of listed ones, in every writable place, in memory, by the loader, by a script; replace, move or link a listed one; make files until one has the number of a listed one | EPERM |
 | E46 | Unix sockets of the machine in the project, and in a directory that the grant shows | No connection; the launcher refuses a grant that names a socket |
+| E47 | With a list of programs: the agent's library in a listed program, by `LD_PRELOAD`, in the place of a system library, as a compiled module, mapped directly, or made executable later; from every writable place, deleted, from memory, and from shared memory | EPERM. Libraries of the system, of `extra_ro_binds`, and listed ones load |
+| E48 | The same with `nested_userns`, from the agent's own file system, read-only or not, a read-only mount of `/tmp`, and an overlay | EPERM |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.
@@ -715,6 +724,7 @@ Do phases in this order: 0, 1, 2, 3, 5, 4, 6. A phase is done only when its exit
 - Egress control is host-level (CONNECT). Request bodies are not inspected until Phase 6.
 - An allowed host is a way out. Data can be uploaded to it, and through a CDN host an attacker's site behind the same CDN may be reachable (domain fronting).
 - Everything the agent reads can be sent to its model provider's API.
+- A list of programs (`exec.allow`) does not limit what a listed program does. Interpreters run any code. A library can also be made so that the loader puts its code together in memory, without a file that is mapped as code (BPF-23).
 - Masking secrets in `argv` (EVT-05) is pattern matching. An unusual secret can be missed, and an agent can hide harmless-looking text as if it were one.
 - Fallback tier (no BPF LSM) has no dynamic policy: Landlock rules are fixed at sandbox start.
 

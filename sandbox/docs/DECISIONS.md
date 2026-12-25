@@ -1272,3 +1272,105 @@ are changes", and never removed it. The same could happen while one was being re
   Under that name, nothing in it is worth keeping, so the next start removes it.
 - The moments in which it has no lock are guarded by a lock on the directory of all sandboxes. So one
   start cannot take away what another is just making. A unit test does both with 8 threads.
+
+## 2026-12-25 The agent's code in listed programs (BPF-23, BPF-09, BPF-13, E47, E48)
+Asked by the owner after step 3: are the agent's files refused as code where a grant lists programs
+and `allow_workspace` is off? **They were not.** Step 3 had called this "not planned". Of 46 ways
+to get code of its own into a listed program, 46 worked.
+- **New rule BPF-23**, in `lsm/mmap_file` and `lsm/file_mprotect`: with a list of programs and
+  without `allow_workspace`, no file is mapped as code from a place where the agent can write. That
+  stops `LD_PRELOAD`, `LD_LIBRARY_PATH`, compiled modules of Python and Node in the project, files
+  in memory, and shared memory. Libraries of the system and of `extra_ro_binds` load as before.
+- A library in the project can be listed in `exec.allow`, like a program. It has to lie where the
+  agent cannot change it, for the reasons that apply to programs.
+- **Overlays:** for a file that is mapped first and made executable later, the kernel shows the file
+  of the layer below, which is the host's. Up to Linux 6.6 its path is still the one that the agent
+  used, later that is in `backing_file.user_path`. A rule that did not know this would let the
+  project's files through on new kernels. Tested by taking it out: 8 ways work again.
+- **Read-only is not enough** for a place to count as not the agent's. With `nested_userns`, it can
+  mount `/tmp` again, read-only, or make a file system of its own read-only. What counts is who owns
+  the file system: the host, or the launcher if it is read-only as a whole (E48).
+- Refusals are recorded as `mem.map_exec`, with the file and the rule `exec.allow_workspace`.
+- Listing the loader (`ld.so`) no longer starts the agent's own programs, only the system's.
+
+**Open, for the owner: code without a file.** The kernel cannot tell a library that was made for this
+from a compiler at run time. In such a library, the part with the code is empty in the file, and
+writable and executable in memory. The loader fills it in while it relocates, so no file is ever
+mapped as code. It works through `LD_PRELOAD` on glibc 2.43 and 2.44. The test has one and records
+that it still runs. To stop it, listed programs must not get executable memory without a file, and
+Node, Bun, Java and .NET do not run without that. The choices:
+1. A list `exec.jit` in the grant. Programs in it may make such memory, all others in `exec.allow` may
+   not. Whoever lists Node there loses nothing, as Node runs any code anyway. **Recommended.**
+2. Refuse it for all programs as soon as there is a list. Claude Code would not run with a list.
+3. Leave it, and say so in the README. That is the state now.
+
+## 2026-12-25 E16 on Ubuntu: what is known (still open)
+Corrects the entry "E16: one failure without an explanation", which said that the limit had held.
+That run does not show it. **Not resolved: the cause is not known.**
+- **What failed:** none of the checks of the limit. The test could not read a file in the sandbox's
+  cgroup: `limits.rs:61:67`, `called Result::unwrap() on an Err value: Os { code: 2, kind: NotFound }`.
+  That line was used for `pids.events` while waiting for the limit, and for `pids.current` in the 50
+  checks after that. Without a backtrace it is not known which it was. The checks after it did not run.
+- **When:** in a full run of `vm/test`, on Linux 7.0, 1.7 s after the test began, right after the
+  tests for the disk limit. Other test VMs ran at the same time.
+- **What the daemon's log showed:** ten sandboxes got a network after the test without a proxy, and
+  the tests before E16 start nine. So the tenth was that of E16: it had its proxy. There is no word
+  about refused rules, about `kill`, or about a problem with ending it. So its first process had
+  ended, and the daemon cleaned up as always.
+- **What that means:** the kernel removes a cgroup only when no process is left in it, and an agent
+  cannot leave its cgroup. So nothing of the bomb went on running. Whether it had reached the limit is
+  not known.
+- **What was thrown away:** the launcher's output and exit status, by the test, and the log of
+  events, with the VM. So these remain: the first `python3` ended or was killed; the launcher or its
+  process that measures the disk gave up, which also ends the sandbox; or the launcher's stub failed.
+- **From now on**, every failed VM test prints the step, with a backtrace; the machine's load and
+  memory; from the log of events, each program that was started, how it ended, and why the sandbox
+  ended; and the last messages of the kernel. E16 adds how the launcher ended and what it printed.
+  Tried by letting the bomb's first process die: the report names it, with `signal 14`.
+- More than 300 repetitions passed. When it happens again, the report goes here.
+
+## 2026-12-25 Test VMs have a hard memory limit, and complete systems do not run on laptops (TST-02, TST-05)
+On the owner's laptop, test runs had taken so much memory that the system closed other programs.
+Counting the free memory before the start was not enough.
+- All containers run in one slice of the user's own systemd, `thriantatests.slice`, with `MemoryMax`
+  and without swap (`vm/limits`). A scope around the script would limit nothing, because podman gives
+  each container a place of its own. The limit is a quarter of the machine's memory, or less if that
+  would not leave 3 GB. `THR_MEMORY_MB` sets another. If it cannot be set, nothing starts. It
+  needs no root. Tried: a program that wanted 4 GB was ended at 2,600 MB, the limit set for that.
+- This makes a cgroup on the host, which `CLAUDE.md` forbids otherwise. The owner asked for this one.
+- `vm/system` refuses to run on a laptop, by the kind of chassis that the firmware reports. It runs in
+  CI after each push, or on a desktop. So checks in it are now seen first there.
+- In CI there is no limit: the machine is there for nothing else.
+
+## 2026-12-25 Phase 5: hooks outside of `.git` (CMT-06, answer of the owner)
+A git hook can lie elsewhere, and the user's git runs it all the same. Sensitive at commit, so always
+an ask:
+- `.husky/**`, `.pre-commit-config.yaml`, `lefthook.yml`. Done now, as `diff` marks what is
+  sensitive until phase 5 (D10).
+- In phase 5: **the directory that `core.hooksPath` names**, read from the project's own config on the
+  host, not from the agent's copy. If the agent changed the config as well, its new directory counts
+  too. Includes and `config.worktree` belong to it. Git must not be run to find out, as it would obey
+  that same config.
+- In phase 5: of `package.json`, the parts `husky` and `simple-git-hooks`, besides `scripts`. Until
+  then, `diff` marks any change of it.
+- Added to the owner's list, as the same tools read these as well, and an agent could just use the
+  other name: for lefthook `.yaml`, `.toml`, `.json` and `.jsonc`, each also with a dot before the name,
+  with `-local`, and in `.config/`; for simple-git-hooks `simple-git-hooks` and `.simple-git-hooks` with
+  `.js`, `.cjs`, `.mjs` and `.json`; for husky 4 `.huskyrc` with its endings.
+- The same for a `.git/hooks` that is a link: what it leads to in the project.
+
+## 2026-12-25 CI was red on steps 1 to 3: two faults of the tests (E42, TST-02)
+The run on `8b115b7` failed in `make vm-test`, so complete systems and fuzzing did not run in it.
+- **E42, on Ubuntu and Debian's kernel:** every answer to the agent was right. The test then found no
+  `audit.gap`, so the buffer had never been full, and it says itself that it shows nothing in that
+  case. It relied on an agent that is faster than the daemon for 0.8 s, which depends on the machine.
+  Now the daemon is stopped meanwhile, as in E23. The agent opens files 32,000 times, the buffer has
+  room for about 19,600 events, and 100 more attempts follow when it is full for certain. The test
+  got stricter: before, most of the attempts were made while there was still room.
+- **Linux 6.1 took more than the 600 s** that one VM may take, so its last tests never ran. On machines
+  with few processors, one VM had all tests of a kernel. Now there are always two, with half each.
+  A VM that is ended for its time says so in the log.
+
+**BPF-23, one more case:** if the kernel's program cannot read whose file something is, it would have
+read a 0, which is the host. Such a mapping is now refused. Tried by leaving the file out: everything
+that is made executable later was refused then, the system's libraries as well.

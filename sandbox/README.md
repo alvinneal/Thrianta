@@ -98,8 +98,14 @@ The files count, not the names: a copy of `git` is another program, and a link t
 `git` is `git`. Some systems have many commands in one file, as Ubuntu has `env`,
 `id` and about 100 others, so listing one of them lists them all. A script needs its interpreter in the list, too. A listed program in
 the project must be one that the agent cannot change, for example by `read_only`.
+Without `allow_workspace`, listed programs also load no library or compiled module that
+the agent could have written. That includes native modules in the project's
+`node_modules` or virtual environment, unless you list the file and the agent cannot
+change it. Those of the system load as always.
+
 **The list does not limit what a listed program does.** A shell, `node` or `python`
-runs any code it is given, and most others can be made to load some (`LD_PRELOAD`).
+runs any code it is given. And a library that was made for it can still get code into
+another program, by way of `LD_PRELOAD` and memory that belongs to no file.
 
 Your settings and logins are not in the sandbox either, so an agent needs its
 key from a variable, and `git commit` a name:
@@ -152,7 +158,8 @@ Debian and Arch systems. The agent cannot
 - see or signal other programs, or trace the first process of the sandbox;
 - type into your terminal, or read or fill your clipboard. Of the questions that
   a terminal answers, three pass: cursor position, abilities, and colours;
-- start a program that is not in the list, if the grant has one;
+- start a program that is not in the list, or load the agent's own libraries into one
+  that is, if the grant has a list (see its limit above);
 - gain privileges, mount, load kernel code, or use the kernel interfaces that
   attackers prefer (`io_uring`, `bpf`, user namespaces, keys, unusual sockets);
 - fill your disk, or make your system read what is in a crashed program;
@@ -193,7 +200,8 @@ nothing uses sudo.
     make check       # everything below
     make fmt clippy test deny audit
     make vm-test     # Fedora 45, Ubuntu 26.04, Linux 6.1, and no BPF LSM
-    make system-test # complete Fedora (SELinux), Ubuntu (AppArmor), Debian and Arch
+    make system-test # complete Fedora (SELinux), Ubuntu (AppArmor), Debian and Arch;
+                     # not on a laptop: CI runs them after a push
     make fuzz-smoke  # 60 s per target
     make program     # the program as it ships, in dist/
     vm/overhead      # the cost in time; about four minutes, not part of `make check`
@@ -208,6 +216,10 @@ a variant with a longer one, without a second download:
 
     printf 'FROM qwen3.5:4b\nPARAMETER num_ctx 32768\n' > /tmp/Modelfile
     ollama create thrianta-test -f /tmp/Modelfile
+
+All containers together get a quarter of your memory at most, and less if that would
+not leave you 3 GB (`vm/limits`; `THR_MEMORY_MB=8000 make vm-test` sets another limit).
+If they need more, the kernel ends a test VM and none of your programs.
 
 Containers run without capabilities, with the sources mounted read-only.
 Builds and tests have no network, so a dependency's build script cannot
@@ -230,14 +242,14 @@ because the daemon runs it as root. `packaging/install.sh` does that, and
 |---|---|---|
 | `crates/thrianta-common` | events, TaskGrant, IPC messages, display escaping | in use |
 | `crates/thrianta-sys` | system calls; the only crate that may use `unsafe` | grows per phase |
-| `crates/thrianta-bpf` | BPF programs and loader | decide about files, record the rest |
+| `crates/thrianta-bpf` | BPF programs and loader | decide about files, programs, connections and mounts, and record |
 | `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `diff`, `discard` |
 | `crates/thriantad` | the privileged daemon | puts the rules in force, records |
 | `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal, project copy |
 | `crates/thrianta-audit` | hash-chained log | unsigned (signatures: phase 5) |
 | `crates/thrianta-init` | first process in the sandbox: gives up privileges, filters system calls | in use |
 | `crates/thrianta-proxy` | the only way to the network, one process per sandbox | in use |
-| `crates/thrianta-policy` | what a grant allows, in Cedar and as rules for the kernel | in force for files; checked for the rest |
+| `crates/thrianta-policy` | what a grant allows, in Cedar and as rules for the kernel | in force |
 | `crates/thrianta-commit` | later | skeleton |
 | `packaging` | systemd units, AppArmor profile, installer | used in the test VMs only |
 | `tests/vm` | privileged tests, run only in a VM | |
