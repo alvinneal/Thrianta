@@ -7,7 +7,7 @@ use thrianta_common::grant::{HostPattern, HostRule, Net, SandboxPath, TaskGrant}
 use FileAction::{Chmod, Create, Delete, Read, Rename, Write};
 
 /// Everything that can be asked about one path.
-const FILE: [(FileAction, bool, bool); 10] = [
+const FILE: [(FileAction, bool, bool); 11] = [
     (Read, false, false),
     (Write, false, false),
     (Create, false, false),
@@ -18,6 +18,8 @@ const FILE: [(FileAction, bool, bool); 10] = [
     (Rename, false, false),
     (Chmod, false, false),
     (Chmod, false, true),
+    // Is about what is in it, and has to be the last.
+    (Rename, true, false),
 ];
 
 const FIXED: [&str; 11] = [
@@ -59,7 +61,7 @@ pub fn proxy(net: &Net, target: &HostRule, public: bool) -> Verdict {
 pub fn agree(engine: &Engine, policy: &Policy, grant: &TaskGrant) -> Result<(), PolicyError> {
     let kernel = |r: &Request<'_>| policy.kernel.decide(r);
     let fs = &grant.fs;
-    let lists = [&fs.read, &fs.write, &fs.ask, &fs.deny];
+    let lists = [&fs.read, &fs.write, &fs.ask, &fs.read_only, &fs.deny];
     let mut files: BTreeSet<String> = FIXED.map(String::from).into();
     files.extend(lists.into_iter().flatten().flat_map(around));
     let programs: BTreeSet<String> = grant.exec.allow.iter().flat_map(around).collect();
@@ -72,15 +74,24 @@ pub fn agree(engine: &Engine, policy: &Policy, grant: &TaskGrant) -> Result<(), 
         });
         let socket = Request::Socket { path };
         let about = engine.locate(policy, &socket);
-        for request in file.iter().chain([&socket]) {
+        let [same @ .., moved] = &file;
+        for request in same.iter().chain([&socket]) {
             let cedar = engine.judge(about.as_ref(), request);
             compare(request, kernel(request), &cedar)?;
         }
+        compare(moved, kernel(moved), &engine.decide(policy, moved))?;
     }
     for path in files.union(&programs).map(String::as_bytes) {
         let request = Request::Exec { path };
         compare(&request, kernel(&request), &engine.decide(policy, &request))?;
     }
+    let abstract_name = Request::Socket { path: b"\0x" };
+    let answer = kernel(&abstract_name);
+    compare(
+        &abstract_name,
+        answer,
+        &engine.decide(policy, &abstract_name),
+    )?;
     for ip in [
         "127.0.0.1",
         "127.255.0.9",
@@ -152,23 +163,28 @@ mod tests {
             ask = [\"/workspace/a\"]\ndeny = [\"/workspace/src/x/\"]\n[exec]\nmode = \"allowlist\"\nallow = [\"/usr/bin/git\"]";
         let grant = TaskGrant::parse(text.as_bytes()).unwrap();
         let good = engine.compile(&grant).unwrap();
-        let path = |s: &str| SandboxPath::try_from(s.to_owned()).unwrap();
-        let wrong: [fn(&mut KernelRules, SandboxPath); 6] = [
-            |k, p| k.write.push(p),
-            |k, p| k.read.push(p),
-            |k, _| k.deny.clear(),
-            |k, _| k.ask.clear(),
-            |k, _| k.programs = None,
-            |k, _| k.programs.as_mut().unwrap().writable = true,
+        // Another grant's rules for the kernel.
+        let kernel = |from: &str, to: &str| {
+            assert!(text.contains(from));
+            let other = TaskGrant::parse(text.replace(from, to).as_bytes()).unwrap();
+            KernelRules::of(&other).unwrap()
+        };
+        let wrong = [
+            kernel("/workspace/src/\"", "/workspace/\""),
+            kernel("/workspace/src/\"", "/workspace/src\""),
+            kernel("deny = [\"/workspace/src/x/\"]", ""),
+            kernel("deny =", "read_only ="),
+            kernel("ask = [\"/workspace/a\"]", ""),
+            kernel("[fs]", "[fs]\nread = [\"/workspace/src/\"]"),
+            kernel("mode = \"allowlist\"", ""),
+            kernel("mode =", "allow_workspace = true\nmode ="),
         ];
-        for (n, change) in wrong.into_iter().enumerate() {
+        for (n, kernel) in wrong.into_iter().enumerate() {
             let mut policy = good.clone();
-            // The default lets everything in the project be read.
-            let entry = if n == 1 { "/" } else { "/workspace/" };
-            change(&mut policy.kernel, path(entry));
+            policy.kernel = kernel;
             let r = agree(&engine, &policy, &grant);
-            // Reading outside is allowed anyway, so a rule for it changes nothing.
-            assert_eq!(r.is_err(), n != 1, "{n}: {r:?}");
+            assert!(r.is_err(), "{n}");
         }
+        agree(&engine, &good, &grant).unwrap();
     }
 }

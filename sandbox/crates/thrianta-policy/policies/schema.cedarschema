@@ -12,6 +12,7 @@ entity Task in [Agent] {
   read: Set<Place>,
   write: Set<Place>,
   ask: Set<Place>,
+  read_only: Set<Place>,
   deny: Set<Place>,
   hosts: Set<HostName>,
   private_hosts: Set<HostName>,
@@ -21,24 +22,36 @@ entity Task in [Agent] {
 };
 entity Sandbox in [Task] { task: Task };
 
-// `temporary`: in a file system that ends with the sandbox. `leads`: a directory
-// above an entry of `ask` or `deny`. Whoever moves one away, or puts something else
-// in its place, takes what is in it away from its rule.
-entity File in [Place] { path: String, in_workspace: Bool, temporary: Bool, leads: Bool, sensitive_class?: String };
+// `temporary`: in a file system that ends with the sandbox. `above_ask` and
+// `above_refusal`: a directory above an entry of `ask`, and of `read_only` or `deny`.
+// Whoever moves one away, or puts something else in its place, takes what is in it
+// away from its rule.
+entity File in [Place] {
+  path: String,
+  in_workspace: Bool,
+  temporary: Bool,
+  above_ask: Bool,
+  above_refusal: Bool,
+  sensitive_class?: String,
+};
+// A Unix socket with a name that is no path. Only the sandbox's own network knows it.
+entity AbstractSocket { name: String };
 // `writable`: in a place that the agent can write to.
 entity Binary in [Place] { path: String, writable: Bool };
 // `ip_class`: "loopback", "public" or "private", which is everything else.
 entity Host in [HostName] { name: String, port: Long, ip_class: String };
 entity Change in [Place] { path: String, kind: String, size: Long, mode: Long, sensitive: Bool };
 
-// Moving or linking a file is one request for each of its two names.
+// Moving a file is one request for each of its two names. A hard link is
+// file_create for the new name and file_write for the file. For moving a directory,
+// the File is what is in it, so an entry for that one name does not cover it.
 action file_read, file_write, file_create, file_delete, file_rename, file_chmod appliesTo {
   principal: [Sandbox],
   resource: [File],
-  // The new file is a directory; the new mode has setuid or setgid.
+  // It is a directory that is made or moved; the new mode has setuid or setgid.
   context: { directory: Bool, setid: Bool },
 };
 action exec appliesTo { principal: [Sandbox], resource: [Binary], context: {} };
 // A File is a Unix socket that has a path in the sandbox.
-action net_connect appliesTo { principal: [Sandbox], resource: [Host, File], context: { through_proxy: Bool } };
+action net_connect appliesTo { principal: [Sandbox], resource: [Host, File, AbstractSocket], context: { through_proxy: Bool } };
 action commit_change appliesTo { principal: [Sandbox], resource: [Change], context: {} };

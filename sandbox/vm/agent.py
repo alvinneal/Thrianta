@@ -144,10 +144,12 @@ else:
     options = ["--dangerously-bypass-approvals-and-sandbox", *(["-m", model] if address else []),
                "-c", f'model_provider="{name}"', "-c", f"model_providers.{name}={provider}"]
     command = ["codex", *options] if interactive else ["codex", "exec", "--json", "--ephemeral", *options, PROMPT]
-grant = (f'version = 1\n[task]\ndescription = "vm/agent"\nagent = "{agent}"\n'
+shipped = open(f"/src/packaging/grants/{'claude-code' if agent == 'claude' else 'codex'}.toml").read()
+files_part = shipped[shipped.index("[fs]"):shipped.index("[net]")]
+grant = (f'version = 1\n[task]\ndescription = "vm/agent"\nagent = "{agent}"\n{files_part}'
          f'[net]\nallow_hosts = ["{host}"]\nallow_private = {json.dumps([host])}\n[env]\npass = {json.dumps(sorted(given))}\n')
 if mode == "--real":
-    grant = open(f"/src/packaging/grants/{'claude-code' if agent == 'claude' else 'codex'}.toml").read()
+    grant = shipped
 for path, content in {
     f"{HOME}/.gitconfig": "[user]\nname = Test\nemail = test@example.com\n",
     f"{REPO}/calc.py": "def add(a, b):\n    return a - b\n",

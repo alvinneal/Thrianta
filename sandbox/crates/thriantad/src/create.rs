@@ -1,4 +1,5 @@
-//! DMN-09: from a request to an observed process.
+//! DMN-09: from a request to a process under observation, and DMN-19: to rules
+//! that are in force.
 
 use crate::{
     Shared,
@@ -9,7 +10,7 @@ use crate::{
 };
 use std::{
     io,
-    os::fd::OwnedFd,
+    os::fd::{AsFd, OwnedFd},
     sync::{Arc, Mutex, atomic::Ordering},
 };
 use thrianta_bpf::BpfError;
@@ -17,9 +18,10 @@ use thrianta_common::{
     event::{EventClass, Severity},
     grant::{GrantError, Net, TaskGrant},
     id::{SandboxId, TaskId},
+    rules::FileRules,
 };
 use thrianta_policy::PolicyError;
-use thrianta_sys::pidfd::PidFd;
+use thrianta_sys::{fs_magic_of, fsmagic, pidfd::PidFd};
 
 /// Details are for the daemon's log only (IPC-05).
 #[derive(Debug, thiserror::Error)]
@@ -39,10 +41,50 @@ pub enum CreateError {
     Refused(#[from] Refusal),
     #[error("kernel programs: {0}")]
     Bpf(#[from] BpfError),
+    #[error("the descriptor is not the project's file system in the sandbox")]
+    Project,
     #[error("no random numbers")]
     Random,
     #[error("i/o: {0}")]
     Io(#[from] io::Error),
+}
+
+/// What the connection that created a sandbox still has to hand over. Each only
+/// once, so that nobody can replace it later.
+pub struct Created {
+    pub sandbox: Arc<Sandbox>,
+    /// For the listener of LCH-15.
+    pub net: Option<Net>,
+    /// For the project's file system. `None` if nothing is to be enforced.
+    pub files: Option<FileRules>,
+}
+
+/// DMN-19: puts the rules for files in force.
+pub fn enforce(
+    shared: &Shared,
+    sandbox: &Sandbox,
+    files: &FileRules,
+    project: impl AsFd,
+) -> Result<(), CreateError> {
+    let stat = rustix::fs::fstat(&project).map_err(io::Error::from)?;
+    let kind = rustix::fs::FileType::from_raw_mode(stat.st_mode);
+    if kind != rustix::fs::FileType::Directory
+        || fs_magic_of(project).map_err(io::Error::from)? != fsmagic::OVERLAY
+    {
+        return Err(CreateError::Project);
+    }
+    let device = kernel_device(stat.st_dev).ok_or(CreateError::Project)?;
+    shared
+        .observer
+        .enforce(sandbox.cgroup.id, device, files)
+        .map_err(Into::into)
+}
+
+/// `st_dev` in the form that the kernel uses inside, with 20 bits for the minor
+/// number. An overlay has no real device, and only the minor.
+fn kernel_device(st_dev: u64) -> Option<u32> {
+    let (major, minor) = (rustix::fs::major(st_dev), rustix::fs::minor(st_dev));
+    (major == 0 && minor != 0 && minor < 1 << 20).then_some(minor)
 }
 
 fn random() -> Result<[u8; 16], CreateError> {
@@ -58,7 +100,7 @@ pub fn create(
     grant: &str,
     isolated: bool,
     pidfd: Option<OwnedFd>,
-) -> Result<(Arc<Sandbox>, Net), CreateError> {
+) -> Result<Created, CreateError> {
     if peer_uid == 0 {
         return Err(CreateError::Root);
     }
@@ -68,8 +110,8 @@ pub fn create(
     // Before anything is created. Repeated right before the move.
     let pid = place::check(&stub, &Proc, peer_pid, peer_uid)?;
 
-    // POL-05: its result goes to the kernel in the next step of phase 3.
-    shared.policy.compile(&grant)?;
+    // POL-05
+    let policy = shared.policy.compile(&grant)?;
 
     let sandbox_id = SandboxId::from_random_bytes(random()?);
     let cgroup = shared.slice.create(sandbox_id, &grant.limits)?;
@@ -118,8 +160,13 @@ pub fn create(
     }
     // SEC-12: the names of passed variables, never their values.
     let detail = format!(
-        "uid {peer_uid}, agent {}, kernel rules only observe, environment passed: [{}]",
+        "uid {peer_uid}, agent {}, {}, environment passed: [{}]",
         grant.task.agent,
+        if isolated {
+            "file rules enforced"
+        } else {
+            "kernel rules only observe"
+        },
         grant.env.pass.join(" ")
     );
     shared.log.daemon(
@@ -137,7 +184,11 @@ pub fn create(
     }
     sandbox.placed.store(true, Ordering::Release);
     placed?;
-    Ok((sandbox, grant.net))
+    Ok(Created {
+        sandbox,
+        net: Some(grant.net),
+        files: isolated.then_some(policy.kernel.files),
+    })
 }
 
 fn place_agent(s: &Sandbox, peer_pid: u32, peer_uid: u32) -> Result<(), Refusal> {
@@ -145,4 +196,19 @@ fn place_agent(s: &Sandbox, peer_pid: u32, peer_uid: u32) -> Result<(), Refusal>
     let pid = place::check(stub, &Proc, peer_pid, peer_uid)?;
     s.cgroup.add(pid)?;
     place::check_moved(stub, &Proc, pid, &s.cgroup.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dmn19_device_numbers_as_the_kernel_has_them() {
+        // Three hundred, as `stat` gives it: the lower 8 bits, and the rest above.
+        assert_eq!(kernel_device(rustix::fs::makedev(0, 300)), Some(300));
+        assert_eq!(kernel_device(rustix::fs::makedev(0, 77)), Some(77));
+        for other in [(8, 1), (0, 0), (0, 1 << 20)] {
+            assert_eq!(kernel_device(rustix::fs::makedev(other.0, other.1)), None);
+        }
+    }
 }

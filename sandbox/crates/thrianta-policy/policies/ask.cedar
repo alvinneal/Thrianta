@@ -9,6 +9,11 @@ permit (
 )
 when { resource in principal.task.ask };
 
+// BPF-07: moving a directory with something in it that is asked about.
+@id("above fs.ask")
+permit (principal, action == Action::"file_rename", resource)
+when { resource.above_ask && resource in principal.task.write };
+
 // CMT-06: also where the grant allows writing. What it does not allow is refused.
 @id("sensitive")
 permit (principal, action == Action::"commit_change", resource)

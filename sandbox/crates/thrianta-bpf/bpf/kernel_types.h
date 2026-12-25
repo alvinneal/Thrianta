@@ -24,6 +24,7 @@ enum bpf_map_type {
 	BPF_MAP_TYPE_HASH = 1,
 	BPF_MAP_TYPE_ARRAY = 2,
 	BPF_MAP_TYPE_LRU_HASH = 9,
+	BPF_MAP_TYPE_HASH_OF_MAPS = 13,
 	BPF_MAP_TYPE_RINGBUF = 27,
 };
 
@@ -34,14 +35,22 @@ struct qstr {
 	const unsigned char *name;
 };
 
+struct user_namespace {
+	int level;
+};
+
 struct super_block {
 	__u32 s_dev;
 	unsigned long s_flags;
+	struct dentry *s_root;
+	int s_stack_depth;
+	struct user_namespace *s_user_ns;
 };
 
 struct inode {
 	unsigned long i_ino;
 	__u16 i_mode;
+	unsigned int i_flags;
 	struct super_block *i_sb;
 };
 
@@ -73,6 +82,7 @@ struct path {
 
 struct file {
 	__u32 f_mode;
+	unsigned int f_flags;
 	struct inode *f_inode;
 	struct path f_path;
 };

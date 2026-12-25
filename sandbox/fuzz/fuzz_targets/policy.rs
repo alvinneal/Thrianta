@@ -4,7 +4,10 @@
 //! refused.
 use libfuzzer_sys::fuzz_target;
 use std::sync::OnceLock;
-use thrianta_common::{grant::TaskGrant, sensitive};
+use thrianta_common::{
+    grant::{SandboxPath, TaskGrant},
+    sensitive,
+};
 use thrianta_policy::{Engine, FileAction, Request, Verdict};
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
@@ -38,7 +41,13 @@ fuzz_target!(|data: &[u8]| {
             kernel,
             "{request}"
         );
-        if !path.starts_with(b"/") || path.windows(2).any(|w| w == b"//") || path.contains(&0) {
+        let abstract_name = matches!(request, Request::Socket { path: [0, ..] });
+        if abstract_name {
+            assert_eq!(kernel, Verdict::Allow);
+        } else if !path.starts_with(b"/")
+            || path.windows(2).any(|w| w == b"//")
+            || path.contains(&0)
+        {
             assert_eq!(kernel, Verdict::Deny);
         }
         // Reading may be allowed anywhere, changing only in known places.
@@ -54,6 +63,16 @@ fuzz_target!(|data: &[u8]| {
                 fs.write.iter().any(|r| r.covers(path)) || fs.ask.iter().any(|r| r.guards(path))
             );
             assert!(!fs.deny.iter().any(|r| r.guards(path)));
+            assert!(!fs.read_only.iter().any(|r| r.guards(path)));
+            // BPF-07: a directory does not take something protected with it.
+            let below = |r: &SandboxPath| {
+                let rest = r.as_str().as_bytes().strip_prefix(path);
+                rest.is_some_and(|rest| rest.starts_with(b"/") && rest != b"/")
+            };
+            if action == Rename {
+                assert!(!fs.deny.iter().chain(&fs.read_only).any(below));
+                assert!(kernel == Verdict::Ask || !fs.ask.iter().any(below));
+            }
         }
     }
     let _ = sensitive::kind(path, how & 1 != 0, &grant.commit.extra_sensitive);

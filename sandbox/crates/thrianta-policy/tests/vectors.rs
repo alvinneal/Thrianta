@@ -54,7 +54,10 @@ fn ask(line: &str, f: impl FnOnce(&Request<'_>)) {
     let known = ["dir", "setid", "public", "private"];
     assert!(flags.iter().all(|f| known.contains(f)), "{line}");
     let has = |f: &str| flags.contains(&f);
-    let path = bytes(to);
+    let path = match to.strip_prefix('@') {
+        Some(name) => [b"\0", &bytes(name)[..]].concat(),
+        None => bytes(to),
+    };
     let action = match what {
         "file_read" => FileAction::Read,
         "file_write" => FileAction::Write,
@@ -164,18 +167,19 @@ fn pol05_both_forms_agree_on_random_grants() {
         state ^= state >> 27;
         (state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) as usize % n
     };
+    // Rules are only for the project, questions for everything.
     const TOPS: [&str; 7] = [
         "/workspace",
         "/workspace",
         "/workspace",
+        "/workspace",
         "/tmp",
-        "/home/agent",
         "/usr",
         "",
     ];
     const NAMES: [&str; 6] = ["a", "b", "ab", ".git", "ü", "a\\b"];
-    let path = |random: &mut dyn FnMut(usize) -> usize| {
-        let mut p = TOPS[random(7)].to_owned();
+    let path = |random: &mut dyn FnMut(usize) -> usize, tops: usize| {
+        let mut p = TOPS[random(tops)].to_owned();
         for _ in 0..random(4) {
             p += "/";
             p += NAMES[random(6)];
@@ -189,21 +193,20 @@ fn pol05_both_forms_agree_on_random_grants() {
             let n = random(4);
             let entries = (0..n).map(|_| {
                 let slash = ["", "/"][random(2)];
-                format!("'{}{slash}'", path(random).trim_end_matches('/'))
+                format!("'{}{slash}'", path(random, 4))
             });
-            let entries: Vec<_> = entries.filter(|e| e != "''" && e != "'/'").collect();
-            entries.join(", ")
+            entries.collect::<Vec<_>>().join(", ")
         };
-        let [read, write, ask, deny] = [(); 4].map(|()| list(&mut random));
+        let [read, write, ask, read_only, deny] = [(); 5].map(|()| list(&mut random));
         let text = format!(
-            "{TASK}[fs]\nread = [{read}]\nwrite = [{write}]\nask = [{ask}]\ndeny = [{deny}]\n"
+            "{TASK}[fs]\nread = [{read}]\nwrite = [{write}]\nask = [{ask}]\nread_only = [{read_only}]\ndeny = [{deny}]\n"
         );
         let grant = TaskGrant::parse(text.as_bytes()).unwrap_or_else(|e| panic!("{e}\n{text}"));
         let policy = engine
             .compile(&grant)
             .unwrap_or_else(|e| panic!("{e}\n{text}"));
         for _ in 0..300 {
-            let path = path(&mut random);
+            let path = path(&mut random, 7);
             use FileAction::*;
             let request = Request::File {
                 action: [Read, Write, Create, Delete, Rename, Chmod][random(6)],
@@ -229,7 +232,7 @@ fn pol05_both_forms_agree_on_random_grants() {
 fn pol05_a_large_grant_takes_no_time() {
     let list = |what: &str, n: usize| {
         // As many different directories as fit into a grant.
-        let deep = |i: usize| format!("/{what}{i}{}", "/a".repeat(200));
+        let deep = |i: usize| format!("/{what}{i}{}", "/abcdefgh".repeat(31));
         let entries: Vec<_> = (0..n)
             .map(|i| format!("'/workspace{}/'", deep(i)))
             .collect();
@@ -240,10 +243,11 @@ fn pol05_a_large_grant_takes_no_time() {
         .collect();
     let programs: Vec<_> = (0..256).map(|i| format!("'/usr/bin/{i}'")).collect();
     let text = format!(
-        "{TASK}[fs]\nread = [{}]\nwrite = [{}]\nask = [{}]\ndeny = [{}]\n[exec]\nmode = 'allowlist'\nallow = [{}]\n[net]\nallow_hosts = [{}]\n",
+        "{TASK}[fs]\nread = [{}]\nwrite = [{}]\nask = [{}]\nread_only = [{}]\ndeny = [{}]\n[exec]\nmode = 'allowlist'\nallow = [{}]\n[net]\nallow_hosts = [{}]\n",
         list("r", 32),
         list("w", 32),
         list("s", 32),
+        list("o", 32),
         list("d", 32),
         programs.join(","),
         hosts.join(",")

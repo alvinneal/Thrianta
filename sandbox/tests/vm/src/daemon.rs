@@ -79,6 +79,12 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+        if std::thread::panicking() {
+            let log = fs::read_to_string(LOG).unwrap_or_default();
+            let lines: Vec<_> = log.lines().collect();
+            let end = lines.len().saturating_sub(20);
+            eprintln!("the daemon's log ends with:\n{}", lines[end..].join("\n"));
+        }
     }
 }
 

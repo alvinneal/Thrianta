@@ -44,7 +44,12 @@ impl Channel {
 
     /// Waits for [`Stub::go_on`]. An error if the launcher gave up.
     pub fn wait(&mut self) -> std::io::Result<()> {
-        self.0.read_exact(&mut [0u8; 1])
+        self.0
+            .read_exact(&mut [0u8; 1])
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::UnexpectedEof => std::io::Error::other("the launcher gave up"),
+                _ => e,
+            })
     }
 }
 

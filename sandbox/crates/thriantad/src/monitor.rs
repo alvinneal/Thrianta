@@ -95,12 +95,14 @@ impl Processes {
     }
 }
 
-const fn severity(class: EventClass) -> Severity {
+const fn severity(class: EventClass, decision: Decision) -> Severity {
     match class {
         EventClass::ProcPtrace
         | EventClass::SysMount
         | EventClass::SysBpf
         | EventClass::SysModule => Severity::Medium,
+        // Programs try many things that they do not need.
+        _ if matches!(decision, Decision::Deny | Decision::Ask) => Severity::Low,
         _ => Severity::Info,
     }
 }
@@ -229,9 +231,9 @@ impl Monitor<'_> {
                 start_time: e.start_time,
             }),
             target: Some(e.target),
-            decision: Decision::Observed,
-            rule_id: None,
-            severity: severity(e.class),
+            decision: e.decision,
+            rule_id: e.rule.map(str::to_owned),
+            severity: severity(e.class, e.decision),
             flags: recorded.flags,
         });
     }
@@ -283,7 +285,7 @@ impl Monitor<'_> {
                 self.ending.remove(&id);
                 return;
             }
-            Ok(false) if slow => "its processes do not die".into(),
+            Ok(false) if slow => "its processes or its proxy do not end".into(),
             Ok(false) => return,
             Err(e) => e.to_string(),
         };
@@ -351,6 +353,8 @@ mod tests {
         KernelEvent {
             class,
             flags: Flags::default(),
+            decision: Decision::Observed,
+            rule: None,
             ts_mono_ns: 0,
             sandbox_cgroup: 1,
             cgroup: 1,

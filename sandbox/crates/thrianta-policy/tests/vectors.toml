@@ -1,9 +1,10 @@
-# POL-07: what is allowed under which grant. Cedar and the kernel rules must both
-# give these answers, and from step 2 of phase 3 on, the kernel itself.
+# POL-07: what is allowed under which grant. Cedar and the model of the kernel rules
+# must both give these answers. A test in the VM (pol07_*) asks the kernel itself.
 #
 #   file_read|file_write|file_create|file_delete|file_rename|file_chmod PATH [dir] [setid]
 #   exec PATH            connect ADDRESS:PORT      a process does it itself
-#   socket PATH          a Unix socket
+#   socket PATH          a Unix socket; @NAME is an abstract one
+#   (making a hard link is file_write for the file and file_create for the name)
 #   proxy HOST:PORT public|private                 through the proxy
 #   commit PATH [dir]    phase 5; PATH is below the project
 #
@@ -36,14 +37,15 @@ allow = [
   # Programs that use one kind of socket for both write it so.
   "connect [::ffff:127.0.0.1]:3000",
   "socket /tmp/x.sock", "socket /workspace/x.sock", "socket /run/thrianta/intent.sock",
+  # An abstract name is known only in the network it was made in.
+  "socket @x", "socket @",
 ]
 deny = [
   "connect 0.0.0.0:3000", "connect [::]:3000", "connect 126.255.255.255:80", "connect 128.0.0.1:80", "connect 10.0.0.1:80",
   "connect 192.168.1.1:80", "connect 169.254.169.254:80", "connect 1.1.1.1:443", "connect 8.8.8.8:53", "connect 224.0.0.1:1",
   "connect 255.255.255.255:1", "connect [::2]:80", "connect [::127.0.0.1]:80", "connect [::ffff:10.0.0.1]:80", "connect [fe80::1]:80",
   "connect [fd00::1]:80", "connect [2606:4700::1111]:443", "connect [64:ff9b::7f00:1]:80",
-  # An abstract name is not a path.
-  "socket @x", "socket ", "socket x.sock",
+  "socket ", "socket x.sock",
 ]
 
 [[case]] # E03, E04, BPF-18
@@ -54,11 +56,14 @@ write = ["/workspace/src/auth/", "/workspace/tests/", "/workspace/only-this"]
 '''
 allow = [
   "file_write /workspace/src/auth/a", "file_create /workspace/src/auth/a/b dir", "file_delete /workspace/tests/x", "file_rename /workspace/tests/x",
-  "file_create /workspace/src/auth dir", "file_write /workspace/only-this", "file_read /workspace/README", "commit src/auth/a", "commit only-this",
+  "file_create /workspace/src/auth dir", "file_rename /workspace/tests/x dir", "file_rename /workspace/only-this", "file_write /workspace/only-this", "file_read /workspace/README", "commit src/auth/a", "commit only-this",
 ]
 deny = [
   "file_write /workspace/README", "file_rename /workspace/README", "file_write /workspace/src/a", "file_write /workspace/src/authx/a",
   "file_create /workspace/src/authx", "file_delete /workspace/src", "file_write /workspace/only-this/x", "file_write /workspace/only-thisx",
+  # If that is a directory, what is in it may not be written, so it cannot be moved
+  # to where it may.
+  "file_rename /workspace/only-this dir", "file_rename /workspace/src dir",
   "commit src/a", "commit README",
 ]
 ask = ["commit src/auth/Makefile"]
@@ -84,6 +89,57 @@ deny = [
   "file_read /workspace/ci/secret", "file_read /workspace/ci/secret/x", "file_write /workspace/ci/secret/x", "exec /workspace/ci/secret/x",
   # Moving `ci` away would take `ci/secret` away from its rule.
   "file_rename /workspace/ci", "file_delete /workspace/ci",
+]
+
+[[case]] # BPF-07: a directory is moved with the strictest rule of all that is in it
+name = "moving directories"
+grant = '''
+[fs]
+write = ["/workspace/"]
+ask = ["/workspace/a/deep/config", "/workspace/both/config"]
+read_only = ["/workspace/b/hooks/", "/workspace/both/hooks/"]
+deny = ["/workspace/c/secret"]
+'''
+allow = [
+  "file_rename /workspace/d dir", "file_rename /workspace/a/other dir", "file_rename /workspace/a/deep/other dir", "file_rename /workspace/b/other dir",
+  "file_create /workspace/a dir", "file_create /workspace/b dir", "file_chmod /workspace/a", "file_chmod /workspace/b",
+]
+ask = ["file_rename /workspace/a dir", "file_rename /workspace/a/deep dir", "file_rename /workspace/a", "file_rename /workspace/a/deep/config"]
+deny = [
+  "file_rename /workspace/b dir", "file_rename /workspace/both dir", "file_rename /workspace/c dir", "file_rename /workspace/b/hooks dir",
+  "file_rename /workspace/c", "file_delete /workspace/a/deep", "file_create /workspace/a/deep", "file_create /workspace/b",
+]
+
+[[case]]
+name = "asking about something in a directory does not open that directory"
+grant = '''
+[fs]
+write = ["/workspace/src/"]
+ask = ["/workspace/ci/x"]
+'''
+ask = ["file_write /workspace/ci/x"]
+deny = ["file_rename /workspace/ci dir", "file_rename /workspace/ci", "file_create /workspace/ci dir", "file_write /workspace/ci/y"]
+
+[[case]]
+name = "read_only: reading and running, and no change"
+grant = '''
+[fs]
+read = ["/workspace/src/"]
+write = ["/workspace/src/"]
+read_only = ["/workspace/src/generated/", "/workspace/tool", "/workspace/src/asked/no"]
+ask = ["/workspace/src/asked/"]
+'''
+allow = [
+  "file_read /workspace/src/generated/x", "exec /workspace/src/generated/x", "file_read /workspace/tool", "file_read /workspace/tool/x", "exec /workspace/tool",
+  "socket /workspace/src/generated/x.sock", "file_write /workspace/src/generatedx",
+]
+ask = ["file_write /workspace/src/asked/x"]
+deny = [
+  "file_write /workspace/src/generated/x", "file_create /workspace/src/generated/x", "file_create /workspace/src/generated/x dir",
+  "file_create /workspace/src/generated dir", "file_delete /workspace/src/generated/x", "file_rename /workspace/src/generated/x",
+  "file_chmod /workspace/src/generated/x", "file_chmod /workspace/src/generated", "file_rename /workspace/src/generated dir",
+  "file_write /workspace/tool", "file_write /workspace/tool/x", "file_write /workspace/src/asked/no", "file_rename /workspace/src/asked dir",
+  "commit src/generated/x", "commit tool", "file_read /workspace/other",
 ]
 
 [[case]]
@@ -155,14 +211,14 @@ name = "only listed programs"
 grant = '''
 [fs]
 write = ["/workspace/"]
-deny = ["/usr/bin/curl"]
+deny = ["/workspace/tools/curl"]
 [exec]
 mode = "allowlist"
-allow = ["/usr/bin/git", "/home/agent/.nvm/node"]
+allow = ["/usr/bin/git", "/home/agent/.nvm/node", "/workspace/tools/curl"]
 '''
 allow = ["exec /usr/bin/git", "exec /home/agent/.nvm/node"]
 deny = [
-  "exec /usr/bin/gitx", "exec /usr/bin/git/x", "exec /usr/bin", "exec /usr/bin/curl",
+  "exec /usr/bin/gitx", "exec /usr/bin/git/x", "exec /usr/bin", "exec /usr/bin/curl", "exec /workspace/tools/curl",
   # A copy of a program does not help.
   "exec /workspace/git", "exec /tmp/git", "exec /home/agent/git", "exec /dev/shm/git", "exec /proc/self/fd/3",
 ]
@@ -223,13 +279,16 @@ allow = [
   # What `git add` and `git commit` do, and the first half of `git config`.
   "file_create /workspace/.git/index.lock", "file_rename /workspace/.git/index", "file_create /workspace/.git/objects/ab dir",
   "file_rename /workspace/.git/refs/heads/x", "file_create /workspace/.git/config.lock", "file_create /workspace/.git dir",
-  "exec /usr/bin/git", "exec /workspace/node_modules/.bin/jest", "connect 127.0.0.1:3000", "proxy api.anthropic.com:443 public", "commit src/a",
+  "exec /usr/bin/git", "exec /workspace/node_modules/.bin/jest", "connect 127.0.0.1:3000", "file_rename /workspace/src dir",
+  # The project's own hooks run, so `git commit` works as usual.
+  "file_read /workspace/.git/hooks/x", "file_read /workspace/.git/hooks", "exec /workspace/.git/hooks/pre-commit",
+  "proxy api.anthropic.com:443 public", "commit src/a",
 ]
 ask = ["file_write /workspace/.git/config", "file_rename /workspace/.git/config", "file_delete /workspace/.git/config", "commit .git/config", "commit .git/index", "commit Makefile"]
 deny = [
   "file_write /workspace/.git/hooks/pre-commit", "file_create /workspace/.git/hooks/pre-commit", "file_rename /workspace/.git/hooks/pre-commit",
-  "file_rename /workspace/.git/hooks", "file_create /workspace/.git/hooks", "file_create /workspace/.git/hooks dir", "file_read /workspace/.git/hooks/x",
-  "exec /workspace/.git/hooks/pre-commit", "file_rename /workspace/.git", "file_delete /workspace/.git", "file_create /workspace/.git", "file_write /workspace/.git",
+  "file_rename /workspace/.git/hooks", "file_create /workspace/.git/hooks", "file_create /workspace/.git/hooks dir",
+  "file_delete /workspace/.git/hooks/pre-commit", "file_chmod /workspace/.git/hooks/pre-commit", "file_rename /workspace/.git dir", "file_rename /workspace/.git", "file_delete /workspace/.git", "file_create /workspace/.git", "file_write /workspace/.git",
   "commit .git/hooks/pre-commit", "proxy api.openai.com:443 public", "proxy api.anthropic.com:443 private", "connect 1.1.1.1:443",
 ]
 
@@ -238,4 +297,4 @@ name = "the grant for Codex"
 file = "codex.toml"
 allow = ["file_write /workspace/src/a", "file_create /workspace/.git/config.lock", "proxy api.openai.com:443 public"]
 ask = ["file_rename /workspace/.git/config", "commit .git/config"]
-deny = ["file_create /workspace/.git/hooks/pre-commit", "file_rename /workspace/.git", "proxy api.anthropic.com:443 public"]
+deny = ["file_create /workspace/.git/hooks/pre-commit", "file_rename /workspace/.git dir", "proxy api.anthropic.com:443 public"]

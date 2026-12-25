@@ -4,6 +4,7 @@
 mod copies;
 mod daemon;
 mod disk;
+mod files;
 mod isolate;
 mod limits;
 mod lockdown;
@@ -26,6 +27,7 @@ fn main() -> ExitCode {
         Some("__hostile") => return daemon::hostile(),
         Some("__proxy-host") => return network::proxy_host(),
         Some("__listener") => return network::listener_attacks(),
+        Some("__project") => return files::project_attacks(),
         _ => {}
     }
     let cmdline = fs::read_to_string("/proc/cmdline").unwrap_or_default();
@@ -68,6 +70,7 @@ fn main() -> ExitCode {
             .chain(lockdown::TESTS)
             .chain(isolate::TESTS)
             .chain(copies::TESTS)
+            .chain(files::TESTS)
             .chain(network::TESTS)
             .chain(disk::TESTS)
             .chain(limits::TESTS)

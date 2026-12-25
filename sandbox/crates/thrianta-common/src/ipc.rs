@@ -88,6 +88,12 @@ pub enum Request {
     SetListener {
         sandbox_id: SandboxId,
     },
+    /// Comes with a descriptor of the project's file system in the sandbox, on
+    /// the same connection. The answer means that the rules for files are in
+    /// force. Until then, the kernel starts no program in the sandbox.
+    SetProject {
+        sandbox_id: SandboxId,
+    },
     ListSandboxes {},
     KillSandbox {
         sandbox_id: SandboxId,

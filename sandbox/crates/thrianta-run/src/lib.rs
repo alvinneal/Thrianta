@@ -44,7 +44,7 @@ use std::{
 };
 use thrianta_common::{
     escape::{escape, escape_str},
-    grant::{AGENT_HOME, GrantError, HostPath, MAX_GRANT_BYTES, TaskGrant},
+    grant::{AGENT_HOME, GrantError, HostPath, MAX_GRANT_BYTES, PROJECT, TaskGrant},
     id::SandboxId,
     ipc::{IpcError, Paused, Request, Response, Usage},
 };
@@ -69,6 +69,9 @@ const PIPES: [u8; 3] = *b"012";
 const READY: u8 = b'R';
 /// The proxy's listener (LCH-15). The stub waits until a proxy has it.
 const LISTENER: u8 = b'L';
+/// The project's file system in the sandbox (DMN-19). The stub waits until the
+/// rules for it are in force.
+const PROJECT_FILES: u8 = b'P';
 /// A program was refused a user namespace (INI-05).
 const NAMESPACE: u8 = b'N';
 
@@ -86,6 +89,8 @@ pub enum RunError {
         "cannot connect the sandbox to its proxy: {0}. Is thrianta-proxy.socket running? See: systemctl status thrianta-proxy.socket"
     )]
     Network(Box<RunError>),
+    #[error("cannot put the rules of the grant in force: {0}")]
+    Rules(Box<RunError>),
     #[error("protocol: {0}")]
     Ipc(#[from] IpcError),
     #[error("grant: {0}")]
@@ -218,6 +223,12 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
              sandboxes were found. Remove it unless a tool does not work without it."
         );
     }
+    if grant.fs.write.is_empty() && grant.fs.ask.is_empty() {
+        eprintln!(
+            "thrianta-sandbox: the agent can read the project, but not change it. To allow changes,\n\
+             use a grant with [fs] write = [\"/workspace/\"], or with single directories of it."
+        );
+    }
     let base = state::base(&home)?;
     let project = check(&home, &base, task.project, &grant.fs.extra_ro_binds)?;
     if let Err(e) = state::tidy(&base) {
@@ -276,6 +287,15 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
                 client
                     .request(&request, Some(fd.as_fd()))
                     .map_err(|e| RunError::Network(Box::new(e)))?;
+                stub.go_on()?;
+            }
+            Some((PROJECT_FILES, Some(fd))) => {
+                // If this fails, the stub never starts the agent, and the kernel
+                // would not let it.
+                let request = Request::SetProject { sandbox_id };
+                client
+                    .request(&request, Some(fd.as_fd()))
+                    .map_err(|e| RunError::Rules(Box::new(e)))?;
                 stub.go_on()?;
             }
             Some((TERMINAL, fd @ Some(_))) => ends.terminal = fd,
@@ -509,6 +529,10 @@ impl Plan<'_> {
             tmp_mb: self.grant.limits.tmp_mb,
         }
         .enter()?;
+        let project = mnt::locate(Path::new(PROJECT)).map_err(io::Error::from)?;
+        channel.send(PROJECT_FILES, project.as_fd())?;
+        drop(project);
+        channel.wait()?;
         standard(channel)?;
         // LCH-18: until its disk space is being measured.
         channel.wait()?;

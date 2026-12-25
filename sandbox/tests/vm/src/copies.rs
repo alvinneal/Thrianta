@@ -3,7 +3,7 @@
 use crate::{
     USER,
     daemon::{Daemon, finish, sandboxes, wait_for},
-    isolate::{GRANT, HOME, PROJECT, command, forget_states, plant, states, stdout, tree},
+    isolate::{GRANT, HOME, PROJECT, agent, command, forget_states, plant, states, stdout, tree},
     run, text, user_command,
 };
 use std::{
@@ -193,6 +193,8 @@ fn every_change(home: &str, kind: &str, subvolume: bool) {
     fs::write(format!("{project}/shared"), "content").unwrap();
 
     let state = format!("{home}/.local/state/thrianta/sandboxes/{id}");
+    // BPF-08 refuses it, and `diff` does not count on that.
+    run("chmod", &["4755", &format!("{state}/upper/setuid")]);
     let meta: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(format!("{state}/meta.json")).unwrap()).unwrap();
     assert_eq!(meta["snapshot"], kind, "{meta}");
@@ -232,16 +234,16 @@ fn sorted(s: &str) -> Vec<&str> {
 fn hostile_trees() {
     let d = Daemon::start();
     plant();
-    let script = "import os\n\
-        top = os.getcwd()\n\
+    // The kernel lets an agent go only so deep (BPF-17). `diff` does not count on that.
+    let deep = "import os\n\
         for i in range(3000):\n\
-        \x20 os.mkdir('deep'); os.symlink('/', 'up'); os.chdir('deep')\n\
-        os.chdir(top)\n\
+        \x20 os.mkdir('deep'); os.symlink('/', 'up'); os.chdir('deep')";
+    let script = "import os\n\
         os.mkdir('wide')\n\
         for i in range(20000): os.symlink('x', f'wide/{i}')\n\
         os.truncate(os.open('sparse', os.O_CREAT | os.O_WRONLY), 1 << 40)\n\
         os.chmod('.', 0)";
-    let o = command(&["run", "--", "python3", "-I", "-c", script])
+    let o = agent(&["python3", "-I", "-c", script])
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -263,6 +265,10 @@ fn hostile_trees() {
         text(&o)
     );
     run("chmod", &["700", &format!("{state}/upper")]);
+    let mut c = user_command(USER, USER, "python3");
+    c.args(["-I", "-c", deep])
+        .current_dir(format!("{state}/upper"));
+    assert!(c.status().unwrap().success());
     let o = limited(&["diff", id]);
     assert!(o.status.success(), "{}", text(&o));
     let out = stdout(&o);
@@ -287,7 +293,7 @@ fn state_directories() {
     // What killed launchers leave behind goes away with the next start, but
     // not what is in use, and not what holds changes.
     let start = |script: &str| {
-        let mut c = command(&["run", "--", "sh", "-c", script])
+        let mut c = agent(&["sh", "-c", script])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

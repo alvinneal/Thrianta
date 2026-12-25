@@ -14,7 +14,7 @@ pub use kernel::KernelRules;
 use std::{fmt, net::IpAddr};
 use thrianta_common::{
     escape::{DEFAULT_MAX, escape},
-    grant::{AGENT_HOME, HostRule},
+    grant::{AGENT_HOME, HostRule, PROJECT},
 };
 
 /// Longest path that is decided about. The kernel's own limit.
@@ -54,14 +54,14 @@ pub struct Ruling {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileAction {
     Read,
-    /// Also truncating.
+    /// Also truncating, and making a hard link to it.
     Write,
     /// Of any kind, also the new name of a hard link.
     Create,
     Delete,
     /// Once for each end.
     Rename,
-    /// Mode and owner.
+    /// Mode, owner, access control lists and extended attributes.
     Chmod,
 }
 
@@ -80,7 +80,7 @@ pub enum Request<'a> {
     File {
         action: FileAction,
         path: &'a [u8],
-        /// What is created is a directory.
+        /// What is created or moved is a directory.
         directory: bool,
         /// The new mode has setuid or setgid.
         setid: bool,
@@ -93,7 +93,7 @@ pub enum Request<'a> {
         ip: IpAddr,
         port: u16,
     },
-    /// The same, to a Unix socket.
+    /// The same, to a Unix socket. An abstract name begins with a NUL.
     Socket {
         path: &'a [u8],
     },
@@ -138,8 +138,6 @@ impl fmt::Display for Request<'_> {
     }
 }
 
-/// Where the project is.
-const PROJECT: &str = "/workspace";
 /// What LCH-04 lets the agent write to and what ends with the sandbox. The rest
 /// is mounted read-only.
 const TEMPORARY: [&str; 4] = [AGENT_HOME, "/tmp", "/dev", "/proc"];

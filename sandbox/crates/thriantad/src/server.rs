@@ -3,7 +3,7 @@
 use crate::{
     Shared,
     cgroup::in_slice,
-    create::{CreateError, create},
+    create::{self, CreateError, Created, create},
     disk,
     log::lock,
     place::{ByPid as _, Handle, Proc},
@@ -20,7 +20,7 @@ use std::{
 };
 use thrianta_common::{
     escape::escape_str,
-    grant::Net,
+    id::SandboxId,
     ipc::{self, IpcError, PeerError, Request, Response, SandboxInfo},
 };
 use thrianta_sys::{fdstream::FdStream, pidfd::PidFd};
@@ -164,8 +164,8 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
         )?;
         return Err(e.into());
     }
-    // DMN-17: only who created a sandbox may give it a network, and only once.
-    let mut without_network: Option<(Arc<Sandbox>, Net)> = None;
+    // DMN-17, DMN-19: only who created a sandbox may complete it.
+    let mut created: Option<Created> = None;
     loop {
         let body = match ipc::read_frame(&mut stream) {
             Ok(Some(b)) => b,
@@ -226,12 +226,12 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
         let answer = match request {
             Request::CreateSandbox { grant, isolated } => {
                 match create(shared, pid, peer.uid, &grant, isolated, fd) {
-                    Ok(created) => {
+                    Ok(new) => {
                         let answer = Response::Created {
-                            sandbox_id: created.0.meta.sandbox_id,
-                            cgroup: created.0.cgroup.name.clone(),
+                            sandbox_id: new.sandbox.meta.sandbox_id,
+                            cgroup: new.sandbox.cgroup.name.clone(),
                         };
-                        without_network = Some(created);
+                        created = Some(new);
                         answer
                     }
                     Err(e) => {
@@ -251,9 +251,7 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
                 }
             }
             Request::SetListener { sandbox_id } => {
-                let of = without_network.take();
-                let of = of.filter(|(s, _)| s.meta.sandbox_id == sandbox_id);
-                match (of, fd) {
+                match (completes(&mut created, sandbox_id, |c| c.net.take()), fd) {
                     (Some((sandbox, net)), Some(fd)) => {
                         match proxy::start(shared, &sandbox, &net, fd) {
                             Ok(()) => Response::Done {},
@@ -270,10 +268,40 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
                     },
                 }
             }
+            Request::SetProject { sandbox_id } => {
+                match (completes(&mut created, sandbox_id, |c| c.files.take()), fd) {
+                    (Some((sandbox, files)), Some(fd)) => {
+                        match create::enforce(shared, &sandbox, &files, &fd) {
+                            Ok(()) => Response::Done {},
+                            Err(e) => {
+                                eprintln!("thriantad: rules of sandbox {sandbox_id}: {e}");
+                                Response::Error {
+                                    error: PeerError::Denied,
+                                }
+                            }
+                        }
+                    }
+                    _ => Response::Error {
+                        error: PeerError::InvalidRequest,
+                    },
+                }
+            }
             other => simple(shared, &peer, &other),
         };
         reply(&mut stream, id, &answer)?;
     }
+}
+
+/// The sandbox of this connection, and what `take` still finds there. A request
+/// for another sandbox uses it up as well.
+fn completes<T>(
+    created: &mut Option<Created>,
+    id: SandboxId,
+    take: impl FnOnce(&mut Created) -> Option<T>,
+) -> Option<(Arc<Sandbox>, T)> {
+    let created = created.as_mut()?;
+    let part = take(created)?;
+    (created.sandbox.meta.sandbox_id == id).then(|| (created.sandbox.clone(), part))
 }
 
 fn reply(stream: &mut FdStream, id: u64, r: &Response) -> Result<(), IpcError> {
@@ -326,9 +354,10 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
         Request::ResolveAsk { .. } => error(PeerError::NotFound),
         // Phase 3. Must not look as if it had been applied.
         Request::TightenPolicy { .. } => error(PeerError::Denied),
-        Request::CreateSandbox { .. } | Request::SetListener { .. } | Request::Subscribe { .. } => {
-            error(PeerError::InvalidRequest)
-        }
+        Request::CreateSandbox { .. }
+        | Request::SetListener { .. }
+        | Request::SetProject { .. }
+        | Request::Subscribe { .. } => error(PeerError::InvalidRequest),
     }
 }
 

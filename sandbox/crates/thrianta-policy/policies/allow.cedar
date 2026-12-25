@@ -23,7 +23,8 @@ when { resource.temporary };
 @id("fs.read")
 permit (principal, action == Action::"file_read", resource)
 when {
-  resource in principal.task.read || resource in principal.task.write || resource in principal.task.ask
+  resource in principal.task.read || resource in principal.task.write || resource in principal.task.ask ||
+  resource in principal.task.read_only
 };
 
 // Outside of the project there is only what LCH-04 shows.
@@ -50,6 +51,10 @@ when { !context.through_proxy && resource.ip_class == "loopback" };
 
 @id("own sockets")
 permit (principal, action == Action::"net_connect", resource is File)
+when { !context.through_proxy };
+
+@id("own abstract sockets")
+permit (principal, action == Action::"net_connect", resource is AbstractSocket)
 when { !context.through_proxy };
 
 // PRX-03, PRX-04

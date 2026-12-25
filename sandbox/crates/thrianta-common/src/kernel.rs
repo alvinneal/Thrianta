@@ -6,12 +6,12 @@
 
 use crate::{
     bytes::RawBytes,
-    event::{EventClass, Flags, Target},
+    event::{Decision, EventClass, Flags, Target},
 };
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// `THR_ABI`. Records of any other version are refused.
-pub const ABI: u16 = 2;
+pub const ABI: u16 = 3;
 const HEADER: usize = 56;
 const PATH: usize = 512;
 const PATH_ROOM: usize = 768;
@@ -34,6 +34,9 @@ pub struct BadRecord;
 pub struct KernelEvent {
     pub class: EventClass,
     pub flags: Flags,
+    pub decision: Decision,
+    /// The rule that decided. The same names as in the Cedar policies.
+    pub rule: Option<&'static str>,
     pub ts_mono_ns: u64,
     /// Cgroup id of the sandbox, and of the process inside it.
     pub sandbox_cgroup: u64,
@@ -145,7 +148,16 @@ pub fn decode(raw: &[u8]) -> Result<Record, BadRecord> {
         }));
     }
     let class = class(r.u8(3)?)?;
-    let mut flags = Flags::from_bits(r.u32(4)?).ok_or(BadRecord)?;
+    let above = r.u32(4)?;
+    let mut flags = Flags::from_bits(above & 0xffff).ok_or(BadRecord)?;
+    let decision = match above >> 16 & 0xff {
+        0 => Decision::Observed,
+        1 => Decision::Allow,
+        2 => Decision::Ask,
+        3 => Decision::Deny,
+        _ => return Err(BadRecord),
+    };
+    let rule = rule(above >> 24)?;
     let (mut argv, mut raw_argv) = (Vec::new(), Vec::new());
     let target = match kind {
         1..=3 => {
@@ -182,6 +194,8 @@ pub fn decode(raw: &[u8]) -> Result<Record, BadRecord> {
     Ok(Record::Event(Box::new(KernelEvent {
         class,
         flags,
+        decision,
+        rule,
         ts_mono_ns: r.u64(8)?,
         sandbox_cgroup: r.u64(16)?,
         cgroup: r.u64(24)?,
@@ -219,6 +233,32 @@ fn class(op: u8) -> Result<EventClass, BadRecord> {
         19 => C::SysModule,
         _ => return Err(BadRecord),
     })
+}
+
+/// `enum thr_why`.
+fn rule(why: u32) -> Result<Option<&'static str>, BadRecord> {
+    const NAMES: [&str; 15] = [
+        "fs.deny",
+        "fs.read_only",
+        "setuid",
+        "above a rule",
+        "fs.ask",
+        "above fs.ask",
+        "fs.write",
+        "temporary",
+        "fs.read",
+        "shown",
+        "nothing allows it",
+        "unknown path",
+        "file system of the host",
+        "no rules yet",
+        "overlay on top of another",
+    ];
+    let index = usize::try_from(why).map_err(|_| BadRecord)?.checked_sub(1);
+    match index {
+        None => Ok(None),
+        Some(i) => NAMES.get(i).copied().map(Some).ok_or(BadRecord),
+    }
 }
 
 /// The arguments, and whether some were left out.
@@ -286,6 +326,7 @@ fn misc(r: &Reader<'_>) -> Result<RawBytes, BadRecord> {
         }
         13 => format!("pid {a}"),
         14 => format!("prot {a:#x}"),
+        16 => "an overlay on top of another".to_owned(),
         17 => format!("bpf command {a}"),
         18 => "perf_event_open".to_owned(),
         19 => return Ok([b"module ", r.text(72, 64)?].concat().as_slice().into()),
@@ -418,6 +459,33 @@ mod tests {
                 detail: RawBytes(b"unix:@ab".to_vec())
             }
         );
+    }
+
+    #[test]
+    fn bpf05_decisions() {
+        let decided = |above: u32| {
+            let mut r = record(1, 2, FILE);
+            r[4..8].copy_from_slice(&above.to_ne_bytes());
+            decode(&r).map(|_| {
+                let e = event(&r);
+                (e.decision, e.rule, e.flags)
+            })
+        };
+        let none = Flags::default();
+        assert_eq!(decided(0).unwrap(), (Decision::Observed, None, none));
+        let deny = 3 << 16 | 1 << 24 | 1;
+        assert_eq!(
+            decided(deny).unwrap(),
+            (Decision::Deny, Some("fs.deny"), Flags::TRUNCATED_PATH)
+        );
+        assert_eq!(
+            decided(2 << 16 | 5 << 24).unwrap(),
+            (Decision::Ask, Some("fs.ask"), none)
+        );
+        assert!(decided(15 << 24).is_ok());
+        for bad in [4 << 16, 16 << 24, 0xff << 24, 1 << 15] {
+            assert!(decided(bad).is_err(), "{bad:#x}");
+        }
     }
 
     #[test]

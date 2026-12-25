@@ -21,6 +21,8 @@ pub const PROG_PREFIX: &str = "thr_";
 pub enum BpfError {
     #[error("libbpf: {0}")]
     Libbpf(#[from] libbpf_rs::Error),
+    #[error("cannot {0} {1}: {2}")]
+    Step(&'static str, String, libbpf_rs::Error),
     #[error("{0}: {1}")]
     Io(&'static str, std::io::Error),
     #[error("{0}")]

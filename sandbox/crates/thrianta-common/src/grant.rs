@@ -12,6 +12,13 @@ pub const MAX_GRANT_BYTES: usize = 64 * 1024;
 pub const MAX_PREFIXES: usize = 32;
 /// The kernel path buffer is 512 bytes including the terminator (EVT-01).
 pub const MAX_PATH: usize = 511;
+/// Where the project is in the sandbox (LCH-04).
+pub const PROJECT: &str = "/workspace";
+/// How many directories below the project a rule can be. The kernel's program
+/// goes through that many names at most (BPF-18).
+pub const MAX_RULE_DEPTH: usize = 32;
+/// Longest name in a rule. The kernel's program has little room (BPF-18).
+pub const MAX_RULE_NAME: usize = 127;
 /// Any other list in the file.
 pub const MAX_LIST: usize = 256;
 
@@ -72,16 +79,32 @@ pub struct Fs {
     pub read: Vec<SandboxPath>,
     pub write: Vec<SandboxPath>,
     pub ask: Vec<SandboxPath>,
+    /// Can be read and run, and not changed.
+    pub read_only: Vec<SandboxPath>,
+    /// No access at all.
     pub deny: Vec<SandboxPath>,
     pub extra_ro_binds: Vec<HostPath>,
+}
+
+impl Fs {
+    fn rules(&self) -> [(&'static str, &Vec<SandboxPath>); 5] {
+        [
+            ("fs.read", &self.read),
+            ("fs.write", &self.write),
+            ("fs.ask", &self.ask),
+            ("fs.read_only", &self.read_only),
+            ("fs.deny", &self.deny),
+        ]
+    }
 }
 
 impl Default for Fs {
     fn default() -> Self {
         Self {
-            read: vec![SandboxPath("/workspace/".into())],
+            read: vec![SandboxPath(format!("{PROJECT}/"))],
             write: vec![],
             ask: vec![],
+            read_only: vec![],
             deny: vec![],
             extra_ro_binds: vec![],
         }
@@ -206,14 +229,21 @@ impl SandboxPath {
         }
     }
 
-    /// The same for `deny` and `ask`, where a directory written without the
-    /// slash at the end must not leave open what is in it.
+    /// The same for `deny`, `read_only` and `ask`, where a directory written
+    /// without the slash at the end must not leave open what is in it.
     #[must_use]
     pub fn guards(&self, path: impl AsRef<[u8]>) -> bool {
         let dir = self.0.strip_suffix('/').unwrap_or(&self.0);
         path.as_ref()
             .strip_prefix(dir.as_bytes())
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
+    }
+
+    /// The names that lead from the project to it. `None` if it is elsewhere.
+    pub fn below_project(&self) -> Option<impl Iterator<Item = &str>> {
+        let rest = self.0.strip_prefix(PROJECT)?;
+        (rest.is_empty() || rest.starts_with('/'))
+            .then(|| rest.split('/').filter(|name| !name.is_empty()))
     }
 }
 
@@ -488,20 +518,31 @@ impl TaskGrant {
         if agent.is_empty() || agent.len() > 64 || !agent.bytes().all(agent_ok) {
             return bad("task.agent", "use 1 to 64 of a-z, 0-9 and -");
         }
-        for (field, list) in [
-            ("fs.read", &self.fs.read),
-            ("fs.write", &self.fs.write),
-            ("fs.ask", &self.fs.ask),
-            ("fs.deny", &self.fs.deny),
-        ] {
+        for (field, list) in self.fs.rules() {
             if list.len() > MAX_PREFIXES {
                 return bad(field, "more than 32 entries");
             }
-        }
-        // "/" would also cover /proc, /dev and the generated /etc.
-        for (field, list) in [("fs.write", &self.fs.write), ("fs.ask", &self.fs.ask)] {
-            if list.iter().any(|p| p.as_str() == "/") {
-                return bad(field, "the root directory cannot be writable");
+            for rule in list {
+                // The kernel finds a rule on the way from the top of the
+                // project's file system to a file (BPF-16). Elsewhere it would
+                // be accepted and have no effect.
+                let Some(names) = rule.below_project() else {
+                    return bad(
+                        field,
+                        "only places in /workspace can be named; the rest of the sandbox is \
+                         read-only, or temporary",
+                    );
+                };
+                let mut depth: usize = 0;
+                for name in names {
+                    depth = depth.saturating_add(1);
+                    if name.len() > MAX_RULE_NAME {
+                        return bad(field, "a name longer than 127 bytes");
+                    }
+                }
+                if depth > MAX_RULE_DEPTH {
+                    return bad(field, "more than 32 directories below /workspace");
+                }
             }
         }
         if self.exec.allow.iter().any(|p| p.as_str().ends_with('/')) {
@@ -668,20 +709,40 @@ mod tests {
             "./a",
             "/workspace/../etc",
             "/workspace/./a",
-            "/a//b",
+            "/workspace/a//b",
+            "//workspace",
             "//",
-            "/a/*",
-            "/a/[x]",
-            "/a\\u0000b",
-            "/a\\u001b[2J",
+            "/workspace/a/*",
+            "/workspace/a/[x]",
+            "/workspace/a\\u0000b",
+            "/workspace/a\\u001b[2J",
         ] {
             assert!(parse(&format!("[fs]\nwrite = [\"{p}\"]")).is_err(), "{p}");
         }
-        assert!(parse(&format!("[fs]\nwrite = [\"/{}\"]", "a".repeat(511))).is_err());
-        for list in ["write", "ask"] {
-            assert!(parse(&format!("[fs]\n{list} = [\"/\"]")).is_err());
+    }
+
+    /// D8: the kernel would not find such a rule, so it must not be accepted.
+    #[test]
+    fn bpf16_file_rules_are_about_the_project() {
+        let with = |list: &str, path: &str| parse(&format!("[fs]\n{list} = [\"{path}\"]"));
+        let (deep, long) = ("/a".repeat(32), "b".repeat(127));
+        for list in ["read", "write", "ask", "read_only", "deny"] {
+            for good in ["", "/", "/a", "/a/", &deep, &format!("/{long}")] {
+                let r = with(list, &format!("/workspace{good}"));
+                assert!(r.is_ok(), "{list} {good} {r:?}");
+            }
+            for bad in [
+                "/",
+                "/usr/bin/sudo",
+                "/tmp/",
+                "/home/agent/x",
+                "/workspacex",
+            ] {
+                assert!(with(list, bad).is_err(), "{list} {bad}");
+            }
+            assert!(with(list, &format!("/workspace{deep}/a")).is_err());
+            assert!(with(list, &format!("/workspace/{long}b")).is_err());
         }
-        assert!(parse("[fs]\ndeny = [\"/\"]").is_ok());
     }
 
     #[test]
@@ -704,7 +765,7 @@ mod tests {
     fn grant_limits_are_enforced() {
         let many = |n: usize| {
             (0..n)
-                .map(|i| format!("\"/w/{i}/\""))
+                .map(|i| format!("\"/workspace/{i}/\""))
                 .collect::<Vec<_>>()
                 .join(",")
         };

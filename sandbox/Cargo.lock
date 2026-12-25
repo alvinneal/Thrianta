@@ -1661,6 +1661,7 @@ dependencies = [
  "serde",
  "sha2",
  "thiserror",
+ "thrianta-common",
  "thrianta-sys",
 ]
 
@@ -1757,8 +1758,10 @@ dependencies = [
  "thrianta-audit",
  "thrianta-bpf",
  "thrianta-common",
+ "thrianta-policy",
  "thrianta-run",
  "thrianta-sys",
+ "toml",
 ]
 
 [[package]]

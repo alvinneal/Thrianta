@@ -26,7 +26,9 @@ const TERMINAL: &str = include_str!("terminal.py");
 const MARKER: &str = "planted-by-the-test-4711";
 pub const HOME: &str = "/run/t/ext4/home";
 pub const PROJECT: &str = "/run/t/ext4/home/project";
-pub const GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"test\"\n";
+/// The project may be changed. What follows it has to start with a table.
+pub const GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"test\"\n\
+                         [fs]\nwrite = [\"/workspace/\"]\n";
 
 pub const TESTS: &[(&str, fn())] = &[
     ("e01_e11_e13_e14_e15_e30_the_view", the_view),
@@ -83,16 +85,25 @@ pub fn command(args: &[&str]) -> Command {
     c
 }
 
+/// A command in a sandbox that may change the project. Without a grant it may not.
+pub fn agent(command_line: &[&str]) -> Command {
+    let path = "/run/t/ext4/may-write.toml";
+    fs::write(path, GRANT).unwrap();
+    let mut c = command(&["run", "--grant", path, "--"]);
+    c.args(command_line);
+    c
+}
+
 /// Runs a command in a sandbox, without a terminal.
 fn sandboxed(command_line: &[&str]) -> Output {
-    let mut c = command(&["run", "--"]);
-    c.args(command_line).stdin(Stdio::null()).output().unwrap()
+    agent(command_line).stdin(Stdio::null()).output().unwrap()
 }
 
 pub fn stdout(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
+/// `extra` begins in the table [fs].
 fn grant(extra: &str) -> &'static str {
     let path = "/run/t/ext4/home/grant.toml";
     fs::write(path, format!("{GRANT}{extra}")).unwrap();
@@ -174,7 +185,7 @@ fn the_view() {
     let planted = json!({"absent": absent, "sockets": all_sockets, "marker": MARKER}).to_string();
     let before = tree(PROJECT);
 
-    let mut c = command(&["run", "--", "python3", "-I", "-c", INSIDE, &planted]);
+    let mut c = agent(&["python3", "-I", "-c", INSIDE, &planted]);
     for name in ["SSH_AUTH_SOCK", "GITHUB_TOKEN", "DBUS_SESSION_BUS_ADDRESS"] {
         c.env(name, MARKER);
     }
@@ -398,7 +409,7 @@ fn what_must_not_be_shown() {
     refused(c.args(agent), "not a directory");
     // The same by way of the grant.
     for bind in ["~/link", "~/link/.ssh", "~/project/../.aws/credentials"] {
-        let g = grant(&format!("[fs]\nextra_ro_binds = [\"{bind}\"]\n"));
+        let g = grant(&format!("extra_ro_binds = [\"{bind}\"]\n"));
         let mut c = command(&["run", "--grant", g]);
         let o = c.args(agent).stdin(Stdio::null()).output().unwrap();
         assert_eq!(o.status.code(), Some(125), "{bind}: {}", text(&o));
@@ -681,7 +692,7 @@ fn tools_of_the_user() {
         std::os::unix::fs::PermissionsExt::from_mode(0o666),
     )
     .unwrap();
-    let g = grant("[fs]\nextra_ro_binds = [\"~/tools\", \"~/agent.json\"]\n");
+    let g = grant("extra_ro_binds = [\"~/tools\", \"~/agent.json\"]\n");
     let run = |script: &str| {
         let mut c = command(&["run", "--grant", g, "--", "sh", "-c", script]);
         c.env("PATH", format!("{tools}:/usr/bin"));
@@ -716,7 +727,7 @@ fn tools_of_the_user() {
     drop(listener);
     // Nothing else may be shown: a socket, a device, what does not exist.
     for bind in ["~/tools/socket", "/dev/zero", "~/no-such-tool"] {
-        let g = grant(&format!("[fs]\nextra_ro_binds = [\"{bind}\"]\n"));
+        let g = grant(&format!("extra_ro_binds = [\"{bind}\"]\n"));
         let mut c = command(&["run", "--grant", g, "--", "echo", "started"]);
         let o = c.stdin(Stdio::null()).output().unwrap();
         assert_eq!(o.status.code(), Some(125), "{bind}: {}", text(&o));
@@ -729,7 +740,7 @@ fn tools_of_the_user() {
 }
 
 fn start(script: &str) -> Child {
-    let mut c = command(&["run", "--", "python3", "-I", "-c", script]);
+    let mut c = agent(&["python3", "-I", "-c", script]);
     let mut c = c
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

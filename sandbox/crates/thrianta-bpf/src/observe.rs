@@ -3,9 +3,10 @@
 
 use crate::{BpfError, PIN_ROOT, unload};
 use libbpf_rs::{
-    Link, MapCore as _, MapFlags, MapHandle, ObjectBuilder, PrintLevel, RingBuffer,
+    Link, MapCore as _, MapFlags, MapHandle, MapType, ObjectBuilder, PrintLevel, RingBuffer,
     RingBufferBuilder,
     btf::{Btf, types::Func},
+    libbpf_sys::bpf_map_create_opts,
     query::LinkTypeInfo,
     set_print,
 };
@@ -14,11 +15,12 @@ use std::{
     fmt::Write as _,
     fs::{DirBuilder, File},
     os::{
-        fd::AsRawFd as _,
+        fd::{AsFd as _, AsRawFd as _},
         unix::fs::{DirBuilderExt as _, MetadataExt as _},
     },
     path::{Path, PathBuf},
 };
+use thrianta_common::rules::{FileRules, KEY_SIZE, VALUE_SIZE};
 
 #[repr(C, align(16))]
 struct Aligned<T: ?Sized>(T);
@@ -27,8 +29,10 @@ static OBJECT: &Aligned<[u8]> =
 
 const SANDBOXES: &str = "thr_sandboxes";
 const EVENTS: &str = "thr_events";
+const RULES: &str = "thr_rules";
+const PROJECTS: &str = "thr_projects";
 /// Programs in `observe.bpf.c` that every kernel can run.
-const PROGRAMS: usize = 32;
+const PROGRAMS: usize = 33;
 /// Programs for hooks that only newer kernels have, with the hook.
 const OPTIONAL: [(&str, &str); 2] = [
     ("thr_set_acl", "bpf_lsm_inode_set_acl"),
@@ -51,6 +55,8 @@ pub enum Start {
 pub struct Observer {
     sandboxes: MapHandle,
     events: MapHandle,
+    rules: MapHandle,
+    projects: MapHandle,
     dir: PathBuf,
     slice_id: u64,
     /// How many must be attached. Fewer pins mean an interrupted load.
@@ -74,6 +80,10 @@ pub struct Counters {
     /// An LSM program ran for this cgroup. Attaching alone proves nothing: it
     /// also succeeds on kernels that never call BPF LSM programs (DOC-02).
     pub lsm_ran: bool,
+}
+
+fn name_of(name: &std::ffi::OsStr) -> String {
+    name.to_string_lossy().into_owned()
 }
 
 impl Observer {
@@ -145,6 +155,8 @@ impl Observer {
             programs: PROGRAMS.saturating_add(optional()?.len()),
             sandboxes: MapHandle::from_pinned_path(dir.join(SANDBOXES))?,
             events: MapHandle::from_pinned_path(dir.join(EVENTS))?,
+            rules: MapHandle::from_pinned_path(dir.join(RULES))?,
+            projects: MapHandle::from_pinned_path(dir.join(PROJECTS))?,
         })
     }
 
@@ -174,8 +186,14 @@ impl Observer {
         set_print(None);
         let mut obj = loaded?;
         for mut map in obj.maps_mut() {
+            // The compiler's own, for constants. The programs keep it, nobody
+            // else needs it, and bpffs takes no name with a dot.
+            if map.name().as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
             let path = dir.join(map.name());
-            map.pin(path)?;
+            map.pin(path)
+                .map_err(|e| BpfError::Step("pin", name_of(map.name()), e))?;
         }
         let mut count: usize = 0;
         for prog in obj.progs_mut().filter(|p| p.autoload()) {
@@ -183,13 +201,15 @@ impl Observer {
                 .name()
                 .to_str()
                 .is_some_and(|n| CGROUP_PROGRAMS.contains(&n));
-            let mut link = if is_cgroup {
-                prog.attach_cgroup(slice.as_raw_fd())?
+            let link = if is_cgroup {
+                prog.attach_cgroup(slice.as_raw_fd())
             } else {
-                prog.attach()?
+                prog.attach()
             };
+            let mut link = link.map_err(|e| BpfError::Step("attach", name_of(prog.name()), e))?;
             let pin: PathBuf = dir.join("links").join(prog.name());
-            link.pin(pin)?;
+            link.pin(pin)
+                .map_err(|e| BpfError::Step("pin the link of", name_of(prog.name()), e))?;
             count = count.saturating_add(1);
         }
         let loaded = Self::open(dir, slice)?;
@@ -200,7 +220,8 @@ impl Observer {
     }
 
     /// Starts observing a cgroup. Must happen before a process enters it.
-    /// Without `isolated`, nothing at all is blocked in it.
+    /// Without `isolated`, nothing at all is blocked in it. With it, no program
+    /// can be started before [`Observer::enforce`].
     pub fn add(&self, cgroup: u64, isolated: bool) -> Result<(), BpfError> {
         // struct sandbox: five numbers, all zero, and the flags.
         let mut value = [0; 48];
@@ -212,12 +233,44 @@ impl Observer {
             .update(&cgroup.to_ne_bytes(), &value, MapFlags::NO_EXIST)?)
     }
 
-    /// Also fine if it is not observed any more, so it can be repeated.
-    pub fn remove(&self, cgroup: u64) -> Result<(), BpfError> {
-        match self.sandboxes.delete(&cgroup.to_ne_bytes()) {
-            Err(e) if e.kind() == libbpf_rs::ErrorKind::NotFound => Ok(()),
-            r => Ok(r?),
+    /// Puts rules in force, all of them in the same moment (BPF-03). `project`
+    /// is the device number of the project's file system, as the kernel has it.
+    pub fn enforce(&self, cgroup: u64, project: u32, files: &FileRules) -> Result<(), BpfError> {
+        let entries = files.entries();
+        let size = |n: usize| u32::try_from(n).map_err(|_| BpfError::Other("too many rules"));
+        let new = MapHandle::create(
+            MapType::Hash,
+            Some("thr_rules_of"),
+            size(KEY_SIZE)?,
+            size(VALUE_SIZE)?,
+            size(entries.len())?,
+            &bpf_map_create_opts {
+                sz: size_of::<bpf_map_create_opts>(),
+                ..Default::default()
+            },
+        )?;
+        for (key, value) in entries {
+            new.update(&key, &value, MapFlags::NO_EXIST)?;
         }
+        // Before the rules: without it, they are taken to be about everything.
+        self.projects
+            .update(&cgroup.to_ne_bytes(), &project.to_ne_bytes(), MapFlags::ANY)?;
+        let fd = new.as_fd().as_raw_fd().to_ne_bytes();
+        Ok(self
+            .rules
+            .update(&cgroup.to_ne_bytes(), &fd, MapFlags::ANY)?)
+    }
+
+    /// Only when nothing runs in the cgroup any more. Also fine if it is not
+    /// observed any more, so it can be repeated.
+    pub fn remove(&self, cgroup: u64) -> Result<(), BpfError> {
+        for map in [&self.sandboxes, &self.rules, &self.projects] {
+            match map.delete(&cgroup.to_ne_bytes()) {
+                Err(e) if e.kind() == libbpf_rs::ErrorKind::NotFound => {}
+                r => r?,
+            }
+        }
+        Ok(())
     }
 
     /// `None` if the cgroup is not observed.

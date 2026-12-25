@@ -1,16 +1,16 @@
 //! What the kernel is told, and what it answers.
 
-use crate::{FileAction, PROJECT, Request, TEMPORARY, Verdict, is_normal, within};
-use thrianta_common::grant::{ExecMode, SandboxPath, TaskGrant};
+use crate::{FileAction, PROJECT, PolicyError, Request, TEMPORARY, Verdict, is_normal, within};
+use thrianta_common::{
+    grant::{ExecMode, Fs, SandboxPath, TaskGrant},
+    rules::{FileRules, mark},
+};
 
-/// The part of a grant that the kernel enforces. How a rule finds its files
-/// there is open (D8); a path is always the one in the sandbox.
+/// The part of a grant that the kernel enforces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelRules {
-    pub read: Vec<SandboxPath>,
-    pub write: Vec<SandboxPath>,
-    pub ask: Vec<SandboxPath>,
-    pub deny: Vec<SandboxPath>,
+    /// For the project. The rest of the sandbox has no rules of its own.
+    pub files: FileRules,
     /// `None`: every program may run.
     pub programs: Option<Programs>,
 }
@@ -23,14 +23,43 @@ pub struct Programs {
     pub writable: bool,
 }
 
+fn files(fs: &Fs) -> Option<FileRules> {
+    let mut files = FileRules::default();
+    let lists = [
+        (&fs.read, mark::READ, mark::READ_ALL, 0),
+        (&fs.write, mark::WRITE, mark::WRITE_ALL, 0),
+        (&fs.ask, mark::ASK, mark::ASK, mark::ABOVE_ASK),
+        (
+            &fs.read_only,
+            mark::READ_ONLY,
+            mark::READ_ONLY,
+            mark::ABOVE_REFUSAL,
+        ),
+        (&fs.deny, mark::DENY, mark::DENY, mark::ABOVE_REFUSAL),
+    ];
+    for (rules, one, all, above) in lists {
+        for rule in rules {
+            let marks = if rule.as_str().ends_with('/') {
+                one | all
+            } else {
+                one
+            };
+            if !files.add(rule, marks, above) {
+                return None;
+            }
+        }
+    }
+    Some(files)
+}
+
 impl KernelRules {
-    pub(crate) fn of(grant: &TaskGrant) -> Self {
-        let (fs, exec) = (&grant.fs, &grant.exec);
-        Self {
-            read: fs.read.clone(),
-            write: fs.write.clone(),
-            ask: fs.ask.clone(),
-            deny: fs.deny.clone(),
+    pub(crate) fn of(grant: &TaskGrant) -> Result<Self, PolicyError> {
+        let exec = &grant.exec;
+        // Refused when the grant was parsed, so this never happens.
+        let files = files(&grant.fs)
+            .ok_or_else(|| PolicyError::Grant("a file rule outside of the project".into()))?;
+        Ok(Self {
+            files,
             programs: match exec.mode {
                 ExecMode::Observe => None,
                 ExecMode::Allowlist => Some(Programs {
@@ -38,7 +67,7 @@ impl KernelRules {
                     writable: exec.allow_workspace,
                 }),
             },
-        }
+        })
     }
 
     /// What the BPF programs must answer. `None` for what they do not decide.
@@ -55,67 +84,94 @@ impl KernelRules {
             Request::Exec { path } => self.exec(path),
             // D9: any port. The sandbox's network has nobody else in it.
             Request::Connect { ip, .. } => allow_if(ip.to_canonical().is_loopback()),
-            Request::Socket { path } => allow_if(is_normal(path) && !guarded(&self.deny, path)),
+            // An abstract name is known only in the sandbox's own network.
+            Request::Socket { path: [0, ..] } => Verdict::Allow,
+            Request::Socket { path } => allow_if(is_normal(path) && !self.denied(path)),
             Request::Proxy { .. } | Request::Commit { .. } => return None,
         })
     }
 
+    /// `None` outside of the project.
+    fn marks(&self, path: &[u8]) -> Option<u32> {
+        let below = path.strip_prefix(PROJECT.as_bytes())?;
+        (below.is_empty() || below.starts_with(b"/")).then(|| {
+            let names = below.split(|b| *b == b'/').filter(|n| !n.is_empty());
+            self.files.marks(names)
+        })
+    }
+
+    fn denied(&self, path: &[u8]) -> bool {
+        self.marks(path).is_some_and(|m| m & mark::DENY != 0)
+    }
+
     fn file(&self, action: FileAction, path: &[u8], directory: bool, setid: bool) -> Verdict {
-        use FileAction::{Chmod, Create, Read};
-        if !is_normal(path) || guarded(&self.deny, path) {
+        if !is_normal(path) {
             return Verdict::Deny;
-        }
-        if action == Read {
-            let shown = !within(path, PROJECT)
-                || covered(&self.read, path)
-                || covered(&self.write, path)
-                || guarded(&self.ask, path);
-            return allow_if(shown);
         }
         // BPF-08
-        if setid && matches!(action, Create | Chmod) {
-            return Verdict::Deny;
+        let setid = setid && matches!(action, FileAction::Create | FileAction::Chmod);
+        match self.marks(path) {
+            Some(marks) if !setid => judge(marks, action, directory),
+            None if action == FileAction::Read => Verdict::Allow,
+            None if !setid => allow_if(is_temporary(path)),
+            _ => Verdict::Deny,
         }
-        // BPF-07
-        let harmless = action == Chmod || (action == Create && directory);
-        let mut guards = self.deny.iter().chain(&self.ask);
-        if !harmless && guards.any(|rule| leads_to(path, rule)) {
-            return Verdict::Deny;
-        }
-        if guarded(&self.ask, path) {
-            return Verdict::Ask;
-        }
-        allow_if(covered(&self.write, path) || is_temporary(path))
     }
 
     fn exec(&self, path: &[u8]) -> Verdict {
-        if !is_normal(path) || guarded(&self.deny, path) {
+        if !is_normal(path) || self.denied(path) {
             return Verdict::Deny;
         }
         allow_if(self.programs.as_ref().is_none_or(|p| {
-            covered(&p.allow, path) || (p.writable && (within(path, PROJECT) || is_temporary(path)))
+            p.allow.iter().any(|r| r.covers(path))
+                || (p.writable && (within(path, PROJECT) || is_temporary(path)))
         }))
     }
+}
+
+/// The same as `judge` in `rules.h`, line by line.
+fn judge(marks: u32, action: FileAction, directory: bool) -> Verdict {
+    use FileAction::{Chmod, Create, Read, Rename};
+    let has = |m: u32| marks & m != 0;
+    if has(mark::DENY) {
+        return Verdict::Deny;
+    }
+    if action == Read {
+        return allow_if(has(mark::READ
+            | mark::READ_ALL
+            | mark::WRITE
+            | mark::WRITE_ALL
+            | mark::ASK
+            | mark::READ_ONLY));
+    }
+    if has(mark::READ_ONLY) {
+        return Verdict::Deny;
+    }
+    // BPF-07: whoever takes a directory away takes what is in it away from its
+    // rule. Its permissions can change, and a missing one can be made.
+    let above = has(mark::ABOVE_ASK | mark::ABOVE_REFUSAL);
+    let harmless = action == Chmod || (action == Create && directory);
+    if above && !harmless && (action != Rename || has(mark::ABOVE_REFUSAL)) {
+        return Verdict::Deny;
+    }
+    if has(mark::ASK) {
+        return Verdict::Ask;
+    }
+    // A directory is moved with all that is in it.
+    let only_itself = has(mark::WRITE) && !(action == Rename && directory);
+    if !has(mark::WRITE_ALL) && !only_itself {
+        return Verdict::Deny;
+    }
+    if above && action == Rename {
+        return Verdict::Ask;
+    }
+    Verdict::Allow
 }
 
 fn allow_if(yes: bool) -> Verdict {
     if yes { Verdict::Allow } else { Verdict::Deny }
 }
 
-fn covered(rules: &[SandboxPath], path: &[u8]) -> bool {
-    rules.iter().any(|r| r.covers(path))
-}
-
-fn guarded(rules: &[SandboxPath], path: &[u8]) -> bool {
-    rules.iter().any(|r| r.guards(path))
-}
-
 fn is_temporary(path: &[u8]) -> bool {
     TEMPORARY.iter().any(|dir| within(path, dir))
-}
-
-/// Whether `path` is a directory above the one that `rule` names.
-fn leads_to(path: &[u8], rule: &SandboxPath) -> bool {
-    let rule = rule.as_str().trim_end_matches('/').as_bytes();
-    rule.strip_prefix(path).is_some_and(|r| r.starts_with(b"/"))
 }

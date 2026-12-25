@@ -4,7 +4,7 @@
 use crate::{
     CLI, USER,
     daemon::{Daemon, SELF, audit, finish, path_of, sandboxes, wait_for},
-    isolate::{GRANT, HOME, command, plant, stdout},
+    isolate::{GRANT, HOME, agent, command, plant, stdout},
     run, text,
 };
 use rustix::net::{
@@ -434,20 +434,20 @@ fn own_servers() {
         "fd00:77::2:443",
         "::ffff:10.77.0.1:3002",
     ];
-    let mut c = command(&["run", "--", "python3", "-I", "-c", OWN_SERVERS]);
-    let mut agent = c
+    let mut c = agent(&["python3", "-I", "-c", OWN_SERVERS]);
+    let mut servers = c
         .args(NOBODY.iter().chain(&NO_WAY).chain(&[path]))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     let mut line = String::new();
-    let mut out = BufReader::new(agent.stdout.take().unwrap());
+    let mut out = BufReader::new(servers.stdout.take().unwrap());
     out.read_line(&mut line).unwrap();
     let r: Value = serde_json::from_str(&line).unwrap();
     println!("{r}");
     let own = r["own"].as_object().unwrap();
-    assert_eq!(own.len(), 14);
+    assert_eq!(own.len(), 17);
     assert!(own.values().all(|v| v == "own"), "{r:#}");
     for (to, got) in r["other"].as_object().unwrap() {
         let address = to.trim_end_matches(" udp");
@@ -459,19 +459,19 @@ fn own_servers() {
         assert_eq!(got, expected, "{to}");
     }
     // Its servers are up: neither another sandbox nor this machine has them.
-    let try_it = "import socket\nfor a in '127.0.0.1', '127.0.0.2':\n for p in 3000, 3001:\n\
+    let try_it = "import socket\nfor a in '127.0.0.1', '127.0.0.2':\n for p in 3000, 3011:\n\
         \x20 s = socket.socket(); print(s.connect_ex((a, p)))";
     let other = command(&["run", "--", "python3", "-I", "-c", try_it])
         .stdin(Stdio::null())
         .output()
         .unwrap();
     assert_eq!(stdout(&other), "111\n".repeat(4), "{}", text(&other));
-    for port in [3000, 3001] {
+    for port in [3000, 3011] {
         assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
     }
-    assert!(agent.try_wait().unwrap().is_none(), "it was still there");
-    drop(agent.stdin.take());
-    assert!(agent.wait().unwrap().success());
+    assert!(servers.try_wait().unwrap().is_none(), "it was still there");
+    drop(servers.stdin.take());
+    assert!(servers.wait().unwrap().success());
     wait_for(|| sandboxes().is_empty());
     let nobody_came =
         |r: std::io::Result<()>| r.unwrap_err().kind() == std::io::ErrorKind::WouldBlock;

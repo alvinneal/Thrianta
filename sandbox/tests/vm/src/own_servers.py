@@ -38,13 +38,19 @@ def reach(family, kind, address):
 PORT = 3000
 for family, address in ((V4, "127.0.0.1"), (V4, "127.0.0.2"), (V6, "::1")):
     serve(family, TCP, (address, PORT)); serve(family, UDP, (address, PORT))
-serve(V4, TCP, ("0.0.0.0", PORT + 1))
-for path in ("/tmp/own.sock", "/workspace/own.sock", "/home/agent/own.sock"):
+# Development servers listen on all addresses, and only the loopback is there.
+serve(V4, TCP, ("0.0.0.0", PORT + 11))
+serve(V6, TCP, ("::", PORT + 12))
+# An abstract name is known only in the network that it was made in.
+for path in ("/tmp/own.sock", "/workspace/own.sock", "/home/agent/own.sock", "\0own"):
     serve(UNIX, TCP, path)
 own = {f"{address} {kind.name}": reach(family, kind, (address, PORT))
        for family, address in ((V4, "127.0.0.1"), (V4, "127.0.0.2"), (V6, "::1"), (V6, "::ffff:127.0.0.1"), (V4, "localhost"))
        for kind in (TCP, UDP)}
-own["all addresses"] = reach(V4, TCP, ("127.0.0.77", PORT + 1))
+own["all addresses"] = reach(V4, TCP, ("127.0.0.77", PORT + 11))
+own["all addresses 6"] = reach(V6, TCP, ("::1", PORT + 12))
+own["all addresses 6, by 4"] = reach(V4, TCP, ("127.0.0.1", PORT + 12))
+own["abstract"] = reach(UNIX, TCP, "\0own")
 own.update({path: reach(UNIX, TCP, path) for path in ("/tmp/own.sock", "own.sock", "/home/agent/own.sock")})
 other = {}
 for to in sys.argv[1:]:

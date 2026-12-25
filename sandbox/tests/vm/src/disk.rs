@@ -50,8 +50,6 @@ if how == "a deleted file of a thread":
     threading.Thread(target=alone).start()
 if how == "wait":
     for line in sys.stdin: print("heard", line, end="", flush=True)
-if how == "too deep to look at":
-    for n in range(2500): os.mkdir("dd"); os.chdir("dd")
 time.sleep(1000)
 "#;
 
@@ -290,7 +288,14 @@ fn unmeasured() {
     assert!(said.contains("ended the sandbox"), "{said}");
     wait_for(|| sandboxes().is_empty());
 
-    let a = start("too deep to look at");
+    // Too deep to look at. The kernel lets no agent build this (BPF-17), so it comes
+    // from outside.
+    let a = start("wait");
+    let deep = "import os\nfor n in range(2500): os.mkdir('dd'); os.chdir('dd')";
+    let mut c = crate::user_command(USER, USER, "python3");
+    c.args(["-I", "-c", deep]);
+    c.current_dir(format!("{}/upper", states()[0]));
+    assert!(c.status().unwrap().success());
     wait_paused("nobody measures");
     let said = a.end();
     assert!(said.contains("cannot measure"), "{said}");

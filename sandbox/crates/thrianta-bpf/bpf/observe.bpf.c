@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause */
 /*
- * Every program but one only reports: LSM programs return 0 (no objection),
- * cgroup programs return 1 (allow). The exception is thr_crash_socket.
+ * Reports what happens in a sandbox, and refuses what the grant does not allow.
+ * An LSM program returns 0 for "no objection", a cgroup program 1. Enforced so far:
+ * files (rules.h), and that nothing runs before the rules are there. The programs
+ * for connections, mounts and the rest only report.
+ *
+ * What is decided never depends on whether it can be reported (BPF-04).
  */
 #include "kernel_types.h"
 #include "events.h"
@@ -9,12 +13,13 @@
 #include <bpf/bpf_core_read.h>
 #include <bpf/bpf_endian.h>
 
+#define MAX_SANDBOXES 256
+#include "rules.h"
+
 char LICENSE[] SEC("license") = "Dual BSD/GPL";
 
 /* /sys/fs/cgroup/thrianta.slice/sbx-<id> is always at this depth. */
 #define SANDBOX_LEVEL 2
-#define MAX_SANDBOXES 256
-#define MAX_DEPTH 64
 /* SEC-19: one sandbox cannot fill the shared buffer faster than this. */
 #define MAX_EVENTS_PER_S 100000
 #define SECOND 1000000000ull
@@ -23,7 +28,8 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 #define NO_WAKEUP 1
 
 #define FMODE_WRITE 2u
-#define SB_KERNMOUNT (1ul << 22)
+#define O_TRUNC 01000u
+#define O_TMPFILE_BIT 020000000u
 #define MNT_NS_INTERNAL ((unsigned long)-22)
 #define VM_WRITE 2ul
 #define PROT_WRITE 2ul
@@ -84,16 +90,6 @@ static __always_inline struct sandbox *current_sandbox(__u64 *id)
 	return bpf_map_lookup_elem(&thr_sandboxes, id);
 }
 
-/* BPF-04: reserves a record or counts the loss. */
-static __always_inline void *reserve_checked(struct sandbox *s, void *rec)
-{
-	if (rec)
-		__sync_fetch_and_add(&s->emitted, 1);
-	else
-		__sync_fetch_and_add(&s->dropped, 1);
-	return rec;
-}
-
 static __always_inline int over_rate(struct sandbox *s)
 {
 	__u64 now = bpf_ktime_get_ns() / SECOND;
@@ -102,15 +98,63 @@ static __always_inline int over_rate(struct sandbox *s)
 		s->window = now;
 		s->in_window = 0;
 	}
-	if (__sync_fetch_and_add(&s->in_window, 1) < MAX_EVENTS_PER_S)
-		return 0;
-	__sync_fetch_and_add(&s->dropped, 1);
-	return 1;
+	return __sync_fetch_and_add(&s->in_window, 1) >= MAX_EVENTS_PER_S;
 }
 
-#define RESERVE(s, type)                                                       \
-	(over_rate(s) ? (type *)0                                              \
-		      : (type *)reserve_checked(s, bpf_ringbuf_reserve(&thr_events, sizeof(type), 0)))
+/* BPF-04: a record, or 0. The caller has to look at that once and call `lost`:
+ * Linux 6.1 does not remember that a record was there when it is asked twice. */
+#define RESERVE(s, type) \
+	(over_rate(s) ? (type *)0 : (type *)bpf_ringbuf_reserve(&thr_events, sizeof(type), 0))
+
+static __always_inline void lost(struct sandbox *s)
+{
+	__sync_fetch_and_add(&s->dropped, 1);
+}
+
+static __always_inline void submit(struct sandbox *s, void *rec)
+{
+	__sync_fetch_and_add(&s->emitted, 1);
+	bpf_ringbuf_submit(rec, NO_WAKEUP);
+}
+
+/* The answer of an LSM program that says no. A compiler turns `x ? -EPERM : 0`
+ * into arithmetic that Linux 6.12 cannot follow, and then the kernel does not
+ * load the program. It cannot do that with a value it does not know. */
+static __always_inline int refuse(void)
+{
+	int no;
+
+	asm volatile("%0 = %1" : "=r"(no) : "i"(-EPERM));
+	return no;
+}
+
+/* An ask is a refusal until somebody has answered (DMN-13). */
+#define REFUSED(decided) (((decided) >> 16 & 0xff) >= V_ASK)
+#define ANSWER(decided) (REFUSED(decided) ? refuse() : 0)
+/* For an operation on two files, the stricter answer counts. */
+#define STRICTER(a, b) (((a) >> 16 & 0xff) >= ((b) >> 16 & 0xff) ? (a) : (b))
+
+/* Not while the sandbox is being set up, and never with `run --no-isolate`. */
+static __always_inline int has_rules(__u64 *id)
+{
+	return !!bpf_map_lookup_elem(&thr_rules, id);
+}
+
+/* `decide` takes a number. What a hook gets is a pointer that the kernel keeps track
+ * of, and does not let pass for one. Read from memory, it is only a number. */
+static __always_inline __u32 judged(__u64 id, struct dentry *dentry, __u32 action, __u32 more)
+{
+	__u64 file = 0;
+
+	bpf_probe_read_kernel(&file, sizeof(file), &dentry);
+	return decide(id, file, action, more);
+}
+
+/* Whether this is a file of the project, and there are rules for it. */
+static __always_inline int ruled(__u64 *id, struct super_block *sb)
+{
+	return has_rules(id) && in_project(id, sb);
+}
 
 static __always_inline void fill(struct thr_hdr *h, __u8 kind, __u8 op, __u64 sandbox)
 {
@@ -150,6 +194,7 @@ struct walk {
 	char *buf;
 	__u32 off;
 	__u32 complete;
+	__u32 project;	/* `root` is the top of the project's file system */
 };
 
 /* One step up. The masks repeat what the checks above them guarantee, because
@@ -169,7 +214,9 @@ static long walk_step(__u32 i, void *data)
 		return 1;
 	}
 	parent = BPF_CORE_READ(dentry, d_parent);
-	if (dentry == BPF_CORE_READ(mnt, mnt_root) || dentry == parent) {
+	if (w->project && dentry == parent)
+		return 1;
+	if (!w->project && (dentry == BPF_CORE_READ(mnt, mnt_root) || dentry == parent)) {
 		struct mount *m = (void *)mnt - bpf_core_field_offset(struct mount, mnt);
 		struct mount *up = BPF_CORE_READ(m, mnt_parent);
 
@@ -192,16 +239,20 @@ static long walk_step(__u32 i, void *data)
 	return 0;
 }
 
+#define PROJECT "/workspace"
+#define PROJECT_LEN (sizeof(PROJECT) - 1)
+
 /*
- * BPF-16: writes the path of (mnt, dentry), as seen from the process's root,
- * to the end of out->buf. On overflow, excessive depth or a mount that is not
- * reachable from the root, the path is unknown (BPF-17).
+ * Writes the path of (mnt, dentry) to the end of out->buf. In the project that is
+ * its place there, which the rules are about. Elsewhere it is the path as seen from
+ * the process's root. On overflow, excessive depth or a mount that is not reachable
+ * from the root, the path is unknown (BPF-17).
  *
  * The buffer is the ring buffer record itself. A per-CPU scratch buffer could
  * be overwritten by another task that preempts this one.
  */
-static __always_inline void walk(struct thr_path *out, __u32 *flags,
-				 struct vfsmount *mnt, struct dentry *dentry)
+static __noinline void walk(struct thr_path *out, __u32 *flags, struct vfsmount *mnt,
+			    struct dentry *dentry, int project)
 {
 	struct task_struct *t = (void *)bpf_get_current_task();
 	struct walk w = {
@@ -212,12 +263,24 @@ static __always_inline void walk(struct thr_path *out, __u32 *flags,
 		.buf = out->buf,
 		.off = PATH_MAX_LEN,
 	};
+	struct super_block *sb = BPF_CORE_READ(dentry, d_sb);
 	__u32 off;
 
+	if (project) {
+		w.project = 1;
+		w.root = BPF_CORE_READ(sb, s_root);
+		w.root_mnt = mnt;
+	}
 	out->off = 0;
 	out->len = 0;
-	bpf_loop(MAX_DEPTH, walk_step, &w, 0);
+	bpf_loop(MAX_DEPTH + 1, walk_step, &w, 0);
 	off = w.off;
+	if (w.project && w.complete && off >= PROJECT_LEN && off <= PATH_MAX_LEN) {
+		off = (off - PROJECT_LEN) & (PATH_MAX_LEN - 1);
+		__builtin_memcpy(&out->buf[off], PROJECT, PROJECT_LEN);
+	} else if (w.project) {
+		w.complete = 0;
+	}
 	if (!w.complete || off > PATH_MAX_LEN) {
 		*flags |= F_TRUNCATED_PATH;
 		return;
@@ -237,27 +300,43 @@ static __always_inline void inode_facts(struct thr_file *e, struct inode *inode)
 	e->mode = inode ? BPF_CORE_READ(inode, i_mode) : 0;
 }
 
-/* Reports one operation on (dir->mnt, dentry). */
-static __always_inline int report(__u8 op, struct path *dir, struct dentry *dentry, __u32 mode)
+/* Reports one operation on (dir->mnt, dentry), and what was decided about it. */
+static __always_inline void report(struct sandbox *s, __u64 id, __u8 op, struct path *dir,
+				   struct dentry *dentry, __u32 mode, __u32 decided)
 {
-	__u64 id;
-	struct sandbox *s = current_sandbox(&id);
-	struct thr_file *e;
+	struct thr_file *e = RESERVE(s, struct thr_file);
 
-	if (!s)
-		return 0;
-	e = RESERVE(s, struct thr_file);
-	if (!e)
-		return 0;
+	if (!e) {
+		lost(s);
+		return;
+	}
 	fill(&e->h, THR_FILE, op, id);
+	e->h.flags |= decided;
 	inode_facts(e, BPF_CORE_READ(dentry, d_inode));
 	if (!e->dev)	/* does not exist yet */
 		e->dev = BPF_CORE_READ(dentry, d_sb, s_dev);
 	if (mode)
 		e->mode = mode;
-	walk(&e->path, &e->h.flags, BPF_CORE_READ(dir, mnt), dentry);
-	bpf_ringbuf_submit(e, NO_WAKEUP);
-	return 0;
+	walk(&e->path, &e->h.flags, BPF_CORE_READ(dir, mnt), dentry,
+	     ruled(&id, BPF_CORE_READ(dentry, d_sb)));
+	submit(s, e);
+}
+
+/* Decides about one operation, and reports it. */
+static __always_inline int one_file(__u8 op, struct path *dir, struct dentry *dentry, __u32 mode,
+				    __u32 action, __u32 more)
+{
+	__u64 id;
+	struct sandbox *s = current_sandbox(&id);
+	__u32 decided;
+
+	if (!s)
+		return 0;
+	if (mode & (S_ISUID | S_ISGID))
+		more |= SETID;
+	decided = judged(id, dentry, action, more);
+	report(s, id, op, dir, dentry, mode, decided);
+	return ANSWER(decided);
 }
 
 /* BPF-16a. Internal opens are the kernel's own; nothing else may match. */
@@ -285,6 +364,26 @@ static __always_inline void d_path(struct thr_path *out, __u32 *flags, struct pa
 		*flags |= F_TRUNCATED_PATH;
 }
 
+/* BPF-05, BPF-16a: `file_open` for one open. */
+static __always_inline __u32 decide_open(__u64 id, struct file *f, int internal, int write)
+{
+	struct dentry *dentry = BPF_CORE_READ(f, f_path.dentry);
+	struct inode *inode = BPF_CORE_READ(f, f_inode);
+	__u32 action = write ? WRITE : READ, more = 0;
+
+	/* The kernel opens a file of the project for another file system, which lies
+	 * on top of it. Who opened what there is not known here. */
+	if (internal)
+		return ruled(&id, BPF_CORE_READ(inode, i_sb)) ? DECIDED(V_DENY, WHY_STACKED) : 0;
+	/* A file without a name can get one later, with the mode it has now. */
+	if (BPF_CORE_READ(f, f_flags) & O_TMPFILE_BIT) {
+		action = CREATE;
+		if (BPF_CORE_READ(inode, i_mode) & (S_ISUID | S_ISGID))
+			more = SETID;
+	}
+	return judged(id, dentry, action, more);
+}
+
 SEC("lsm/file_open") int thr_file_open(__u64 *ctx)
 {
 	struct file *f = (void *)ctx[0];
@@ -292,17 +391,21 @@ SEC("lsm/file_open") int thr_file_open(__u64 *ctx)
 	struct sandbox *s = current_sandbox(&id);
 	struct thr_file *e;
 	struct inode *inode;
-	int write;
+	int write, internal;
+	__u32 decided;
 
 	if (!s)
 		return 0;
 	if (!s->lsm_ran)
 		s->lsm_ran = 1;
-	if (overlay_internal(f))
-		return 0;
 	inode = BPF_CORE_READ(f, f_inode);
-	write = !!(BPF_CORE_READ(f, f_mode) & FMODE_WRITE);
-	if (!write) {
+	/* O_RDONLY | O_TRUNC changes the file too. */
+	write = BPF_CORE_READ(f, f_mode) & FMODE_WRITE || BPF_CORE_READ(f, f_flags) & O_TRUNC;
+	internal = overlay_internal(f);
+	decided = decide_open(id, f, internal, write);
+	if (internal && !REFUSED(decided))
+		return 0;
+	if (!write && !REFUSED(decided)) {
 		/* Inode numbers can repeat within an overlay, addresses can be
 		 * reused over time; together they identify the file. */
 		struct seen key = { .sandbox = id, .a = (__u64)inode,
@@ -311,55 +414,62 @@ SEC("lsm/file_open") int thr_file_open(__u64 *ctx)
 			return 0;
 	}
 	e = RESERVE(s, struct thr_file);
-	if (!e)
-		return 0;
+	if (!e) {
+		lost(s);
+		return ANSWER(decided);
+	}
 	fill(&e->h, THR_FILE, write ? OP_OPEN_WRITE : OP_OPEN_READ, id);
-	if (!write)
+	e->h.flags |= decided;
+	if (!write && !REFUSED(decided))
 		e->h.flags |= F_DEDUPED;
 	inode_facts(e, inode);
-	d_path(&e->path, &e->h.flags, &f->f_path);
-	bpf_ringbuf_submit(e, NO_WAKEUP);
-	return 0;
+	if (!internal && ruled(&id, BPF_CORE_READ(inode, i_sb)))
+		walk(&e->path, &e->h.flags, BPF_CORE_READ(f, f_path.mnt), BPF_CORE_READ(f, f_path.dentry), 1);
+	else
+		d_path(&e->path, &e->h.flags, &f->f_path);
+	submit(s, e);
+	return ANSWER(decided);
 }
 
 #define P(n) ((struct path *)ctx[n])
 #define D(n) ((struct dentry *)ctx[n])
 
-SEC("lsm/path_mknod") int thr_path_mknod(__u64 *ctx) { return report(OP_CREATE, P(0), D(1), ctx[2] & 0xffff); }
-SEC("lsm/path_mkdir") int thr_path_mkdir(__u64 *ctx) { return report(OP_MKDIR, P(0), D(1), ctx[2] & 0xffff); }
-SEC("lsm/path_unlink") int thr_path_unlink(__u64 *ctx) { return report(OP_UNLINK, P(0), D(1), 0); }
-SEC("lsm/path_rmdir") int thr_path_rmdir(__u64 *ctx) { return report(OP_RMDIR, P(0), D(1), 0); }
+/* BPF-06 to BPF-08 */
+SEC("lsm/path_mknod") int thr_path_mknod(__u64 *ctx) { return one_file(OP_CREATE, P(0), D(1), ctx[2] & 0xffff, CREATE, 0); }
+SEC("lsm/path_mkdir") int thr_path_mkdir(__u64 *ctx) { return one_file(OP_MKDIR, P(0), D(1), ctx[2] & 0xffff, CREATE, DIRECTORY); }
+SEC("lsm/path_unlink") int thr_path_unlink(__u64 *ctx) { return one_file(OP_UNLINK, P(0), D(1), 0, DELETE, 0); }
+SEC("lsm/path_rmdir") int thr_path_rmdir(__u64 *ctx) { return one_file(OP_RMDIR, P(0), D(1), 0, DELETE, DIRECTORY); }
 SEC("lsm/path_chmod") int thr_path_chmod(__u64 *ctx)
 {
-	return report(OP_SETATTR, P(0), BPF_CORE_READ(P(0), dentry), ctx[1] & 0xffff);
+	return one_file(OP_SETATTR, P(0), BPF_CORE_READ(P(0), dentry), ctx[1] & 0xffff, CHMOD, 0);
 }
 SEC("lsm/path_chown") int thr_path_chown(__u64 *ctx)
 {
-	return report(OP_SETATTR, P(0), BPF_CORE_READ(P(0), dentry), 0);
+	return one_file(OP_SETATTR, P(0), BPF_CORE_READ(P(0), dentry), 0, CHMOD, 0);
 }
 SEC("lsm/path_truncate") int thr_path_truncate(__u64 *ctx)
 {
-	return report(OP_OPEN_WRITE, P(0), BPF_CORE_READ(P(0), dentry), 0);
+	return one_file(OP_OPEN_WRITE, P(0), BPF_CORE_READ(P(0), dentry), 0, WRITE, 0);
 }
 
-/* Operations with two paths. `text` replaces the second one for symlinks. */
-static __always_inline int report2(__u8 op, struct path *dir, struct dentry *dentry,
-				   struct path *dir2, struct dentry *dentry2, const char *text)
+/* Reports an operation with two paths. `text` replaces the second one for symlinks. */
+static __always_inline void report2(struct sandbox *s, __u64 id, __u8 op, struct path *dir,
+				    struct dentry *dentry, struct path *dir2,
+				    struct dentry *dentry2, const char *text, __u32 decided)
 {
-	__u64 id;
-	struct sandbox *s = current_sandbox(&id);
-	struct thr_file2 *e;
+	struct thr_file2 *e = RESERVE(s, struct thr_file2);
+	int project = ruled(&id, BPF_CORE_READ(dentry, d_sb));
 
-	if (!s)
-		return 0;
-	e = RESERVE(s, struct thr_file2);
-	if (!e)
-		return 0;
+	if (!e) {
+		lost(s);
+		return;
+	}
 	fill(&e->f.h, THR_FILE2, op, id);
+	e->f.h.flags |= decided;
 	inode_facts(&e->f, BPF_CORE_READ(dentry, d_inode));
 	if (!e->f.dev)
 		e->f.dev = BPF_CORE_READ(dentry, d_sb, s_dev);
-	walk(&e->f.path, &e->f.h.flags, BPF_CORE_READ(dir, mnt), dentry);
+	walk(&e->f.path, &e->f.h.flags, BPF_CORE_READ(dir, mnt), dentry, project);
 	if (text) {
 		long n = bpf_probe_read_kernel_str(e->other.buf, PATH_MAX_LEN, text);
 
@@ -368,26 +478,77 @@ static __always_inline int report2(__u8 op, struct path *dir, struct dentry *den
 		if (n <= 0 || n == PATH_MAX_LEN)
 			e->f.h.flags |= F_TRUNCATED_PATH;
 	} else {
-		walk(&e->other, &e->f.h.flags, BPF_CORE_READ(dir2, mnt), dentry2);
+		walk(&e->other, &e->f.h.flags, BPF_CORE_READ(dir2, mnt), dentry2, project);
 	}
-	bpf_ringbuf_submit(e, NO_WAKEUP);
-	return 0;
+	submit(s, e);
 }
 
-SEC("lsm/path_rename") int thr_path_rename(__u64 *ctx) { return report2(OP_RENAME, P(0), D(1), P(2), D(3), 0); }
-/* A hard link never crosses mounts, so the new parent's mount fits both. */
-SEC("lsm/path_link") int thr_path_link(__u64 *ctx) { return report2(OP_LINK, P(1), D(2), P(1), D(0), 0); }
+static __always_inline int is_directory(struct dentry *dentry)
+{
+	struct inode *inode = BPF_CORE_READ(dentry, d_inode);
+
+	return inode && (BPF_CORE_READ(inode, i_mode) & S_IFMT) == S_IFDIR;
+}
+
+/* BPF-07: both ends, each with the strictest rule for anything in it. Two names can
+ * also be exchanged, so what is at the new one matters as much. */
+SEC("lsm/path_rename") int thr_path_rename(__u64 *ctx)
+{
+	__u64 id;
+	struct sandbox *s = current_sandbox(&id);
+	__u32 from, to, more;
+
+	if (!s)
+		return 0;
+	more = is_directory(D(1)) || is_directory(D(3)) ? DIRECTORY : 0;
+	from = judged(id, D(1), RENAME, more);
+	to = judged(id, D(3), RENAME, more);
+	from = STRICTER(from, to);
+	report2(s, id, OP_RENAME, P(0), D(1), P(2), D(3), 0, from);
+	return ANSWER(from);
+}
+
+/* BPF-06: a second name for a file is a second way to write to it, so the file
+ * itself must be one that may be written. A hard link never crosses mounts, so the
+ * new parent's mount fits both. */
+SEC("lsm/path_link") int thr_path_link(__u64 *ctx)
+{
+	__u64 id;
+	struct sandbox *s = current_sandbox(&id);
+	__u32 file, name;
+
+	if (!s)
+		return 0;
+	file = judged(id, D(0), WRITE, 0);
+	name = judged(id, D(2), CREATE, 0);
+	file = STRICTER(file, name);
+	report2(s, id, OP_LINK, P(1), D(2), P(1), D(0), 0, file);
+	return ANSWER(file);
+}
+
 SEC("lsm/path_symlink") int thr_path_symlink(__u64 *ctx)
 {
-	return report2(OP_SYMLINK, P(0), D(1), 0, 0, (const char *)ctx[2]);
+	__u64 id;
+	struct sandbox *s = current_sandbox(&id);
+	__u32 decided;
+
+	if (!s)
+		return 0;
+	decided = judged(id, D(1), CREATE, 0);
+	report2(s, id, OP_SYMLINK, P(0), D(1), 0, 0, (const char *)ctx[2], decided);
+	return ANSWER(decided);
 }
 
 /*
- * BPF-08a. The hooks get no mount, so the path is looked for below the mounts
- * of the working directory and of the root. If it is found, it does lead to
+ * BPF-08a. An access control list can do what chmod does, so this is decided like
+ * one, but only in the project: the overlay calls these hooks again for its layers,
+ * which are other file systems.
+ *
+ * The hooks get no mount. Outside of the project the path is looked for below the
+ * mounts of the working directory and of the root. If it is found, it does lead to
  * this file. If not, the device and inode numbers still identify the file.
  */
-static __always_inline int report_xattr(struct dentry *dentry, const char *name)
+static __always_inline int one_xattr(struct dentry *dentry, const char *name)
 {
 	struct task_struct *t = (void *)bpf_get_current_task();
 	struct super_block *sb = BPF_CORE_READ(dentry, d_sb);
@@ -395,35 +556,43 @@ static __always_inline int report_xattr(struct dentry *dentry, const char *name)
 	__u64 id;
 	struct sandbox *s = current_sandbox(&id);
 	struct thr_file2 *e;
+	__u32 decided = 0;
+	int project;
 	long n;
 
 	if (!s)
 		return 0;
+	project = ruled(&id, sb);
+	if (project)
+		decided = judged(id, dentry, CHMOD, 0);
 	e = RESERVE(s, struct thr_file2);
-	if (!e)
-		return 0;
+	if (!e) {
+		lost(s);
+		return ANSWER(decided);
+	}
 	fill(&e->f.h, THR_FILE2, OP_XATTR, id);
+	e->f.h.flags |= decided;
 	inode_facts(&e->f, BPF_CORE_READ(dentry, d_inode));
 	mnt = BPF_CORE_READ(t, fs, pwd.mnt);
 	if (BPF_CORE_READ(mnt, mnt_sb) != sb)
 		mnt = BPF_CORE_READ(t, fs, root.mnt);
 	e->f.path.off = 0;
 	e->f.path.len = 0;
-	if (BPF_CORE_READ(mnt, mnt_sb) == sb)
-		walk(&e->f.path, &e->f.h.flags, mnt, dentry);
+	if (project || BPF_CORE_READ(mnt, mnt_sb) == sb)
+		walk(&e->f.path, &e->f.h.flags, mnt, dentry, project);
 	else
 		e->f.h.flags |= F_TRUNCATED_PATH;
 	n = bpf_probe_read_kernel_str(e->other.buf, PATH_MAX_LEN, name);
 	e->other.off = 0;
 	e->other.len = n > 0 ? n - 1 : 0;
-	bpf_ringbuf_submit(e, NO_WAKEUP);
-	return 0;
+	submit(s, e);
+	return ANSWER(decided);
 }
-SEC("lsm/inode_setxattr") int thr_setxattr(__u64 *ctx) { return report_xattr(D(1), (const char *)ctx[2]); }
-SEC("lsm/inode_removexattr") int thr_removexattr(__u64 *ctx) { return report_xattr(D(1), (const char *)ctx[2]); }
+SEC("lsm/inode_setxattr") int thr_setxattr(__u64 *ctx) { return one_xattr(D(1), (const char *)ctx[2]); }
+SEC("lsm/inode_removexattr") int thr_removexattr(__u64 *ctx) { return one_xattr(D(1), (const char *)ctx[2]); }
 /* Since 6.2 ACLs have their own hooks. Loaded only where they exist. */
-SEC("?lsm/inode_set_acl") int thr_set_acl(__u64 *ctx) { return report_xattr(D(1), (const char *)ctx[2]); }
-SEC("?lsm/inode_remove_acl") int thr_remove_acl(__u64 *ctx) { return report_xattr(D(1), (const char *)ctx[2]); }
+SEC("?lsm/inode_set_acl") int thr_set_acl(__u64 *ctx) { return one_xattr(D(1), (const char *)ctx[2]); }
+SEC("?lsm/inode_remove_acl") int thr_remove_acl(__u64 *ctx) { return one_xattr(D(1), (const char *)ctx[2]); }
 
 /* BPF-09: the check before an exec. Also runs for each script interpreter. */
 SEC("lsm/bprm_check_security") int thr_bprm_check(__u64 *ctx)
@@ -433,21 +602,28 @@ SEC("lsm/bprm_check_security") int thr_bprm_check(__u64 *ctx)
 	struct sandbox *s = current_sandbox(&id);
 	struct thr_file *e;
 	struct file *f;
+	__u32 decided = 0;
 
 	if (!s)
 		return 0;
 	f = bprm->file;
 	if (!f)
 		return 0;
+	/* Whatever goes wrong while a sandbox is set up, no agent starts without
+	 * rules. */
+	if (s->flags & ISOLATED && !has_rules(&id))
+		decided = DECIDED(V_DENY, WHY_EARLY);
 	e = RESERVE(s, struct thr_file);
-	if (!e)
-		return 0;
+	if (!e) {
+		lost(s);
+		return ANSWER(decided);
+	}
 	fill(&e->h, THR_FILE, OP_EXEC, id);
-	e->h.flags |= F_EXEC_CHECK;
+	e->h.flags |= F_EXEC_CHECK | decided;
 	inode_facts(e, BPF_CORE_READ(f, f_inode));
 	d_path(&e->path, &e->h.flags, &f->f_path);
-	bpf_ringbuf_submit(e, NO_WAKEUP);
-	return 0;
+	submit(s, e);
+	return ANSWER(decided);
 }
 
 /* BPF-15: an exec that happened, with its arguments. */
@@ -464,12 +640,14 @@ SEC("tp_btf/sched_process_exec") int thr_exec(__u64 *ctx)
 	if (!s)
 		return 0;
 	e = RESERVE(s, struct thr_exec);
-	if (!e)
+	if (!e) {
+		lost(s);
 		return 0;
+	}
 	fill(&e->f.h, THR_EXEC, OP_EXEC, id);
 	f = BPF_CORE_READ(bprm, file);
 	inode_facts(&e->f, BPF_CORE_READ(f, f_inode));
-	walk(&e->f.path, &e->f.h.flags, BPF_CORE_READ(f, f_path.mnt), BPF_CORE_READ(f, f_path.dentry));
+	walk(&e->f.path, &e->f.h.flags, BPF_CORE_READ(f, f_path.mnt), BPF_CORE_READ(f, f_path.dentry), 0);
 	start = BPF_CORE_READ(t, mm, arg_start);
 	len = BPF_CORE_READ(t, mm, arg_end) - start;
 	if (len >= ARGV_MAX) {
@@ -482,12 +660,12 @@ SEC("tp_btf/sched_process_exec") int thr_exec(__u64 *ctx)
 		e->f.h.flags |= F_TRUNCATED_ARGV;
 	}
 	e->argv_len = len;
-	bpf_ringbuf_submit(e, NO_WAKEUP);
+	submit(s, e);
 	return 0;
 }
 
 /* Reports an operation that has no path. */
-static __always_inline int report_misc(__u8 op, __u64 a, __u64 b, const char *text)
+static __always_inline int report_misc(__u8 op, __u64 a, __u64 b, const char *text, __u32 decided)
 {
 	__u64 id;
 	struct sandbox *s = current_sandbox(&id);
@@ -496,14 +674,17 @@ static __always_inline int report_misc(__u8 op, __u64 a, __u64 b, const char *te
 	if (!s)
 		return 0;
 	e = RESERVE(s, struct thr_misc);
-	if (!e)
+	if (!e) {
+		lost(s);
 		return 0;
+	}
 	fill(&e->h, THR_MISC, op, id);
+	e->h.flags |= decided;
 	e->a = a;
 	e->b = b;
 	if (!text || bpf_probe_read_kernel_str(e->text, sizeof(e->text), text) < 0)
 		e->text[0] = 0;
-	bpf_ringbuf_submit(e, NO_WAKEUP);
+	submit(s, e);
 	return 0;
 }
 
@@ -516,7 +697,7 @@ SEC("tp_btf/sched_process_fork") int thr_fork(__u64 *ctx)
 
 	if (BPF_CORE_READ(child, pid) != tgid)
 		return 0;	/* a thread */
-	return report_misc(OP_FORK, tgid, BPF_CORE_READ(child, start_boottime), 0);
+	return report_misc(OP_FORK, tgid, BPF_CORE_READ(child, start_boottime), 0, 0);
 }
 
 SEC("tp_btf/sched_process_exit") int thr_exit(__u64 *ctx)
@@ -525,7 +706,7 @@ SEC("tp_btf/sched_process_exit") int thr_exit(__u64 *ctx)
 
 	if (BPF_CORE_READ(t, pid) != BPF_CORE_READ(t, tgid))
 		return 0;
-	return report_misc(OP_EXIT, BPF_CORE_READ(t, exit_code), 0, 0);
+	return report_misc(OP_EXIT, BPF_CORE_READ(t, exit_code), 0, 0, 0);
 }
 
 /* BPF-12: only attempts on a process outside the caller's sandbox. */
@@ -542,7 +723,7 @@ SEC("lsm/ptrace_access_check") int thr_ptrace(__u64 *ctx)
 		other = BPF_CORE_READ(cg, ancestors[SANDBOX_LEVEL], kn, id);
 	if (other == id)
 		return 0;
-	return report_misc(OP_PTRACE, BPF_CORE_READ(child, tgid), ctx[1] & 0xffffffff, 0);
+	return report_misc(OP_PTRACE, BPF_CORE_READ(child, tgid), ctx[1] & 0xffffffff, 0, 0);
 }
 
 /* BPF-13: memory that is or was writable becomes executable. Once per
@@ -561,22 +742,44 @@ SEC("lsm/file_mprotect") int thr_mprotect(__u64 *ctx)
 			    .b = BPF_CORE_READ(t, group_leader, start_boottime), .op = OP_WX };
 	if (seen_before(&key))
 		return 0;
-	return report_misc(OP_WX, prot, 0, 0);
+	return report_misc(OP_WX, prot, 0, 0, 0);
 }
 
 /* BPF-11 */
 static __always_inline int report_mount(struct path *p)
 {
-	return report(OP_MOUNT, p, BPF_CORE_READ(p, dentry), 0);
+	__u64 id;
+	struct sandbox *s = current_sandbox(&id);
+
+	if (s)
+		report(s, id, OP_MOUNT, p, BPF_CORE_READ(p, dentry), 0, 0);
+	return 0;
 }
 SEC("lsm/sb_mount") int thr_sb_mount(__u64 *ctx) { return report_mount(P(1)); }
 SEC("lsm/move_mount") int thr_move_mount(__u64 *ctx) { return report_mount(P(1)); }
 SEC("lsm/sb_pivotroot") int thr_pivotroot(__u64 *ctx) { return report_mount(P(1)); }
 
+/*
+ * BPF-21: an overlay on top of another one, which is what the project is. The kernel
+ * then reads and changes files of the project by itself, and none of the hooks above
+ * hears of the names that the agent used. Called for every new mount, when the file
+ * system is there and nothing can use it yet.
+ */
+SEC("lsm/sb_set_mnt_opts") int thr_stacked(__u64 *ctx)
+{
+	struct super_block *sb = (void *)ctx[0];
+	__u64 id;
+
+	if (!current_sandbox(&id) || !has_rules(&id) || BPF_CORE_READ(sb, s_stack_depth) < 2)
+		return 0;
+	report_misc(OP_MOUNT, 0, 0, 0, DECIDED(V_DENY, WHY_STACKED));
+	return refuse();
+}
+
 /* BPF-14 */
-SEC("lsm/bpf") int thr_bpf(__u64 *ctx) { return report_misc(OP_BPF, ctx[0] & 0xffffffff, 0, 0); }
-SEC("lsm/perf_event_open") int thr_perf(__u64 *ctx) { return report_misc(OP_PERF, 0, 0, 0); }
-SEC("lsm/kernel_module_request") int thr_module(__u64 *ctx) { return report_misc(OP_MODULE, 0, 0, (const char *)ctx[0]); }
+SEC("lsm/bpf") int thr_bpf(__u64 *ctx) { return report_misc(OP_BPF, ctx[0] & 0xffffffff, 0, 0, 0); }
+SEC("lsm/perf_event_open") int thr_perf(__u64 *ctx) { return report_misc(OP_PERF, 0, 0, 0, 0); }
+SEC("lsm/kernel_module_request") int thr_module(__u64 *ctx) { return report_misc(OP_MODULE, 0, 0, (const char *)ctx[0], 0); }
 
 /* BPF-10: first connect per destination. */
 static __always_inline int report_net(__u16 family, __u16 port, __u16 protocol,
@@ -596,8 +799,10 @@ static __always_inline int report_net(__u16 family, __u16 port, __u16 protocol,
 			return 0;
 	}
 	e = RESERVE(s, struct thr_net);
-	if (!e)
+	if (!e) {
+		lost(s);
 		return 0;
+	}
 	fill(&e->h, THR_NET, OP_CONNECT, id);
 	if (addr)
 		e->h.flags |= F_DEDUPED;
@@ -619,7 +824,7 @@ static __always_inline int report_net(__u16 family, __u16 port, __u16 protocol,
 		    !bpf_probe_read_kernel(e->path, unix_len, unix_path))
 			e->path_len = unix_len;
 	}
-	bpf_ringbuf_submit(e, NO_WAKEUP);
+	submit(s, e);
 	return 0;
 }
 
@@ -643,17 +848,6 @@ SEC("lsm/socket_connect") int thr_connect(__u64 *ctx)
 		return report_net(family, 0, protocol, 0, sa + 2, salen - 2);
 	}
 	return report_net(family, bpf_ntohs(port), protocol, addr, 0, 0);
-}
-
-/* The answer of an LSM program that says no. A compiler turns `x ? -EPERM : 0`
- * into arithmetic that Linux 6.12 cannot follow, and then the kernel does not
- * load the program. It cannot do that with a value it does not know. */
-static __always_inline int refuse(void)
-{
-	int no;
-
-	asm volatile("%0 = %1" : "=r"(no) : "i"(-EPERM));
-	return no;
 }
 
 /* LCH-17: when a process crashes and core_pattern names a socket, the kernel

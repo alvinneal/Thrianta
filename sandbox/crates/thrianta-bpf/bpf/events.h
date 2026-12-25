@@ -7,7 +7,7 @@
 #ifndef THRIANTA_EVENTS_H
 #define THRIANTA_EVENTS_H
 
-#define THR_ABI 2
+#define THR_ABI 3
 
 enum thr_kind { THR_FILE = 1, THR_FILE2, THR_EXEC, THR_NET, THR_MISC };
 
@@ -18,7 +18,16 @@ enum thr_op {
 	OP_FORK,	/* for the daemon only; not an event of its own */
 };
 
-/* Same bits as Event.flags (spec section 6). */
+/* The lower half has the same bits as Event.flags (spec section 6). Above them are
+ * what was decided, and why. */
+#define DECIDED(verdict, why) ((__u32)(verdict) << 16 | (__u32)(why) << 24)
+enum thr_verdict { V_NOT_DECIDED, V_ALLOW, V_ASK, V_DENY };	/* strictest last */
+enum thr_why {
+	WHY_NONE, WHY_DENY, WHY_READ_ONLY, WHY_SETID, WHY_ABOVE, WHY_ASK, WHY_ABOVE_ASK,
+	WHY_WRITE, WHY_TEMPORARY, WHY_READ, WHY_SHOWN, WHY_NOTHING, WHY_UNKNOWN, WHY_HOST,
+	WHY_EARLY, WHY_STACKED,
+};
+
 #define F_TRUNCATED_PATH (1u << 0)
 #define F_TRUNCATED_ARGV (1u << 1)
 #define F_DEDUPED        (1u << 4)

@@ -9,7 +9,7 @@ use cedar_policy::{
     RestrictedExpression, Schema, ValidationMode, Validator,
 };
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     fmt::Write as _,
     str::FromStr as _,
 };
@@ -38,7 +38,8 @@ pub struct Engine {
 pub struct Policy {
     pub kernel: KernelRules,
     extra_sensitive: Vec<String>,
-    leads: BTreeSet<String>,
+    above_ask: BTreeSet<String>,
+    above_refusal: BTreeSet<String>,
     /// The sandbox and its task.
     entities: Entities,
 }
@@ -131,18 +132,17 @@ fn host_name(rule: &HostRule) -> String {
     }
 }
 
-/// For `deny` and `ask`: with everything in it, however it was written.
+/// For `ask`, `read_only` and `deny`: with everything in it, however it was written.
 fn guarded(rules: &[SandboxPath]) -> Vec<String> {
     let whole =
         |r: &SandboxPath| format!("{}/", encode(r.as_str().as_bytes()).trim_end_matches('/'));
     rules.iter().map(whole).collect()
 }
 
-/// "/a/b/c/" is led to by "/a" and "/a/b". Not by "/", which nobody can move.
-fn leads(grant: &TaskGrant) -> BTreeSet<String> {
-    let (ask, deny) = (guarded(&grant.fs.ask), guarded(&grant.fs.deny));
-    ask.iter()
-        .chain(&deny)
+/// Above "/a/b/c/" are "/a" and "/a/b". Not "/", which nobody can move.
+fn above(rules: &[SandboxPath]) -> BTreeSet<String> {
+    guarded(rules)
+        .iter()
         .flat_map(|rule| places(rule.trim_end_matches('/')))
         .filter_map(|p| p.strip_suffix('/').filter(|p| !p.is_empty()))
         .map(String::from)
@@ -161,13 +161,14 @@ fn task(grant: &TaskGrant) -> Result<Entity> {
         let names: Vec<_> = rules.iter().map(host_name).collect();
         set("HostName", names.iter().map(String::as_str))
     };
-    let (ask, deny) = (guarded(&grant.fs.ask), guarded(&grant.fs.deny));
+    let guarded = |rules: &[SandboxPath]| place(&guarded(rules));
     let exec = &grant.exec;
     let attributes = attributes([
         ("read", place(&listed(&grant.fs.read))?),
         ("write", place(&listed(&grant.fs.write))?),
-        ("ask", place(&ask)?),
-        ("deny", place(&deny)?),
+        ("ask", guarded(&grant.fs.ask)?),
+        ("read_only", guarded(&grant.fs.read_only)?),
+        ("deny", guarded(&grant.fs.deny)?),
         ("hosts", host(&grant.net.allow_hosts)?),
         ("private_hosts", host(&grant.net.allow_private)?),
         ("any_program", flag(exec.mode == ExecMode::Observe)),
@@ -217,10 +218,12 @@ impl Engine {
                 Some(&self.schema),
             )?)
         };
+        let fs = &grant.fs;
         let policy = Policy {
-            kernel: KernelRules::of(grant),
+            kernel: KernelRules::of(grant)?,
             extra_sensitive: grant.commit.extra_sensitive.clone(),
-            leads: leads(grant),
+            above_ask: above(&fs.ask),
+            above_refusal: above(&[&fs.read_only[..], &fs.deny].concat()),
             entities: entities().map_err(|e| PolicyError::Grant(e.to_string()))?,
         };
         check::agree(self, &policy, grant)?;
@@ -243,7 +246,8 @@ impl Engine {
         })
     }
 
-    /// Everything that is asked about a file, or a socket, is about the same.
+    /// Everything that is asked about a file, or a socket, is about the same,
+    /// but for moving a directory.
     pub(crate) fn judge(&self, about: Option<&Located>, request: &Request<'_>) -> Ruling {
         let refused = |rule: &str| Ruling {
             verdict: Verdict::Deny,
@@ -322,10 +326,25 @@ fn action(request: &Request<'_>) -> (&'static str, Vec<(&'static str, bool)>) {
 
 fn resource(policy: &Policy, request: &Request<'_>) -> Result<Entity> {
     match *request {
-        Request::File { path, .. } | Request::Socket { path } => file(policy, path),
+        Request::Socket {
+            path: path @ [0, ..],
+        } => {
+            let name = encode(path);
+            let attributes = attributes([("name", text(name.as_str()))]);
+            let id = uid("AbstractSocket", &name)?;
+            Ok(Entity::new(id, attributes, HashSet::new())?)
+        }
+        Request::File {
+            path,
+            action: FileAction::Rename,
+            directory: true,
+            ..
+        } => file(policy, path, Extent::Content),
+        Request::File { path, .. } | Request::Socket { path } => file(policy, path, Extent::Itself),
         Request::Exec { path } => {
             let writable = within(path, PROJECT) || is_temporary(path);
-            at("Binary", path, [("writable", flag(writable))])
+            let more = [("writable", flag(writable))];
+            at("Binary", path, Extent::Itself, more)
         }
         Request::Connect { ip, port } => {
             let target = HostRule {
@@ -359,7 +378,7 @@ fn resource(policy: &Policy, request: &Request<'_>) -> Result<Entity> {
                 ("mode", number(mode)),
                 ("sensitive", flag(sensitive)),
             ];
-            at("Change", path, more)
+            at("Change", path, Extent::Itself, more)
         }
     }
 }
@@ -368,17 +387,19 @@ fn is_temporary(path: &[u8]) -> bool {
     TEMPORARY.iter().any(|dir| within(path, dir))
 }
 
-fn file(policy: &Policy, path: &[u8]) -> Result<Entity> {
+fn file(policy: &Policy, path: &[u8], extent: Extent) -> Result<Entity> {
     let in_workspace = within(path, PROJECT);
+    let name = encode(path);
     let mut more = attributes([
         ("in_workspace", flag(in_workspace)),
         ("temporary", flag(is_temporary(path))),
-        ("leads", flag(policy.leads.contains(&encode(path)))),
+        ("above_ask", flag(policy.above_ask.contains(&name))),
+        ("above_refusal", flag(policy.above_refusal.contains(&name))),
     ]);
     if let Some(class) = class(policy, path, true) {
         more.insert("sensitive_class".into(), text(class));
     }
-    at("File", path, more)
+    at("File", path, extent, more)
 }
 
 /// CMT-06
@@ -387,10 +408,20 @@ fn class<'a>(policy: &'a Policy, path: &[u8], directory: bool) -> Option<&'a str
     sensitive::kind(below, directory, &policy.extra_sensitive)
 }
 
+/// What a request is about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Extent {
+    /// What has the name.
+    Itself,
+    /// All that is in it.
+    Content,
+}
+
 /// Something at a path, with the places that it is in.
 fn at<S: Into<String>>(
     kind: &str,
     path: &[u8],
+    extent: Extent,
     more: impl IntoIterator<Item = (S, RestrictedExpression)>,
 ) -> Result<Entity> {
     if !is_normal(path) {
@@ -400,6 +431,8 @@ fn at<S: Into<String>>(
     // Also "/a/b/" for "/a/b", as a rule for a directory covers that itself.
     let whole = format!("{}/", path.trim_end_matches('/'));
     let parents = places(&path).chain([whole.as_str()]);
+    // "/a/b" is no place that what is in it is in.
+    let parents = parents.filter(|p| extent == Extent::Itself || p.ends_with('/'));
     let parents = parents.map(|p| uid("Place", p)).collect::<Result<_>>()?;
     let mut attributes = attributes([("path", text(path.as_str()))]);
     attributes.extend(more.into_iter().map(|(name, value)| (name.into(), value)));
