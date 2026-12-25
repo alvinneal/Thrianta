@@ -7,8 +7,8 @@ Decisions and open questions: `docs/DECISIONS.md`.
 **Status: phase 2 of 6 (isolate).** An agent runs in a sandbox that shows it one
 project and the programs of the system, and nothing else of the machine. It
 reaches only the hosts that a grant names. Phase 3 (enforce) has begun: the
-rules of a grant for files, `[fs]`, are enforced by the kernel. Those for
-programs, `[exec]`, are checked for mistakes, but **not enforced yet**. So far
+kernel enforces the rules of a grant for files, `[fs]`, and programs, `[exec]`,
+and refuses connections past the proxy. Questions (`ask`) are not built yet. So far
 this has only ever run in the test VMs. Do not install it by hand on a machine
 you care about (`docs/DECISIONS.md`, Q10).
 
@@ -87,6 +87,20 @@ Questions cannot be answered yet, so until then `ask` refuses. What was refused 
 the log, with the rule. A directory with a protected file in it cannot be renamed, or
 the file would lose its protection. Nothing can be made setuid.
 
+Which programs it may start. Without this, all that it can see:
+
+    [exec]
+    mode = "allowlist"
+    allow = ["/usr/bin/git", "/usr/bin/node"]   # the agent itself has to be in it
+    allow_workspace = true                      # also programs that it makes or downloads
+
+The files count, not the names: a copy of `git` is another program, and a link to
+`git` is `git`. Some systems have many commands in one file, as Ubuntu has `env`,
+`id` and about 100 others, so listing one of them lists them all. A script needs its interpreter in the list, too. A listed program in
+the project must be one that the agent cannot change, for example by `read_only`.
+**The list does not limit what a listed program does.** A shell, `node` or `python`
+runs any code it is given, and most others can be made to load some (`LD_PRELOAD`).
+
 Your settings and logins are not in the sandbox either, so an agent needs its
 key from a variable, and `git commit` a name:
 
@@ -138,6 +152,7 @@ Debian and Arch systems. The agent cannot
 - see or signal other programs, or trace the first process of the sandbox;
 - type into your terminal, or read or fill your clipboard. Of the questions that
   a terminal answers, three pass: cursor position, abilities, and colours;
+- start a program that is not in the list, if the grant has one;
 - gain privileges, mount, load kernel code, or use the kernel interfaces that
   attackers prefer (`io_uring`, `bpf`, user namespaces, keys, unusual sockets);
 - fill your disk, or make your system read what is in a crashed program;

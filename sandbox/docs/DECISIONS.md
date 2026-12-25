@@ -1156,7 +1156,7 @@ can mount an overlay of its own with `/workspace` as the lower layer, and **read
 
 ## 2026-12-25 `make vm-test` and `make system-test` wait for memory
 Started all at once, the VMs made a machine with 15 GB swap, and tests that measure time failed.
-Both now start only as many as there is memory for, and leave 1.5 GB for the user's programs.
+Both now start only as many as there is memory for, and leave 3 GB for the user's programs.
 If memory runs out in spite of that, the kernel ends a container of `vm/box` first, and not the
 user's programs (`--oom-score-adj`): before this, it ended a browser and a music player. No limit
 or time in a test was changed.
@@ -1213,3 +1213,62 @@ under load, and after the same tests as before. It was not the memory limit: the
 reason in the log, so that the next time explains itself.
 - The test also counted too many processes at times: `pids.current` contains, for a moment, a
   process that the kernel is just refusing. It now counts the processes that exist.
+
+## 2026-12-25 Phase 3, step 3: programs, connections, mounts, ptrace and bpf (BPF-09 to BPF-12, BPF-14)
+**Programs**
+- The list is in the same map as the rules for files, so both change in one step (BPF-03).
+- What counts is the file. A copy of an allowed program is another file, and is refused where the
+  grant does not allow the agent's own programs. A script and its interpreter are both checked by
+  the kernel. So is `ld.so`, when it is started by itself to run something else.
+- **btrfs:** `stat` reports a device number there that the kernel's programs never see. The daemon
+  therefore asks the kernel, with a small BPF program that is attached to nothing and runs on
+  request (`thr_identify`). libbpf-rs can run only a program that it has just loaded, not one that
+  was kept from before a restart, so `thrianta-sys` has a wrapper for that one system call.
+- **A hole, found while writing the tests, and closed:** numbers of files repeat. Every btrfs
+  subvolume counts its files on its own, and the project's overlay shows files of two of them under
+  one device number. An agent that made files until one had the number of a listed program in the
+  project could have started it. On ext4 the same can happen with the number of a deleted file. So
+  in the project, a listed program counts only where the agent cannot change files. The test
+  reaches the same number five times (E45).
+- A grant that lists a program in the project which the agent may change is refused, unless
+  `allow_workspace` is set. What is listed is the file, so new content would be allowed as well.
+- The launcher opens the listed programs inside the new root. In the project, it follows no link out
+  of it, as an earlier agent could have made the link. A program that is missing gets a message.
+- If one file has many names, listing one name allows all of them. This is so with busybox, and on
+  Ubuntu 26.04 with more than 100 basic commands: whoever lists `/usr/bin/env` there also lists `id`.
+- Listing the loader allows everything, as it starts any program it is given. Debian has it as
+  `/usr/bin/ld.so`.
+- **A list does not limit what a listed program does.** Interpreters run any code, and
+  `LD_PRELOAD` loads code into most other programs. The README says so. To stop the second, the
+  kernel would have to refuse mapping the agent's files as code, which also breaks compiled
+  modules of Python and Node. Not planned.
+
+**Connections**
+- The agent's network has only a loopback, so these rules are a second lock. They look at the
+  network as well: it has to belong to a user namespace of the sandbox. A socket of the host, should
+  the agent ever get one, reaches nothing.
+- `lsm/unix_stream_connect` is new: only there is it known whose socket it is. A Unix socket has to
+  be made in the same sandbox. This does not depend on its name or on how it can be seen. When
+  phase 4 adds the daemon's intent socket, that needs an exception.
+- Sockets of the machine were out of reach before, too: directories are shown as overlays, where
+  sockets lead nowhere, and the launcher shows no socket files.
+- `0.0.0.0` and `::` are refused as addresses to connect to, and allowed to bind to (D8).
+- Refusals are recorded each time, others once for each destination.
+
+**The rest**
+- Mounts: with `nested_userns` only in a mount namespace that the agent made. That is recognised by
+  the user namespace that it belongs to. The sandbox's own is at level 1.
+- `ptrace` of a process outside, `bpf`, `perf_event_open` and requests for kernel modules are
+  refused whatever the grant says. The launcher's own mounts may load a module (overlay).
+- **E44 tests the rules without any other wall:** root of the machine, with every capability, in its
+  own namespaces and without a system call filter, only in the cgroup of a sandbox.
+- POL-07 now asks the kernel about programs and connections as well.
+
+## 2026-12-25 Directories that a killed launcher left were not always removed (LCH-08)
+Found by `lch_killed_at_any_moment`, once, on Ubuntu. A launcher that was killed right after it had
+made its directory left it without the folder for changes. Later starts took that for "perhaps there
+are changes", and never removed it. The same could happen while one was being removed.
+- A directory is now called `new-…` until its sandbox has an id, and again before it is emptied.
+  Under that name, nothing in it is worth keeping, so the next start removes it.
+- The moments in which it has no lock are guarded by a lock on the directory of all sandboxes. So one
+  start cannot take away what another is just making. A unit test does both with 8 threads.
