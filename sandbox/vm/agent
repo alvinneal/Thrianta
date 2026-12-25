@@ -14,6 +14,7 @@
 # image, a container's settings or a file on disk.
 set -eu
 cd "$(dirname "$0")/.."
+. vm/limits
 agent=claude mode=--real how=
 for a in "$@"; do
   case $a in
@@ -23,7 +24,7 @@ for a in "$@"; do
     *) echo "usage: vm/agent [--fake|--local] [claude|codex] [--interactive]" >&2; exit 2 ;;
   esac
 done
-podman image exists localhost/thrianta-sbx-dev:agents || podman build -t thrianta-sbx-dev:agents -f vm/Containerfile.agents vm
+podman image exists localhost/thrianta-sbx-dev:agents || podman build $limits -t thrianta-sbx-dev:agents -f vm/Containerfile.agents vm
 if [ $mode = --fake ]; then
   key=fake-key-for-the-fake-api net=--network=none guestnet=
 elif [ $mode = --local ]; then
@@ -43,7 +44,7 @@ fi
 vm/build
 # printf is built into the shell, so the key is in no process's arguments.
 # shellcheck disable=SC2086
-printf '%s' "$key" | podman run --rm -i --init --device /dev/kvm $net \
+printf '%s' "$key" | podman run $limits --rm -i --init --device /dev/kvm $net \
   --cap-drop=all --security-opt=no-new-privileges --pids-limit=2048 --memory=6g --cpus=4 \
   --tmpfs /key:size=1m,mode=0700 -v "$PWD:/src:ro,z" -v thrianta-sbx-target-static:/static:ro,z \
   localhost/thrianta-sbx-dev:agents sh -c '

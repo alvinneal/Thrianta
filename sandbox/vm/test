@@ -6,15 +6,14 @@ cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- fedora ubuntu k61 nolsm
 vm/build || exit 1
 logs=$(mktemp -d) || exit 1
-# On a big machine, two VMs per kernel with half of the tests each.
-parts=1/1
-[ "$(nproc)" -lt 12 ] || parts="1/2 2/2"
-# Each VM has two processors and needs up to 1.5 GB. A machine that has to swap
-# makes the tests fail that measure time, so the other VMs wait. 3 GB stay free
-# for the user's programs.
-free=$((($(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo) - 3000000) / 1500000))
+# Two VMs per kernel, with half of the tests each.
+parts="1/2 2/2"
+# Each VM has two processors and needs up to 1.5 GB. A machine without memory
+# makes the tests fail that measure time, so the other VMs wait.
+. vm/limits
+ended=$(ended_at_limit)
 at_once=$(($(nproc) / 2))
-[ "$free" -ge "$at_once" ] || at_once=$free
+[ $((room_mb / 1500)) -ge "$at_once" ] || at_once=$((room_mb / 1500))
 [ "$at_once" -ge 1 ] || at_once=1
 for i in "$@"; do
   image=$i opt=
@@ -25,6 +24,7 @@ for i in "$@"; do
 done | xargs -P "$at_once" -L 1 sh -c '
   log=$1 image=$2; shift 2
   THR_TTY=1 THR_CPUS=2 timeout 600 vm/box "$image" sh vm/guest.sh "$@" </dev/null >"$log" 2>&1
+  [ $? != 124 ] || echo "The time was up: this VM was ended after 600 s." >>"$log"
   exit 0' vm
 bad=0
 for i in "$@"; do
@@ -35,4 +35,5 @@ for i in "$@"; do
   done
 done
 rm -rf "$logs"
+[ "$(ended_at_limit)" = "$ended" ] || echo "===== The kernel ended programs at the limit of $room_mb MB (vm/limits). That is no failure of a test."
 exit $bad

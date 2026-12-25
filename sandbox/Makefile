@@ -9,11 +9,8 @@ BOX   := vm/box fedora
 check: fmt clippy test deny audit vm-test system-test fuzz-smoke
 
 images:
-	podman build -t thrianta-sbx-dev:static -f vm/Containerfile.static vm
-	podman build -t thrianta-sbx-dev:fedora -f vm/Containerfile.fedora vm
-	podman build -t thrianta-sbx-dev:ubuntu -f vm/Containerfile.ubuntu vm
-	podman build -t thrianta-sbx-dev:k61 -f vm/Containerfile.k61 vm
-	podman build -t thrianta-sbx-dev:system -f vm/Containerfile.system vm
+	. vm/limits && for i in static fedora ubuntu k61 system; do \
+	  podman build $$limits -t thrianta-sbx-dev:$$i -f vm/Containerfile.$$i vm || exit 1; done
 
 fetch:
 	THR_NET=1 $(BOX) sh -c 'cargo fetch --locked && cargo fetch --locked --manifest-path fuzz/Cargo.toml'
@@ -43,6 +40,7 @@ vm-test:
 	vm/test $(IMAGES)
 
 # Complete systems with systemd: Fedora (SELinux), Ubuntu (AppArmor), Debian, Arch.
+# In CI or on a desktop, not on a laptop.
 system-test:
 	vm/system
 

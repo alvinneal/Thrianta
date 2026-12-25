@@ -4,8 +4,9 @@
 #   vm/overhead [WORKLOAD...]     files, build, npm; needs the image of vm/agent
 set -eu
 cd "$(dirname "$0")/.."
+. vm/limits
 [ $# -gt 0 ] || set -- files build npm
-podman image exists localhost/thrianta-sbx-dev:agents || podman build -t thrianta-sbx-dev:agents -f vm/Containerfile.agents vm
+podman image exists localhost/thrianta-sbx-dev:agents || podman build $limits -t thrianta-sbx-dev:agents -f vm/Containerfile.agents vm
 vm/build
 logs=$(mktemp -d)
 for w in "$@"; do
