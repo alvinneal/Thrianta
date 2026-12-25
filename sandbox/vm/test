@@ -9,15 +9,23 @@ logs=$(mktemp -d) || exit 1
 # On a big machine, two VMs per kernel with half of the tests each.
 parts=1/1
 [ "$(nproc)" -lt 12 ] || parts="1/2 2/2"
+# Each VM has two processors and needs up to 1.5 GB. A machine that has to swap
+# makes the tests fail that measure time, so the other VMs wait. 1.5 GB stay free
+# for the user's programs.
+free=$((($(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo) - 1500000) / 1500000))
+at_once=$(($(nproc) / 2))
+[ "$free" -ge "$at_once" ] || at_once=$free
+[ "$at_once" -ge 1 ] || at_once=1
 for i in "$@"; do
   image=$i opt=
   [ "$i" != nolsm ] || { image=fedora opt=--nolsm; }
   for part in $parts; do
-    # shellcheck disable=SC2086
-    THR_TTY=1 THR_CPUS=2 timeout 600 vm/box "$image" sh vm/guest.sh $opt --part "$part" </dev/null >"$logs/$i-${part%/*}" 2>&1 &
+    echo "$logs/$i-${part%/*} $image $opt --part $part"
   done
-done
-wait
+done | xargs -P "$at_once" -L 1 sh -c '
+  log=$1 image=$2; shift 2
+  THR_TTY=1 THR_CPUS=2 timeout 600 vm/box "$image" sh vm/guest.sh "$@" </dev/null >"$log" 2>&1
+  exit 0' vm
 bad=0
 for i in "$@"; do
   for part in $parts; do

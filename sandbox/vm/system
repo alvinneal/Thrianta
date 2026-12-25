@@ -10,13 +10,16 @@ cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- fedora ubuntu debian arch
 vm/build || exit 1
 logs=$(mktemp -d) || exit 1
-for os in "$@"; do
+# Each needs up to 2 GB. A machine that has to swap makes the checks fail that
+# measure time, so the others wait.
+at_once=$((($(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo) - 1500000) / 2000000))
+[ "$at_once" -ge 1 ] || at_once=1
+printf '%s\n' "$@" | logs=$logs xargs -P "$at_once" -I OS sh -c '
   timeout 400 podman run --rm --init --device /dev/kvm --network=none \
     --cap-drop=all --security-opt=no-new-privileges --pids-limit=512 --memory=3g --cpus=3 --env THR_STEPS \
     -v "$PWD:/src:ro,z" -v thrianta-sbx-target-static:/static:ro,z \
-    localhost/thrianta-sbx-dev:system sh vm/system-boot.sh "$os" </dev/null >"$logs/$os" 2>&1 &
-done
-wait
+    localhost/thrianta-sbx-dev:system sh vm/system-boot.sh "$1" </dev/null >"$logs/$1" 2>&1
+  exit 0' vm OS
 bad=0
 for os in "$@"; do
   echo "===== $os"; cat "$logs/$os"

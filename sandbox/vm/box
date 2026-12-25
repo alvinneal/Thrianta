@@ -4,6 +4,8 @@
 # The container has no capabilities, sees the sources read-only and has no
 # network. THR_NET=1 allows network (downloads only); THR_RW=1 makes the
 # sources writable (formatting and lock file updates only).
+# If the machine runs out of memory, the kernel ends this first, and not what the
+# user has open.
 # /static/out holds what vm/build made.
 set -eu
 cd "$(dirname "$0")/.."
@@ -15,6 +17,6 @@ net=--network=none; [ "${THR_NET:-0}" = 1 ] && net=
 tty=; [ "${THR_TTY:-0}" = 1 ] && tty=-t
 # shellcheck disable=SC2086
 exec podman run --rm --init $tty $kvm $net \
-  --cap-drop=all --security-opt=no-new-privileges --pids-limit=2048 --memory=6g --cpus="${THR_CPUS:-8}" \
+  --cap-drop=all --security-opt=no-new-privileges --pids-limit=2048 --memory=6g --oom-score-adj=1000 --cpus="${THR_CPUS:-8}" \
   -v "$PWD:/src:$mode,z" -v thrianta-sbx-cargo:/cargo:z -v "thrianta-sbx-target-$vol:/target:z" -v thrianta-sbx-target-static:/static:ro,z \
   "localhost/thrianta-sbx-dev:$image" "$@"
