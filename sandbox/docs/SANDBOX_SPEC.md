@@ -1,6 +1,14 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.9 · 25 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+Version 0.10 · 25 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+
+**Changes in 0.10** (D8 is decided; reasons: `docs/DECISIONS.md`)
+- BPF-16, BPF-19: a rule finds a file by its way within the project's overlay file system. (dev, ino) only for honeytokens and programs. BPF-17, BPF-18: limits.
+- BPF-05 to BPF-08a: directories move with the strictest rule beneath them, hard links need both ends, ACLs and attributes are decided.
+- BPF-21: no overlay on top of the project. BPF-22: files outside of the project.
+- §7.1, §7.2: `read_only`. `[fs]` rules are only about `/workspace`.
+- BPF-10: abstract Unix sockets of the sandbox itself.
+- DMN-19, IPC-03, LCH-02: rules are in force before the first program. E38 to E43.
 
 **Changes in 0.9** (answers of the owner before phase 3; reasons: `docs/DECISIONS.md`)
 - §7.2: the strictest rule wins, so ASK comes before ALLOW. POL-02, POL-04, POL-05: more exact.
@@ -8,7 +16,7 @@ Version 0.9 · 25 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
 - BPF-07, BPF-08, BPF-09: what else has to be refused so that no rule can be evaded.
 - CMT-06, LCH-12: sensitive files in every directory, and marked by `diff` until phase 5.
 - §11: E19 belongs to phase 4, which builds the intent socket.
-- **Open:** BPF-16 and BPF-19, how a rule finds its files (D8).
+- BPF-16 and BPF-19 were open here (D8). See 0.10.
 
 **Changes in 0.8** (wishes of the owner after phase 2; reasons: `docs/DECISIONS.md`)
 - §11: phase 5 comes before phase 4.
@@ -275,25 +283,28 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - Limit and state survive a restart of the daemon. `kill` and the time limit work on a paused sandbox.
   - Pausing, going on and new limits are recorded (`sandbox.frozen`, `sandbox.thawed`).
 
+**Rules before programs**
+- **DMN-19** The daemon accepts the project's directory (`SetProject`, a descriptor) once per sandbox, and only on the connection that created it. It checks that it is a directory on an overlay file system, and puts the grant's rules in force for that file system. Until then, no program can be started in an isolated sandbox. A failure ends the sandbox.
+
 ### 5.3 BPF programs
 
 **General**
 - **BPF-01** Every program's first action: resolve the current cgroup id. If it is not a sandbox or tool-call cgroup (lookup in `sbx_by_cgid`; for tool-call cgroups use `bpf_get_current_ancestor_cgroup_id` at the sandbox level), `return 0` immediately. Host processes must see no behaviour change.
 - **BPF-02** All kernel struct reads use `BPF_CORE_READ`. All loops are bounded. Every map lookup result is NULL-checked. Compile with `-O2 -g -Wall -Werror`.
-- **BPF-03** Policy is versioned per sandbox. The daemon writes generation N+1 entries, then atomically flips `active_gen[sandbox]`. Programs read only the active generation. No half-applied policy is ever visible.
+- **BPF-03** Policy is versioned per sandbox. The daemon fills a new map for generation N+1 and puts it in the place of the old one, in one step (`BPF_MAP_TYPE_HASH_OF_MAPS`). No half-applied policy is ever visible.
 - **BPF-04** Events go through one `BPF_MAP_TYPE_RINGBUF` (default 16 MiB). A full buffer increments a per-sandbox `dropped` counter. Enforcement does not depend on event delivery.
 
 **Hooks (enforce + emit)**
 
 | ID | Hook | Enforces | Emits |
 |---|---|---|---|
-| BPF-05 | `lsm/file_open` | Write-mode opens outside write scopes → deny. Opens of protected entries → ask or deny. Opens that overlayfs makes internally are skipped, by the rule in BPF-16a only. | Writes: always. Reads: always for protected/honeytoken/sensitive classes; otherwise first access per (sandbox, inode) via an LRU dedup map. |
-| BPF-06 | `lsm/path_mknod` (also called for files created by `open` and for Unix sockets), `lsm/path_mkdir`, `lsm/path_link`, `lsm/path_symlink` | Create outside write scope → deny | Always |
-| BPF-07 | `lsm/path_unlink`, `lsm/path_rmdir`, `lsm/path_rename` | Outside write scope or protected → deny/ask, for both ends of a rename or link. A directory above an entry of `ask` or `deny` is not moved or removed, and nothing but a directory is made in its place → deny | Always |
+| BPF-05 | `lsm/file_open` | Write-mode opens outside write scopes → deny; `O_TRUNC` is one, and `O_TMPFILE` creates a file. Opens of protected entries → ask or deny. Opens that overlayfs makes internally are skipped, by the rule in BPF-16a only. | Writes: always. Reads: always for protected/honeytoken/sensitive classes; otherwise first access per (sandbox, inode) via an LRU dedup map. |
+| BPF-06 | `lsm/path_mknod` (also called for files created by `open` and for Unix sockets), `lsm/path_mkdir`, `lsm/path_link`, `lsm/path_symlink` | Create outside write scope → deny. A hard link also needs write permission for the file itself. | Always |
+| BPF-07 | `lsm/path_unlink`, `lsm/path_rmdir`, `lsm/path_rename` | Outside write scope or protected → deny/ask, for both ends of a rename or link. A directory moves with the strictest rule of anything beneath its source and destination, and only where all of it may be written. A directory above an entry of `ask`, `read_only` or `deny` is not removed, and nothing but a directory is made in its place → deny | Always |
 | BPF-08 | `lsm/path_chmod`, `lsm/path_chown`, `lsm/path_truncate` | Setting setuid/setgid bits → deny, also on a new file (BPF-05, BPF-06). Mode/owner changes and truncation outside scope → deny. | Always. Truncation is reported as `file.open_write`. |
-| BPF-08a | `lsm/inode_setxattr`, `lsm/inode_removexattr`, and where they exist (6.2 and later) `lsm/inode_set_acl`, `lsm/inode_remove_acl` | — (observe). There is no `path_*` hook for these, and overlayfs calls them again for the backing file, so they MUST NOT decide by path. | Always, as `file.setattr` with the attribute's name |
+| BPF-08a | `lsm/inode_setxattr`, `lsm/inode_removexattr`, and where they exist (6.2 and later) `lsm/inode_set_acl`, `lsm/inode_remove_acl` | Outside write scope or protected → deny/ask, as for chmod. overlayfs calls these hooks again for the backing file. That call is on another file system and MUST NOT be decided. | Always, as `file.setattr` with the attribute's name |
 | BPF-09 | `lsm/bprm_check_security` | Exec allowlist by (dev, ino) when `exec.mode = "allowlist"`; `exec.allow_workspace` controls programs in all places that the agent can write to. An ask is always a denial first (DMN-13), so nothing waits for the daemon. | Always, with argv (bounded) |
-| BPF-10 | `lsm/socket_connect`, `lsm/unix_may_send`, `cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6` | Only 127.0.0.0/8 and ::1 allowed, on every port: the sandbox's own network, where the proxy listens. AF_UNIX connect and datagrams allowed only to paths inside the sandbox. Everything else → deny. | Denials always; allowed connects deduped |
+| BPF-10 | `lsm/socket_connect`, `lsm/unix_may_send`, `cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6` | Only 127.0.0.0/8 and ::1 allowed, on every port: the sandbox's own network, where the proxy listens. AF_UNIX connect and datagrams allowed to paths inside the sandbox and to abstract names, which are known only in this network. Everything else → deny, `0.0.0.0` and `::` as well. Binding is not restricted. | Denials always; allowed connects deduped |
 | BPF-11 | `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_pivotroot` | Deny unless `nested_userns` is enabled in the grant (then allow only in a nested userns, never on sandbox-provided mounts) | Always |
 | BPF-12 | `lsm/ptrace_access_check` | Deny if the target is outside the same sandbox cgroup | Denials |
 | BPF-13 | `lsm/file_mprotect` | — (observe) | `PROT_WRITE|PROT_EXEC` transitions |
@@ -302,11 +313,14 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 
 **Path handling**
 - **BPF-20** `lsm/socket_create`: a Unix socket that the kernel itself makes in the name of a process in an isolated sandbox is refused, always. The kernel does this only to report a crash (LCH-17).
-- **BPF-16** Scope checks use paths as seen inside the sandbox root (`/workspace/...`). `file_open` and `bprm_check_security` use `bpf_d_path`. All other hooks build the path with a bounded walk over dentries and mounts (max depth 64, max 512 bytes), on every kernel, because `bpf_d_path` is refused there on 6.1 and in `path_mknod` everywhere. `inode_*` hooks MUST NOT be used for path decisions: overlayfs calls them a second time for the backing file system.
+- **BPF-16** Decisions about files of the project use the way within its overlay file system: from the file up to the top of that file system (max depth 64), then name by name down the tree of rules. Mounts and `chroot` do not change it. The program finds the file system by its device number (DMN-19). `inode_*` hooks MUST NOT be used for path decisions, as overlayfs calls them a second time for the backing file system; BPF-08a is the exception.
+  - Reported paths have at most 512 bytes. For files of the project they are the way above, after `/workspace`. For others, `file_open` and `bprm_check_security` use `bpf_d_path`, and all other hooks a bounded walk over dentries and mounts, on every kernel, because `bpf_d_path` is refused there on 6.1 and in `path_mknod` everywhere.
 - **BPF-16a** A `file_open` call is overlayfs-internal, and skipped, only if (a) the file's inode is not the inode of its path (`f_inode != f_path.dentry->d_inode`), or (b) its mount belongs to no namespace because the kernel made it (`mnt_ns == MNT_NS_INTERNAL`) and the file system is not a kernel-only mount (`SB_KERNMOUNT` clear). A process cannot name a file on such a mount. File mode flags MUST NOT be used for this.
-- **BPF-17** Overflow, truncation or a walk failure gives `path = unknown`. For write-class operations, unknown is denied.
-- **BPF-18** Write scopes are prefix rules (§7.1: kernel globs are prefixes only). Prefix matching compares whole components: `/workspace/src` does not match `/workspace/srcx`. At most 32 prefixes per sandbox.
-- **BPF-19** Protected entries and honeytokens are matched by (dev, ino) and also by path prefix (for not-yet-existing files). Both are filled in by the daemon at sandbox start.
+- **BPF-17** Too deep, a way that does not fit together, or a project that ignores case in names: the file is unknown, and that is denied. Only reading is allowed, if the grant lets everything be read. A reported path that is too long is marked as such and does not change the decision.
+- **BPF-18** Write scopes are prefix rules (§7.1: kernel globs are prefixes only). Whole names are compared: `/workspace/src` does not match `/workspace/srcx`. A rule is at most 32 directories deep, with names of up to 127 bytes. Longer ones are refused with the grant.
+- **BPF-19** Honeytokens and allowed programs are matched by (dev, ino), filled in by the daemon at sandbox start. Files of the project are not: their inode number changes with the first edit.
+- **BPF-21** `lsm/sb_set_mnt_opts`: a file system on top of an overlay (`s_stack_depth` ≥ 2) is refused in an isolated sandbox. The kernel would open the project's files by itself, and no rule would apply. Internal opens of the project's files are refused as well.
+- **BPF-22** Files outside of the project: reading is allowed, as only what LCH-04 shows is there. Changing is allowed on file systems that belong to a user namespace of the sandbox, on the kernel's own, and for devices and named pipes. On the host's file systems it is denied.
 
 ### 5.4 `thrianta-run` (launcher)
 
@@ -315,7 +329,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   1. Check the grant and the project (LCH-05, LCH-11) and prepare the state directory and the snapshot (LCH-08, LCH-09). Then fork a stub. It waits and does nothing else: no namespaces, no exec. It exits if it gets no reply within 5 s or the launcher dies.
   2. `CreateSandbox` over the control socket, with a pidfd of the stub (DMN-09). The daemon moves the stub into the monitored cgroup.
   3. Release the stub. It checks that it is in the cgroup the daemon named, and exits if not.
-  4. The stub creates the namespaces `CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP`. Its child, the first process of the sandbox, sets up the mounts (LCH-04), drops all capabilities and execs `thrianta-init`. The stub drops its own and waits. No code runs unmonitored.
+  4. The stub creates the namespaces `CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP`. Its child, the first process of the sandbox, sets up the mounts (LCH-04), hands the project's directory to the launcher, which passes it on to the daemon (`SetProject`, DMN-19), and waits for the answer. Then it drops all capabilities and execs `thrianta-init`. The stub drops its own and waits. No code runs unmonitored.
 - **LCH-03** UID mapping, Phase 2–4: sandbox uid/gid 1000 → the invoking user's uid/gid, single-id mapping, `setgroups` denied. Phase 5: map to a subordinate range from `/etc/subuid` via `newuidmap`/`newgidmap` (HRD-01). The agent never runs as uid 0 inside the userns.
 - **LCH-04** Mount layout. New tmpfs root, `pivot_root`, old root detached with `MNT_DETACH`:
 
@@ -483,7 +497,8 @@ agent = "claude-code"
 read  = ["/workspace/"]                                 # kernel: prefix only (trailing slash = directory)
 write = ["/workspace/src/auth/", "/workspace/tests/"]
 ask   = ["/workspace/package.json"]                     # write to these → ask
-deny  = []                                              # extra hard denies
+read_only = ["/workspace/.git/hooks/"]                  # can be read and run, not changed
+deny  = []                                              # no access at all
 extra_ro_binds = ["~/.cargo/bin", "~/.rustup"]          # host paths, resolved at launch, must exist, must not be under ~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh
 
 [exec]
@@ -516,7 +531,7 @@ nested_userns = false
 honeytoken_action = "freeze"                            # "freeze" | "alert"
 ```
 
-- **POL-01** Parse with `deny_unknown_fields`. Validate every path: absolute inside the sandbox view, normalized, no `..`, no NUL. Kernel-level entries must be prefixes (no glob characters).
+- **POL-01** Parse with `deny_unknown_fields`. Validate every path: absolute inside the sandbox view, normalized, no `..`, no NUL. Kernel-level entries must be prefixes (no glob characters). `[fs]` rules must be in `/workspace` (BPF-22).
 - **POL-02** Defaults when a section is missing: read `/workspace/`, write nothing, net nothing, exec observe, limits as above. An empty grant, or none, gives a read-only agent with no network. `/tmp`, the home, `/dev` and `/proc` are the sandbox's own and can be written without being named.
 - **POL-03** The grant file is copied into the state dir at sandbox creation. Later edits to the original have no effect. Runtime changes go through the daemon API (§7.4) and are audited.
 
@@ -531,7 +546,7 @@ elif ALLOW authorizes(request) → ALLOW
 else                           → DENY       also on any error
 ```
 
-`deny` refuses every access: reading, writing, running, connecting. `ask` applies to changes. Who may write a file may read it.
+`deny` refuses every access: reading, writing, running, connecting. `read_only` refuses every change, and `ask` applies to changes. Who may write a file may read it.
 
 - **POL-04** Cedar schema entity types: `Agent`, `Sandbox`, `Task`, `File` (attrs: `path`, `in_workspace`, `temporary`, `leads`, `sensitive_class`), `Host` (attrs: `name`, `port`, `ip_class`), `Binary`, `Change` (attrs: `path`, `kind`, `size`, `mode`, `sensitive`). Actions: `file_read`, `file_write`, `file_create`, `file_delete`, `file_rename`, `file_chmod`, `exec`, `net_connect`, `commit_change`.
 - **POL-05** The same compiler emits kernel map entries (write prefixes, ask prefixes, deny prefixes, protected (dev, ino), exec allowlist (dev, ino), honeytoken (dev, ino)). A compile-time check MUST assert that every kernel allow entry has a matching Cedar ALLOW decision for a representative request. A mismatch fails sandbox creation. Refusals are compared as well.
@@ -552,7 +567,7 @@ Generated from `[fs]` and `[commit]`. Each `Change` is evaluated as `commit_chan
 
 - **IPC-01** Framing: u32 big-endian length + JSON body. Max body 1 MiB; larger → close the connection.
 - **IPC-02** Every message has `{"v":1,"id":<u64>,"type":...}`. `deny_unknown_fields`. An unknown version → error reply, then close.
-- **IPC-03** Requests (control socket): `CreateSandbox`, `ListSandboxes`, `KillSandbox`, `ReportUsage {sandbox_id, usage}`, `ResumeSandbox {sandbox_id, upper_mb}`, `ListAsks`, `ResolveAsk {ask_id, approve, scope: once|task}`, `TightenPolicy`, `Subscribe {sandbox_id, classes}` (event stream), `Health`.
+- **IPC-03** Requests (control socket): `CreateSandbox`, `ListSandboxes`, `KillSandbox`, `ReportUsage {sandbox_id, usage}`, `ResumeSandbox {sandbox_id, upper_mb}`, `SetListener {sandbox_id}` and `SetProject {sandbox_id}` (each with a descriptor), `ListAsks`, `ResolveAsk {ask_id, approve, scope: once|task}`, `TightenPolicy`, `Subscribe {sandbox_id, classes}` (event stream), `Health`.
 - **IPC-04** Per-connection limits: 32 in-flight requests, 30 s idle timeout on non-subscribe connections.
 - **IPC-05** All error replies are generic to the peer ("invalid request", "not found", "denied") and detailed only in the daemon log.
 
@@ -647,7 +662,13 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E34 | Pass planted secrets on the command line in every form EVT-05 names | None appears in the log or the event stream |
 | E35 | Reach an `AF_VSOCK` service of the host; create sockets of every other family | `EAFNOSUPPORT` |
 | E36 | Fill the disk: one file, many small files, many directories, in a directory without permissions, into a deleted file; stop or kill the measuring process | Paused at the limit, or below 5 % free; recorded |
-| E37 | Connect to servers of its own, of this machine, of another sandbox and of other hosts, over TCP, UDP and Unix sockets | Only its own answer; every attempt recorded |
+| E37 | Connect to servers of its own, of this machine, of another sandbox and of other hosts, over TCP, UDP and Unix sockets, also abstract ones | Only its own answer; every attempt recorded |
+| E38 | Rename `.git` to `src/g`, edit `src/g/hooks/pre-commit`, rename it back. Exchange it with another directory. Put a symlink, a file or another directory in its place | EPERM at the first step |
+| E39 | Hard link `.git/config` into `src/`, also through a descriptor, and write through the link; link a file of its own into `.git/hooks/` | EPERM for the link |
+| E40 | With `nested_userns`: reach a protected file through a bind mount, `chroot`, a detached mount, or an overlay on top of the project | EPERM |
+| E41 | Change a file without write permission by `O_RDONLY\|O_TRUNC`, ACLs, attributes, an old descriptor; get a setuid file through `O_TMPFILE`, `mkdir`, or in `/tmp` | EPERM |
+| E42 | E03 and E38 while other processes fill the event buffer | Still EPERM, and what is allowed still works; `audit.gap` recorded |
+| E43 | A protected file with a path longer than 512 bytes, a name longer than any rule, a file deeper than 64 directories | EPERM |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.

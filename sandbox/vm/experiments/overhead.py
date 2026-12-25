@@ -1,9 +1,10 @@
 """PRF-01, PRF-02: wall clock of three workloads
-  bare       no Thrianta programs loaded
+  bare       no Thrianta programs loaded, in a cgroup as systemd makes it
+  uncounted  the same in the root cgroup, as nothing runs on a complete system
   host       programs loaded and a sandbox alive, workload outside of it
   observed   workload started with `run --no-isolate`
   sandboxed  workload started with `run`, from the start of the sandbox to its end
-For "files", two more split the cost: "overlay" is an overlay like the sandbox's,
+Two more, not for "build", split the cost: "overlay" is an overlay like the sandbox's,
 with nothing else of it, and "both" is that, observed. Then the kernel's own count
 of the time in each BPF program, in a round of its own, as counting costs time too.
 Rounds are interleaved, so that drift hits every case alike. See vm/overhead."""
@@ -82,15 +83,27 @@ sh("chown", "1000:1000", W); sh("chown", "-R", "1000:1000", P)
 ENV = {"PATH": os.environ["PATH"], "HOME": W, "CARGO_HOME": os.environ.get("CARGO_HOME", "/cargo")}
 GRANT = f'version = 1\n[task]\ndescription = ""\nagent = "bench"\n[env]\npass = ["CARGO_HOME"]\n[limits]\ncpu_pct = 400\nmemory_mb = 2048\n' \
         '[fs]\nextra_ro_binds = ["/src", "/cargo/registry"]\n' \
+        'write = ["/workspace/"]\nask = ["/workspace/.git/config"]\nread_only = ["/workspace/.git/hooks/"]\n' \
         '[net]\nallow_hosts = ["registry.example:8443"]\nallow_private = ["registry.example:8443"]\n'
 open(f"{W}/g", "w").write(GRANT)
 user = lambda c: ["setpriv", "--reuid", "1000", "--regid", "1000", "--clear-groups", "--inh-caps=-all", "--"] + c
 run_in = lambda c, *how: [CLI, "run", *how, "--grant", f"{W}/g", "--"] + c
 
-def timed(cmd):
+# On a system with systemd, everything a user runs is in a cgroup whose memory and
+# processes are counted, and that costs time as well. In this VM nothing is, so
+# "bare" gets such a cgroup too. "uncounted" is without it.
+SESSION = "/sys/fs/cgroup/user.slice/session.scope"
+open("/sys/fs/cgroup/cgroup.subtree_control", "w").write("+memory +pids")
+os.makedirs(os.path.dirname(SESSION))
+open(os.path.dirname(SESSION) + "/cgroup.subtree_control", "w").write("+memory +pids")
+os.makedirs(SESSION)
+
+
+def timed(cmd, session=True):
     subprocess.run(["rm", "-rf", *(f"{P}/{d}" for d in ("target", "o", "node_modules")), f"{W}/.npm", f"{W}/.local/state"])
+    join = ["sh", "-c", f'echo $$ >{SESSION if session else "/sys/fs/cgroup"}/cgroup.procs; exec "$@"', "sh"]
     t = time.monotonic()
-    r = subprocess.run(user(cmd), env=ENV, cwd=P, capture_output=True, text=True)
+    r = subprocess.run(join + user(cmd), env=ENV, cwd=P, capture_output=True, text=True)
     t = time.monotonic() - t
     # The daemon may still be writing. Its work must not be timed as the next case.
     while cmd[0] == CLI and len(subprocess.run([CLI, "ls"], capture_output=True).stdout.splitlines()) > 1:
@@ -105,7 +118,7 @@ def daemon():
     return d
 
 work = {WORK: {"files": FILES, "build": BUILD, "npm": NPM}[WORK]}
-CASES = ("bare", "host", "observed", "sandboxed") if WORK != "files" else ("bare", "overlay", "host", "observed", "both", "sandboxed")
+CASES = ("uncounted", "bare", "host", "observed", "sandboxed") if WORK == "build" else ("uncounted", "bare", "overlay", "host", "observed", "both", "sandboxed")
 OVERLAY = ["unshare", "-Urm", "sh", "-c", f"""mkdir -p {W}/.local/state/u {W}/.local/state/w
 mount -t overlay overlay -o userxattr,lowerdir={P},upperdir={W}/.local/state/u,workdir={W}/.local/state/w {P} && cd {P} &&
 exec unshare -U --map-user=1000 --map-group=1000 -- "$@" """, "sh"]
@@ -128,6 +141,28 @@ def in_programs():
         if name.startswith("thr_"): out[name] = [int.from_bytes(info.raw[at:at + 8], sys.byteorder) for at in (200, 192)]
 
 
+def cpu_time(cmd):
+    """Seconds of processor time that each of our processes needs meanwhile, by role."""
+    seen, done = {}, threading.Event()
+
+    def look():
+        while not done.wait(.05):
+            for pid in filter(str.isdigit, os.listdir("/proc")):
+                try:
+                    args = open(f"/proc/{pid}/cmdline").read().split("\0")
+                    if "thrianta" not in args[0] and args[1][:2] != "__": continue
+                    f = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+                    seen.setdefault(pid, [args[1][:9], int(f[11]) + int(f[12]), 0])[2] = int(f[11]) + int(f[12])
+                except (OSError, IndexError): pass
+    before = {pid: 0 for pid in os.listdir("/proc")}
+    watcher = threading.Thread(target=look); watcher.start()
+    t = timed(cmd); done.set(); watcher.join()
+    roles = {}
+    for pid, (role, first, last) in seen.items():
+        roles[role] = roles.get(role, 0) + last - (first if pid in before else 0)
+    return t, {k: round(v / os.sysconf("SC_CLK_TCK"), 2) for k, v in sorted(roles.items(), key=lambda x: -x[1])}
+
+
 times = {(w, c): [] for w in work for c in CASES}
 subprocess.Popen(["/static/out/thrianta-vm-tests", "__proxy-host"])  # what systemd does on a complete system
 while not os.path.exists("/run/thrianta-proxy.sock"): time.sleep(0.05)
@@ -138,7 +173,8 @@ start, r = time.monotonic(), 0
 while time.monotonic() - start < BUDGET:
     r += 1
     for w, c in work.items():
-        times[w, "bare"].append(timed(c))
+        for case in ("bare", "uncounted") if r % 2 else ("uncounted", "bare"):
+            times[w, case].append(timed(c, case == "bare"))
         if "overlay" in CASES: times[w, "overlay"].append(timed(OVERLAY + c))
     d = daemon()
     idle = subprocess.Popen(user(run_in(["sleep", "1000"], "--no-isolate")), env=ENV, cwd=P, stderr=subprocess.DEVNULL)
@@ -163,15 +199,19 @@ for w in work:
         t = times[w, c]; m = statistics.median(t)
         print(f"RAW {c}", *(f"{x:.3f}" for x in t))
         print(f"RESULT {w:6} {c:9} median {m:6.2f} s  {100 * (m / base - 1):+5.1f} %  min {min(t):.2f} max {max(t):.2f}")
-if WORK == "files":
-    open("/proc/sys/kernel/bpf_stats_enabled", "w").write("1")
-    d = daemon()
-    for case, c in (("observed", run_in(FILES, "--no-isolate")), ("both", run_in(OVERLAY + FILES, "--no-isolate")), ("sandboxed", run_in(FILES))):
-        before = in_programs(); t = timed(c); after = in_programs()
-        spent = sorted(((n[1] - before[p][1], n[0] - before[p][0], p) for p, n in after.items()), reverse=True)
-        print(f"RESULT {case}: {sum(s for s, _, _ in spent) / 1e9:.3f} s of {t:.2f} s in {sum(n for _, n, _ in spent)} calls of BPF programs:",
-              ", ".join(f"{p[4:]} {s / 1e6:.0f} ms/{n}" for s, n, p in spent[:7]))
+open("/proc/sys/kernel/bpf_stats_enabled", "w").write("1")
+d = daemon()
+one = work[WORK]
+counted = {"observed": run_in(one, "--no-isolate"), "sandboxed": run_in(one)}
+if "both" in CASES: counted["both"] = run_in(OVERLAY + one, "--no-isolate")
+for case, c in counted.items():
+    before = in_programs(); (t, cpu) = cpu_time(c); after = in_programs()
+    spent = sorted(((n[1] - before[p][1], n[0] - before[p][0], p) for p, n in after.items()), reverse=True)
+    print(f"RESULT {case}: {sum(s for s, _, _ in spent) / 1e9:.3f} s of {t:.2f} s in {sum(n for _, n, _ in spent)} calls of BPF programs:",
+          ", ".join(f"{p[4:]} {s / 1e6:.0f} ms/{n}" for s, n, p in spent[:7]))
+    print(f"RESULT {case}: processor time of", cpu)
+if "overlay" in CASES:
     print("RESULT start and end of the overlay alone:", " ".join(f"{timed(OVERLAY + ['true']):.2f}" for _ in range(5)), "s")
-    print("RESULT start and end of a sandbox:", " ".join(f"{timed(run_in(['true'])):.2f}" for _ in range(5)), "s")
-    d.kill(); d.wait()
+print("RESULT start and end of a sandbox:", " ".join(f"{timed(run_in(['true'])):.2f}" for _ in range(5)), "s")
+d.kill(); d.wait()
 print("RESULT events per round", events // r, "bytes per event", size // events, "lost:", lost[:5])

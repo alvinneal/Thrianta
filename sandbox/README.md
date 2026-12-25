@@ -4,13 +4,13 @@ Runs one AI coding agent per task in an isolated Linux environment that is
 observed and controlled from outside. Specification: `docs/SANDBOX_SPEC.md`.
 Decisions and open questions: `docs/DECISIONS.md`.
 
-**Status: phase 2 of 6 (isolate).** An agent runs in a sandbox that
-shows it one project and the programs of the system, and nothing else of the
-machine. It reaches only the hosts that a grant names. Phase 3 (enforce) has
-begun: the rules of a grant for files and programs, `[fs]` and `[exec]`, are
-checked for mistakes, but **not enforced yet**. So far this has only ever run in
-the test VMs. Do not install it by hand on a machine you care about
-(`docs/DECISIONS.md`, Q10).
+**Status: phase 2 of 6 (isolate).** An agent runs in a sandbox that shows it one
+project and the programs of the system, and nothing else of the machine. It
+reaches only the hosts that a grant names. Phase 3 (enforce) has begun: the
+rules of a grant for files, `[fs]`, are enforced by the kernel. Those for
+programs, `[exec]`, are checked for mistakes, but **not enforced yet**. So far
+this has only ever run in the test VMs. Do not install it by hand on a machine
+you care about (`docs/DECISIONS.md`, Q10).
 
 ## Check a machine
 
@@ -61,6 +61,7 @@ Tools from your home directory are shown, read-only, only if a grant names them:
     description = "fix the login page"
     agent = "claude"
     [fs]
+    write = ["/workspace/"]
     extra_ro_binds = ["~/.nvm"]
     [net]
     allow_hosts = ["api.anthropic.com:443", "registry.npmjs.org:443", "*.example.org:443"]
@@ -72,14 +73,19 @@ a name leads to a private address or to this machine; for that, a host must be i
 Servers that the agent starts, such as a test server on `localhost:3000`, work as
 usual, and only this sandbox can reach them.
 
-What the agent may do with files, once this is enforced (paths as in the sandbox):
+What the agent may do with the files of the project (paths as in the sandbox):
 
     [fs]
     write = ["/workspace/src/", "/workspace/tests/"]
-    ask = ["/workspace/package.json"]        # a person decides about each change
-    deny = ["/workspace/.env"]               # not even reading
+    ask = ["/workspace/package.json"]           # a person decides about each change
+    read_only = ["/workspace/src/generated/"]   # reading and running, no change
+    deny = ["/workspace/.env"]                  # not even reading
 
-The strictest rule that matches wins. Without `write`, the agent can only read.
+A slash at the end means everything in that directory. The strictest rule that
+matches wins. **Without a grant, or without `write` in it, the agent can only read.**
+Questions cannot be answered yet, so until then `ask` refuses. What was refused is in
+the log, with the rule. A directory with a protected file in it cannot be renamed, or
+the file would lose its protection. Nothing can be made setuid.
 
 Your settings and logins are not in the sandbox either, so an agent needs its
 key from a variable, and `git commit` a name:
@@ -88,12 +94,12 @@ key from a variable, and `git commit` a name:
     pass = ["ANTHROPIC_API_KEY", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]
 
 `packaging/grants` has a grant for Claude Code and one for Codex, each with the one
-host that it needs. They allow changes everywhere in the copy, ask for
-`.git/config`, and deny `.git/hooks/`, as git runs what is named there. So if your
-project has git hooks, the agent has to use `git commit --no-verify`. Both agents
-try to reach more hosts, which stays blocked. Tell them to skip their own
-permission questions and sandbox, which cannot start in this one. Do that only in
-here.
+host that it needs. They allow changes everywhere in the copy, except for
+`.git/hooks/` and `.git/config`, as git runs what is named there. Your hooks run
+when the agent commits. `git init`, `git config` and `git push -u` do not work in
+there for now, as they write to these. Both agents try to reach more hosts, which
+stays blocked. Tell them to skip their own permission questions and sandbox, which
+cannot start in this one. Do that only in here.
 
     thrianta-sandbox run --grant ~/.config/thrianta/claude-code.toml -- claude --dangerously-skip-permissions
     thrianta-sandbox run --grant ~/.config/thrianta/codex.toml -- codex --dangerously-bypass-approvals-and-sandbox \
@@ -123,7 +129,8 @@ Tested by attacks on Linux 6.1, 7.0 and 7.3 and on complete Fedora, Ubuntu,
 Debian and Arch systems. The agent cannot
 
 - see or change files outside of the project: keys, browser data, other projects;
-- change the project itself;
+- change the project itself, or in its copy what the grant does not allow, also not
+  through links, moved directories, or mounts and overlays of its own;
 - reach a service of the machine: Docker, D-Bus, ssh and GPG agents, the display;
 - reach a host that the grant does not name, your local network, the metadata
   service of a cloud, or a server on this machine, directly or through a name;
@@ -208,14 +215,14 @@ because the daemon runs it as root. `packaging/install.sh` does that, and
 |---|---|---|
 | `crates/thrianta-common` | events, TaskGrant, IPC messages, display escaping | in use |
 | `crates/thrianta-sys` | system calls; the only crate that may use `unsafe` | grows per phase |
-| `crates/thrianta-bpf` | BPF programs and loader | feasibility probe, observe-only programs |
+| `crates/thrianta-bpf` | BPF programs and loader | decide about files, record the rest |
 | `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `diff`, `discard` |
-| `crates/thriantad` | the privileged daemon | observes and records |
+| `crates/thriantad` | the privileged daemon | puts the rules in force, records |
 | `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal, project copy |
 | `crates/thrianta-audit` | hash-chained log | unsigned (signatures: phase 5) |
 | `crates/thrianta-init` | first process in the sandbox: gives up privileges, filters system calls | in use |
 | `crates/thrianta-proxy` | the only way to the network, one process per sandbox | in use |
-| `crates/thrianta-policy` | what a grant allows, in Cedar and as rules for the kernel | checked, not enforced yet |
+| `crates/thrianta-policy` | what a grant allows, in Cedar and as rules for the kernel | in force for files; checked for the rest |
 | `crates/thrianta-commit` | later | skeleton |
 | `packaging` | systemd units, AppArmor profile, installer | used in the test VMs only |
 | `tests/vm` | privileged tests, run only in a VM | |

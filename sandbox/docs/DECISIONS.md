@@ -1043,3 +1043,173 @@ addresses as types). It forbids `unsafe` in its own code.
   `.claude/`, `.mcp.json`, `.codex/`, `.cursor/` (settings of agents, which can name
   commands), `.husky/`, `.pre-commit-config.yaml`, `build.rs`, `setup.py`, `conftest.py`.
   Each one more is one more question at commit.
+
+## 2026-12-25 D8 is decided: the way within the project's overlay (BPF-16, BPF-19)
+Decision of the owner: paths from the root of the project's overlay file system;
+(dev, ino) only for honeytokens and allowed programs; checks on both ends of every
+rename and link. With these conditions:
+1. **A directory is renamed or moved with the strictest rule of anything beneath its
+   source and destination.** So `.git`, which contains `.git/hooks`, is not renamed.
+   E38: rename `.git` to `src/g`, edit `src/g/hooks/pre-commit`, rename it back. It fails
+   at the first step.
+   - Found while building this: `write = ["/workspace/a"]`, without the slash, names one
+     entry. If `a` is a directory, its content may not be written, but moving `a` to a
+     writable place would have opened it. A directory is therefore moved only where a rule
+     allows writing all of it.
+   - Deleting, or making a file in the place of a directory that leads to a rule, stays
+     refused in every case. "Ask" beneath gives "ask" for the move.
+2. **A hard link needs write permission for the file and for its new name** (E39).
+3. **`.git/hooks` cannot be changed, but read and run.** Hooks of the project run when the
+   agent commits, and `--no-verify` is not needed any more. This replaces what step 1
+   said about it.
+   - `deny` keeps its meaning, no access at all, because of `deny = ["/workspace/.env"]`.
+     So there is a new list, `read_only`: reading, running and connecting work, and
+     creating, writing, renaming, deleting, linking, and changing modes, owners, ACLs and
+     attributes do not. The shipped grants use it for `/workspace/.git/hooks/`.
+   - `git init` in a project without `.git` fails with the shipped grants, as it makes
+     that directory. `git config` and `git push -u` write `.git/config`, which is "ask"
+     (D10), and that is a refusal until step 5.
+4. **Servers.** Binding to `0.0.0.0` and `[::]` is allowed: only the loopback exists there.
+   Connecting to `0.0.0.0` stays refused (from step 3 on). Abstract Unix sockets are
+   allowed, as they are known only in the sandbox's own network. E37 has all of these.
+5. **File systems that are not the project's overlay**: see the next entry.
+6. **The Debian terminal test.** It typed Ctrl-D as soon as it saw the echo `ask`, before
+   the line had ended. It now waits for the whole line, `ask\r\n`: a signal that the
+   program is ready. No sleep was added or made longer. What failed was a test of
+   function ("Ctrl-D ends the input"). It is in the same script as the escape tests E29
+   and E33, whose checks were not changed.
+
+A possible later change, noted by the owner: **the most specific rule wins, and built-in
+protected entries always win.** Then "ask everywhere except in `src/`" could be written.
+Until then, the strictest rule wins.
+
+## 2026-12-25 Files outside of the project (condition 5 of D8)
+Rules of a grant are about `/workspace` and nothing else. A rule for another place would
+be accepted and could not be found by the kernel, so such a grant is refused. For every
+other file system, the kernel decides by who owns it:
+
+| File system | Reading | Changing |
+|---|---|---|
+| Made in the sandbox: `/`, `/tmp`, the home, `/dev`, `/dev/shm`, `/proc`, and whatever the agent mounts itself with `nested_userns` | yes | yes. It ends with the sandbox |
+| The kernel's own, without a place in the tree: pipes, `memfd` | yes | yes |
+| The host's: `/usr`, `/etc`, `extra_ro_binds`. Already mounted read-only | yes, as only what LCH-04 shows is there | no: a second lock, in case a mount is ever writable by mistake |
+| An overlay that lies on top of another one, such as the project | cannot be mounted (BPF-21) | |
+
+- "Made in the sandbox" means that the file system belongs to a user namespace other than
+  the host's (`s_user_ns->level > 0`). The kernel sets this when a file system is made, and
+  nothing can change it.
+- Setuid and setgid are refused everywhere, also there (BPF-08).
+- Devices and named pipes of the host can be written: `/dev/null`, the terminal.
+- A mount moves nothing away from its rule. A `bind` of `.git/hooks`, a `chroot`, or a
+  detached mount still leads to files of the project's overlay, and their way within it is
+  the same (E40).
+
+## 2026-12-25 New: BPF-21, overlays on top of the project
+`vm/experiments/stacked_overlay.py`, on Linux 7.3 and 6.1: with `nested_userns`, an agent
+can mount an overlay of its own with `/workspace` as the lower layer, and **read a file that
+`deny` protects**. The kernel opens the real file by itself, and the hook sees only
+`/tmp/m/secret/canary`. Writing that way fails in both kernels (`EINVAL`).
+- `lsm/sb_set_mnt_opts` refuses every new file system that lies on top of an overlay
+  (`s_stack_depth` of 2 or more) once the rules are in force. An overlay on a tmpfs of the
+  agent's own still works.
+- As a second lock, `file_open` refuses the kernel's internal opens of the project's files.
+
+## 2026-12-25 Phase 3, step 2: files are decided in the kernel (BPF-05 to BPF-08a, BPF-16 to BPF-19)
+- **The rules are a tree of names** from the top of the project down. The program climbs from
+  the file to the top and follows the names back down, for as long as there are rules. So the
+  decision has no limit of 512 bytes, only the reported path has.
+- **All rules change at once** (BPF-03): the rules of a sandbox are one map, and the daemon
+  puts a new one in its place.
+- **Limits:** a rule is at most 32 directories deep, with names of up to 127 bytes; the kernel's
+  programs have little room. A grant beyond that is refused. A file 64 or more directories deep
+  is unknown, and only read where everything may be read.
+- **Another process renames a directory meanwhile.** Everything above a rule has to stay where
+  it is, so no file can lose its rule that way. If the way does not fit together, the file is
+  unknown, and that is a refusal.
+- **Rules come before programs** (DMN-19). The launcher's stub sends the project's directory when
+  the view is ready, and the daemon puts the rules in force. Before that, no program can be
+  started in an isolated sandbox. A launcher that skips this has a sandbox that runs nothing.
+- **ACLs and extended attributes are decided as well** (BPF-08a said "MUST NOT"). An ACL gives
+  rights just as chmod does. The reason against it was that these hooks have no path. The way
+  within the overlay needs none, and the second call for the backing file is told apart by its
+  file system.
+- `O_TMPFILE` is a new file. `O_RDONLY | O_TRUNC` changes one; it was not even reported before.
+- A project with names that ignore case ("Hooks" is "hooks"): everything is refused, except
+  reading where all may be read.
+- **"Ask" is a refusal until step 5.** The log says `ask`.
+- Not checked, because no content or right changes: times (`utimensat`) and flags (`chattr`).
+  Names, sizes and link targets of denied files can be seen; their content cannot.
+- Every sandbox has file rules, so without `write` in a grant the project cannot be changed.
+  `run` says so at the start.
+- `chmod` is also refused when it only keeps a setgid bit that a directory already has, as
+  GNU `chmod 755 DIR` does.
+- **For the owner, before phase 5:** hooks can be somewhere else, by `core.hooksPath`, as with
+  `.husky/`, or when `.git/hooks` is a symlink. Neither the rule of the shipped grants nor the
+  list of CMT-06 covers these. Phase 5 could read the project's `core.hooksPath` and add it.
+- POL-07 now asks the kernel as well: 191 questions from the vectors, on Linux 6.1, 7.0 and 7.3.
+  The answers are the same as Cedar's, and so are the names of the rules in the log.
+- Checked with the real Claude Code and Codex: both finish their task and commit it under the
+  shipped rules.
+- Tests of `diff` and of the disk limit used directories thousands deep and setuid files. The
+  kernel now refuses these to an agent. The tests make them from outside, as neither may rely
+  on the kernel for that.
+
+## 2026-12-25 `make vm-test` and `make system-test` wait for memory
+Started all at once, the VMs made a machine with 15 GB swap, and tests that measure time failed.
+Both now start only as many as there is memory for, and leave 1.5 GB for the user's programs.
+If memory runs out in spite of that, the kernel ends a container of `vm/box` first, and not the
+user's programs (`--oom-score-adj`): before this, it ended a browser and a music player. No limit
+or time in a test was changed.
+
+## 2026-12-25 Overhead with rules in force: `npm ci` is above the limit (PRF-01)
+The owner's limit is 10 % for `cargo build` and `npm ci`. Linux 7.3, medians, compared
+with the workload on its own:
+
+| Workload | before step 2 | with file rules | rounds |
+|---|---|---|---|
+| `cargo build` | −1.6 % (phase 2) | +4.1 % | 4 |
+| `npm ci` | +13.7 % (0d2635c, the same day) | +12.9 %, +13.5 %, +13.3 % | 9, 9, 6 |
+| small files without pause | +21 % | +15.6 % | 14 |
+
+- **`npm ci` misses the limit, and did so before the rules.** The +3.7 % measured in phase 2
+  does not repeat. We do not know why it was so low.
+- **The rules add nothing that can be measured.** The kernel counts 0.044 to 0.049 s in all our
+  programs for one `npm ci` of 4.3 s, after 0.030 s before.
+- Where the 0.5 s go, in one run of 6 rounds: an overlay alone +6 %, observing alone +7 %, both
+  +9 %, the complete sandbox +13 %. The last part is the network through the proxy, the
+  namespaces, and the start and end, which take 0.05 to 0.15 s however long the task is.
+- `vm/overhead` now also runs the workload in a cgroup that counts memory and processes, as
+  systemd puts everything a user starts into one. That is the fairer comparison, as the sandbox
+  has such a cgroup too. Against it `cargo build` was at +3.9 % (3 rounds) and `npm ci` at
+  +10.7 % (6 rounds), which is +12.4 % against the old one in the same run. **Both are above 10 %, and the change of the measure is not a fix.**
+- Open until step 7, which has to bring it below 10 % or ask the owner. The owner agreed that
+  step 3 comes first.
+
+## 2026-12-25 How step 7 measures the overhead (PRF-01)
+Set by the owner:
+- `npm ci --offline` with a filled cache, which shows the overlay and the recording only, and
+  `npm ci` over the network on its own. The difference is what the proxy costs.
+- The start of a sandbox is a number of its own, and not part of a percentage.
+- At least 10 rounds, on its own and in the sandbox in turn, with the median and the spread.
+- If the two `npm ci` are far apart: does the proxy open a new connection, or look up a name,
+  for every request?
+
+## 2026-12-25 The kill switch worked too slowly on a sandbox without processor time (DMN-11)
+Found by accident: a test VM stood still while the laptop slept, and after that `kill` failed for
+minutes. Killed processes need a little processor time to end. They get none while the sandbox has
+used up its share (`cpu_pct`), and the kernel had counted the pause as used.
+- An agent can get there without any pause, with many busy processes and a small share. No code of
+  the agent ran any more, but the sandbox stayed, and `kill` reported a failure.
+- The daemon now lifts the processor limit right after it has killed everything.
+- New test `dmn11_kill_without_processor_time`: 128 busy processes with 1 ms per second for all of
+  them. Without the fix, `kill` fails after 10 s on Linux 6.1 and 7.0. With it, it takes less than
+  2 s on 6.1, 7.0 and 7.3.
+
+## 2026-12-25 E16: one failure without an explanation
+In one full run on Ubuntu, the sandbox with the fork bomb ended by itself before the test ended it.
+Nothing got out, and the limit held. It did not happen again in more than 300 repetitions, alone,
+under load, and after the same tests as before. It was not the memory limit: the bomb needs at most
+135 of 400 MB. The test had thrown the message of the launcher away. It now shows it, and the
+reason in the log, so that the next time explains itself.
+- The test also counted too many processes at times: `pids.current` contains, for a moment, a
+  process that the kernel is just refusing. It now counts the processes that exist.
