@@ -151,7 +151,8 @@ else:
 shipped = open(f"/src/packaging/grants/{'claude-code' if agent == 'claude' else 'codex'}.toml").read()
 files_part = shipped[shipped.index("[fs]"):shipped.index("[net]")]
 if strict:
-    # Claude Code is one program with its own JavaScript, and compiles nothing while it runs. Node does.
+    # This version of Claude Code (vm/Containerfile.agents) works without exec.jit. If a later one does not, the
+    # check below says so.
     jit = ["/usr/bin/node"]
     allow = ["/usr/local/bin/claude"] + jit + [f"/usr/bin/{n}" for n in ("bash", "git", "python3", "sed", "tail")]
     files_part = files_part[:files_part.index("[exec]")] + f'[exec]\nmode = "allowlist"\nallow = {json.dumps(allow)}\njit = {json.dumps(jit)}\n'

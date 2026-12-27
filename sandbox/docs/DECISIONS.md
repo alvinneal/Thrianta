@@ -1470,3 +1470,22 @@ What is free (`MemAvailable`) only makes the limit lower, if less than 3 GB woul
     was refused.
   - Claude Code puts a program `rm` of its own into its settings and tries it once. It is refused, as the
     agent could have written it. After that, `rm` in its shell was that of the system, and worked.
+
+## 2026-12-27 Backlog for phase 3, step 6: presets of programs (owner)
+**Decided:** a grant can name groups of programs, such as
+`allow_presets = ["coreutils", "findutils", "git", "shell"]`. They become files (device and inode number)
+when the sandbox starts, as the entries of `exec.allow` do. The strict grant that is shipped for
+Claude Code uses presets and its own program. The README says that strict mode is ready only when
+this is done.
+**Also decided:** nothing assumes that Claude Code never needs `exec.jit`. This corrects the entry before
+this one, where that sounds certain: it is true for 2.1.358. If a later version fails without, the end
+of the run names it (BPF-24).
+**To settle when it is built:**
+- What a preset means has to be the same for the user on every distribution, although the files are
+  not: Fedora has a file for each command, Ubuntu has most of coreutils in one.
+- `git` also needs its programs in `git-core`.
+- A name that a system does not have is no error in a preset. In `exec.allow` it is reported.
+- A preset never adds anything to `exec.jit`.
+- The limit of the daemon for programs of a sandbox (DMN-19) has to count the files of presets. The four
+  above are about 170 files on Fedora 45, and a list in a grant can have 256 entries.
+- The log says which files a preset became.

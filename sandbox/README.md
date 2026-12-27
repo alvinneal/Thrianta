@@ -104,7 +104,9 @@ The files count, not the names: a copy of `git` is another program, and a link t
 interpreter in the list, too. A listed program in the project must be one that the agent
 cannot change, for example by `read_only`.
 
-**Strict** is a list without `allow_workspace`. You have to choose it yourself:
+**Strict** is a list without `allow_workspace`. It works, but it is **not ready for daily
+use**: every single command has to be listed by hand. Ready-made lists, such as one for
+the usual shell commands, come before the end of phase 3. You have to choose it yourself:
 
     [exec]
     mode = "allowlist"
@@ -119,8 +121,9 @@ Node, Java and Python's `cffi` callbacks, so they need to be in `jit` as well. I
 refused and then fails, the end of the run names it. `grep -P`, `git grep -P` and `rg -P`
 work without it. The right belongs to the program and not to what it starts: `node`
 started by `node` has it, and any other program needs its own entry. Debuggers and
-`strace` do not work. Claude Code itself (2.1) only has to be in `allow`, and so does
-every command that it is to use.
+`strace` do not work. The agent and every command that it is to use have to be in
+`allow`. Whether an agent also needs `jit` can change with its version. If it does, it
+fails, and the end of the run says so.
 
 **The list does not limit what a listed program does.** Listed interpreters and programs
 in `jit` can still run any code they are given. Some in `jit` can also be given native
