@@ -1,6 +1,10 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.12 · 25 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+Version 0.13 · 27 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+
+**Changes in 0.13** (decided by the owner; reasons: `docs/DECISIONS.md`)
+- BPF-24, §7.1: `exec.jit`. With a strict list of programs, code in memory only for those in it. BPF-12, BPF-13: tracing and `/proc/PID/mem`. INI-03: `PR_SET_MM`. E47, E49, E50.
+- §7.1: what strict means, and that no shipped grant is.
 
 **Changes in 0.12** (questions of the owner after step 3 of phase 3; reasons: `docs/DECISIONS.md`)
 - BPF-23, BPF-13: with a list of programs, the agent's files are not mapped as code either. §6: `mem.map_exec`. E47, E48.
@@ -296,7 +300,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - Pausing, going on and new limits are recorded (`sandbox.frozen`, `sandbox.thawed`).
 
 **Rules before programs**
-- **DMN-19** The daemon accepts the project's directory (`SetProject`, a descriptor) once per sandbox, and only on the connection that created it. It checks that it is a directory on an overlay file system, and puts the grant's rules in force for that file system. Until then, no program can be started in an isolated sandbox. A failure ends the sandbox. Before that, on the same connection, it accepts the programs of `exec.allow` (`SetProgram`): regular files only, not more than the grant lists and `thrianta-init`, and only if it lists some.
+- **DMN-19** The daemon accepts the project's directory (`SetProject`, a descriptor) once per sandbox, and only on the connection that created it. It checks that it is a directory on an overlay file system, and puts the grant's rules in force for that file system. Until then, no program can be started in an isolated sandbox. A failure ends the sandbox. Before that, on the same connection, it accepts the programs of `exec.allow` (`SetProgram`): regular files only, not more than the grant lists and `thrianta-init`, and only if it lists some. The launcher says which of them are in `exec.jit`.
 
 ### 5.3 BPF programs
 
@@ -318,9 +322,10 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 | BPF-09 | `lsm/bprm_check_security` | Exec allowlist by (dev, ino) when `exec.mode = "allowlist"`; `exec.allow_workspace` controls programs in all places that the agent can write to: the project, file systems made in the sandbox, and memory. A script and its interpreter are both checked, and so is a loader (`ld.so`) that is started by itself. Before the rules are in force → deny (DMN-19). An ask is always a denial first (DMN-13), so nothing waits for the daemon. | Always, with argv (bounded) |
 | BPF-10 | `lsm/socket_connect`, `lsm/unix_stream_connect`, `lsm/unix_may_send`, `cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6` | Only 127.0.0.0/8 and ::1 allowed, on every port: the sandbox's own network, where the proxy listens. The network must belong to a user namespace of the sandbox, so a socket from the host's network reaches nothing. AF_UNIX connect and datagrams: only to a socket that a process of the same sandbox made (its cgroup), under a path or an abstract name, and not if `deny` protects the path. Everything else → deny, `0.0.0.0` and `::` as well. Binding is not restricted. | Denials always; allowed connects deduped |
 | BPF-11 | `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_pivotroot` | Deny unless `nested_userns` is enabled in the grant (then allow only in a mount namespace of the agent's own, which belongs to a user namespace below that of the sandbox: level 2 or more). The launcher's own mounts come before the rules. | Always |
-| BPF-12 | `lsm/ptrace_access_check` | Deny if the target is outside the same sandbox cgroup. The kernel asks this for most of `/proc/PID` as well | Denials |
-| BPF-13 | `lsm/file_mprotect` | As BPF-23 for a mapped file. Otherwise — (observe) | `PROT_WRITE|PROT_EXEC` transitions |
-| BPF-23 | `lsm/mmap_file`, `lsm/file_mprotect` | When `exec.mode = "allowlist"` and `exec.allow_workspace` is off: mapping a file as code → deny, unless it lies on a file system of the host, on one that the launcher made read-only as a whole, or is listed in `exec.allow` and in the project where the agent cannot change it. Mount flags MUST NOT be used for this, as an agent with `nested_userns` sets its own. For a mapping of an overlay's file, the file that the process mapped counts (`backing_file.user_path`), not that of the layer below. Memory without a file is not decided: see §12 | Denials, as `mem.map_exec` |
+| BPF-12 | `lsm/ptrace_access_check` | Deny if the target is outside the same sandbox cgroup. The kernel asks this for most of `/proc/PID` as well. Inside: BPF-24 | Denials |
+| BPF-13 | `lsm/file_mprotect`, `lsm/mmap_file` | As BPF-23 for a mapped file, and as BPF-24 for memory. Otherwise — (observe) | Memory that is made executable, with the program, once per process |
+| BPF-23 | `lsm/mmap_file`, `lsm/file_mprotect` | When `exec.mode = "allowlist"` and `exec.allow_workspace` is off: mapping a file as code → deny, unless it lies on a file system of the host, on one that the launcher made read-only as a whole, or is listed in `exec.allow` and in the project where the agent cannot change it. Mount flags MUST NOT be used for this, as an agent with `nested_userns` sets its own. For a mapping of an overlay's file, the file that the process mapped counts (`backing_file.user_path`), not that of the layer below. | Denials, as `mem.map_exec` |
+| BPF-24 | `lsm/mmap_file`, `lsm/file_mprotect`, `lsm/file_open`, `lsm/ptrace_access_check`, `lsm/ptrace_traceme`, `lsm/bprm_committing_creds`, `lsm/task_alloc` | When the grant is strict (§7.1): executable memory without a file, and private pages of a file that were or can be written to → deny, unless the task runs a program in `exec.jit`. That MUST be decided when the program is started, from the device and inode number of the executed file (of a script: its interpreter), once the exec can no longer fail; kept with the task; copied to new tasks; and replaced at every exec. It MUST NOT depend on anything that a process can change, such as `mm->exe_file`. A task about which nothing is known → deny. Files in memory and shared memory stay with BPF-23. Opening `/proc/PID/mem` for writing, and tracing a process → deny for every program, as both write to code that was checked. A process may read its own memory there | Denials, as `mem.wx` once per process and program, with the program's name and `exec.jit`. At the end of the run, the launcher repeats those of programs that then failed. The others as `file.open_write` and `proc.ptrace` |
 | BPF-14 | `lsm/bpf`, `lsm/perf_event_open`, `lsm/kernel_module_request` | Deny. Modules: once the rules are in force, as the launcher's mounts may need one | Always |
 | BPF-15 | `tp_btf/sched_process_fork`, `tp_btf/sched_process_exec`, `tp_btf/sched_process_exit` | — | Process lineage (pid, ppid, start time), argv of completed execs. Forks go to the daemon only; they tell it which program a new process runs. Classic `tp/` needs `CAP_SYS_ADMIN` on 6.1 and MUST NOT be used. |
 
@@ -404,6 +409,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - Mount family (`mount`, `umount2`, `pivot_root`, `fsopen`, `fsconfig`, `fsmount`, `move_mount`, `open_tree`, `open_tree_attr`, `fspick`, `mount_setattr`) and `unshare`/`clone*` with `CLONE_NEWUSER`: denied unless the grant sets `nested_userns = true`.
   - `ENOSYS` instead of `EPERM`, so that programs fall back: `clone3` (its flags are in memory, where the filter cannot see them), `io_uring_setup`, `io_uring_enter`, `io_uring_register`.
   - `personality`: only 0 and 0xffffffff (query).
+  - `prctl` with `PR_SET_MM`: denied. It changes which program a process seems to run.
   - `ioctl` with `TIOCSTI` or `TIOCLINUX`: denied. Both can type into a terminal.
   - `socket` and `socketpair`: only `AF_UNIX`, `AF_INET`, `AF_INET6`, and `AF_NETLINK` with protocol `NETLINK_ROUTE`. Everything else fails with `EAFNOSUPPORT`. Some families, such as `AF_VSOCK`, ignore the network namespace.
   - `setrlimit` and `prlimit64` that would set `RLIMIT_CORE`: do nothing and report success (LCH-17). Most programs that ask want no dumps.
@@ -520,7 +526,8 @@ extra_ro_binds = ["~/.cargo/bin", "~/.rustup"]          # host paths, resolved a
 [exec]
 mode = "observe"                                        # "observe" | "allowlist"
 allow = ["/usr/bin/git", "/usr/bin/node", "/usr/bin/npm"]   # files; the agent itself as well. In the project only what it cannot change
-allow_workspace = true                                  # exec of files on the workspace overlay
+allow_workspace = true                                  # also programs and libraries that the agent makes or downloads
+jit = ["/usr/bin/node"]                                 # those of `allow` that compile code while they run; only matters when strict
 
 [net]
 allow_hosts = ["registry.npmjs.org:443", "api.anthropic.com:443", "github.com:443"]
@@ -546,6 +553,8 @@ extra_sensitive = []                                    # added to the CMT-06 li
 nested_userns = false
 honeytoken_action = "freeze"                            # "freeze" | "alert"
 ```
+
+A grant is **strict** with `mode = "allowlist"` and `allow_workspace = false`. Then BPF-23 and BPF-24 apply. That stops native tools from `node_modules`, so strict MUST be the user's own choice: grants that are shipped use `observe`, or `allow_workspace = true`. An entry of `jit` that is not in `allow` is an error.
 
 - **POL-01** Parse with `deny_unknown_fields`. Validate every path: absolute inside the sandbox view, normalized, no `..`, no NUL. Kernel-level entries must be prefixes (no glob characters). `[fs]` rules must be in `/workspace` (BPF-22).
 - **POL-02** Defaults when a section is missing: read `/workspace/`, write nothing, net nothing, exec observe, limits as above. An empty grant, or none, gives a read-only agent with no network. `/tmp`, the home, `/dev` and `/proc` are the sandbox's own and can be written without being named.
@@ -688,8 +697,10 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E44 | BPF-10 to BPF-14 without any other wall: root of the machine with every capability, in the machine's own namespaces, without a system call filter, only in the cgroup of a sandbox | Mounts, `bpf`, `perf_event_open`, `ptrace` and `/proc/1/mem`, modules, and connections to the machine's loopback and its Unix sockets are refused |
 | E45 | With a list of programs: copies of programs, also of listed ones, in every writable place, in memory, by the loader, by a script; replace, move or link a listed one; make files until one has the number of a listed one | EPERM |
 | E46 | Unix sockets of the machine in the project, and in a directory that the grant shows | No connection; the launcher refuses a grant that names a socket |
-| E47 | With a list of programs: the agent's library in a listed program, by `LD_PRELOAD`, in the place of a system library, as a compiled module, mapped directly, or made executable later; from every writable place, deleted, from memory, and from shared memory | EPERM. Libraries of the system, of `extra_ro_binds`, and listed ones load |
+| E47 | With a list of programs: the agent's library in a listed program, by `LD_PRELOAD`, in the place of a system library, as a compiled module, mapped directly, or made executable later; from every writable place, deleted, from memory, and from shared memory; a library whose code the loader makes in memory; executable memory without a file, a changed copy of a system library; `/proc/PID/mem`, `ptrace` | EPERM. Libraries of the system, of `extra_ro_binds`, and listed ones load. With `exec.jit`, only memory without a file |
 | E48 | The same with `nested_userns`, from the agent's own file system, read-only or not, a read-only mount of `/tmp`, and an overlay | EPERM |
+| E49 | A strict grant and real programs: Node, Java, `grep -P`, `git grep -P`, `rg -P`, and callbacks of Python by ctypes and cffi, with and without `exec.jit` | With it, all work. Without it, whatever fails was refused, and the event and the launcher name the program and `exec.jit`. The launcher says nothing about those that work, or that found nothing |
+| E50 | Get the rights of a program in `exec.jit` with another: start it and be started by it, also in threads, by its name, by a script or the loader, at its path; start one that fails late; many children at once; write to its memory; change `mm->exe_file` as root without a filter | EPERM. A program in `exec.jit` keeps them in its children and threads, and loses them with the next program |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.
@@ -724,7 +735,7 @@ Do phases in this order: 0, 1, 2, 3, 5, 4, 6. A phase is done only when its exit
 - Egress control is host-level (CONNECT). Request bodies are not inspected until Phase 6.
 - An allowed host is a way out. Data can be uploaded to it, and through a CDN host an attacker's site behind the same CDN may be reachable (domain fronting).
 - Everything the agent reads can be sent to its model provider's API.
-- A list of programs (`exec.allow`) does not limit what a listed program does. Interpreters run any code. A library can also be made so that the loader puts its code together in memory, without a file that is mapped as code (BPF-23).
+- A list of programs (`exec.allow`) does not limit what a listed program does. Interpreters and programs in `exec.jit` run any code that they are given. Only when the grant is strict is that no native code (BPF-23, BPF-24), and even then a program in `exec.jit` that can call the C library, such as Python, can be given some.
 - Masking secrets in `argv` (EVT-05) is pattern matching. An unusual secret can be missed, and an agent can hide harmless-looking text as if it were one.
 - Fallback tier (no BPF LSM) has no dynamic policy: Landlock rules are fixed at sandbox start.
 

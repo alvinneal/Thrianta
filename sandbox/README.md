@@ -94,18 +94,35 @@ Which programs it may start. Without this, all that it can see:
     allow = ["/usr/bin/git", "/usr/bin/node"]   # the agent itself has to be in it
     allow_workspace = true                      # also programs that it makes or downloads
 
+**Keep `allow_workspace = true` for most projects.** Native tools in `node_modules`, such as
+esbuild, swc, sharp and better-sqlite3, need it, and so do compiled packages in a virtual
+environment. The grants in `packaging/grants` allow every program and only record them.
+
 The files count, not the names: a copy of `git` is another program, and a link to
 `git` is `git`. Some systems have many commands in one file, as Ubuntu has `env`,
-`id` and about 100 others, so listing one of them lists them all. A script needs its interpreter in the list, too. A listed program in
-the project must be one that the agent cannot change, for example by `read_only`.
-Without `allow_workspace`, listed programs also load no library or compiled module that
-the agent could have written. That includes native modules in the project's
-`node_modules` or virtual environment, unless you list the file and the agent cannot
-change it. Those of the system load as always.
+`id` and about 100 others, so listing one of them lists them all. A script needs its
+interpreter in the list, too. A listed program in the project must be one that the agent
+cannot change, for example by `read_only`.
 
-**The list does not limit what a listed program does.** A shell, `node` or `python`
-runs any code it is given. And a library that was made for it can still get code into
-another program, by way of `LD_PRELOAD` and memory that belongs to no file.
+**Strict** is a list without `allow_workspace`. You have to choose it yourself:
+
+    [exec]
+    mode = "allowlist"
+    allow = ["/usr/bin/git", "/usr/bin/node", "/usr/bin/bash"]
+    jit = ["/usr/bin/node"]                     # those that compile code while they run
+
+The list then blocks native code that the agent compiles or downloads: it cannot be
+started, and listed programs load it neither as a library nor as a compiled module, unless
+you list that file and the agent cannot change it. Libraries of the system load as always.
+Listed programs also cannot make code in memory. Compilers at run time have to, such as
+Node, Java and Python's `cffi` callbacks, so they need to be in `jit` as well. If one is
+refused and then fails, the end of the run names it. `grep -P`, `git grep -P` and `rg -P`
+work without it. The right belongs to the program and not to what it starts: another
+program that `node` starts needs its own entry. Debuggers and `strace` do not work.
+
+**The list does not limit what a listed program does.** Listed interpreters and programs
+in `jit` can still run any code they are given. Some in `jit` can also be given native
+code: Python can, through `ctypes`.
 
 Your settings and logins are not in the sandbox either, so an agent needs its
 key from a variable, and `git commit` a name:
@@ -158,8 +175,8 @@ Debian and Arch systems. The agent cannot
 - see or signal other programs, or trace the first process of the sandbox;
 - type into your terminal, or read or fill your clipboard. Of the questions that
   a terminal answers, three pass: cursor position, abilities, and colours;
-- start a program that is not in the list, or load the agent's own libraries into one
-  that is, if the grant has a list (see its limit above);
+- start a program that is not in the list, if the grant has one, or with a strict list
+  run native code of its own in one that is (see the limits above);
 - gain privileges, mount, load kernel code, or use the kernel interfaces that
   attackers prefer (`io_uring`, `bpf`, user namespaces, keys, unusual sockets);
 - fill your disk, or make your system read what is in a crashed program;

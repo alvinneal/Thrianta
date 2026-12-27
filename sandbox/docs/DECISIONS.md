@@ -1374,3 +1374,83 @@ The run on `8b115b7` failed in `make vm-test`, so complete systems and fuzzing d
 **BPF-23, one more case:** if the kernel's program cannot read whose file something is, it would have
 read a 0, which is the host. Such a mapping is now refused. Tried by leaving the file out: everything
 that is made executable later was refused then, the system's libraries as well.
+
+## 2026-12-27 `exec.jit`: code in memory (BPF-24, BPF-13, INI-03, E47, E49, E50)
+Closes "Open, for the owner: code without a file" of 25 December. The owner chose the first way.
+- **With a strict grant** (`mode = "allowlist"`, `allow_workspace = false`), a listed program gets no
+  executable memory without a file unless it is in `exec.jit` too. That covers memory made
+  executable at once or later, never writable or not, the stack, and pages of a system library that
+  the process has changed. The library without code in its file no longer runs.
+- **With `allow_workspace = true`, nothing changes.** The agent can start its own native programs
+  there, so refusing the same to listed ones would stop nothing and break tools.
+- **Two more ways had to be closed**, or a list would still not stop native code. A listed Python can
+  write to `/proc/self/mem`, also over its own code, which is read-only for itself. And `ptrace`
+  writes to the code of a child. Both worked. Now they are refused with a strict grant, for every
+  program. So debuggers and `strace` do not work with one.
+- **`exec.jit` does not allow these two**, and no files in memory (`memfd_create`) as code either. A first
+  version did. JavaScript cannot make memory executable by itself, but it can open files, so
+  with Node in the list `/proc/self/mem` would have been enough to run anything. Programs that
+  compile by way of `memfd_create` do not work with a strict grant.
+- **Which program it is** is decided once, when a program is started, from the device and inode
+  number of the file that is executed. The kernel keeps the answer with the task (BPF task
+  storage), where nothing in the sandbox can reach it. The first version, never committed, looked at
+  `mm->exe_file` each time. The owner asked for this one, and was right to: `prctl(PR_SET_MM)` changes
+  `exe_file`, and only the system call filter was in the way. E50 does that as root without the filter:
+  the old version falls for it, this one does not.
+  - It is written in `lsm/bprm_committing_creds`, where an exec can no longer fail, and not in
+    `bprm_check_security`. There, a program could start one in `exec.jit` that fails late, such as
+    one without its loader, and would go on with its rights. A test has such a program.
+  - Every start of a program replaces it. For a script, the interpreter counts. So a script in
+    `exec.jit` changes nothing, and neither does the loader when it is told to run such a program.
+  - `lsm/task_alloc` copies it to new processes and threads. Both are LSM programs, as the kernel
+    can leave out one at a tracepoint when it interrupts itself.
+  - A task without it is refused: if memory for it runs out, or if it was in the sandbox before the
+    rules were. For step 4: new rules do not take it from a program that runs already, so
+    tightening `exec.jit` has to look at that.
+  - `PR_SET_MM` stays refused in every sandbox, as approved. Only tools that restore saved
+    processes need it. The event takes the program's name from the daemon's record of its start.
+- **Reading `/proc/PID/mem`:** with a strict grant, a process may read its own memory there, and never
+  write to it. For another process in the same sandbox, both are refused: the kernel asks the same
+  question for reading its memory and for tracing it.
+- An entry of `exec.jit` that is not in `exec.allow` is an error in the grant.
+- **What the user sees:** every refusal is in the log, as `mem.wx`: "PROGRAM was refused to make code in
+  memory. If it compiles code while it runs, add it to exec.jit". It has the condition because an attack
+  causes the same message, and nobody should add a program because of one. The end of the run
+  shows it only if that process then failed, while it still ran that program (owner):
+  - with an exit code other than 0, or a signal that means a crash (ILL, TRAP, ABRT, BUS, FPE, SEGV,
+    SYS). Not KILL, TERM or PIPE: those come from outside, as when the agent ends, or from `| head`.
+  - `grep`, `git` and `rg` end with 1 if they found nothing, so for these three 1 is no failure.
+    Otherwise `grep -P` without a match would show the hint, which the owner does not want.
+- **Shipped grants** say `mode = "observe"` now, instead of leaving it out. A test keeps them from
+  becoming strict.
+
+**Which programs need it** (E49, with a strict grant; the same on Fedora 45 with Linux 7.3 and 6.1, and
+on Ubuntu 26.04 with 7.0):
+
+| Program | Without `exec.jit` | Needs it |
+|---|---|---|
+| `node` 22 | Ends at once, with an error of V8 that does not say why | yes |
+| `node --jitless` | Works, without WebAssembly | no |
+| `java` 25 and 27, also with `-Xint` | Does not start | yes |
+| `grep -P` 3.12 | Is refused once, then works without compiling | no |
+| `git grep -P` 2.53 and 2.56 | The same | no |
+| `rg -P` 15 | The same | no |
+| Python 3.14 and 3.15, callback of `ctypes` | Works. libffi 3.5 has its code in its own file | no |
+| Python, callback of `cffi` 2.0 and 2.1 (`ffi.callback`) | Fails with an error | yes |
+
+With it, all of them work, and nothing is refused. Python in `exec.jit` can be given any native code
+through `ctypes`, so for `cffi` it is better to use its other interface (`extern "Python"`). Not tested:
+whether that one works.
+- Two `podman build` at once do not work under the memory limit, as both get the same name for their
+  scope. `make images` builds one after the other.
+
+## 2026-12-27 A cgroup can be busy after its last process (DOC-02)
+On Linux 7.0 and 7.3, removing a cgroup right after `wait` for its last process can fail with `EBUSY`.
+A test ran into it. The daemon did the same in its self-test at the start, and would then not have
+started. It now waits until the cgroup is empty, for at most 5 s, as it does everywhere else.
+
+## 2026-12-27 The memory limit for test VMs: which value
+A quarter of `MemTotal` in `/proc/meminfo`, which is what the kernel has of the whole machine. It is no
+limit of a container or VM, and not what is free now. A machine with 16 GB installed has about 15 GiB
+there, as firmware and graphics keep the rest, so the test VMs get about 3.8 GiB together.
+What is free (`MemAvailable`) only makes the limit lower, if less than 3 GB would be left.
