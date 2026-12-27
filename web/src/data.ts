@@ -9,7 +9,7 @@ export type Node = { id: string; name: string; column: number; kind: string; sta
 export type Change = { when: string; mark: string; text: string; detail: string };
 export type Blind = { name: string; reason: string; partly: boolean };
 export type Data = {
-  made: number; scan: string; older: number; complete: number;
+  made: number; paused: string; scan: string; older: number; complete: number;
   problems: Problem[]; actions: Action[]; nodes: Node[]; links: [string, string][]; changes: Change[]; blind: Blind[];
 };
 
@@ -38,6 +38,16 @@ async function token(): Promise<string> {
   return sessionStorage.getItem("token") ?? "";
 }
 const ready = token();
+
+// Stops all agents, or lets them go on. The next load shows it.
+export async function setPaused(paused: boolean): Promise<string> {
+  try {
+    const r = await fetch("/api/pause", { method: "POST", headers: { Authorization: "Bearer " + (await ready) }, body: JSON.stringify({ paused }) });
+    return r.ok ? "" : visible(await r.text());
+  } catch {
+    return "Thrianta does not answer. In a terminal, run: thrianta " + (paused ? "pause" : "resume");
+  }
+}
 
 export type State = { data?: Data; problem?: "locked" | "stopped" | "failed"; message?: string };
 

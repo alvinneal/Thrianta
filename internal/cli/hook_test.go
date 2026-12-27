@@ -78,9 +78,13 @@ func TestHookSettings(t *testing.T) {
 		}
 	}
 	exe, _ := os.Executable()
-	if err := json.Unmarshal(out.Bytes(), &o); err != nil || len(o.Hooks) != 4 || o.CrossSessionInbound != "refuse" {
+	if err := json.Unmarshal(out.Bytes(), &o); err != nil || len(o.Hooks) != 5 || o.CrossSessionInbound != "refuse" {
 		t.Fatal(err, out.String())
 	}
+	if l := o.Hooks["UserPromptSubmit"]; len(l) != 1 || l[0].Matcher != "" || l[0].Hooks[0].OnFailure != "" {
+		t.Error("a broken hook must not keep a person from typing")
+	}
+	delete(o.Hooks, "UserPromptSubmit")
 	for e, l := range o.Hooks {
 		if h := l[0].Hooks[0]; !strings.HasPrefix(l[0].Matcher, "Bash") || h.Command != exe || h.OnFailure != "block" {
 			t.Error(e, l)

@@ -333,7 +333,7 @@ func (a *App) remembers(m *memoryStore, c watch.Call, id, session string, s *ses
 		why = "there seems to be a key in the new text, which every later session would read"
 	case err != nil:
 		why = "the new text could not be checked, and the agent reads it again in later sessions"
-	case s.memory.Warned:
+	case s.memory.Warned > 0:
 		why = "this session read a text that seemed to give orders, which can now get into later sessions"
 	}
 	w := l[i]
@@ -348,9 +348,19 @@ func (a *App) remembers(m *memoryStore, c watch.Call, id, session string, s *ses
 // newSecret looks for keys of known services, and not for passwords: session IDs
 // and names look like those, which gave questions about 6 of 14 harmless files.
 func newSecret(old, text string) bool {
-	return strings.Contains(text, "PRIVATE KEY-----") && !strings.Contains(old, "PRIVATE KEY-----") || slices.ContainsFunc(strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(" \t\r\n\"'`()[]{}<>,;:=|", r) }), func(w string) bool {
-		return redact.IsKnownToken(w) && !strings.Contains(old, w)
-	})
+	return slices.ContainsFunc(keysIn(text), func(k string) bool { return !strings.Contains(old, k) })
+}
+
+func keysIn(text string) (l []string) {
+	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(" \t\r\n\"'`()[]{}<>,;:=|\\", r) }) {
+		if redact.IsKnownToken(w) {
+			l = append(l, w)
+		}
+	}
+	if _, k, ok := strings.Cut(text, "PRIVATE KEY-----"); ok {
+		l = append(l, k[:min(len(k), 200)])
+	}
+	return l
 }
 
 func (a *App) cmdMemory(args []string) error {

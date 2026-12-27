@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/alvinneal/Thrianta/internal/contracts"
 	"github.com/alvinneal/Thrianta/internal/redact"
@@ -16,6 +18,7 @@ import (
 const (
 	maxCall    = 32 << 20
 	maxReasons = 3
+	careful    = 30 * time.Minute      // after a text that seemed to give orders
 	inbound    = "crossSessionInbound" // setting of Claude Code: messages from other sessions
 )
 
@@ -44,10 +47,23 @@ func (a *App) cmdHook(args []string) error {
 		in = os.Stdin
 	}
 	event, why, reply, log := a.judge(in)
+	if event == "UserPromptSubmit" { // what a person types is not logged
+		if why == "" {
+			return nil
+		}
+		log.Decision = contracts.DecisionDeny
+		a.record(log)
+		b, err := json.Marshal(map[string]any{"decision": "block", "reason": why, "hookSpecificOutput": map[string]any{"hookEventName": event, "suppressOriginalPrompt": true}})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(a.Out, string(b))
+		return nil
+	}
 	log.Decision = contracts.DecisionNone
 	if why != "" {
 		decision := "ask"
-		if event == "PreSkillShellCommand" { // nobody can be asked there
+		if a.refuse || event == "PreSkillShellCommand" { // nobody can be asked there
 			decision = "deny"
 		}
 		log.Decision = contracts.Decision(decision)
@@ -104,7 +120,7 @@ func (a *App) cmdHook(args []string) error {
 func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log contracts.Event) {
 	const unsure = "Thrianta could not check this action, so look at it yourself before you allow it."
 	defer func() {
-		if recover() != nil {
+		if recover() != nil && event != "UserPromptSubmit" {
 			why = unsure
 		}
 	}()
@@ -114,16 +130,25 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		watch.Call
 		Event   string          `json:"hook_event_name"`
 		Session string          `json:"session_id"`
+		Prompt  string          `json:"prompt"`
 		Parent  string          `json:"parent_agent_id"` // of Copilot
 		ID      string          `json:"tool_use_id"`
 		Result  json.RawMessage `json:"tool_response"`
 		Output  json.RawMessage `json:"tool_result"` // the same, of Copilot
 		Error   json.RawMessage `json:"error"`       // of a failed action
 	}
-	if err != nil || len(b) > maxCall || json.Unmarshal(b, &c) != nil || c.Tool == "" {
+	if err != nil || len(b) > maxCall || json.Unmarshal(b, &c) != nil || c.Tool == "" && c.Event != "UserPromptSubmit" {
 		return "", unsure, nil, log
 	}
-	event = c.Event
+	if event = c.Event; event == "UserPromptSubmit" {
+		s, err := a.openSession(c.Session)
+		if err != nil || !s.showsKey(c.Prompt) {
+			return event, "", nil, log
+		}
+		describe(&log, a.agentName(), watch.Call{Tool: "Prompt", Cwd: c.Cwd}, c.Session, "")
+		because(&log, "key-typed", "had a key in it")
+		return event, "Thrianta held this message back, because there seems to be a key in it. It would go to the company that runs the model, and stay in the history of this session. Take the key out, or send the same message again if you want that.", nil, log
+	}
 	var noName error
 	if a.agent == agentCopilot {
 		c.Tool, noName = a.copilotTool(c.Tool, c.Cwd)
@@ -157,12 +182,23 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		if ok {
 			s.add(sessionLine{ID: c.ID})
 		}
+		var all []string
+		for _, r := range []json.RawMessage{c.Result, c.Output, c.Error} {
+			var v any
+			if json.Unmarshal(r, &v) == nil {
+				all = texts(all, v)
+			}
+		}
+		if len(p.Secrets) == 0 && s.showsKey(strings.Join(all, "\n")) { // else a person has just allowed it
+			because(&log, "key-shown", "returned a key, which is now in the conversation")
+			a.news = strings.TrimSpace(a.news + "\nThrianta: what " + strconv.Quote(c.Tool) + " returned seems to have a key in it. The company that runs the model has it now, so replace the key if it is a real one.")
+		}
 		if p.Outside {
 			after = a.checkRead(event, c.Tool, c.Result, c.Output, c.Error)
 		}
 		if after["hookSpecificOutput"] != nil {
 			because(&log, "gives-orders", "a text from outside seems to give orders to the agent")
-			s.add(sessionLine{c.ID, &watch.Memory{Warned: true}})
+			s.add(sessionLine{c.ID, &watch.Memory{Warned: time.Now().Unix()}})
 			s.add(sessionLine{ID: c.ID})
 		} else if after != nil {
 			because(&log, "not-checked", "a text from outside could not be checked completely")
@@ -172,6 +208,12 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	if c.Home = a.Env["HOME"]; c.Home == "" {
 		c.Home, _ = os.UserHomeDir()
 	}
+	if p := a.paused(); p != nil {
+		a.refuse = true
+		because(&log, "stopped", "all agents are stopped")
+		return event, "The user stopped all agents with Thrianta, because something looked suspicious. Do not try another way. Tell the user what you were doing, and wait. Only the user can end this, with: thrianta resume", nil, log
+	}
+	s.memory.Careful = time.Since(time.Unix(s.memory.Warned, 0)) < careful
 	l, learned, err := watch.Ask(c.Call, s.memory)
 	skill := event == "PreSkillShellCommand"
 	l, excerpt, e := a.remembers(remembered, c.Call, c.ID, c.Session, s, l)
@@ -227,6 +269,12 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		return event, "", nil, log
 	}
 	var text strings.Builder
+	high := slices.ContainsFunc(l, func(w watch.Warning) bool { return w.Level == watch.High })
+	if high {
+		text.WriteString("🟥 HIGH RISK 🟥\n")
+	} else {
+		text.WriteString("🟨 Please check\n")
+	}
 	text.WriteString("Thrianta paused this action, because it")
 	for i, w := range l {
 		if i == maxReasons {
@@ -247,7 +295,13 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		}
 		text.WriteString("\n- could not be checked completely")
 	}
+	if s.memory.Careful {
+		text.WriteString("\nNot long ago, this session read an unverified text that seemed to give orders to the agent.")
+	}
 	text.WriteString("\nAllow it only if you expected this.")
+	if high {
+		text.WriteString(" Judge what it does, not the reasons that the agent gives: they can sound right and be wrong.")
+	}
 	return event, text.String(), nil, log
 }
 
@@ -276,5 +330,7 @@ func (a *App) hookSettings() error {
 		"PostToolUse":          hook(tools, 30), // remembers that it ran, and checks what it returned
 		"PostToolUseFailure":   hook(tools, 30),
 		"PreSkillShellCommand": hook("Bash", 10),
+		// Without "onFailure": if this fails, a person can still type.
+		"UserPromptSubmit": []object{{"hooks": []object{{"type": "command", "command": exe, "args": []string{"hook"}, "timeout": 10}}}},
 	}})
 }

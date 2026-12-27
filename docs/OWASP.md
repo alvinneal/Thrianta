@@ -3,8 +3,8 @@
 Counted on 2026-12-28 against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
 The goal is 7 of the 10 risks. **Today it is 1 of 10: ASI04**, by the
-rule proposed below and counted for the best case. ASI02 is next, with one "yes" too few and
-one "no".
+rule proposed below and counted for the best case. ASI09 is next, with one "yes" too few,
+then ASI02 with one "yes" too few and one "no".
 
 This is our own judgement from reading the code and the documents, not an audit. OWASP
 gives no pass mark and certifies nobody.
@@ -44,9 +44,9 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | ASI06 Memory and context poisoning | 2 | 3 | 3 | 6 of 8 |
 | ASI07 Communication between agents | 0 | 1 | 8 | 6 of 9 |
 | ASI08 Cascading failures | 4 | 4 | 2 | 7 of 10 |
-| ASI09 Misplaced trust in the agent | 1 | 7 | 1 | 6 of 9 |
+| ASI09 Misplaced trust in the agent | 5 | 4 | 0 | 6 of 9 |
 | ASI10 Rogue agents | 2 | 4 | 1 | 5 of 7 |
-| **Together** | **23** | **39** | **20** | |
+| **Together** | **27** | **36** | **19** | |
 
 On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
 S below falls away.
@@ -167,13 +167,13 @@ S below falls away.
 |---|---|---|---|
 | 1 | Clear confirmations | yes | as ASI02, 2; also before keys and passwords are read |
 | 2 | Unchangeable log | partly | as ASI08, 10 |
-| 3 | Notice exposed data and risky actions | partly | keys that are read and then sent; not data in conversations |
-| 4 | Plain words, and a way to report | partly | the words are fixed and not written by a model; there is no "this was suspicious" button |
-| 5 | More caution when the risk is higher | partly | levels of risk, but no more caution after a warning |
+| 3 | Notice exposed data and risky actions | yes | keys that are read, sent, typed or in a result, and risky actions, all in one log; only keys of known services, no other private data |
+| 4 | Plain words, and a way to report | yes | the words are fixed and not written by a model; `thrianta pause` or a button stops all agents and shows what they did last |
+| 5 | More caution when the risk is higher | yes | more questions for 30 minutes after a suspicious text, and each says that the source is not verified |
 | 6 | Show where things come from | partly | for packages, not for what the agent says |
 | 7 | Separate preview from effect | partly, S | the agent works on a copy; without the sandbox there is none |
-| 8 | Make high risk visible | partly | the text says so; the box looks the same for every risk |
-| 9 | Notice departures from the plan | no | |
+| 8 | Make high risk visible | yes | the first line of a question, with a reminder that reasons can be wrong; the box itself is the agent's |
+| 9 | Notice departures from the plan | partly | the dashboard names sites and servers that are new in a folder; the order of actions is not compared, and nothing knows the plan |
 
 ## ASI10 Rogue agents
 

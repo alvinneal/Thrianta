@@ -22,7 +22,7 @@ function ProblemRow({ p, onClick, open }: { p: Problem; onClick: () => void; ope
       <span className="min-w-0 flex-1">
         <span className="block font-medium break-words">{p.title}</span>
         <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-soft">
-          <Badge status={p.urgent ? "failed" : "asked"}>{p.urgent ? "Look now" : "Check"}</Badge>{p.label}{p.when && <span>{p.when}</span>}{p.actions.length > 1 && <span>{p.actions.length} times</span>}
+          <Badge status={p.urgent ? "failed" : "asked"}>{p.urgent ? "Look now" : "Check"}</Badge>{p.label}{p.when && <span>{p.when}</span>}{p.actions.length > 1 && p.label !== "Stopped" && <span>{p.actions.length} times</span>}
         </span>
       </span>
       <ChevronRight className="size-4 shrink-0 text-soft" aria-hidden />

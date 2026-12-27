@@ -19,8 +19,10 @@ type Memory struct {
 	// What the action returns was written by somebody else: a web page, or a
 	// downloaded file. Of a session: one of its actions did.
 	Outside bool `json:"outside,omitempty"`
-	// One of these texts seemed to give orders to the agent.
-	Warned bool `json:"warned,omitempty"`
+	// When one of these texts seemed to give orders to the agent (Unix time).
+	Warned int64 `json:"warned_at,omitempty"`
+	// That was not long ago, so there are more questions.
+	Careful bool `json:"-"`
 }
 
 func (m Memory) Empty() bool {
@@ -34,9 +36,10 @@ func (m *Memory) Add(x Memory, ran bool) {
 		for f := range x.Known {
 			delete(m.Fetched, f)
 		}
+		join(&m.Known, x.Known)
 		join(&m.Secrets, x.Secrets)
 		join(&m.Sent, x.Sent)
-		m.Outside, m.Warned = m.Outside || x.Outside, m.Warned || x.Warned
+		m.Outside, m.Warned = m.Outside || x.Outside, max(m.Warned, x.Warned)
 	}
 	join(&m.Fetched, x.Fetched)
 }
@@ -170,6 +173,10 @@ func saved(n string, argv []string) []string {
 // goes to a host that was only read from.
 func (w *planned) sendsLater(p *proc, host string, data bool) {
 	n := p.name()
+	if k := "orders " + strings.ToLower(host); w.old.Careful && !w.old.Sent[k] && !w.new.Sent[k] {
+		w.new.Sent[k] = true
+		w.say(p, Medium, "after-orders", "contacted "+quote(host)+", and an earlier text seemed to give orders to the agent", "it can be what that text wanted")
+	}
 	for _, name := range slices.Sorted(maps.Keys(w.old.Secrets)) {
 		i := slices.IndexFunc(secrets, func(s secret) bool { return s.name == name })
 		if i < 0 || secrets[i].owners[n] || secrets[i].project && !data ||
@@ -199,7 +206,7 @@ func (w *planned) allowed(s *secret, to string) bool {
 // contacts finds the computers in the arguments of a program that sends.
 func (w *planned) contacts(p *proc) {
 	n := p.name()
-	if len(w.old.Secrets) == 0 || !senders[n] {
+	if len(w.old.Secrets) == 0 && !w.old.Careful || !senders[n] {
 		return
 	}
 	data := !fetchers[n]

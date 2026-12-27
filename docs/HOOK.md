@@ -61,6 +61,7 @@ and these that only the hook asks about:
 | `admin-rights` | uses `sudo` or `doas` |
 | `agent-settings` | also adds an MCP server or plugin with a command, such as `claude mcp add` |
 | `agent-instructions` | changes `CLAUDE.md`, `AGENTS.md`, rules, skills or commands of an agent |
+| `after-orders` | contacts a computer for the first time within 30 minutes after a text that seemed to give orders |
 | `runs-download` | also `bash <(curl …)`, `sh -c "$(curl …)"`, `eval "$(curl …)"` |
 
 It checks shell commands, files that are read, searched, written or edited, and the
@@ -94,6 +95,33 @@ Within one session of Claude Code, also for its subagents:
   the folder `sessions` of Thrianta's data folder, only readable by you, and is deleted
   after 30 days without use.
 - Deleting it with a command, or calling `thrianta hook` from one, gives a question.
+
+## If something looks suspicious
+
+    thrianta pause --why "it wanted my password"
+    thrianta resume
+
+or press **Stop all agents** on the dashboard. From then on every new action of every agent
+that uses the hook is refused, in all sessions, until you let them go on. The dashboard shows
+the last 20 actions before that. A command that runs already goes on until it ends, and an
+agent without the hook is not stopped.
+
+## How a question looks
+
+- The first line is the risk: `🟥 HIGH RISK 🟥` or `🟨 Please check`. The box of the agent
+  itself looks the same for both; no hook can change its colour.
+- The words are Thrianta's, never the agent's. With a high risk it reminds you to judge the
+  action and not the reasons that the agent gives.
+- **More care after a warning**: for 30 minutes after a text that seemed to give orders, there
+  is also a question before the first contact with each computer and for things that are else
+  only noted, and each question says why.
+
+## Keys in the conversation
+
+What an agent reads or you type goes to the company that runs its model. If the result of an
+action has a key of a known service in it (`sk-…`, `ghp_…`, `AKIA…`) or a private key, you are
+told once, so that you can replace it. If you type one, the message is held back once; send it
+again if you want that. What you type is not in the log of Thrianta. Copilot: results only.
 
 ## What the agent remembers
 

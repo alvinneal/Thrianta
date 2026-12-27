@@ -50,7 +50,8 @@ type dashboardServer struct {
 	token string
 	files http.Handler
 	data  func() (body []byte, tag string, err error)
-	login func() // is called once
+	login func()              // is called once
+	pause func(on bool) error // stops all agents, or lets them go on
 
 	mu   sync.Mutex
 	key  string // empty after it was used
@@ -62,7 +63,7 @@ func newDashboardServer(host string, data func() ([]byte, string, error)) *dashb
 	if err != nil {
 		panic(err) // the folder is in the program
 	}
-	return &dashboardServer{host: host, token: rand.Text() + rand.Text(), key: rand.Text() + rand.Text(), files: http.FileServerFS(sub), data: data, login: func() {}, last: time.Now()}
+	return &dashboardServer{host: host, token: rand.Text() + rand.Text(), key: rand.Text() + rand.Text(), files: http.FileServerFS(sub), data: data, login: func() {}, pause: func(bool) error { return errors.New("not possible") }, last: time.Now()}
 }
 
 func (s *dashboardServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +86,8 @@ func (s *dashboardServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/api/login" && r.Method == http.MethodPost:
 		s.serveLogin(w, r)
+	case r.URL.Path == "/api/pause" && r.Method == http.MethodPost:
+		s.servePause(w, r)
 	case r.URL.Path == "/api/data" && r.Method == http.MethodGet:
 		s.serveData(w, r)
 	case !api && (r.Method == http.MethodGet || r.Method == http.MethodHead):
@@ -118,9 +121,34 @@ func (s *dashboardServer) serveLogin(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"token": s.token})
 }
 
-func (s *dashboardServer) serveData(w http.ResponseWriter, r *http.Request) {
-	if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); !ok || !same(t, s.token) {
+func (s *dashboardServer) allowed(w http.ResponseWriter, r *http.Request) bool {
+	t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if ok = ok && same(t, s.token); !ok {
 		http.Error(w, "no token", http.StatusUnauthorized)
+	}
+	return ok
+}
+
+// servePause stops all agents, or lets them go on. It is the only thing that the
+// page can change.
+func (s *dashboardServer) servePause(w http.ResponseWriter, r *http.Request) {
+	if !s.allowed(w, r) {
+		return
+	}
+	var in struct{ Paused *bool }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in); err != nil || in.Paused == nil {
+		http.Error(w, "paused is true or false", http.StatusBadRequest)
+		return
+	}
+	if err := s.pause(*in.Paused); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *dashboardServer) serveData(w http.ResponseWriter, r *http.Request) {
+	if !s.allowed(w, r) {
 		return
 	}
 	s.mu.Lock()
@@ -155,7 +183,7 @@ func (a *App) dashboardData(dir string) func() ([]byte, string, error) {
 		defer mu.Unlock()
 		now := time.Now()
 		t := fmt.Sprintf(`"%d`, now.Unix()/3600)
-		for _, f := range []string{actionsFile, "audit.jsonl", "thrianta.db", "thrianta.db-wal"} {
+		for _, f := range []string{actionsFile, pausedFile, "audit.jsonl", "thrianta.db", "thrianta.db-wal"} {
 			if st, err := os.Stat(filepath.Join(dir, f)); err == nil {
 				t += fmt.Sprintf("-%x-%x", st.Size(), st.ModTime().UnixNano())
 			}
@@ -205,6 +233,7 @@ func (a *App) cmdDashboard(args []string) error {
 	}
 	defer ln.Close()
 	s := newDashboardServer(ln.Addr().String(), data)
+	s.pause = func(on bool) error { return a.setPaused(on, "") }
 	// The key is after the "#", which browsers do not send. It goes through a
 	// file, because every user can see the arguments of a program.
 	address := "http://" + s.host + "/#key=" + s.key

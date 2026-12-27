@@ -1,6 +1,6 @@
-import { Activity, Bot, EyeOff, GitCompareArrows, LayoutDashboard, Moon, Search, Sun, TriangleAlert } from "lucide-react";
+import { Activity, Bot, EyeOff, GitCompareArrows, LayoutDashboard, Moon, OctagonX, Play, Search, Sun, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { type Data, time, useAddress, useData } from "./data";
+import { type Data, setPaused, time, useAddress, useData } from "./data";
 import { Disturbance } from "./Disturbance";
 import { ActivityPage, AgentsPage, ChangesPage, CoveragePage, OverviewPage, ProblemsPage } from "./pages";
 import { Button, Select } from "./ui";
@@ -32,6 +32,23 @@ export function App() {
   if (problem === "locked") return <Notice title="Open the dashboard from your terminal"><p>For your safety, each address works in one tab only. Run this again to get a new one:</p><p className="mt-3 font-mono text-text">thrianta dashboard</p></Notice>;
   if (!data) return problem ? <Notice title="Thrianta does not answer"><p>{message ?? "The program was stopped. Start it again with “thrianta dashboard”."}</p></Notice> : <Notice title="Loading"><p>Reading what is on this computer.</p></Notice>;
   return <Main data={data} off={problem ? message ?? "Not live: Thrianta was stopped" : ""} theme={theme} flip={flip} />;
+}
+
+// The only thing that the page changes: it stops all agents at once.
+function Stop({ paused }: { paused: boolean }) {
+  const [wait, setWait] = useState(false), [error, setError] = useState("");
+  useEffect(() => { setWait(false); setError(""); }, [paused]);
+  const Icon = paused ? Play : OctagonX;
+  return (
+    <>
+      {error && <p role="alert" className="text-sm font-medium text-failed-text">{error}</p>}
+      <button type="button" disabled={wait} title={paused ? undefined : "Something looks suspicious? This refuses every new action of all agents."}
+        onClick={async () => { setWait(true); const e = await setPaused(!paused); setError(e); if (e) setWait(false); }}
+        className={"inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm font-medium whitespace-nowrap disabled:opacity-60 " + (paused ? "border-line bg-panel hover:bg-raised" : "border-failed text-failed-text hover:bg-failed-wash")}>
+        <Icon className="size-4" aria-hidden />{paused ? "Let agents go on" : "Stop all agents"}
+      </button>
+    </>
+  );
 }
 
 function Main({ data, off, theme, flip }: { data: Data; off: string; theme: string; flip: () => void }) {
@@ -79,7 +96,9 @@ function Main({ data, off, theme, flip }: { data: Data; off: string; theme: stri
             ? <Button onClick={() => go(undefined, { from: "", to: "" })} label="Remove the chosen time">{time(from)} to {time(to)}<span aria-hidden>×</span></Button>
             : <Select label="Time" value={range} onChange={(v) => go(undefined, { range: v })} options={ranges} />)}
           <p className={"ml-auto text-sm " + (off ? "font-medium text-failed-text" : "text-soft")} role="status">{off || "Live"}</p>
+          <Stop paused={!!data.paused} />
         </header>
+        {data.paused && <p role="status" className="border-b border-failed bg-failed-wash px-5 py-3 font-medium text-failed-text lg:px-8">All agents are stopped since {data.paused}. Thrianta refuses every new action.</p>}
         <main className="mx-auto max-w-[90rem] px-5 py-7 lg:px-8">
           {at === "overview" && <OverviewPage {...props} />}
           {at === "problems" && <ProblemsPage {...props} />}

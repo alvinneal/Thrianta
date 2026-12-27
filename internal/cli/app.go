@@ -28,6 +28,7 @@ type App struct {
 	agent    string // that started the hook
 	news     string // about the memory of the agent, for the person
 	orders   bool   // and something in it seems to give orders
+	refuse   bool   // the hook does not ask, but refuses
 	GOOS     string
 	Cwd      string
 
@@ -74,6 +75,7 @@ Usage:
   thrianta actions [--all] [--json]     what the hook asked about and what happened then; checks that its log was not changed
   thrianta memory [--check] [--json]    what Claude Code remembers between sessions, and who changed it (--check looks for orders in it)
   thrianta memory show N | restore N    print an earlier version of such a file, or put it back
+  thrianta pause [--why TEXT] | resume  something is suspicious: stop all agents at once, or let them go on
   thrianta dashboard [--no-open]        show all of this live in your browser, for this computer only
   thrianta schema [<name>] [--json]     data contracts: field table, or JSON Schema with --json
 
@@ -140,6 +142,8 @@ func (a *App) dispatch(args []string) error {
 		return a.cmdHook(rest)
 	case "actions":
 		return a.cmdActions(rest)
+	case "pause", "resume":
+		return a.cmdPause(cmd, rest)
 	case "memory":
 		return a.cmdMemory(rest)
 	case "dashboard":

@@ -97,6 +97,21 @@ func (s *session) add(l sessionLine) error {
 	return appendLine(s.file, l)
 }
 
+// showsKey reports whether a text has a key in it that was not in this session yet.
+func (s *session) showsKey(text string) bool {
+	seen := map[string]bool{}
+	for _, k := range keysIn(text) {
+		if k = fmt.Sprintf("key %x", sha256.Sum256([]byte(k))); !s.memory.Known[k] {
+			seen[k] = true
+		}
+	}
+	if len(seen) == 0 {
+		return false
+	}
+	id := fmt.Sprintf("keys %d", time.Now().UnixNano())
+	return s.add(sessionLine{id, &watch.Memory{Known: seen}}) == nil && s.add(sessionLine{ID: id}) == nil
+}
+
 func appendLine(file string, l any) error {
 	b, err := json.Marshal(l)
 	if err != nil {

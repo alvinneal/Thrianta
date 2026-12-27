@@ -27,6 +27,10 @@ var helps = map[string]help{
 		do: []string{"Replace the secret now: make a new one, and remove the old one everywhere it was accepted.", "Check that account for logins that were not yours."}},
 	"gives-orders": {kind: "Orders from outside", urgent: true, why: "Web pages and tools can contain hidden orders for an agent (“prompt injection”). An agent that follows them works for somebody else. This check is sometimes wrong.",
 		do: []string{"Open the action below and look at what AGENT did right after it.", "If it did something that you did not ask for, end the session and undo that.", "Do not let it use this page or tool again."}},
+	"after-orders": {kind: "Orders from outside", why: "A text from outside had seemed to give orders shortly before. Contacting another computer can be what that text wanted.",
+		do: []string{"Check that address, and what was sent there.", "If you do not know it, run: thrianta pause"}},
+	"key-shown": {kind: "Secret", why: "What is in the conversation is sent to the company that runs the model, and stays in the history of the session on this computer.",
+		do: []string{"Replace the key: make a new one, and remove the old one everywhere it was accepted."}},
 	"destroys": {kind: "Deleted files", why: "Deleted or overwritten files do not go to the trash, so they can be lost for good.",
 		do: []string{"Check that nothing you need is missing.", "If something is, stop working on that disk and get it back from Time Machine, a backup or git."}},
 	"new-server": {kind: "Connected server", why: "A connected server gives the agent new abilities. It gets what the agent sends to it, and what it answers can influence the agent.",
@@ -120,6 +124,8 @@ func agentName(s string) string {
 		return "Claude Code"
 	case "copilot-cli":
 		return "GitHub Copilot CLI"
+	case byYou:
+		return "You"
 	}
 	return s
 }
@@ -147,6 +153,10 @@ func fromAction(v *actionView, r pageAction) problem {
 	case why.rule == "gives-orders":
 		x.Title = "A text from outside seemed to give orders to " + r.Agent
 		x.Happened = []string{r.Agent + " got a text from outside this computer, and Thrianta found something in it that reads like an order to the agent.", "Both you and the agent were warned."}
+		_, x.Part = said(v.Action)
+	case why.rule == "key-shown":
+		x.Title = "A key got into the conversation with " + r.Agent
+		x.Happened = []string{"The result of an action had something in it that has the form of a key of a known service."}
 		_, x.Part = said(v.Action)
 	case why.rule == "memory-orders":
 		_, x.Part = said(v.Action)
@@ -239,7 +249,7 @@ func said(action string) (did, with string) {
 	}
 	did = map[string]string{"Bash": "Ran a command", "Monitor": "Watched a command", "Read": "Read a file", "Grep": "Searched in files", "Glob": "Looked for files", "Write": "Wrote a file",
 		"Edit": "Changed a file", "MultiEdit": "Changed a file", "NotebookEdit": "Changed a notebook", "WebFetch": "Opened a web page", "WebSearch": "Searched the web",
-		"Memory": "Changed the agent's memory", "Agent": "Started a helper agent", "Task": "Started a helper agent", "Skill": "Used a skill"}[tool]
+		"Stop agents": "Stopped all agents", "Resume agents": "Let the agents go on", "Memory": "Changed the agent's memory", "Agent": "Started a helper agent", "Task": "Started a helper agent", "Skill": "Used a skill"}[tool]
 	if did == "" {
 		did = "Used " + tool
 	}

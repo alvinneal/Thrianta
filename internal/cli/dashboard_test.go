@@ -167,6 +167,13 @@ func TestDashboard(t *testing.T) {
 func TestDashboardServer(t *testing.T) {
 	const host = "127.0.0.1:4000"
 	s := newDashboardServer(host, func() ([]byte, string, error) { return []byte(`{"secret":1}`), `"1"`, nil })
+	stops := 0
+	s.pause = func(on bool) error { stops++; return nil }
+	defer func() {
+		if stops != 1 {
+			t.Error("stopped", stops, "times")
+		}
+	}()
 	logins := 0
 	s.login = func() { logins++ }
 	key := s.key
@@ -214,6 +221,11 @@ func TestDashboardServer(t *testing.T) {
 		{"right token", "GET", "/api/data", "", good, 200},
 		{"nothing new", "GET", "/api/data", "", append([]string{"If-None-Match", `"1"`}, good...), 304},
 		{"no writing", "POST", "/api/data", "", good, 404},
+		{"stop without a token", "POST", "/api/pause", `{"paused":true}`, nil, 401},
+		{"stop from another website", "POST", "/api/pause", `{"paused":true}`, append([]string{"Sec-Fetch-Site", "cross-site"}, good...), 403},
+		{"stop with a link", "GET", "/api/pause", "", good, 404},
+		{"stop or not", "POST", "/api/pause", `{}`, good, 400},
+		{"stop", "POST", "/api/pause", `{"paused":true}`, good, 204},
 		{"unknown", "GET", "/api/x", "", good, 404},
 		{"the page", "GET", "/", "", nil, 200},
 		{"the script", "GET", "/assets/app.js", "", nil, 200},

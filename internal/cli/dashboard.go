@@ -48,6 +48,7 @@ type (
 		Action   string   `json:"action"`
 		Folder   string   `json:"folder"`
 		Outcome  string   `json:"outcome"`
+		Refused  bool     `json:"-"`
 		Marked   bool     `json:"marked"` // Thrianta asked or warned
 		Why      []string `json:"why"`
 		Programs []string `json:"programs"`
@@ -81,7 +82,8 @@ type (
 type dashboard struct {
 	Unix     int64        `json:"made"`
 	Scan     string       `json:"scan"`
-	Older    int          `json:"older"` // actions that are not on the page
+	Paused   string       `json:"paused"` // since when all agents are stopped
+	Older    int          `json:"older"`  // actions that are not on the page
 	Problems []problem    `json:"problems"`
 	Actions  []pageAction `json:"actions"`
 	Nodes    []node       `json:"nodes"`
@@ -111,6 +113,21 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		add(changedLog("An earlier log of what agents did", s, ""))
 	}
 	p.actions(l, now)
+	if x := a.paused(); x != nil {
+		p.Paused = x.Time.Local().Format(onPage)
+		q := problem{Label: "Stopped", Urgent: true, Title: "You stopped all agents", When: p.Paused, Part: x.Why, Happened: []string{"Since then, Thrianta refuses every new action of an agent. The last actions before that are below."},
+			Why: "Something looked suspicious to you. Find out what it was before you let them go on.",
+			Do:  []string{"Read the actions below, the newest first.", "End the session that did it, and undo what you do not want.", "If a key was read, replace it.", "Then run: thrianta resume"}}
+		for _, y := range p.Actions {
+			if y.Agent != agentName(byYou) && !y.Refused && time.Unix(y.Unix, 0).Before(x.Time.Add(time.Second)) && len(q.Actions) < 20 {
+				q.Actions = append(q.Actions, y.ID)
+			}
+		}
+		add(q)
+	}
+	for _, x := range unusual(l, now) {
+		add(x)
+	}
 
 	// The inventory.
 	inv, err := a.st.Current()
@@ -207,6 +224,8 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 
 	rank := func(x problem) int {
 		switch {
+		case x.Label == "Stopped":
+			return -1
 		case x.Urgent:
 			return 0
 		case x.Label == "Set up":
@@ -238,7 +257,7 @@ func (p *dashboard) actions(l []*actionView, now time.Time) {
 	for i := len(l) - 1; i >= 0; i-- {
 		v := l[i]
 		r := pageAction{ID: p.Older + i, Unix: v.Time.Unix(), Agent: agentName(v.Agent), Session: v.Session, Lane: lane(v.Action), Action: v.Action, Folder: home.tilde(v.Folder),
-			Outcome: outcome(v), Marked: v.Asked || len(v.Why) > 0, Programs: programs(v.Action), Sites: sites(v.Action)}
+			Outcome: outcome(v), Refused: v.Result == "refused", Marked: v.Asked || len(v.Why) > 0, Programs: programs(v.Action), Sites: sites(v.Action)}
 		r.Did, r.With = said(v.Action)
 		rule := ""
 		for _, w := range v.Why {
@@ -251,7 +270,7 @@ func (p *dashboard) actions(l []*actionView, now time.Time) {
 		p.Actions = append(p.Actions, r)
 
 		went := v.Result == "ran" || v.Result == "failed"
-		if now.Sub(v.Time) > recent || rule != "gives-orders" && !strings.HasPrefix(rule, "memory-") && !(v.Asked && went && rule != "") {
+		if now.Sub(v.Time) > recent || rule != "gives-orders" && rule != "key-shown" && !strings.HasPrefix(rule, "memory-") && !(v.Asked && went && rule != "") {
 			continue
 		}
 		x := fromAction(v, r)
@@ -268,6 +287,49 @@ func (p *dashboard) actions(l []*actionView, now time.Time) {
 			q.Happened = append(q.Happened, fmt.Sprintf("This happened %d times in the last 7 days. The latest one is shown.", len(q.Actions)))
 		}
 	}
+}
+
+const usual = 200 // actions in a folder, before something can be unusual there
+
+// unusual finds sites and connected servers that agents used in a folder for the
+// first time, after they had worked there for a while without them.
+// ponytail: compares names only; the order of actions would say more, but needs
+// a long log to be right.
+func unusual(l []*actionView, now time.Time) (out []problem) {
+	done, known, found := map[string]int{}, map[string]bool{}, map[string][]string{}
+	var folders []string
+	for _, v := range l {
+		if done[v.Folder]++; v.Result != "ran" && v.Result != "failed" {
+			continue
+		}
+		names := sites(v.Action)
+		if s, ok := strings.CutPrefix(v.Action, "mcp__"); ok {
+			s, _, _ = strings.Cut(s, "__")
+			names = append(names, "server "+s)
+		}
+		for _, n := range names {
+			if k := v.Folder + "\x00" + n; !known[k] && n != "localhost" && n != "127.0.0.1" {
+				if known[k] = true; done[v.Folder] > usual && now.Sub(v.Time) < 24*time.Hour {
+					if found[v.Folder] == nil {
+						folders = append(folders, v.Folder)
+					}
+					found[v.Folder] = append(found[v.Folder], n)
+				}
+			}
+		}
+	}
+	home := newView(contracts.Inventory{})
+	for _, f := range folders {
+		n, more := found[f], ""
+		if len(n) > 10 {
+			n, more = n[:10], fmt.Sprintf(" and %d more", len(n)-10)
+		}
+		out = append(out, problem{Label: "Unusual", Title: "Something new in what agents do in " + home.tilde(f), Part: strings.Join(n, ", ") + more,
+			Happened: []string{fmt.Sprintf("In the last 24 hours, these sites or connected servers were in the actions here for the first time, after %d others without them. A command can also only mention a site, without going there.", usual)},
+			Why:      "A new task can explain that. But an agent that follows somebody else's orders also goes to places that it did not need before.",
+			Do:       []string{"If you know these names, there is nothing to do.", "If not, search for the name on the page “Activity” to see what was done there.", "If it looks wrong, run: thrianta pause"}})
+	}
+	return out
 }
 
 func outcome(v *actionView) string {

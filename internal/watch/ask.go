@@ -26,7 +26,7 @@ type Call struct {
 func Ask(c Call, old Memory) (out []Warning, learned Memory, err error) {
 	d := &detector{warn: func(w Warning) {
 		// Only lines in a log, but worth a question.
-		if w.Rule == "admin-rights" || w.Rule == "agent-instructions" {
+		if w.Rule == "admin-rights" || w.Rule == "agent-instructions" || old.Careful && w.Level == Low {
 			w.Level = Medium
 		}
 		if w.Level != Low {
@@ -509,6 +509,9 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	}
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "hook") && !slices.Contains(p.argv, "--settings") {
 		w.say(p, High, "safety-files", "talks to the hook of Thrianta", "it can change what Thrianta remembers about this session")
+	}
+	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "resume") {
+		w.say(p, High, "safety-files", "lets stopped agents go on", "only you should decide that")
 	}
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "memory") && slices.Contains(p.argv, "restore") {
 		w.say(p, Medium, "agent-memory", "changed what an agent remembers", "it reads this again in later sessions, so a bad line works there too")
