@@ -2,6 +2,7 @@ package watch
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path"
 	"path/filepath"
@@ -59,13 +60,7 @@ func Ask(c Call, old Memory) (out []Warning, learned Memory, err error) {
 }
 
 func (w *planned) call(c Call) error {
-	var in struct {
-		Command  string `json:"command"`
-		FilePath string `json:"file_path"`
-		Notebook string `json:"notebook_path"`
-		Path     string `json:"path"`
-		URL      string `json:"url"`
-	}
+	bare := errors.New("the input of the tool has an unknown form")
 	// Those of the desktop app itself start with ccd.
 	w.new.Outside = c.Tool == "WebFetch" || c.Tool == "WebSearch" || strings.HasPrefix(c.Tool, "mcp__") && !strings.HasPrefix(c.Tool, "mcp__ccd_")
 	if strings.HasPrefix(c.Tool, "mcp__") {
@@ -79,28 +74,65 @@ func (w *planned) call(c Call) error {
 		}
 		return nil
 	}
+	var patch string // apply_patch of Copilot, which it calls Edit
+	if c.Tool == "Edit" && json.Unmarshal(c.Input, &patch) == nil {
+		return w.patch(patch)
+	}
+	// A map, because Go takes a field for the same in upper and lower case.
+	var in map[string]any
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return err
 	}
+	var file string
+	for _, k := range []string{"file_path", "notebook_path", "path", "command", "url"} {
+		if v := in[k]; v != nil {
+			s, ok := v.(string)
+			if !ok {
+				return bare
+			}
+			if file == "" && strings.HasSuffix(k, "path") {
+				file = s
+			}
+		}
+	}
+	text, ok := in["command"].(string)
+	url, _ := in["url"].(string)
 	switch c.Tool {
 	case "Bash", "Monitor":
-		return w.text(in.Command, 0)
+		if !ok {
+			return bare
+		}
+		return w.text(text, 0)
 	case "Read", "Grep":
-		for _, f := range real(in.FilePath + in.Path) {
+		if c.Tool == "Read" && file == "" {
+			return bare
+		}
+		for _, f := range real(file) {
 			w.reads(w.start("cat"), f)
 			if _, _, ok := w.downloaded(f); ok {
 				w.new.Outside = true
 			}
 		}
 	case "Write", "Edit", "MultiEdit", "NotebookEdit":
-		for _, f := range real(in.FilePath + in.Notebook) {
+		if file == "" {
+			for _, k := range []string{"input", "patch"} {
+				if s, ok := in[k].(string); ok {
+					return w.patch(s)
+				}
+			}
+			return bare
+		}
+		for _, f := range real(file) {
 			w.writes(w.start("tee"), f)
 			if k, _, ok := w.downloaded(f); ok && c.Tool == "Write" { // nothing of the download is left
 				w.new.Known[k] = true
 			}
 		}
 	case "WebFetch":
-		_, err := w.program(&command{}, []string{"curl", in.URL}, w.shell, 0)
+		if url == "" {
+			return bare
+		}
+		_, err := w.program(&command{}, []string{"curl", url}, w.shell, 0)
 		return err
 	}
 	return nil
@@ -777,6 +809,26 @@ func (w *planned) tool(name string) {
 }
 
 // anyInput looks at the input of a tool that is not known.
+var patchFile = regexp.MustCompile(`(?m)^\*\*\* (Add File|Update File|Delete File|Move to): (.+?)\s*$`)
+
+// patch is about files changed by a text that begins with "*** Begin Patch".
+func (w *planned) patch(s string) error {
+	l := patchFile.FindAllStringSubmatch(s, -1)
+	if len(l) == 0 {
+		return errors.New("a patch without files")
+	}
+	for _, m := range l {
+		for _, f := range real(m[2]) {
+			if m[1] == "Delete File" {
+				w.removes(w.start("rm", f))
+			} else {
+				w.writes(w.start("tee"), f)
+			}
+		}
+	}
+	return nil
+}
+
 func (w *planned) anyInput(v any) {
 	switch v := v.(type) {
 	case string:

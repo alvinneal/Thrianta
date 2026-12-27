@@ -23,12 +23,16 @@ const (
 func (a *App) cmdHook(args []string) error {
 	fs := a.flags("hook")
 	settings := fs.Bool("settings", false, "print the settings for Claude Code")
+	fs.StringVar(&a.agent, "agent", agentClaude, "the agent that starts it: claude or copilot")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) > 0 {
 		return usageError{"hook: no arguments expected"}
+	}
+	if a.agent != agentClaude && a.agent != agentCopilot {
+		return usageError{"hook: the agent is claude or copilot"}
 	}
 	if *settings {
 		return a.hookSettings()
@@ -60,6 +64,12 @@ func (a *App) cmdHook(args []string) error {
 	if reply == nil {
 		return nil
 	}
+	if a.agent == agentCopilot {
+		for _, l := range copilotReply(reply) {
+			fmt.Fprintln(a.Out, string(l))
+		}
+		return nil
+	}
 	b, err := json.Marshal(reply)
 	if err != nil {
 		return err
@@ -85,13 +95,21 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		Session string          `json:"session_id"`
 		ID      string          `json:"tool_use_id"`
 		Result  json.RawMessage `json:"tool_response"`
-		Error   json.RawMessage `json:"error"` // of a failed action
+		Output  json.RawMessage `json:"tool_result"` // the same, of Copilot
+		Error   json.RawMessage `json:"error"`       // of a failed action
 	}
 	if err != nil || len(b) > maxCall || json.Unmarshal(b, &c) != nil || c.Tool == "" {
 		return "", unsure, nil, log
 	}
 	event = c.Event
-	describe(&log, c.Call, c.Session, c.ID)
+	var noName error
+	if a.agent == agentCopilot {
+		c.Tool, noName = a.copilotTool(c.Tool, c.Cwd)
+	}
+	if c.ID == "" && event != "PreSkillShellCommand" { // Copilot gives none
+		c.ID = fmt.Sprintf("%016x", paceKey([]byte(c.Tool), c.Input))
+	}
+	describe(&log, a.agentName(), c.Call, c.Session, c.ID)
 	s, noMemory := a.openSession(c.Session)
 	if event == "PostToolUse" || event == "PostToolUseFailure" { // it ran, so it was allowed
 		if log.Action = actionRan; event == "PostToolUseFailure" {
@@ -104,7 +122,7 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 			s.add(sessionLine{ID: c.ID})
 		}
 		if p.Outside {
-			after = a.checkRead(event, c.Tool, c.Result, c.Error)
+			after = a.checkRead(event, c.Tool, c.Result, c.Output, c.Error)
 		}
 		if after["hookSpecificOutput"] != nil {
 			because(&log, "gives-orders", "a text from outside seems to give orders to the agent")
@@ -119,7 +137,7 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	l, learned, err := watch.Ask(c.Call, s.memory)
 	skill := event == "PreSkillShellCommand"
 	risky := len(l) > 0
-	var noServers error
+	noServers := noName
 	if w, e := a.newServer(c.Call, c.Session+" "+c.ID); e != nil {
 		noServers = e
 	} else if w != nil {
@@ -200,6 +218,9 @@ func (a *App) hookSettings() error {
 	e := json.NewEncoder(a.Out)
 	e.SetIndent("", "  ")
 	e.SetEscapeHTML(false)
+	if a.agent == agentCopilot {
+		return e.Encode(copilotSettings(exe))
+	}
 	return e.Encode(object{"hooks": object{
 		"PreToolUse":           hook(tools, 10),
 		"PostToolUse":          hook(tools, 30), // remembers that it ran, and checks what it returned

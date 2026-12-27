@@ -25,6 +25,7 @@ type App struct {
 	In       io.Reader // nil: standard input
 	Out, Err io.Writer
 	Env      map[string]string
+	agent    string // that started the hook
 	GOOS     string
 	Cwd      string
 

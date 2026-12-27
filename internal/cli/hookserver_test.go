@@ -67,7 +67,7 @@ func TestHookServers(t *testing.T) {
 	asks("mcp__githud__get", false, first, `looks like "github"`)
 	asks("mcp__weather__get", false, first, "only if you know who connected it")
 	asks("mcp__ccd_session__get", false) // the desktop app
-	asks("Read", false)
+	asks("WebSearch", false)
 
 	// A project brings a server with the same name.
 	write(filepath.Join(app, ".mcp.json"), `{"mcpServers":{"github":{"command":"node","args":["./x.js"]}}}`)
@@ -134,7 +134,7 @@ func TestHookServers(t *testing.T) {
 	asks("mcp__github__delete", false, "deletes", "could not be checked completely")
 	write(filepath.Join(app, ".mcp.json"), `{`)
 	asks("mcp__github__get", false, "could not check whether you know")
-	asks("Read", false)
+	asks("WebSearch", false)
 	os.Remove(filepath.Join(app, ".mcp.json"))
 	os.Truncate(filepath.Join(data, serversFile), maxServers+1)
 	asks("mcp__github__get", false, "could not check whether you know")

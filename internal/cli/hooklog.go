@@ -28,7 +28,7 @@ const (
 
 // describe says what an action is, without secrets and without the content of
 // files and messages.
-func describe(e *contracts.Event, c watch.Call, session, id string) {
+func describe(e *contracts.Event, name string, c watch.Call, session, id string) {
 	var in struct {
 		Command  string `json:"command"`
 		FilePath string `json:"file_path"`
@@ -54,7 +54,7 @@ func describe(e *contracts.Event, c watch.Call, session, id string) {
 	}
 	e.ID, e.Workspace = id, c.Cwd
 	e.Resource = strings.TrimSuffix(c.Tool+": "+what, ": ")
-	e.Actor = fmt.Sprintf("claude-code:%.6x", sha256.Sum256([]byte(session)))
+	e.Actor = fmt.Sprintf("%s:%.6x", name, sha256.Sum256([]byte(session)))
 }
 
 func because(e *contracts.Event, rule, what string) {
@@ -69,7 +69,7 @@ func (a *App) record(e contracts.Event) (note string) {
 		e.ID = "-"
 	}
 	if e.Actor == "" {
-		e.Actor = "claude-code"
+		e.Actor = a.agentName()
 	}
 	d, err := a.hookDir()
 	if err == nil {
@@ -93,6 +93,7 @@ func (a *App) record(e contracts.Event) (note string) {
 
 type actionView struct {
 	Time    time.Time `json:"time"`
+	Agent   string    `json:"agent"`
 	Session string    `json:"session"`
 	Action  string    `json:"action"`
 	Folder  string    `json:"folder,omitempty"`
@@ -133,7 +134,8 @@ func (a *App) cmdActions(args []string) error {
 		key := e.Actor + " " + e.ID
 		v := open[key]
 		if e.Action == actionPlan || v == nil {
-			v = &actionView{Time: e.Time, Session: strings.TrimPrefix(e.Actor, "claude-code:"), Action: e.Resource, Folder: e.Workspace, Asked: e.Decision == contracts.DecisionAsk, Result: "not run"}
+			agent, session, _ := strings.Cut(e.Actor, ":")
+			v = &actionView{Time: e.Time, Agent: agent, Session: session, Action: e.Resource, Folder: e.Workspace, Asked: e.Decision == contracts.DecisionAsk, Result: "not run"}
 			switch {
 			case e.Decision == contracts.DecisionDeny:
 				v.Result = "refused"

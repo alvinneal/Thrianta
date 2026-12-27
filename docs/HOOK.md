@@ -20,6 +20,23 @@ It needs Claude Code 2.1.332 or later. To remove it, take the lines out again. I
 `thrianta` is moved or deleted, Claude Code blocks the actions it would check
 (`onFailure`), so take the lines out first.
 
+### GitHub Copilot CLI
+
+**Written from its documentation, and not tried with the program yet.** Save what
+`thrianta hook --agent copilot --settings` prints as `~/.copilot/hooks/thrianta.json`, then
+try it with a harmless question such as `cat ~/.ssh/trial-missing.key`.
+
+It asks about the same things, and `thrianta actions` shows both agents. What is different:
+
+- If the hook takes longer than its time limit, Copilot goes on without it. After any other
+  failure it refuses the action.
+- In autopilot mode and in the cloud there is nobody to ask, so a question is a refusal.
+- Copilot gives actions no number. Two that are exactly the same are taken for one.
+- The first use of a tool of Copilot that Thrianta does not know gives a question once.
+
+Other agents: the hooks of Codex and Gemini CLI can only refuse, not ask. Those of Cursor
+can ask about commands and MCP tools, but not about files.
+
 ## What it asks about
 
 The rules are those of [`thrianta watch`](WATCH.md), with level `high` or `medium`,
@@ -200,4 +217,4 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 - PowerShell is not read.
 - An agent that may write to the folder of `thrianta` can replace it without a question.
 - After a yes, reading the same secret asks again the next time.
-- Only Claude Code has been tried.
+- Only Claude Code has been tried. Copilot CLI is written from its documentation.

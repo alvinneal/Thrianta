@@ -42,25 +42,27 @@ type serverLine struct {
 
 var notInName = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
-// findServer reads the settings again each time: a project can change them.
-func (a *App) findServer(tool, cwd string) (server, error) {
+// serverSetting is a server in the settings of an agent.
+type serverSetting struct {
+	name, from string
+	raw        json.RawMessage
+}
+
+func (a *App) home() string {
+	if h := a.Env["HOME"]; h != "" {
+		return h
+	}
+	h, _ := os.UserHomeDir()
+	return h
+}
+
+// serverSettings reads the settings again each time: a project can change them.
+func (a *App) serverSettings(cwd string) ([]serverSetting, error) {
 	project := a.Env["CLAUDE_PROJECT_DIR"] // the agent can be in another folder by now
 	if project == "" {
 		project = cwd
 	}
-	home := a.Env["CLAUDE_CONFIG_DIR"]
-	if home == "" {
-		if home = a.Env["HOME"]; home == "" {
-			home, _ = os.UserHomeDir()
-		}
-	}
-	rest := strings.TrimPrefix(tool, "mcp__")
-	name, _, _ := strings.Cut(rest, "__")
-	type entry struct {
-		name, from string
-		raw        json.RawMessage
-	}
-	var all []entry
+	var all []serverSetting
 	add := func(from string, raw json.RawMessage) error {
 		var l map[string]json.RawMessage
 		if len(raw) == 0 {
@@ -70,43 +72,61 @@ func (a *App) findServer(tool, cwd string) (server, error) {
 			return err
 		}
 		for _, n := range slices.Sorted(maps.Keys(l)) {
-			// The name can have "__" in it, to look like a tool of another server.
-			if c := notInName.ReplaceAllString(n, "_"); strings.HasPrefix(rest, c+"__") {
-				all = append(all, entry{c, from, l[n]})
-				if len(c) > len(name) {
-					name = c
-				}
-			}
+			all = append(all, serverSetting{notInName.ReplaceAllString(n, "_"), from, l[n]})
 		}
 		return nil
 	}
 	// Maps, because Go takes a field for the same in upper and lower case.
-	user, err := readSettings(filepath.Join(home, ".claude.json"))
+	var projects map[string]map[string]json.RawMessage
+	file, shared := filepath.Join(a.home(), ".claude.json"), []string{".mcp.json"}
+	if d := a.Env["CLAUDE_CONFIG_DIR"]; d != "" {
+		file = filepath.Join(d, ".claude.json")
+	}
+	if a.agent == agentCopilot {
+		file, shared = filepath.Join(a.copilotHome(), "mcp-config.json"), []string{".mcp.json", ".github/mcp.json", ".vscode/mcp.json"}
+	}
+	user, err := readSettings(file)
 	if err != nil {
-		return server{}, err
+		return nil, err
 	}
 	if err := add("", user["mcpServers"]); err != nil {
-		return server{}, err
+		return nil, err
 	}
-	var projects map[string]map[string]json.RawMessage
 	if len(user["projects"]) > 0 {
 		if err := json.Unmarshal(user["projects"], &projects); err != nil {
-			return server{}, err
+			return nil, err
 		}
 	}
 	for d := filepath.Clean(project); ; d = filepath.Dir(d) {
 		if err := add(d, projects[filepath.ToSlash(d)]["mcpServers"]); err != nil {
-			return server{}, err
+			return nil, err
 		}
-		shared, err := readSettings(filepath.Join(d, ".mcp.json"))
-		if err != nil {
-			return server{}, err
-		}
-		if err := add(d, shared["mcpServers"]); err != nil {
-			return server{}, err
+		for _, f := range shared {
+			m, err := readSettings(filepath.Join(d, f))
+			if err != nil {
+				return nil, err
+			}
+			if err := errors.Join(add(d, m["mcpServers"]), add(d, m["servers"])); err != nil {
+				return nil, err
+			}
 		}
 		if d == filepath.Dir(d) {
-			break
+			return all, nil
+		}
+	}
+}
+
+func (a *App) findServer(tool, cwd string) (server, error) {
+	all, err := a.serverSettings(cwd)
+	if err != nil {
+		return server{}, err
+	}
+	rest := strings.TrimPrefix(tool, "mcp__")
+	name, _, _ := strings.Cut(rest, "__")
+	for _, e := range all {
+		// The name can have "__" in it, to look like a tool of another server.
+		if strings.HasPrefix(rest, e.name+"__") && len(e.name) > len(name) {
+			name = e.name
 		}
 	}
 	s := server{name: name}

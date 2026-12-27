@@ -174,3 +174,6 @@ The hook counts the files itself and runs nothing: `git clean -n` or a dry run o
 
 ## 2026-12-27 The hook asks once for each connected server
 At the first use, and again if its settings are others or its name looks like a known one. The settings are read at each use, because a project can change them; the hash leaves out headers and variables that hold secrets. The answer belongs to what was asked, so a change between question and answer is not allowed with it. Changed tool descriptions are not noticed: a hook gets only the name and the input of a tool, and starting the server to ask it is ruled out. That needs a program between agent and server, which fits the guard.
+
+## 2026-12-28 The second agent is Copilot CLI
+Of the hooks of Codex, Gemini CLI, Cursor and Copilot CLI, only those of Copilot can ask the person before any tool. A refusal instead of a question would make the hook unusable, because some of its questions are answered with yes. With event names in the form of Claude Code, Copilot sends nearly the same input, so the rules are shared. An input of an unknown form gives a question, for both agents: a field with another name must not mean that nothing is checked.

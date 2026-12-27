@@ -185,7 +185,7 @@ S below falls away.
 | Work | Helps | Whose |
 |---|---|---|
 | Questions, approval of changes and a signed log in the sandbox | ASI02, 05, 08, 09, 10 | Alvin, phases 3 and 5 |
-| The hook for a second agent: most of what it does counts as "partly" because only Claude Code is covered | ASI02, 08 | agent side |
+| Try the hook with Copilot CLI: it is written, but most of what the hook does counts as "partly" while only Claude Code is proven | ASI02, 08 | agent side |
 | Pause after too many or too odd actions in the sandbox | ASI02, 08, 10 | Alvin |
 | Check what is written to memory, and keep earlier versions | ASI04, 06 | agent side |
 | Merge the guard, and start servers in the sandbox | ASI04 | both |
