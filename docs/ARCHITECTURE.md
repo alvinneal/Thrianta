@@ -209,7 +209,7 @@ What Thrianta assumes: it runs as you, on your machine. Config files, extension 
 | Threat | Defense |
 |---|---|
 | Discovery executes something it found | Scanners have no exec path: the default `Runner` denies everything and counts attempts; a test fails if a scan makes one. gopsutil functions that shell out (on macOS, `net.Connections` runs `lsof`) are not used. |
-| `--probe-versions` runs a planted binary | Opt-in only. Allowlisted names, absolute path, argument exactly `--version`, no `.cmd`/`.bat`; the binary and its directory must be owned by root or you and not writable by others; empty environment, private empty working dir, 3 s timeout, whole process group killed on timeout, 4 KB output cap, output redacted. |
+| `--probe-versions` runs a planted binary | Opt-in only. Allowlisted names, absolute path, argument exactly `--version`, no `.cmd`/`.bat`; the binary and its directory must be owned by root or you and not writable by others (a group with only you in it is fine); empty environment, private empty working dir, 3 s timeout, whole process group killed on timeout, 4 KB output cap, output redacted. |
 | A secret ends up in the inventory | See [Secret handling](#secret-handling). |
 | A planted FIFO, device or huge file hangs or exhausts the scan | Non-blocking open, regular files only, per-file size limits, JSON nesting limits from the decoders. |
 | A config or process name rewrites your terminal (ANSI escapes, bidi overrides) | All CLI output passes through a writer that turns control characters and bidi overrides into visible `\uXXXX` text (identical meaning inside JSON). |

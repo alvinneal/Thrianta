@@ -186,3 +186,6 @@ The hook was written from the documentation and then tried with version 1.0.129,
 
 ## 2026-12-28 The OWASP count covers Claude Code and Copilot CLI
 A mark was "partly" if some agent was left out, which no work could ever change. Now the two agents that the hook supports count, and `OWASP.md` names them. Seven marks gave the agents as a reason. Five became "yes" by OWASP's own text: ASI02 2, 4 and 5 (which asks for a limit on cost, rate or tokens), ASI08 6 and ASI09 1. ASI01 2 and ASI02 7 stay "partly" for other reasons.
+
+## 2026-12-28 A group with only you in it may write
+Many Linux systems give each user a group of their own and make new files writable by it (umask 002). The check before Thrianta starts a program took that for "writable by other users", so the text check and the version probes did not run there. A group may now write if it is the main group of the user, has the same name, lists nobody else and is nobody else's main group, by `/etc/passwd` and `/etc/group`. Whatever is unclear is refused. Members that only a directory service such as LDAP knows are not seen. Also, the sticky bit now excuses only a folder that everyone can write to, never a file.
