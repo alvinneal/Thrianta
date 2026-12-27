@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/alvinneal/Thrianta/internal/watch"
@@ -74,8 +75,8 @@ func (a *App) openSession(id string) (*session, error) {
 	return s, nil
 }
 
-// hookDir is the data dir. Claude Code can be started in the home folder, where
-// the check that the data dir is outside the project would fail.
+// hookDir is the data dir, without the check that it is outside the project: an
+// agent can be started in any folder, and the hook has to work there too.
 func (a *App) hookDir() (string, error) {
 	defer func(old string) { a.Cwd = old }(a.Cwd)
 	a.Cwd = ""
@@ -114,7 +115,8 @@ func appendLine(file string, l any) error {
 func forgetOld(dir string) {
 	l, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
 	m, _ := filepath.Glob(filepath.Join(dir, "*.pace"))
-	for _, f := range append(l, m...) {
+	r, _ := filepath.Glob(filepath.Join(dir, "*.root"))
+	for _, f := range slices.Concat(l, m, r) {
 		if st, err := os.Lstat(f); err == nil && time.Since(st.ModTime()) > keepFor {
 			os.Remove(f)
 		}

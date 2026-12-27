@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/alvinneal/Thrianta/internal/contracts"
+	"github.com/alvinneal/Thrianta/internal/redact"
 	"github.com/alvinneal/Thrianta/internal/watch"
 )
 
@@ -65,8 +66,16 @@ func (a *App) cmdHook(args []string) error {
 		return nil
 	}
 	if a.agent == agentCopilot {
-		for _, l := range copilotReply(reply) {
-			fmt.Fprintln(a.Out, string(l))
+		answer, person := copilotReply(reply)
+		if answer != nil {
+			b, err := json.Marshal(answer)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(a.Out, string(b))
+		}
+		if event == "PostToolUse" && person != "" {
+			return copilotWarning(person)
 		}
 		return nil
 	}
@@ -93,6 +102,7 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		watch.Call
 		Event   string          `json:"hook_event_name"`
 		Session string          `json:"session_id"`
+		Parent  string          `json:"parent_agent_id"` // of Copilot
 		ID      string          `json:"tool_use_id"`
 		Result  json.RawMessage `json:"tool_response"`
 		Output  json.RawMessage `json:"tool_result"` // the same, of Copilot
@@ -105,8 +115,9 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	var noName error
 	if a.agent == agentCopilot {
 		c.Tool, noName = a.copilotTool(c.Tool, c.Cwd)
+		c.Session = a.rootSession(c.Session, c.Parent)
 	}
-	if c.ID == "" && event != "PreSkillShellCommand" { // Copilot gives none
+	if c.ID == "" && event != "PreSkillShellCommand" { // older versions of Copilot give none
 		c.ID = fmt.Sprintf("%016x", paceKey([]byte(c.Tool), c.Input))
 	}
 	describe(&log, a.agentName(), c.Call, c.Session, c.ID)
@@ -150,7 +161,11 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		noMemory = e
 	}
 	for _, w := range l {
-		what, _, _ := strings.Cut(w.Before(), ` ("`) // the rest can have a secret in it
+		what, detail, ok := strings.Cut(w.Planned(), ` ("`)
+		if ok { // it can have a secret in it
+			clean, _ := redact.Args([]string{"sh", "-c", strings.TrimSuffix(detail, `")`)})
+			what += ` ("` + oneLine(redact.Value(clean[2]), 200) + `")`
+		}
 		because(&log, w.Rule, what)
 		if w.Short != "" {
 			because(&log, "preview", w.Short)

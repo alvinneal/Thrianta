@@ -112,10 +112,24 @@ func (w *planned) call(c Call) error {
 		if c.Tool == "Read" && file == "" {
 			return bare
 		}
-		for _, f := range real(file) {
-			w.reads(w.start("cat"), f)
-			if _, _, ok := w.downloaded(f); ok {
-				w.new.Outside = true
+		files := []any{file}
+		switch v := in["paths"].(type) { // of Copilot
+		case nil:
+		case []any:
+			files = append(files, v...)
+		default:
+			files = append(files, v)
+		}
+		for _, x := range files {
+			s, ok := x.(string)
+			if !ok {
+				return bare
+			}
+			for _, f := range real(s) {
+				w.reads(w.start("cat"), f)
+				if _, _, ok := w.downloaded(f); ok {
+					w.new.Outside = true
+				}
 			}
 		}
 	case "Write", "Edit", "MultiEdit", "NotebookEdit":
@@ -878,6 +892,11 @@ func (w *planned) anyInput(v any) {
 
 // Before says what a warning is about as something that has not happened yet.
 func (w Warning) Before() string {
+	return w.Planned() + ": " + strings.Replace(w.Why, "the secret can have been sent there", "the secret can end up there", 1)
+}
+
+// Planned is Before without the reason.
+func (w Warning) Planned() string {
 	what, detail, _ := strings.Cut(w.What, ` ("`)
 	for _, r := range [][2]string{{"the same command read ", "reads "}, {"read ", "reads "}, {"changed ", "changes "}, {"ran ", "runs "}, {"sent ", "sends "}, {"made ", "makes "}, {"set ", "sets "}, {"contacted ", "contacts "}} {
 		if strings.HasPrefix(what, r[0]) {
@@ -889,5 +908,5 @@ func (w Warning) Before() string {
 	if detail != "" {
 		what += ` ("` + detail
 	}
-	return what + ": " + strings.Replace(w.Why, "the secret can have been sent there", "the secret can end up there", 1)
+	return what
 }

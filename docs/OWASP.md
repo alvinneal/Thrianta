@@ -2,7 +2,8 @@
 
 Counted on 2026-12-28 against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
-The goal is 7 of the 10 risks. **Today it is 0 of 10**; ASI04 is the closest.
+The goal is 7 of the 10 risks. **Today it is 0 of 10**; ASI02 and ASI04
+are the closest, each with one "yes" too few and one "no".
 
 This is our own judgement from reading the code and the documents, not an audit. OWASP
 gives no pass mark and certifies nobody.
@@ -15,10 +16,15 @@ The best case was counted: Linux, with all three parts, although they are not jo
 - **Guard**: `agentsbom` and `agentguard` (the other repository, see `MERGE_PLAN.md`)
 - **Sandbox**: `origin/sandbox` at `b402769`. So far it has only run in test VMs
 
+**Agents that count: Claude Code and GitHub Copilot CLI**, the two that the hook supports
+(decided on 2026-12-28). With Codex, Gemini CLI, Cursor and all others the hook does
+nothing, so for them every mark that rests on it falls away. Copilot was tried on a Mac,
+without a login and with a stand-in for the model.
+
 | Mark | Means |
 |---|---|
 | yes | the main demand works and is tested; small rests are named |
-| partly | some of it works, or it only warns, or only for some agents |
+| partly | some of it works, or it only warns, or only for one of the two agents |
 | no | nothing, or only planned |
 | – | meant for companies or for people who build agents; not counted |
 
@@ -30,16 +36,16 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | Risk | Yes | Partly | No | "Yes" needed |
 |---|---|---|---|---|
 | ASI01 Agent goal hijack | 0 | 6 | 1 | 5 of 7 |
-| ASI02 Tool misuse | 2 | 5 | 1 | 6 of 8 |
+| ASI02 Tool misuse | 5 | 2 | 1 | 6 of 8 |
 | ASI03 Identity and privilege abuse | 1 | 4 | 3 | 6 of 8 |
 | ASI04 Supply chain | 5 | 3 | 1 | 6 of 9 |
 | ASI05 Unexpected code execution | 2 | 5 | 0 | 5 of 7 |
 | ASI06 Memory and context poisoning | 0 | 3 | 5 | 6 of 8 |
 | ASI07 Communication between agents | 0 | 1 | 8 | 6 of 9 |
-| ASI08 Cascading failures | 3 | 5 | 2 | 7 of 10 |
-| ASI09 Misplaced trust in the agent | 0 | 8 | 1 | 6 of 9 |
+| ASI08 Cascading failures | 4 | 4 | 2 | 7 of 10 |
+| ASI09 Misplaced trust in the agent | 1 | 7 | 1 | 6 of 9 |
 | ASI10 Rogue agents | 2 | 4 | 1 | 5 of 7 |
-| **Together** | **15** | **44** | **23** | |
+| **Together** | **20** | **39** | **23** | |
 
 On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
 S below falls away.
@@ -49,7 +55,7 @@ S below falls away.
 | # | Guideline | Mark | Why |
 |---|---|---|---|
 | 1 | Treat all text as untrusted | partly | texts from outside are checked, but it only warns, and files of the project are left out |
-| 2 | Least privilege, approval for high impact | partly | the hook asks, for Claude Code only (see ASI02, 2) |
+| 2 | Least privilege, approval for high impact | partly | the hook asks (see ASI02, 2), but rights are not set for each tool (see ASI02, 1) |
 | 3 | Lock the agent's instructions | partly | the hook asks before the agent changes them; the guard wants them approved, if the agent is started with it |
 | 4 | Compare actions with the task | no | nothing knows what the task is |
 | 5 | Signed "intent capsule" | – | for people who build agents |
@@ -63,13 +69,13 @@ S below falls away.
 | # | Guideline | Mark | Why |
 |---|---|---|---|
 | 1 | Least privilege for each tool | partly | for each sandbox and each server, not for each tool |
-| 2 | Confirm harmful actions, with a preview | partly | the hook asks before deleting, publishing, sending, paying and `sudo`, and says how many files would be lost or which package is published; only Claude Code is covered |
+| 2 | Confirm harmful actions, with a preview | yes | the hook asks before deleting, publishing, sending, paying and `sudo`. A preview exists where it is possible so far: how many files would be lost, which package is published |
 | 3 | Sandbox, and a list of allowed hosts | yes, S | files, programs and hosts are limited by the kernel and a proxy |
-| 4 | A check before every action | partly | the hook does it, for Claude Code only |
-| 5 | Budgets | partly | memory, processor, processes, disk in the sandbox; the hook pauses after too many actions, for Claude Code only; nothing counts cost |
+| 4 | A check before every action | yes | the hook checks what an action would do, limits how many there are and logs them. It does not know the task (ASI01, 4), and Copilot goes on without it if it takes longer than 10 seconds |
+| 5 | Budgets | yes | OWASP wants a limit on cost, rate or tokens: the hook limits the rate, and pauses. The sandbox limits memory, processor, processes and disk. Nothing counts cost |
 | 6 | Logins that expire after use | no | the agent gets the real key |
-| 7 | Exact tool names and versions | partly | the guard pins servers by hash; the hook asks about new, changed and look-alike servers, for Claude Code only; what a server says about its tools is not checked |
-| 8 | Unchangeable log of all actions | yes, S | the sandbox logs out of reach of the agent, and the hook logs commands, files, web and MCP tools of Claude Code, not its other tools; `watch` and the hook notice dangerous sequences. Without the sandbox, a program that runs as you can rewrite the log |
+| 7 | Exact tool names and versions | partly | the guard pins servers by hash; the hook asks about new, changed and look-alike servers; what a server says about its tools is not checked |
+| 8 | Unchangeable log of all actions | yes, S | the sandbox logs out of reach of the agent, and the hook logs commands, files, web and MCP tools of Claude Code and Copilot CLI, not their other tools; `watch` and the hook notice dangerous sequences. Without the sandbox, a program that runs as you can rewrite the log |
 
 ## ASI03 Identity and privilege abuse
 
@@ -143,12 +149,12 @@ S below falls away.
 
 | # | Guideline | Mark | Why |
 |---|---|---|---|
-| 1 | Assume that parts fail | partly | guard and sandbox refuse when in doubt; the hook depends on Claude Code |
+| 1 | Assume that parts fail | partly | guard and sandbox refuse when in doubt; the hook depends on the agent, and Copilot goes on if it takes too long |
 | 2 | Isolation | yes, S | |
 | 3 | Short-lived rights, check each action | partly | checks yes, short-lived logins no |
 | 4 | Rules enforced outside of the agent | yes, S | in the kernel, from a file the agent cannot change |
 | 5 | A person checks results before they go on | partly | `diff` shows the changes; applying them after approval is not built |
-| 6 | Slow down or pause when something is odd | partly | the hook pauses after too many or the same actions, for Claude Code only; the sandbox only when the disk fills up |
+| 6 | Slow down or pause when something is odd | yes | the hook pauses after too many or the same actions, those of subagents included; the sandbox only when the disk fills up |
 | 7 | Limits on the damage | yes, S | memory, processor, processes and disk |
 | 8 | Notice slow changes in behaviour | no | |
 | 9 | Replay past actions as a test | no | |
@@ -158,7 +164,7 @@ S below falls away.
 
 | # | Guideline | Mark | Why |
 |---|---|---|---|
-| 1 | Clear confirmations | partly | works in Claude Code, as ASI02, 2 |
+| 1 | Clear confirmations | yes | as ASI02, 2; also before keys and passwords are read |
 | 2 | Unchangeable log | partly | as ASI08, 10 |
 | 3 | Notice exposed data and risky actions | partly | keys that are read and then sent; not data in conversations |
 | 4 | Plain words, and a way to report | partly | the words are fixed and not written by a model; there is no "this was suspicious" button |
@@ -185,7 +191,7 @@ S below falls away.
 | Work | Helps | Whose |
 |---|---|---|
 | Questions, approval of changes and a signed log in the sandbox | ASI02, 05, 08, 09, 10 | Alvin, phases 3 and 5 |
-| Try the hook with Copilot CLI: it is written, but most of what the hook does counts as "partly" while only Claude Code is proven | ASI02, 08 | agent side |
+| Logins that expire, or that the agent never gets to see: the only "no" of ASI02 | ASI02, 03, 08 | both |
 | Pause after too many or too odd actions in the sandbox | ASI02, 08, 10 | Alvin |
 | Check what is written to memory, and keep earlier versions | ASI04, 06 | agent side |
 | Merge the guard, and start servers in the sandbox | ASI04 | both |

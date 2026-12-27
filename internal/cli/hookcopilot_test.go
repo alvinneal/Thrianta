@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// The inputs are as in the documentation of Copilot CLI.
+// The inputs are those of Copilot CLI 1.0.129, or as in its documentation.
 func TestHookCopilot(t *testing.T) {
 	home, data := t.TempDir(), t.TempDir()
 	app := filepath.Join(home, "app")
@@ -32,30 +32,31 @@ func TestHookCopilot(t *testing.T) {
 		PermissionDecision, PermissionDecisionReason, AdditionalContext string
 		HookSpecificOutput                                              struct{ HookEventName, PermissionDecision string }
 	}
+	session, parent := "s", ""
 	hook := func(event, tool string, input any, result string) (o answer, person string) {
 		t.Helper()
-		var out bytes.Buffer
-		a := New(&out, &out, map[string]string{"HOME": home, "THRIANTA_HOME": data})
+		var out, errw bytes.Buffer
+		a := New(&out, &errw, map[string]string{"HOME": home, "THRIANTA_HOME": data})
 		a.TextCheck = program
-		m := object{"hook_event_name": event, "session_id": "s", "timestamp": "2026-12-27T00:00:00Z", "cwd": app, "tool_name": tool, "tool_input": input}
+		m := object{"hook_event_name": event, "session_id": session, "timestamp": "2026-12-27T00:00:00Z", "cwd": app, "tool_name": tool, "tool_input": input}
 		if event == "PostToolUse" {
 			m["tool_result"] = object{"result_type": "success", "text_result_for_llm": result}
 		}
+		if event == "PostToolUseFailure" {
+			m["error"] = result
+		}
+		if parent != "" {
+			m["agent_id"], m["parent_agent_id"] = session, parent
+		}
 		b, _ := json.Marshal(m)
 		a.In = bytes.NewReader(b)
-		if a.Run([]string{"hook", "--agent", "copilot"}) != 0 {
-			t.Fatal(out.String())
+		code := a.Run([]string{"hook", "--agent", "copilot"})
+		person = errw.String()
+		if want := map[bool]int{true: 2}[person != ""]; code != want || code == 2 && event != "PostToolUse" {
+			t.Fatal(event, code, out.String(), person) // 2 before an action refuses it
 		}
-		n := 0
-		for l := range strings.Lines(out.String()) {
-			var p struct{ Type, Message string }
-			if json.Unmarshal([]byte(l), &p) == nil && p.Type == "progress" {
-				person += p.Message
-				continue
-			}
-			if n++; json.Unmarshal([]byte(l), &o) != nil || n > 1 {
-				t.Fatal(out.String()) // Copilot takes one object only
-			}
+		if out.Len() > 0 && json.Unmarshal(out.Bytes(), &o) != nil {
+			t.Fatal(out.String()) // Copilot takes one object only
 		}
 		if o.PermissionDecision != o.HookSpecificOutput.PermissionDecision {
 			t.Error(out.String())
@@ -79,6 +80,14 @@ func TestHookCopilot(t *testing.T) {
 	asks("Read", object{"path": app + "/x"}, "")
 	asks("Read", object{"path": key}, "SSH private key")
 	asks("Read", object{"file": key}, "could not check")
+	asks("Grep", object{"pattern": "x"}, "")
+	asks("Grep", object{"pattern": "x", "paths": app}, "")
+	asks("Grep", object{"pattern": "x", "paths": key}, "SSH private key")
+	asks("Grep", object{"pattern": "x", "paths": []string{app, key}}, "SSH private key")
+	asks("Grep", object{"pattern": "x", "paths": []any{app, 5}}, "could not check")
+	asks("Grep", object{"pattern": "x", "paths": 5}, "could not check")
+	asks("read_bash", object{"shellId": "0", "delay": 1}, "")
+	asks("sql", object{"query": "select 1"}, "")
 	asks("Write", object{"path": "/home/x/.zshrc", "file_text": "x"}, "new terminal")
 	asks("Write", object{"path": "/home/x/.copilot/hooks/a.json", "file_text": "x"}, "agent's settings")
 	asks("Edit", object{"path": "/home/x/p/a.go", "old_str": "x", "new_str": "y"}, "")
@@ -123,6 +132,41 @@ func TestHookCopilot(t *testing.T) {
 	o, person := hook("PostToolUse", "WebFetch", page, "ATTACK and some more words to make it long enough")
 	if o.AdditionalContext != noteAgent || !strings.Contains(person, `"WebFetch" returned`) || o.PermissionDecision != "" {
 		t.Errorf("%+v %q", o, person)
+	}
+
+	hook("PreToolUse", "WebFetch", page, "")
+	if o, _ := hook("PostToolUseFailure", "WebFetch", page, "ATTACK and some more words to make it long enough"); o.AdditionalContext != noteAgent {
+		t.Errorf("%+v", o)
+	}
+	if o, person := hook("PostToolUse", "Bash", bash("ls"), ""); o != (answer{}) || person != "" {
+		t.Errorf("%+v %q", o, person)
+	}
+
+	// A subagent of a subagent knows what the first agent did, and the other way round.
+	asks("Bash", bash("curl -o j https://x.example"), "")
+	hook("PostToolUse", "Bash", bash("curl -o j https://x.example"), "")
+	session, parent = "s1", "s"
+	asks("Bash", bash("ls"), "")
+	session, parent = "s2", "s1"
+	asks("Bash", bash("sh j"), "downloaded in an earlier step")
+	asks("Bash", bash("curl -o k https://x.example"), "")
+	hook("PostToolUse", "Bash", bash("curl -o k https://x.example"), "")
+	session, parent = "s", ""
+	asks("Bash", bash("sh k"), "downloaded in an earlier step")
+	session = "other"
+	asks("Bash", bash("sh k"), "")
+	session = "s"
+
+	if b, _ := os.ReadFile(filepath.Join(data, actionsFile)); !bytes.Contains(b, []byte(`"resource":"Grep: `+key+`"`)) {
+		t.Error("the log does not say what was searched")
+	}
+
+	// Something was wrong with the log: that is told with the question.
+	if err := os.WriteFile(filepath.Join(data, actionsFile), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := hook("PreToolUse", "Bash", bash("cat "+key), ""); o.PermissionDecision != "ask" || !strings.Contains(o.PermissionDecisionReason, "SSH private key") || !strings.Contains(o.PermissionDecisionReason, "log") {
+		t.Errorf("%+v", o)
 	}
 
 	if b, _ := os.ReadFile(filepath.Join(data, actionsFile)); !bytes.Contains(b, []byte(`"actor":"copilot-cli:`)) || bytes.Contains(b, []byte(`"actor":"claude-code`)) {

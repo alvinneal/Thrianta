@@ -85,6 +85,11 @@ func (a *App) Run(args []string) int {
 	if err == nil {
 		return 0
 	}
+	var cw copilotWarning
+	if errors.As(err, &cw) {
+		fmt.Fprintln(a.Err, cw)
+		return 2
+	}
 	var ue usageError
 	code := 1
 	if errors.As(err, &ue) || errors.Is(err, flag.ErrHelp) {

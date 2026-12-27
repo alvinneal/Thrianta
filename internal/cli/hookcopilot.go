@@ -1,15 +1,17 @@
 package cli
 
 import (
-	"encoding/json"
+	"crypto/sha256"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 )
 
 // GitHub Copilot CLI sends what Claude Code sends if the names of the events are
-// written as Claude Code writes them. What differs is here. Written from its
-// documentation of December 2026, and not tried with the program itself:
+// written as Claude Code writes them. What differs is here. Tried with 1.0.129, which
+// does not do all that its documentation says:
 // https://docs.github.com/en/copilot/reference/hooks-reference
 
 const (
@@ -18,7 +20,11 @@ const (
 )
 
 // Tools of Copilot itself that do nothing outside of the session.
-var copilotOwn = map[string]bool{"Glob": true, "TodoWrite": true, "AskUserQuestion": true, "Agent": true, "Task": true, "WebSearch": true, "report_intent": true}
+var copilotOwn = map[string]bool{
+	"Glob": true, "TodoWrite": true, "AskUserQuestion": true, "Agent": true, "Task": true, "WebSearch": true, "report_intent": true,
+	"task": true, "list_agents": true, "read_agent": true, "write_agent": true, "skill": true, "sql": true, "session_store_sql": true,
+	"read_bash": true, "stop_bash": true, "list_bash": true, "fetch_copilot_cli_documentation": true,
+}
 
 // copilotTool gives a tool of an MCP server the name that Claude Code would give
 // it. Copilot writes "server-tool".
@@ -59,25 +65,57 @@ func (a *App) copilotHome() string {
 	return filepath.Join(a.home(), ".copilot")
 }
 
-// copilotReply writes an answer as Copilot wants it. It has no message to the
-// person only, but shows lines of the type "progress".
-func copilotReply(reply map[string]any) [][]byte {
-	var out [][]byte
-	if s, ok := reply["systemMessage"].(string); ok {
-		b, _ := json.Marshal(map[string]string{"type": "progress", "message": s})
-		out = append(out, b)
+// copilotReply gives an answer the form that Copilot wants, and what the person
+// should see. There is one JSON object at most: Copilot also knows lines of the
+// type "progress", but then ignores the answer if it started the hook without a
+// shell, and does the action without a question.
+func copilotReply(reply map[string]any) (answer map[string]any, person string) {
+	person, _ = reply["systemMessage"].(string)
+	h, ok := reply["hookSpecificOutput"].(map[string]string)
+	if !ok {
+		return nil, person
 	}
-	if h, ok := reply["hookSpecificOutput"].(map[string]string); ok {
-		flat := map[string]any{"hookSpecificOutput": h} // VS Code reads the same settings and wants this one
-		for _, k := range []string{"permissionDecision", "permissionDecisionReason", "additionalContext"} {
-			if h[k] != "" {
-				flat[k] = h[k]
-			}
+	answer = map[string]any{"hookSpecificOutput": h} // VS Code reads the same settings and wants this one
+	for _, k := range []string{"permissionDecision", "permissionDecisionReason", "additionalContext"} {
+		if h[k] != "" {
+			answer[k] = h[k]
 		}
-		b, _ := json.Marshal(flat)
-		out = append(out, b)
 	}
-	return out
+	if h["permissionDecision"] != "" && person != "" {
+		answer["permissionDecisionReason"] = h["permissionDecisionReason"] + "\n" + person
+	}
+	return answer, person
+}
+
+// copilotWarning is shown to the person: Copilot does that with the error output
+// of a hook that ends with status 2, but only after an action that went well.
+// Before one it is a refusal, and after a failure it goes to the agent.
+type copilotWarning string
+
+func (w copilotWarning) Error() string { return string(w) }
+
+// rootSession is the session that a subagent belongs to. In Copilot it has one of
+// its own, so what the others did would not be known.
+func (a *App) rootSession(id, parent string) string {
+	if parent == "" || parent == id {
+		return id
+	}
+	d, err := a.hookDir()
+	if err != nil {
+		return parent
+	}
+	d = filepath.Join(d, "sessions")
+	file := func(id string) string { return filepath.Join(d, fmt.Sprintf("%x.root", sha256.Sum256([]byte(id)))) }
+	root := parent
+	if st, err := os.Lstat(file(parent)); err == nil && st.Mode().IsRegular() && st.Size() < 1000 {
+		if b, err := os.ReadFile(file(parent)); err == nil && len(b) > 0 {
+			root = string(b)
+		}
+	}
+	if _, err := os.Lstat(file(id)); err != nil && secureDataDir(d) == nil {
+		os.WriteFile(file(id), []byte(root), 0o600)
+	}
+	return root
 }
 
 func copilotSettings(exe string) any {

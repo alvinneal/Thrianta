@@ -31,7 +31,7 @@ gopsutil v4.26 requires Go 1.26. We accept that rather than pin an old gopsutil.
 - The CLI uses stdlib `flag`, and JSONC is a ~60-line in-tree stripper. Neither justified a dependency.
 
 ## 2026-12-19 Data dir must be outside the project
-`DataDir()` refuses a data dir inside the current git work tree (or cwd). This upholds principle 5: the control plane's store and audit log are never inside a project or workspace.
+`DataDir()` refuses a data dir inside the current git work tree (or cwd). This upholds principle 5: the control plane's store and audit log are never inside a project or workspace. Since 2026-12-28 the home folder and those above it do not count as a project: the default data dir is in it, so every command failed in a new terminal.
 
 ## 2026-12-19 Logical paths and rooted filesystem
 Scanners see paths as slash-separated logical paths (`/home/a/...`, `C:/Users/a/...`) through `fsview.FS`. The host view maps them to OS paths. `fsview.Rooted` maps them under a fixture dir, and supports virtual symlinks and simulated permission-denied paths. As a result, Linux, macOS and Windows fixture tests run identically on any CI host. Real symlinks in fixtures would not survive a git checkout on Windows, and permission bits cannot be tested as root.
@@ -180,3 +180,9 @@ Of the hooks of Codex, Gemini CLI, Cursor and Copilot CLI, only those of Copilot
 
 ## 2026-12-28 The hook looks inside scripts before they run
 An agent can put a dangerous command into a file and start that. The hook now reads shell scripts and the scripts of `package.json` with the same reader as commands. Errors in them are ignored and not asked about: `configure` and the like cannot be understood completely, and a question for each would make people click yes. Only 200 scripts of 256 KB are read for one command, so that nobody can make the hook too slow. A script that changes between the question and the start is not noticed.
+
+## 2026-12-28 What the real Copilot CLI does differently
+The hook was written from the documentation and then tried with version 1.0.129, offline, with a stand-in for the model. Four things were wrong. Copilot ignores the whole answer after a line of the type "progress" if the hook is started without a shell; before an action that would have lost the question, so the hook writes one JSON object only and shows the person its warning with status 2, after successful actions only. Searches name their folders in `paths`. Every subagent has a session of its own, so the hook looks up the first one (`sessions/*.root`). Copilot's own tools were taken for unknown servers.
+
+## 2026-12-28 The OWASP count covers Claude Code and Copilot CLI
+A mark was "partly" if some agent was left out, which no work could ever change. Now the two agents that the hook supports count, and `OWASP.md` names them. Seven marks gave the agents as a reason. Five became "yes" by OWASP's own text: ASI02 2, 4 and 5 (which asks for a limit on cost, rate or tokens), ASI08 6 and ASI09 1. ASI01 2 and ASI02 7 stay "partly" for other reasons.

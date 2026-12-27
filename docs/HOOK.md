@@ -22,17 +22,26 @@ It needs Claude Code 2.1.332 or later. To remove it, take the lines out again. I
 
 ### GitHub Copilot CLI
 
-**Written from its documentation, and not tried with the program yet.** Save what
-`thrianta hook --agent copilot --settings` prints as `~/.copilot/hooks/thrianta.json`, then
-try it with a harmless question such as `cat ~/.ssh/trial-missing.key`.
+Tried with version 1.0.129 on macOS, with a stand-in for the model. To set it up:
+
+```bash
+mkdir -p ~/.copilot/hooks && thrianta hook --agent copilot --settings > ~/.copilot/hooks/thrianta.json
+```
+
+Then ask Copilot to run `cat ~/.ssh/trial-missing.key`: a box "Hook permission request"
+must appear, also with `--allow-all-tools`.
 
 It asks about the same things, and `thrianta actions` shows both agents. What is different:
 
+- **"Yes" is preselected in the box**, so pressing Enter allows the action.
 - If the hook takes longer than its time limit, Copilot goes on without it. After any other
-  failure it refuses the action.
-- In autopilot mode and in the cloud there is nobody to ask, so a question is a refusal.
-- Copilot gives actions no number. Two that are exactly the same are taken for one.
-- The first use of a tool of Copilot that Thrianta does not know gives a question once.
+  failure it refuses the action. (From its documentation.)
+- With `copilot -p` there is nobody to ask, so a question is a refusal. Its documentation
+  says the same of autopilot mode and the cloud.
+- The first use of a tool of Copilot that Thrianta does not know gives a question once, and
+  calls it a connected server.
+- If a failed action returned a suspicious text, only the agent is warned, not you.
+- Problems with the log of the hook are only shown with a question or after an action.
 
 Other agents: the hooks of Codex and Gemini CLI can only refuse, not ask. Those of Cursor
 can ask about commands and MCP tools, but not about files.
@@ -231,4 +240,5 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 - PowerShell is not read.
 - An agent that may write to the folder of `thrianta` can replace it without a question.
 - After a yes, reading the same secret asks again the next time.
-- Only Claude Code has been tried. Copilot CLI is written from its documentation.
+- Only Claude Code and Copilot CLI are covered. With Copilot, web pages, `apply_patch` and
+  the servers of GitHub were not tried: they need a login.

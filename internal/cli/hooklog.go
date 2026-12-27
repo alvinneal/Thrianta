@@ -30,11 +30,12 @@ const (
 // files and messages.
 func describe(e *contracts.Event, name string, c watch.Call, session, id string) {
 	var in struct {
-		Command  string `json:"command"`
-		FilePath string `json:"file_path"`
-		Notebook string `json:"notebook_path"`
-		Path     string `json:"path"`
-		URL      string `json:"url"`
+		Command  string          `json:"command"`
+		FilePath string          `json:"file_path"`
+		Notebook string          `json:"notebook_path"`
+		Path     string          `json:"path"`
+		URL      string          `json:"url"`
+		Paths    json.RawMessage `json:"paths"` // of Copilot: one or a list
 	}
 	what := ""
 	if json.Unmarshal(c.Input, &in) == nil {
@@ -46,7 +47,7 @@ func describe(e *contracts.Event, name string, c watch.Call, session, id string)
 		case "WebFetch":
 			what, _ = redact.URL(in.URL)
 		case "Read", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit":
-			what = redact.Value(in.FilePath + in.Notebook + in.Path)
+			what = redact.Value(in.FilePath + in.Notebook + in.Path + strings.Trim(string(in.Paths), `"`))
 		}
 	}
 	if r := []rune(strings.ToValidUTF8(what, "?")); len(r) > maxResource {
@@ -102,24 +103,11 @@ type actionView struct {
 	Why     []string  `json:"why,omitempty"`
 }
 
-func (a *App) cmdActions(args []string) error {
-	fs := a.flags("actions")
-	all := fs.Bool("all", false, "also actions without a question or warning")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) > 0 {
-		return usageError{"actions: no arguments expected"}
-	}
-	d, err := a.hookDir()
-	if err != nil {
-		return err
-	}
-	records, broken := audit.ReadShared(filepath.Join(d, actionsFile))
-	var l []*actionView
+// readActions puts what the log says before and after an action together.
+// before tells about earlier logs, and broken what is wrong with this one.
+func readActions(dir string) (l []*actionView, before []string, broken, err error) {
+	records, broken := audit.ReadShared(filepath.Join(dir, actionsFile))
 	open := map[string]*actionView{}
-	var before []string
 	for _, r := range records {
 		if r.Type != audit.TypeAction {
 			var s struct{ Reason, File string }
@@ -129,7 +117,7 @@ func (a *App) cmdActions(args []string) error {
 		}
 		var e contracts.Event
 		if err := json.Unmarshal(r.Payload, &e); err != nil {
-			return err
+			return nil, nil, broken, err
 		}
 		key := e.Actor + " " + e.ID
 		v := open[key]
@@ -155,6 +143,27 @@ func (a *App) cmdActions(args []string) error {
 		for _, x := range e.Evidence {
 			v.Why = append(v.Why, x.Fact)
 		}
+	}
+	return l, before, broken, nil
+}
+
+func (a *App) cmdActions(args []string) error {
+	fs := a.flags("actions")
+	all := fs.Bool("all", false, "also actions without a question or warning")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usageError{"actions: no arguments expected"}
+	}
+	d, err := a.hookDir()
+	if err != nil {
+		return err
+	}
+	l, before, broken, err := readActions(d)
+	if err != nil {
+		return err
 	}
 	total, asked := len(l), 0
 	var show []*actionView
@@ -194,7 +203,7 @@ func (a *App) cmdActions(args []string) error {
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", v.Time.Local().Format("Jan 02 15:04"), q, v.Result, oneLine(v.Action, 70), oneLine(strings.Join(v.Why, "; "), 90))
 			}
 			w.Flush()
-			fmt.Fprintln(a.Out, "\nnot run: you or Claude Code refused it, or it still waits for you, or the session ended")
+			fmt.Fprintln(a.Out, "\nnot run: you or the agent refused it, or it still waits for you, or the session ended")
 		}
 	}
 	if broken != nil {
