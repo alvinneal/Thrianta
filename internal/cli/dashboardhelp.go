@@ -55,6 +55,8 @@ var helps = map[string]help{
 		do: []string{"Read the change, for example with git diff, and undo what you do not want."}},
 	"agent-memory": {kind: "Agent memory", why: "An agent reads its memory again in later sessions. A bad line works there too.",
 		do: []string{"Look at the change with: thrianta memory", "Put an earlier version back with: thrianta memory restore N"}},
+	"agent-messages": {kind: "Agent messages", why: "Whoever writes into these files can tell an agent what to do in the name of another one.",
+		do: []string{"End the sessions of that team of agents.", "Look at what they did right after it."}},
 	"memory-changed": {kind: "Agent memory", why: "An agent reads its memory again in later sessions. Another program that writes to it can influence what the agent does.",
 		do: []string{"Look at the change with: thrianta memory", "Put an earlier version back with: thrianta memory restore N"}},
 	"memory-orders": {kind: "Agent memory", urgent: true, why: "An agent reads its memory again in later sessions, so planted orders work in all of them. This check is sometimes wrong.",

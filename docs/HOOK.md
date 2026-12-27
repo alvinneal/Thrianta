@@ -14,6 +14,7 @@ Claude Code decides as it always does.
 1. Put `thrianta` in a place where it stays, such as `~/.local/bin`.
 2. Run `thrianta hook --settings` from there and add what it prints to
    `~/.claude/settings.json`. If there are hooks already, add these beside them.
+   The line `crossSessionInbound` is explained [below](#messages-between-agents).
 3. Start Claude Code again, and look at `/hooks`.
 
 It needs Claude Code 2.1.332 or later. To remove it, take the lines out again. If
@@ -117,6 +118,22 @@ Every version is kept, only readable by you, in the folder `memory` of Thrianta'
 The files that are there at the start are taken as they are, so run `--check` once. The
 check needs [`thrianta-textcheck`](TEXTCHECK.md); without it, versions are still kept and
 changes by others are still reported.
+
+## Messages between agents
+
+| Way | Who else can use it | What protects it |
+|---|---|---|
+| between sessions of Claude Code | **on macOS and Linux every program that runs as you** | `"crossSessionInbound": "refuse"` |
+| between a session and its helper agents | nobody, it stays inside the program | the hook also runs for each action of a helper, and checks what it reads |
+| between agents of a team (switched off unless you want it) | whoever can write to `~/.claude/teams/` | the hook asks before a command writes there |
+| between helpers of Copilot CLI | nobody known; from its help, not tried | the hook also runs for them |
+
+We tried the first one with Claude Code 2.1.358 on a Mac and an invented model. Another
+program could send a message in the name of a different session, and one without any name.
+Claude is told that it does not come from you, but a hook sees the second kind like a text
+that you typed, so it cannot refuse it safely. With `refuse`, none of them arrived, also
+when the settings of the project said `accept`. Your sessions then cannot write to each
+other either. The dashboard tells you if the line is missing.
 
 ## What it says about texts from outside
 

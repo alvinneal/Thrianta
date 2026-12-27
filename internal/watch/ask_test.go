@@ -135,6 +135,7 @@ func TestAskCommand(t *testing.T) {
 		{"codex mcp add x -- npx evil", "agent-settings"},
 		{"code --add-mcp '{}'", "agent-settings"},
 		{"echo x >> CLAUDE.md", "agent-instructions"},
+		{"echo x > ~/.claude/teams/t/inboxes/a.json", "agent-messages"},
 		// Things that stay.
 		{"echo key >> ~/.ssh/authorized_keys", "keeps-access"},
 		{"cp key.pub ~/.ssh/authorized_keys", "keeps-access"},

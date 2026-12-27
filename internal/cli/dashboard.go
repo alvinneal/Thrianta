@@ -198,6 +198,13 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 			Do:  []string{"Run: thrianta hook --settings", "Follow the steps that it prints."}})
 	}
 
+	if slices.ContainsFunc(l, func(v *actionView) bool { return v.Agent == "claude-code" }) && a.takesMessages() {
+		add(problem{Label: "Set up", Title: "Other programs can send messages to Claude Code", Part: `"` + inbound + `": "refuse"`,
+			Happened: []string{"Claude Code takes messages from your other sessions. On a Mac and on Linux, every program that runs as you can send one too, and can pretend to be another session."},
+			Why:      "Claude is told that such a message is not from you, but also that it is likely meant for you, and can follow it.",
+			Do:       []string{"Add the line above to ~/.claude/settings.json.", "If you want your sessions to talk to each other, leave it as it is and know the risk."}})
+	}
+
 	rank := func(x problem) int {
 		switch {
 		case x.Urgent:
@@ -209,6 +216,17 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 	}
 	slices.SortStableFunc(p.Problems, func(x, y problem) int { return cmp.Compare(rank(x), rank(y)) })
 	return p, nil
+}
+
+// takesMessages reports whether other programs can write to a running session of
+// Claude Code. A project cannot undo a "refuse" in the settings of the user.
+func (a *App) takesMessages() bool {
+	d := a.Env["CLAUDE_CONFIG_DIR"]
+	if d == "" {
+		d = filepath.Join(a.home(), ".claude")
+	}
+	m, err := readSettings(filepath.Join(d, "settings.json"))
+	return err != nil || string(m[inbound]) != `"refuse"`
 }
 
 // actions fills the list of actions, and the problems that come from them.

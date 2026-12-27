@@ -187,6 +187,20 @@ func TestAgentMemory(t *testing.T) {
 	}
 	b, _ := json.Marshal(p)
 	says("dashboard", string(b), "Something put orders into what Claude Code remembers", "was changed by something else", "The agent's memory was changed", "A file of the agent's memory was deleted")
+	// Messages from other programs.
+	const open = "Other programs can send messages to Claude Code"
+	says("open", string(b), open)
+	for text, want := range map[string]bool{`{"crossSessionInbound":"refuse"}`: false, `{"crossSessionInbound":"accept"}`: true, `{`: true} {
+		if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if p, err = a.dashboard(data, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := json.Marshal(p); strings.Contains(string(b), open) != want {
+			t.Error(text)
+		}
+	}
 	if b, _ := os.ReadFile(filepath.Join(data, actionsFile)); bytes.Contains(b, []byte("ATTACK")) {
 		t.Error("the log has the text")
 	}

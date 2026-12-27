@@ -111,6 +111,8 @@ var writeRules = []struct {
 		path: regexp.MustCompile(`/\.claude\.json$`), agentMay: true},
 	{level: Medium, rule: "agent-memory", what: "changed what an agent remembers", why: "it reads this again in later sessions, so a bad line works there too",
 		path: memoryFiles, except: set("thrianta"), agentMay: true},
+	{level: Medium, rule: "agent-messages", what: "changed the messages between agents", why: "an agent takes them for the words of another agent",
+		path: regexp.MustCompile(`(?i)/\.claude/teams/`), agentMay: true},
 	{level: Low, rule: "agent-instructions", what: "changed the instructions that agents follow", why: "agents read them at every start, so check the change",
 		path: regexp.MustCompile(`/(?:CLAUDE(?:\.local)?|AGENTS|GEMINI)\.md$|/\.cursor/rules/|/\.github/copilot-instructions\.md$|/\.claude/(?:agents|commands|skills|rules)/`), except: set("git")},
 }

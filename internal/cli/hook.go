@@ -16,6 +16,7 @@ import (
 const (
 	maxCall    = 32 << 20
 	maxReasons = 3
+	inbound    = "crossSessionInbound" // setting of Claude Code: messages from other sessions
 )
 
 // cmdHook is started by Claude Code before each use of a tool. It says nothing
@@ -269,7 +270,8 @@ func (a *App) hookSettings() error {
 	if a.agent == agentCopilot {
 		return e.Encode(copilotSettings(exe))
 	}
-	return e.Encode(object{"hooks": object{
+	// Without this, any program of the user can write to a running session.
+	return e.Encode(object{inbound: "refuse", "hooks": object{
 		"PreToolUse":           hook(tools, 10),
 		"PostToolUse":          hook(tools, 30), // remembers that it ran, and checks what it returned
 		"PostToolUseFailure":   hook(tools, 30),

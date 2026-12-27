@@ -2,8 +2,9 @@
 
 Counted on 2026-12-28 against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
-The goal is 7 of the 10 risks. **Today it is 0 of 10**; ASI04 is the
-closest, with enough "yes" and one "no", then ASI02 with one "yes" too few and one "no".
+The goal is 7 of the 10 risks. **Today it is 1 of 10: ASI04**, by the
+rule proposed below and counted for the best case. ASI02 is next, with one "yes" too few and
+one "no".
 
 This is our own judgement from reading the code and the documents, not an audit. OWASP
 gives no pass mark and certifies nobody.
@@ -38,14 +39,14 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | ASI01 Agent goal hijack | 0 | 6 | 1 | 5 of 7 |
 | ASI02 Tool misuse | 5 | 2 | 1 | 6 of 8 |
 | ASI03 Identity and privilege abuse | 1 | 4 | 3 | 6 of 8 |
-| ASI04 Supply chain | 6 | 2 | 1 | 6 of 9 |
+| **ASI04 Supply chain** | 6 | 3 | 0 | 6 of 9: **covered** |
 | ASI05 Unexpected code execution | 2 | 5 | 0 | 5 of 7 |
 | ASI06 Memory and context poisoning | 2 | 3 | 3 | 6 of 8 |
 | ASI07 Communication between agents | 0 | 1 | 8 | 6 of 9 |
 | ASI08 Cascading failures | 4 | 4 | 2 | 7 of 10 |
 | ASI09 Misplaced trust in the agent | 1 | 7 | 1 | 6 of 9 |
 | ASI10 Rogue agents | 2 | 4 | 1 | 5 of 7 |
-| **Together** | **23** | **38** | **21** | |
+| **Together** | **23** | **39** | **20** | |
 
 On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
 S below falls away.
@@ -99,7 +100,7 @@ S below falls away.
 | 2 | Allow, pin and check dependencies | yes | nothing starts without approval, known malware never; look-alikes are a warning |
 | 3 | Containment | yes | servers run in a sandbox or container, also on macOS; not yet run on Intel or AMD Linux |
 | 4 | Secure prompts and memory | yes | instruction files need approval; the memory of Claude Code is checked, and each version is kept. Copilot keeps none on this computer |
-| 5 | Security between agents | no | |
+| 5 | Secure communication between agents | partly | messages from other programs are refused by a setting that `hook --settings` gives, and helpers stay inside one program; no proven identities or signatures |
 | 6 | Check again at run time | partly | hashes and malware at every start and while it runs; the behaviour of servers is not watched |
 | 7 | Pinning and rollback | yes | by hash; the rollback is started by hand |
 | 8 | Kill switch | yes | servers, containers, agents, single plugins; not remote servers |

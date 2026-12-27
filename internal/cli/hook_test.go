@@ -71,13 +71,14 @@ func TestHookSettings(t *testing.T) {
 		t.Fatal(out.String())
 	}
 	var o struct {
-		Hooks map[string][]struct {
+		CrossSessionInbound string
+		Hooks               map[string][]struct {
 			Matcher string
 			Hooks   []struct{ Command, OnFailure string }
 		}
 	}
 	exe, _ := os.Executable()
-	if err := json.Unmarshal(out.Bytes(), &o); err != nil || len(o.Hooks) != 4 {
+	if err := json.Unmarshal(out.Bytes(), &o); err != nil || len(o.Hooks) != 4 || o.CrossSessionInbound != "refuse" {
 		t.Fatal(err, out.String())
 	}
 	for e, l := range o.Hooks {
