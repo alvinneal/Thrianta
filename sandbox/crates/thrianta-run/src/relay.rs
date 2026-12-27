@@ -203,10 +203,22 @@ pub enum Stopped {
     Unmeasured,
 }
 
+/// Those that [`relay`] handles. Threads must be started after this, or one of them
+/// gets a signal and ends the launcher.
+pub fn signals() -> io::Result<Signals> {
+    Ok(Signals::take(&[
+        SIGWINCH, SIGTERM, SIGHUP, SIGINT, SIGQUIT,
+    ])?)
+}
+
 /// Runs until `stub` has ended and all its output is written, or until there
 /// is a reason to stop before that. `gauge` closes when that process ends.
-pub fn relay(ends: Ends, stub: &PidFd, gauge: impl AsFd) -> io::Result<Option<Stopped>> {
-    let signals = Signals::take(&[SIGWINCH, SIGTERM, SIGHUP, SIGINT, SIGQUIT])?;
+pub fn relay(
+    ends: Ends,
+    stub: &PidFd,
+    gauge: impl AsFd,
+    signals: &Signals,
+) -> io::Result<Option<Stopped>> {
     let users = tty::standard();
     let terminals = tty::which();
     let mut pumps = Vec::new();
@@ -253,7 +265,7 @@ pub fn relay(ends: Ends, stub: &PidFd, gauge: impl AsFd) -> io::Result<Option<St
             ..Pump::new(End::Sandbox(control), End::Users(screen))
         });
     }
-    let result = run(&mut pumps, &signals, stub, gauge.as_fd(), || {
+    let result = run(&mut pumps, signals, stub, gauge.as_fd(), || {
         if let Some((control, screen)) = &window {
             let _ = tty::copy_size(screen.borrow().terminal, control);
         }

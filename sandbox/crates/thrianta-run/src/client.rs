@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 use thrianta_common::{
+    event::EventClass,
     id::SandboxId,
     ipc::{self, PeerError, Request, Response},
 };
@@ -75,22 +76,27 @@ impl Client {
         }
     }
 
-    /// Calls `f` for every event until the sandbox ends.
-    pub fn follow(
-        mut self,
+    /// From now on, this gets every event of these classes, or of all if there are
+    /// none here.
+    pub fn subscribe(
+        &mut self,
         sandbox_id: SandboxId,
-        mut f: impl FnMut(Response),
+        classes: Vec<EventClass>,
     ) -> Result<(), RunError> {
         let id = self.next;
         self.request(
             &Request::Subscribe {
                 sandbox_id,
-                classes: vec![],
+                classes,
             },
             None,
         )?;
         self.next = id; // events carry the id of the subscription
-        self.stream.stream().set_read_timeout(None)?;
+        Ok(self.stream.stream().set_read_timeout(None)?)
+    }
+
+    /// Calls `f` for every event until the sandbox ends.
+    pub fn follow(mut self, mut f: impl FnMut(Response)) -> Result<(), RunError> {
         while let Some(event) = self.read()? {
             f(event);
         }

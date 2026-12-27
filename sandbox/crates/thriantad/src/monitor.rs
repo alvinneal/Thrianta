@@ -107,6 +107,20 @@ const fn severity(class: EventClass, decision: Decision) -> Severity {
     }
 }
 
+/// BPF-24. The launcher shows this too, if the program fails. It has the condition as
+/// an attack causes the same: nobody should add a program only because of this.
+fn refused_code(program: &RawBytes) -> Target {
+    const REFUSED: &[u8] = b" was refused to make code in memory. If it compiles code while \
+        it runs, add it to exec.jit";
+    let program = match program.0.as_slice() {
+        [] => b"a program",
+        path => path,
+    };
+    Target::Other {
+        detail: RawBytes([program, REFUSED].concat()),
+    }
+}
+
 struct Monitor<'a> {
     shared: &'a Shared,
     processes: Processes,
@@ -209,6 +223,10 @@ impl Monitor<'_> {
         // From here on, `e.argv` must not be used (SEC-12).
         let recorded = self.shared.argv_key.record(&e);
         let (sandbox_id, task_id) = s.ids();
+        let target = match (e.class, e.decision) {
+            (EventClass::MemWx, Decision::Deny) => refused_code(&exe),
+            _ => e.target,
+        };
         self.shared.log.record(Event {
             v: EVENT_VERSION,
             seq: 0,
@@ -230,7 +248,7 @@ impl Monitor<'_> {
                 argv_hash: recorded.hash,
                 start_time: e.start_time,
             }),
-            target: Some(e.target),
+            target: Some(target),
             decision: e.decision,
             rule_id: e.rule.map(str::to_owned),
             severity: severity(e.class, e.decision),
@@ -374,6 +392,19 @@ mod tests {
             argv: vec![],
             raw_argv: vec![],
         }
+    }
+
+    #[test]
+    fn bpf24_a_refusal_names_the_program_and_the_way_out() {
+        let text = |program: &str| match refused_code(&program.as_bytes().into()) {
+            Target::Other { detail } => String::from_utf8(detail.0).unwrap(),
+            other => panic!("{other:?}"),
+        };
+        let java = text("/usr/bin/java");
+        assert!(java.starts_with("/usr/bin/java was refused"), "{java}");
+        assert!(java.ends_with("add it to exec.jit"), "{java}");
+        // The record of its start was lost.
+        assert!(text("").starts_with("a program was refused"));
     }
 
     #[test]

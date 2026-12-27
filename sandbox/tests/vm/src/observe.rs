@@ -352,7 +352,11 @@ fn rules_alone() {
     }
     // A program that the rules do not name, for the same root.
     let only = ProgramRules::Only {
-        files: [o.identify(File::open("/usr/bin/python3").unwrap()).unwrap()].into(),
+        files: [(
+            o.identify(File::open("/usr/bin/python3").unwrap()).unwrap(),
+            false,
+        )]
+        .into(),
         writable: false,
     };
     o.enforce(id, device, &files, &only).unwrap();
@@ -365,6 +369,19 @@ fn rules_alone() {
             "import os\ntry: os.execv('/usr/bin/env', ['env'])\nexcept PermissionError: pass\nelse: raise SystemExit(1)",
         ],
     );
+    // BPF-24: what a process says that it runs does not matter (E50). Nothing but
+    // the rules is in its way here.
+    fs::write("/run/t/calls", CALLS).unwrap();
+    let program = |path: &str| o.identify(File::open(path).unwrap()).unwrap();
+    let (python, env) = (program("/usr/bin/python3"), program("/usr/bin/env"));
+    for (jit, other_jit, expected) in [(false, true, "1"), (true, false, "0")] {
+        let only = ProgramRules::Only {
+            files: [(python, jit), (env, other_jit)].into(),
+            writable: false,
+        };
+        o.enforce(id, device, &files, &only).unwrap();
+        record(&o, &sbx, &["python3", "-c", PRETEND, expected]);
+    }
     drop(o);
     assert!(
         thrianta_bpf::unload::unload()
@@ -373,9 +390,52 @@ fn rules_alone() {
             .is_empty()
     );
     for d in [sbx, SLICE.into()] {
-        fs::remove_dir(d).unwrap();
+        // The kernel may still be busy with the end of the last process.
+        crate::daemon::wait_for(|| fs::remove_dir(&d).is_ok());
     }
 }
+
+/// A function `calls(table, n)`: makes n system calls, each a number and six arguments.
+/// Ends the process with 0 if all worked, with the error of the last one, or with 200
+/// if another one failed. `mov r12, rdi; mov r13, rsi`, and then for each:
+/// `mov rax, [r12]; mov rdi, [r12+8]; ...; syscall`.
+const CALLS: &[u8] = b"\
+    \x49\x89\xfc\x49\x89\xf5\x49\x8b\x04\x24\x49\x8b\
+    \x7c\x24\x08\x49\x8b\x74\x24\x10\x49\x8b\x54\x24\
+    \x18\x4d\x8b\x54\x24\x20\x4d\x8b\x44\x24\x28\x4d\
+    \x8b\x4c\x24\x30\x0f\x05\x49\x83\xc4\x38\x48\xf7\
+    \xd8\x48\x8d\x78\xff\x48\x81\xff\xff\x0f\x00\x00\
+    \x72\x09\x49\xff\xcd\x75\xc3\x31\xff\xeb\x0e\x48\
+    \x89\xc7\x49\x83\xfd\x01\x74\x05\xbf\xc8\x00\x00\
+    \x00\xb8\xe7\x00\x00\x00\x0f\x05\
+    ";
+
+/// Changes `mm->exe_file` to /usr/bin/env, and then makes code in memory. The kernel
+/// allows the first only when nothing of the old program is mapped any more, so what
+/// does that cannot be part of it.
+const PRETEND: &str = r#"
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+libc.mmap.restype = ctypes.c_void_p
+at = libc.mmap(None, 4096, 5, 2, os.open("/run/t/calls", os.O_RDONLY), 0)
+assert at not in (None, 2**64 - 1)
+exe = os.path.realpath("/proc/self/exe")
+calls = []
+for line in open("/proc/self/maps"):
+    if line.rstrip().endswith(" " + exe):
+        first, last = (int(n, 16) for n in line.split()[0].split("-"))
+        calls.append((11, first, last - first, 0, 0, 0, 0))  # munmap
+assert calls
+calls.append((157, 35, 13, os.open("/usr/bin/env", os.O_RDONLY), 0, 0, 0))  # PR_SET_MM_EXE_FILE
+calls.append((9, 0, 4096, 7, 0x22, 2**64 - 1, 0))  # mmap
+flat = [n for call in calls for n in call]
+table = (ctypes.c_uint64 * len(flat))(*flat)
+if not (child := os.fork()):
+    ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_size_t)(at)(table, len(calls))
+status = os.waitpid(child, 0)[1]
+if status != int(sys.argv[1]) << 8:
+    sys.exit(f"{status:#x} and not {sys.argv[1]}")
+"#;
 
 const ALONE: &str = r#"
 import ctypes, errno, json, os, socket, struct, sys

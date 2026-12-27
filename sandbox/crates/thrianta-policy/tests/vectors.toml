@@ -223,6 +223,29 @@ deny = [
   "exec /workspace/git", "exec /tmp/git", "exec /home/agent/git", "exec /dev/shm/git", "exec /proc/self/fd/3",
 ]
 
+[[case]] # BPF-24
+name = "code in memory, only of programs in exec.jit"
+grant = '''
+[fs]
+write = ["/workspace/"]
+[exec]
+mode = "allowlist"
+allow = ["/usr/bin/git", "/usr/bin/node"]
+jit = ["/usr/bin/node"]
+'''
+allow = ["exec /usr/bin/node", "exec /usr/bin/git", "make_code /usr/bin/node"]
+deny = ["make_code /usr/bin/git", "make_code /usr/bin/node/x", "make_code /usr/bin/nodex", "make_code /workspace/node", "make_code /usr/bin/x/../node"]
+
+[[case]]
+name = "code in memory, where the agent's own programs run"
+grant = '''
+[exec]
+mode = "allowlist"
+allow = ["/usr/bin/git"]
+allow_workspace = true
+'''
+allow = ["make_code /usr/bin/git", "make_code /workspace/x"]
+
 [[case]]
 name = "listed programs, and those of the project"
 grant = '''
@@ -283,6 +306,7 @@ allow = [
   "file_create /workspace/.git/index.lock", "file_rename /workspace/.git/index", "file_create /workspace/.git/objects/ab dir",
   "file_rename /workspace/.git/refs/heads/x", "file_create /workspace/.git/config.lock", "file_create /workspace/.git dir",
   "exec /usr/bin/git", "exec /workspace/node_modules/.bin/jest", "connect 127.0.0.1:3000", "file_rename /workspace/src dir",
+  "make_code /usr/bin/node", "make_code /workspace/node_modules/.bin/jest",
   # The project's own hooks run, so `git commit` works as usual.
   "file_read /workspace/.git/hooks/x", "file_read /workspace/.git/hooks", "exec /workspace/.git/hooks/pre-commit",
   "proxy api.anthropic.com:443 public", "commit src/a",

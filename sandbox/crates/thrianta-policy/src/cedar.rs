@@ -175,6 +175,7 @@ fn task(grant: &TaskGrant) -> Result<Entity> {
         ("any_program", flag(exec.mode == ExecMode::Observe)),
         ("programs", place(&listed(&exec.allow))?),
         ("writable_programs", flag(exec.allow_workspace)),
+        ("jit", place(&listed(&exec.jit))?),
     ]);
     let agent = uid("Agent", &grant.task.agent)?;
     Ok(Entity::new(
@@ -318,6 +319,7 @@ fn action(request: &Request<'_>) -> (&'static str, Vec<(&'static str, bool)>) {
             vec![("directory", directory), ("setid", setid)],
         ),
         Request::Exec { .. } => ("exec", Vec::new()),
+        Request::MakeCode { .. } => ("make_code", Vec::new()),
         Request::Connect { .. } | Request::Socket { .. } => {
             ("net_connect", vec![("through_proxy", false)])
         }
@@ -343,7 +345,7 @@ fn resource(policy: &Policy, request: &Request<'_>) -> Result<Entity> {
             ..
         } => file(policy, path, Extent::Content),
         Request::File { path, .. } | Request::Socket { path } => file(policy, path, Extent::Itself),
-        Request::Exec { path } => {
+        Request::Exec { path } | Request::MakeCode { path } => {
             let writable = is_writable(path, &policy.read_only_binds);
             let more = [("writable", flag(writable))];
             at("Binary", path, Extent::Itself, more)

@@ -66,6 +66,7 @@ fn ask(line: &str, f: impl FnOnce(&Request<'_>)) {
         "file_rename" => FileAction::Rename,
         "file_chmod" => FileAction::Chmod,
         "exec" => return f(&Request::Exec { path: &path }),
+        "make_code" => return f(&Request::MakeCode { path: &path }),
         "socket" => return f(&Request::Socket { path: &path }),
         "connect" => {
             let to: std::net::SocketAddr = to.parse().unwrap();

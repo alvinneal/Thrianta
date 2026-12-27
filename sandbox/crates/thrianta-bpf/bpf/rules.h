@@ -39,6 +39,8 @@
 #define M_ANY_PROGRAM (1u << 0)		/* all of them */
 #define M_WRITABLE_PROGRAMS (1u << 1)	/* also where the agent can write */
 #define WHY_PROJECT_PROGRAM 255		/* never leaves the kernel */
+/* The marks of a program: */
+#define M_JIT (1u << 0)			/* may make code in memory */
 
 /* `in` is the number of the directory, 0 for the top. The marks of the top itself
  * are under the empty name. */
@@ -292,7 +294,8 @@ static __always_inline int never_writable(__u64 *sandbox, struct super_block *sb
 	return !level || (level == 1 && flags & SB_RDONLY);
 }
 
-static __always_inline int listed(void *rules, struct super_block *sb, struct inode *inode)
+static __always_inline struct rule *listed(void *rules, struct super_block *sb,
+					   struct inode *inode)
 {
 	struct rule_key key = { .in = PROGRAMS };
 	__u32 dev = BPF_CORE_READ(sb, s_dev);
@@ -300,7 +303,7 @@ static __always_inline int listed(void *rules, struct super_block *sb, struct in
 
 	__builtin_memcpy(key.name, &dev, sizeof(dev));
 	__builtin_memcpy(key.name + sizeof(dev), &ino, sizeof(ino));
-	return !!bpf_map_lookup_elem(rules, &key);
+	return bpf_map_lookup_elem(rules, &key);
 }
 
 /*
@@ -369,6 +372,42 @@ __noinline __u32 may_map(__u64 sandbox, __u64 file)
 		return DECIDED(V_ALLOW, WHY_SHOWN);
 	if (in_project(&sandbox, sb) && listed(rules, sb, BPF_CORE_READ(dentry, d_inode)))
 		return DECIDED(V_ALLOW, WHY_PROJECT_PROGRAM);
+	return DECIDED(V_DENY, WHY_WRITABLE);
+}
+
+/* Whether only the listed programs count, and nothing that the agent makes. Not before
+ * there are rules, when only the launcher runs. */
+static __always_inline int strict(void *rules)
+{
+	struct rule_key key = { .in = PROGRAMS };
+	struct rule *all = rules ? bpf_map_lookup_elem(rules, &key) : 0;
+
+	return rules && !(all && all->marks & (M_ANY_PROGRAM | M_WRITABLE_PROGRAMS));
+}
+
+/*
+ * BPF-24: whether a process may make code in memory, which belongs to no file that
+ * could be judged. Compilers at run time have to, and so does a library that was made
+ * to get past `may_map`. Only the grant can tell them apart. Where the agent may start
+ * its own programs, it needs no such way, and there is nothing to decide.
+ * `jit` is what was decided when the process started its program.
+ */
+__noinline __u32 may_make_code(__u64 sandbox, __u32 jit)
+{
+	if (!strict(bpf_map_lookup_elem(&thr_rules, &sandbox)))
+		return 0;
+	return jit ? DECIDED(V_ALLOW, WHY_JIT) : DECIDED(V_DENY, WHY_JIT);
+}
+
+/*
+ * BPF-24: whether a process may write to code, its own or that of another, as debuggers
+ * do: with `ptrace`, or in /proc/PID/mem. `exec.jit` does not allow this. An interpreter
+ * needs nothing but to open that file to put any code in the place of its own.
+ */
+__noinline __u32 may_change_code(__u64 sandbox)
+{
+	if (!strict(bpf_map_lookup_elem(&thr_rules, &sandbox)))
+		return 0;
 	return DECIDED(V_DENY, WHY_WRITABLE);
 }
 

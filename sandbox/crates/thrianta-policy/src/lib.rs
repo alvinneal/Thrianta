@@ -88,6 +88,10 @@ pub enum Request<'a> {
     Exec {
         path: &'a [u8],
     },
+    /// BPF-24: a program makes code in memory. `path` is the program.
+    MakeCode {
+        path: &'a [u8],
+    },
     /// A process of the sandbox connects, or sends a datagram.
     Connect {
         ip: IpAddr,
@@ -127,6 +131,7 @@ impl fmt::Display for Request<'_> {
                 write!(f, "{action:?} {}{directory}{setid}", show(path))
             }
             Self::Exec { path } => write!(f, "Exec {}", show(path)),
+            Self::MakeCode { path } => write!(f, "Code in memory of {}", show(path)),
             Self::Connect { ip, port } => write!(f, "Connect {ip} port {port}"),
             Self::Socket { path } => write!(f, "Connect {}", show(path)),
             Self::Proxy { target, public } => {

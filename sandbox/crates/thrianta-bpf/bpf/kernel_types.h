@@ -26,6 +26,7 @@ enum bpf_map_type {
 	BPF_MAP_TYPE_LRU_HASH = 9,
 	BPF_MAP_TYPE_HASH_OF_MAPS = 13,
 	BPF_MAP_TYPE_RINGBUF = 27,
+	BPF_MAP_TYPE_TASK_STORAGE = 29,
 };
 
 #pragma clang attribute push(__attribute__((preserve_access_index)), apply_to = record)
@@ -44,6 +45,7 @@ struct super_block {
 	unsigned long s_flags;
 	struct dentry *s_root;
 	int s_stack_depth;
+	unsigned long s_magic;
 	struct user_namespace *s_user_ns;
 };
 
@@ -120,6 +122,7 @@ struct linux_binprm {
 struct vm_area_struct {
 	struct file *vm_file;
 	unsigned long vm_flags;
+	struct anon_vma *anon_vma;
 };
 
 struct mm_struct {

@@ -85,6 +85,12 @@ const ALWAYS: &[(c_long, Rule)] = &[
     #[cfg(target_arch = "x86_64")]
     (libc::SYS_uselib, Deny(EPERM)),
     (libc::SYS_personality, OnlyValues(0, &[0, 0xffff_ffff])),
+    // With privileges in a namespace of its own, a process can say that it runs
+    // another program. What it may do depends on that (BPF-24).
+    (
+        libc::SYS_prctl,
+        DenyValues(0, &[libc::PR_SET_MM.cast_unsigned()]),
+    ),
     // The filter cannot look inside these. ENOSYS makes programs fall back.
     (libc::SYS_clone3, Deny(ENOSYS)),
     (libc::SYS_io_uring_setup, Deny(ENOSYS)),
@@ -314,6 +320,10 @@ mod tests {
             assert_eq!(call(false, libc::SYS_ioctl, &[0, cmd]), no(EPERM));
         }
         assert_eq!(call(false, libc::SYS_ioctl, &[0x5412, 0x5413]), YES);
+        assert_eq!(call(true, libc::SYS_prctl, &[HIGH | 35, 13]), no(EPERM));
+        for other in [15, 38, 34, 36] {
+            assert_eq!(call(true, libc::SYS_prctl, &[other]), YES);
+        }
         for (persona, want) in [
             (0, YES),
             (0xffff_ffff, YES),

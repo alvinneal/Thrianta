@@ -9,7 +9,7 @@ use crate::{
     sandboxes::{Meta, Sandbox},
 };
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     io,
     os::fd::{AsFd, OwnedFd},
     sync::{Arc, Mutex, atomic::Ordering},
@@ -65,22 +65,33 @@ pub struct Created {
 /// The rules of a grant, before they are in force.
 pub struct Rules {
     kernel: KernelRules,
-    /// The programs of `exec.allow`: device and inode number.
-    programs: BTreeSet<(u32, u64)>,
+    /// The programs of `exec.allow`: device and inode number, and whether it is in
+    /// `exec.jit`.
+    programs: BTreeMap<(u32, u64), bool>,
 }
 
 impl Rules {
     /// BPF-19: one of the programs that the grant lists, or `thrianta-init`. The
     /// launcher looked them up, as only it sees the sandbox. It belongs to the
     /// user, who also wrote the grant.
-    pub fn add_program(&mut self, shared: &Shared, file: impl AsFd) -> Result<(), CreateError> {
+    pub fn add_program(
+        &mut self,
+        shared: &Shared,
+        file: impl AsFd,
+        jit: bool,
+    ) -> Result<(), CreateError> {
         let listed = self.kernel.programs.as_ref().ok_or(CreateError::Program)?;
         let stat = rustix::fs::fstat(&file).map_err(io::Error::from)?;
         let kind = rustix::fs::FileType::from_raw_mode(stat.st_mode);
-        if kind != rustix::fs::FileType::RegularFile || self.programs.len() > listed.allow.len() {
+        if kind != rustix::fs::FileType::RegularFile
+            || self.programs.len() > listed.allow.len()
+            || (jit && listed.jit.is_empty())
+        {
             return Err(CreateError::Program);
         }
-        self.programs.insert(shared.observer.identify(file)?);
+        // Two names can lead to one file.
+        let known = self.programs.entry(shared.observer.identify(file)?);
+        *known.or_default() |= jit;
         Ok(())
     }
 }
@@ -222,7 +233,7 @@ pub fn create(
         net: Some(grant.net),
         rules: isolated.then_some(Rules {
             kernel: policy.kernel,
-            programs: BTreeSet::new(),
+            programs: BTreeMap::new(),
         }),
     })
 }

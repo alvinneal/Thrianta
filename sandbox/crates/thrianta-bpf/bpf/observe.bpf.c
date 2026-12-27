@@ -38,6 +38,10 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 #define AF_INET 2
 #define AF_INET6 10
 #define EPERM 1
+#define PROC_SUPER_MAGIC 0x9fa0
+#define PTRACE_MODE_ATTACH 2
+#define BPF_F_NO_PREALLOC 1
+#define STORAGE_CREATE 1	/* BPF_LOCAL_STORAGE_GET_F_CREATE */
 
 /* sandbox.flags. Not set for `run --no-isolate`, where nothing is blocked. */
 #define ISOLATED 1
@@ -80,6 +84,25 @@ struct {
 	__type(key, struct seen);
 	__type(value, __u8);
 } thr_seen SEC(".maps");
+
+/*
+ * BPF-24: what a task runs, as decided when it started that: from the file that was
+ * executed, and not from what the process says about itself later. The kernel keeps
+ * this with the task, and nothing but the two programs below writes to it. Only where
+ * the grant is strict. A task without it may do less, never more.
+ */
+struct running {
+	__u64 sandbox;
+	__u64 ino;	/* of the program */
+	__u64 jit;	/* it is in `exec.jit` */
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, struct running);
+} thr_running SEC(".maps");
 
 /* BPF-01: NULL for every process outside a sandbox. */
 static __always_inline struct sandbox *current_sandbox(__u64 *id)
@@ -395,6 +418,63 @@ static __always_inline int overlay_internal(struct file *f)
 	return other_inode(f) || internal_mount(f);
 }
 
+/* Reports an operation that has no path. */
+static __always_inline int report_misc(__u8 op, __u64 a, __u64 b, const char *text, __u32 decided)
+{
+	__u64 id;
+	struct sandbox *s = current_sandbox(&id);
+	struct thr_misc *e;
+
+	if (!s)
+		return 0;
+	e = RESERVE(s, struct thr_misc);
+	if (!e) {
+		lost(s);
+		return 0;
+	}
+	fill(&e->h, THR_MISC, op, id);
+	e->h.flags |= decided;
+	e->a = a;
+	e->b = b;
+	if (!text || bpf_probe_read_kernel_str(e->text, sizeof(e->text), text) < 0)
+		e->text[0] = 0;
+	submit(s, e);
+	return 0;
+}
+
+static __always_inline struct running *running(struct task_struct *task, __u64 flags)
+{
+	return bpf_task_storage_get(&thr_running, task, 0, flags);
+}
+
+/* BPF-24, BPF-13: a program makes code in memory. Once per process, program and
+ * answer: compilers at run time do it all the time. */
+static __always_inline int makes_code(__u64 id, __u64 prot)
+{
+	struct running *r = running(bpf_get_current_task_btf(), 0);
+	struct task_struct *t = (void *)bpf_get_current_task();
+	__u32 decided = may_make_code(id, r && r->sandbox == id && r->jit);
+	struct seen key = { .sandbox = id, .a = bpf_get_current_pid_tgid() >> 32,
+			    .b = BPF_CORE_READ(t, group_leader, start_boottime),
+			    .c = r ? r->ino : 0, .d = decided, .op = OP_WX };
+
+	if (!seen_before(&key))
+		report_misc(OP_WX, prot, 0, 0, decided);
+	return ANSWER(decided);
+}
+
+/* /proc/PID/mem also writes where the process itself may not, such as to its code. */
+static __always_inline int is_proc_mem(struct dentry *dentry)
+{
+	const unsigned char *name = BPF_CORE_READ(dentry, d_name.name);
+	char is[4] = {};
+
+	if (BPF_CORE_READ(dentry, d_sb, s_magic) != PROC_SUPER_MAGIC)
+		return 0;
+	return !bpf_probe_read_kernel(is, sizeof(is), name) &&
+	       is[0] == 'm' && is[1] == 'e' && is[2] == 'm' && !is[3];
+}
+
 static __always_inline void d_path(struct thr_path *out, __u32 *flags, struct path *p)
 {
 	long n = bpf_d_path(p, out->buf, PATH_MAX_LEN);
@@ -446,6 +526,8 @@ SEC("lsm/file_open") int thr_file_open(__u64 *ctx)
 	write = BPF_CORE_READ(f, f_mode) & FMODE_WRITE || BPF_CORE_READ(f, f_flags) & O_TRUNC;
 	internal = overlay_internal(f);
 	decided = decide_open(id, f, internal, write);
+	if (write && !REFUSED(decided) && is_proc_mem(BPF_CORE_READ(f, f_path.dentry)))
+		decided = STRICTER(may_change_code(id), decided);
 	if (internal && !REFUSED(decided))
 		return 0;
 	if (!write && !REFUSED(decided)) {
@@ -667,6 +749,60 @@ SEC("lsm/bprm_check_security") int thr_bprm_check(__u64 *ctx)
 	return ANSWER(decided);
 }
 
+/*
+ * BPF-24: from here on, the task runs another program, whatever it was before. Only here:
+ * at the check above, an exec can still fail, and the old program would go on with the
+ * rights of the new one. Now it either succeeds or the kernel ends the process. Nothing
+ * of the new program is mapped yet, and all other threads are gone. For a script, the
+ * file is that of its interpreter.
+ *
+ * This and the next are LSM programs, as the kernel leaves out one at a tracepoint when
+ * it interrupts itself.
+ */
+SEC("lsm/bprm_committing_creds") int thr_runs(__u64 *ctx)
+{
+	struct linux_binprm *bprm = (void *)ctx[0];
+	struct inode *inode;
+	struct running *r;
+	struct rule *rule;
+	void *rules;
+	__u64 id;
+
+	if (!current_sandbox(&id))
+		return 0;
+	rules = bpf_map_lookup_elem(&thr_rules, &id);
+	if (!strict(rules))
+		return 0;
+	/* Never fails where there is one already, so an old one is always replaced. */
+	r = running(bpf_get_current_task_btf(), STORAGE_CREATE);
+	if (!r)
+		return 0;
+	inode = BPF_CORE_READ(bprm, file, f_inode);
+	rule = listed(rules, BPF_CORE_READ(inode, i_sb), inode);
+	r->jit = rule && rule->marks & M_JIT;
+	r->sandbox = id;
+	r->ino = BPF_CORE_READ(inode, i_ino);
+	return 0;
+}
+
+/* BPF-24: a new process or thread runs what its parent runs, until it starts another
+ * program. It does not run yet. */
+SEC("lsm/task_alloc") int thr_task(__u64 *ctx)
+{
+	struct running *parent, *child;
+	__u64 id;
+
+	if (!current_sandbox(&id))
+		return 0;
+	parent = running(bpf_get_current_task_btf(), 0);
+	if (!parent)
+		return 0;
+	child = running((struct task_struct *)ctx[0], STORAGE_CREATE);
+	if (child)
+		*child = *parent;
+	return 0;
+}
+
 /* BPF-15: an exec that happened, with its arguments. */
 SEC("tp_btf/sched_process_exec") int thr_exec(__u64 *ctx)
 {
@@ -705,30 +841,6 @@ SEC("tp_btf/sched_process_exec") int thr_exec(__u64 *ctx)
 	return 0;
 }
 
-/* Reports an operation that has no path. */
-static __always_inline int report_misc(__u8 op, __u64 a, __u64 b, const char *text, __u32 decided)
-{
-	__u64 id;
-	struct sandbox *s = current_sandbox(&id);
-	struct thr_misc *e;
-
-	if (!s)
-		return 0;
-	e = RESERVE(s, struct thr_misc);
-	if (!e) {
-		lost(s);
-		return 0;
-	}
-	fill(&e->h, THR_MISC, op, id);
-	e->h.flags |= decided;
-	e->a = a;
-	e->b = b;
-	if (!text || bpf_probe_read_kernel_str(e->text, sizeof(e->text), text) < 0)
-		e->text[0] = 0;
-	submit(s, e);
-	return 0;
-}
-
 /* BPF-15: runs in the parent, before the child does anything. Without it, a
  * process whose parent never caused an event would have no known program. */
 SEC("tp_btf/sched_process_fork") int thr_fork(__u64 *ctx)
@@ -760,6 +872,16 @@ static __always_inline int never(struct sandbox *s, __u8 op, __u64 a, __u64 b, c
 	return ANSWER(decided);
 }
 
+/* BPF-24: who traces a process can write to its code. */
+static __always_inline int traces(__u64 id, struct task_struct *other)
+{
+	__u32 decided = may_change_code(id);
+
+	if (REFUSED(decided))
+		report_misc(OP_PTRACE, BPF_CORE_READ(other, tgid), 0, 0, decided);
+	return ANSWER(decided);
+}
+
 /* BPF-12: a process outside of the caller's sandbox. Also for most of /proc/PID. */
 SEC("lsm/ptrace_access_check") int thr_ptrace(__u64 *ctx)
 {
@@ -767,9 +889,19 @@ SEC("lsm/ptrace_access_check") int thr_ptrace(__u64 *ctx)
 	__u64 id;
 	struct sandbox *s = current_sandbox(&id);
 
-	if (!s || same_sandbox(BPF_CORE_READ(child, cgroups, dfl_cgrp), id))
+	if (!s)
 		return 0;
+	if (same_sandbox(BPF_CORE_READ(child, cgroups, dfl_cgrp), id))
+		return ctx[1] & PTRACE_MODE_ATTACH ? traces(id, child) : 0;
 	return never(s, OP_PTRACE, BPF_CORE_READ(child, tgid), ctx[1] & 0xffffffff, 0, WHY_OUTSIDE);
+}
+
+/* The other way round: a child asks its parent to trace it. */
+SEC("lsm/ptrace_traceme") int thr_traceme(__u64 *ctx)
+{
+	__u64 id;
+
+	return current_sandbox(&id) ? traces(id, (void *)ctx[0]) : 0;
 }
 
 /* BPF-23: a file becomes code. Only a refusal is worth a record. */
@@ -784,19 +916,25 @@ static __always_inline int map_code(struct sandbox *s, __u64 id, struct vfsmount
 }
 
 /* Also for the parts of a program that is being started, for `shmat`, and with what
- * `personality` adds to `prot`. Without a file it is only memory. */
+ * `personality` adds to `prot`. A private mapping that can be written to is a copy. */
 SEC("lsm/mmap_file") int thr_mmap(__u64 *ctx)
 {
 	struct file *f = (void *)ctx[0];
-	__u64 id;
+	__u64 prot = ctx[2], id;
 	struct sandbox *s;
 
-	if (!(ctx[2] & PROT_EXEC) || !f)
+	if (!(prot & PROT_EXEC))
 		return 0;
 	s = current_sandbox(&id);
 	if (!s)
 		return 0;
-	return map_code(s, id, BPF_CORE_READ(f, f_path.mnt), BPF_CORE_READ(f, f_path.dentry));
+	if (f) {
+		if (map_code(s, id, BPF_CORE_READ(f, f_path.mnt), BPF_CORE_READ(f, f_path.dentry)))
+			return refuse();
+		if (!(prot & PROT_WRITE))
+			return 0;
+	}
+	return makes_code(id, prot);
 }
 
 /* A file that is mapped already. If it is one of an overlay, the mapping has the file
@@ -816,8 +954,8 @@ static __always_inline int code_later(struct sandbox *s, __u64 id, struct file *
 			other_inode(f) ? 0 : BPF_CORE_READ(f, f_path.dentry));
 }
 
-/* BPF-23, and BPF-13: memory that is or was writable becomes executable. The second is
- * reported once per process: JIT compilers do this all the time. */
+/* BPF-23, BPF-24, BPF-13. What a process has written to a private mapping of a file is
+ * its own memory, also when it cannot be written to any more: then it has an `anon_vma`. */
 SEC("lsm/file_mprotect") int thr_mprotect(__u64 *ctx)
 {
 	struct vm_area_struct *vma = (void *)ctx[0];
@@ -831,16 +969,14 @@ SEC("lsm/file_mprotect") int thr_mprotect(__u64 *ctx)
 	if (!s)
 		return 0;
 	f = BPF_CORE_READ(vma, vm_file);
-	if (f && code_later(s, id, f))
-		return refuse();
-	if (!(prot & PROT_WRITE) && !(BPF_CORE_READ(vma, vm_flags) & VM_WRITE))
-		return 0;
-	struct task_struct *t = (void *)bpf_get_current_task();
-	struct seen key = { .sandbox = id, .a = bpf_get_current_pid_tgid() >> 32,
-			    .b = BPF_CORE_READ(t, group_leader, start_boottime), .op = OP_WX };
-	if (seen_before(&key))
-		return 0;
-	return report_misc(OP_WX, prot, 0, 0, 0);
+	if (f) {
+		if (code_later(s, id, f))
+			return refuse();
+		if (!(prot & PROT_WRITE) && !(BPF_CORE_READ(vma, vm_flags) & VM_WRITE) &&
+		    !BPF_CORE_READ(vma, anon_vma))
+			return 0;
+	}
+	return makes_code(id, prot);
 }
 
 /* BPF-11. Our own mounts come before the rules. After that, an agent mounts only

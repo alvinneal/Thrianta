@@ -14,7 +14,10 @@ use std::{
     fs,
     io::{BufRead as _, BufReader, Write as _},
     net::SocketAddr,
-    os::{fd::AsFd as _, unix::ffi::OsStrExt as _},
+    os::{
+        fd::AsFd as _,
+        unix::ffi::{OsStrExt as _, OsStringExt as _},
+    },
     path::{Path, PathBuf},
     process::{ExitCode, Stdio},
 };
@@ -154,7 +157,8 @@ impl<'a> Question<'a> {
         // kernel would see.
         let normal = match words[0] {
             "connect" => true,
-            "proxy" | "commit" => false,
+            // E49 has the third.
+            "proxy" | "commit" | "make_code" => false,
             "socket" if path.starts_with(b"@") => true,
             _ => is_path(&path),
         };
@@ -392,9 +396,12 @@ fn half_of_vectors(half: usize) {
 /// The log has the denial of a program or a connection.
 fn refused(events: &[Event], q: &Question<'_>) -> bool {
     let address = String::from_utf8_lossy(&q.path).parse::<SocketAddr>().ok();
+    // The log names the file, and a program of the system can be a link to it.
+    let file = fs::canonicalize(OsStr::from_bytes(&q.path))
+        .map_or_else(|_| q.path.clone(), |p| p.into_os_string().into_vec());
     events.iter().any(|e| {
         let of_it = match &e.target {
-            Some(Target::File { path: Some(p), .. }) => p.0 == q.path,
+            Some(Target::File { path: Some(p), .. }) => p.0 == file,
             Some(Target::Net { ip, port, .. }) => {
                 address.is_some_and(|a| *ip == Some(a.ip()) && *port == a.port())
             }
@@ -693,6 +700,7 @@ pub fn project_attacks() -> ExitCode {
     let program = |set: &Ipc| match set {
         Ipc::SetProject { sandbox_id } => Ipc::SetProgram {
             sandbox_id: *sandbox_id,
+            jit: false,
         },
         other => panic!("{other:?}"),
     };

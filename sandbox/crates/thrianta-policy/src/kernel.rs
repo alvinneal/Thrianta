@@ -24,6 +24,8 @@ pub struct Programs {
     pub allow: Vec<SandboxPath>,
     /// Also programs where the agent can write.
     pub writable: bool,
+    /// Those that may make code in memory.
+    pub jit: Vec<SandboxPath>,
     read_only_binds: Vec<String>,
 }
 
@@ -69,6 +71,7 @@ impl KernelRules {
                 ExecMode::Allowlist => Some(Programs {
                     allow: exec.allow.clone(),
                     writable: exec.allow_workspace,
+                    jit: exec.jit.clone(),
                     read_only_binds: read_only_binds(&grant.fs),
                 }),
             },
@@ -87,6 +90,7 @@ impl KernelRules {
                 setid,
             } => self.file(action, path, directory, setid),
             Request::Exec { path } => self.exec(path),
+            Request::MakeCode { path } => self.make_code(path),
             // D9: any port. The sandbox's network has nobody else in it.
             Request::Connect { ip, .. } => allow_if(ip.to_canonical().is_loopback()),
             // An abstract name is known only in the sandbox's own network.
@@ -121,6 +125,12 @@ impl KernelRules {
             None if !setid => allow_if(is_temporary(path)),
             _ => Verdict::Deny,
         }
+    }
+
+    /// Where the agent's own programs run, refusing it to others stops nothing.
+    fn make_code(&self, path: &[u8]) -> Verdict {
+        let listed = |p: &Programs| p.writable || p.jit.iter().any(|r| r.covers(path));
+        allow_if(is_normal(path) && !self.denied(path) && self.programs.as_ref().is_none_or(listed))
     }
 
     fn exec(&self, path: &[u8]) -> Verdict {

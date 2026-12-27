@@ -92,6 +92,8 @@ pub enum Request {
     /// found in the sandbox, on the same connection. Before `SetProject`.
     SetProgram {
         sandbox_id: SandboxId,
+        /// It is in `exec.jit` as well (BPF-24).
+        jit: bool,
     },
     /// Comes with a descriptor of the project's file system in the sandbox, on
     /// the same connection. The answer means that the rules of the grant are in

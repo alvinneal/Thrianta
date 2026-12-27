@@ -7,6 +7,7 @@
 
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
+mod advice;
 mod client;
 mod diff;
 pub mod gauge;
@@ -20,6 +21,7 @@ pub use client::{Client, SOCKET};
 pub use diff::{Change, What};
 pub use state::{Meta, Snapshot};
 
+use advice::Advice;
 use gauge::Gauge;
 use paths::Secrets;
 use relay::{Ends, Stopped};
@@ -46,8 +48,7 @@ use std::{
 use thrianta_common::{
     escape::{escape, escape_str},
     grant::{
-        AGENT_HOME, ExecMode, GrantError, HostPath, MAX_GRANT_BYTES, PROJECT, SandboxPath,
-        TaskGrant,
+        AGENT_HOME, Exec, ExecMode, GrantError, HostPath, MAX_GRANT_BYTES, PROJECT, TaskGrant,
     },
     id::SandboxId,
     ipc::{IpcError, Paused, Request, Response, Usage},
@@ -75,6 +76,8 @@ const READY: u8 = b'R';
 const LISTENER: u8 = b'L';
 /// A program that the grant lists (BPF-09), as it is in the sandbox.
 const LISTED: u8 = b'X';
+/// The same, and it is in `exec.jit`.
+const JIT: u8 = b'J';
 /// The project's file system in the sandbox (DMN-19). The stub waits until the
 /// rules for it are in force.
 const PROJECT_FILES: u8 = b'P';
@@ -285,6 +288,7 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
     stub.release(&format!("{cgroup} {sandbox_id}"))?;
 
     let mut ends = Ends::default();
+    let mut advice = None;
     let stopped = loop {
         match stub.receive()? {
             Some((LISTENER, Some(fd))) => {
@@ -295,8 +299,9 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
                     .map_err(|e| RunError::Network(Box::new(e)))?;
                 stub.go_on()?;
             }
-            Some((LISTED, Some(fd))) => {
-                let request = Request::SetProgram { sandbox_id };
+            Some((tag @ (LISTED | JIT), Some(fd))) => {
+                let jit = tag == JIT;
+                let request = Request::SetProgram { sandbox_id, jit };
                 client
                     .request(&request, Some(fd.as_fd()))
                     .map_err(|e| RunError::Rules(Box::new(e)))?;
@@ -314,8 +319,12 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
             Some((READY, None)) => {
                 drop(client);
                 let gauge = Gauge::start(state.open()?, sandbox_id, stub.pid(), &cgroup)?;
+                let signals = relay::signals()?;
+                if grant.exec.strict() {
+                    advice = Some(Advice::watch(sandbox_id)?);
+                }
                 stub.go_on()?;
-                break relay::relay(ends, &pidfd, &gauge.alive)?;
+                break relay::relay(ends, &pidfd, &gauge.alive, &signals)?;
             }
             Some((n, fd @ Some(_))) => {
                 let mut pipes = ends.pipes.iter_mut().zip(PIPES);
@@ -334,6 +343,9 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
         // Wait for the daemon to see it before the directory is judged.
         let _ = pidfd.kill();
         stub.wait().map_err(io::Error::from)?;
+        if let Some(advice) = advice {
+            advice.tell();
+        }
         finish(&mut state, sandbox_id);
         let code = match stopped {
             Stopped::Signal(n) => u8::try_from(n).unwrap_or(0).saturating_add(128),
@@ -354,6 +366,9 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
         );
     }
     let code = stub.wait().map_err(io::Error::from)?;
+    if let Some(advice) = advice {
+        advice.tell();
+    }
     finish(&mut state, sandbox_id);
     Ok(Outcome { code, sandbox_id })
 }
@@ -543,7 +558,7 @@ impl Plan<'_> {
         .enter()?;
         let project = mnt::locate(Path::new(PROJECT)).map_err(io::Error::from)?;
         if self.grant.exec.mode == ExecMode::Allowlist {
-            programs(&self.grant.exec.allow, &project, channel)?;
+            programs(&self.grant.exec, &project, channel)?;
         }
         channel.send(PROJECT_FILES, project.as_fd())?;
         drop(project);
@@ -570,8 +585,8 @@ impl Plan<'_> {
 
 /// BPF-09: hands over the programs that may be started, and `thrianta-init`, which
 /// starts the first one. What is not there now can never be started.
-fn programs(allow: &[SandboxPath], project: &OwnedFd, channel: &mut Channel) -> io::Result<()> {
-    for path in allow {
+fn programs(exec: &Exec, project: &OwnedFd, channel: &mut Channel) -> io::Result<()> {
+    for path in &exec.allow {
         // A link in the project was not made by the user, perhaps, and could lead
         // to a program that the grant does not name.
         let found = match Path::new(path.as_str()).strip_prefix(PROJECT) {
@@ -580,7 +595,8 @@ fn programs(allow: &[SandboxPath], project: &OwnedFd, channel: &mut Channel) -> 
         };
         let why = match found.and_then(|file| Ok((view::kind(&file)?, file))) {
             Ok((FileType::RegularFile, file)) => {
-                channel.send(LISTED, file.as_fd())?;
+                let tag = if exec.jit.contains(path) { JIT } else { LISTED };
+                channel.send(tag, file.as_fd())?;
                 continue;
             }
             Ok(_) => "not a regular file".to_owned(),

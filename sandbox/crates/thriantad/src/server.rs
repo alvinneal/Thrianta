@@ -268,10 +268,10 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
                     },
                 }
             }
-            Request::SetProgram { sandbox_id } => {
+            Request::SetProgram { sandbox_id, jit } => {
                 // Put back only if all is well. Without rules, nothing can start.
                 match (completes(&mut created, sandbox_id, |c| c.rules.take()), fd) {
-                    (Some((_, mut rules)), Some(fd)) => match rules.add_program(shared, &fd) {
+                    (Some((_, mut rules)), Some(fd)) => match rules.add_program(shared, &fd, jit) {
                         Ok(()) => {
                             if let Some(c) = &mut created {
                                 c.rules = Some(rules);

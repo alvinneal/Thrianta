@@ -82,8 +82,9 @@ pub fn agree(engine: &Engine, policy: &Policy, grant: &TaskGrant) -> Result<(), 
         compare(moved, kernel(moved), &engine.decide(policy, moved))?;
     }
     for path in files.union(&programs).map(String::as_bytes) {
-        let request = Request::Exec { path };
-        compare(&request, kernel(&request), &engine.decide(policy, &request))?;
+        for request in [Request::Exec { path }, Request::MakeCode { path }] {
+            compare(&request, kernel(&request), &engine.decide(policy, &request))?;
+        }
     }
     let abstract_name = Request::Socket { path: b"\0x" };
     let answer = kernel(&abstract_name);
@@ -160,7 +161,7 @@ mod tests {
     fn pol05_a_difference_is_found() {
         let engine = Engine::new().unwrap();
         let text = "version = 1\n[task]\ndescription = \"\"\nagent = \"a\"\n[fs]\nwrite = [\"/workspace/src/\"]\n\
-            ask = [\"/workspace/a\"]\ndeny = [\"/workspace/src/x/\"]\n[exec]\nmode = \"allowlist\"\nallow = [\"/usr/bin/git\"]";
+            ask = [\"/workspace/a\"]\ndeny = [\"/workspace/src/x/\"]\n[exec]\nmode = \"allowlist\"\nallow = [\"/usr/bin/git\"]\njit = [\"/usr/bin/git\"]";
         let grant = TaskGrant::parse(text.as_bytes()).unwrap();
         let good = engine.compile(&grant).unwrap();
         // Another grant's rules for the kernel.
@@ -178,6 +179,7 @@ mod tests {
             kernel("[fs]", "[fs]\nread = [\"/workspace/src/\"]"),
             kernel("mode = \"allowlist\"", ""),
             kernel("mode =", "allow_workspace = true\nmode ="),
+            kernel("jit = [\"/usr/bin/git\"]", ""),
         ];
         for (n, kernel) in wrong.into_iter().enumerate() {
             let mut policy = good.clone();

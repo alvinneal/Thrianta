@@ -126,6 +126,17 @@ pub struct Exec {
     pub allow: Vec<SandboxPath>,
     /// Only meaningful with `mode = "allowlist"`.
     pub allow_workspace: bool,
+    /// BPF-24: those of `allow` that may make code in memory, as compilers at run
+    /// time do. Only meaningful when the grant is strict.
+    pub jit: Vec<SandboxPath>,
+}
+
+impl Exec {
+    /// Whether only the listed programs count, and nothing that the agent makes.
+    #[must_use]
+    pub fn strict(&self) -> bool {
+        self.mode == ExecMode::Allowlist && !self.allow_workspace
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -555,13 +566,15 @@ impl TaskGrant {
                 && !fs.read_only.iter().chain(&fs.deny).any(|r| r.guards(&p.0))
         };
         let exec = &self.exec;
-        let lists = exec.mode == ExecMode::Allowlist && !exec.allow_workspace;
-        if lists && exec.allow.iter().any(changes) {
+        if exec.strict() && exec.allow.iter().any(changes) {
             return bad(
                 "exec.allow",
                 "names a file that the agent can change into any other program; add it to \
                  fs.read_only, or set allow_workspace",
             );
+        }
+        if exec.jit.iter().any(|p| !exec.allow.contains(p)) {
+            return bad("exec.jit", "names a program that is not in exec.allow");
         }
         if self
             .net
@@ -577,6 +590,7 @@ impl TaskGrant {
         for (field, len) in [
             ("fs.extra_ro_binds", self.fs.extra_ro_binds.len()),
             ("exec.allow", self.exec.allow.len()),
+            ("exec.jit", self.exec.jit.len()),
             ("net.allow_hosts", self.net.allow_hosts.len()),
             ("net.allow_private", self.net.allow_private.len()),
             ("env.pass", self.env.pass.len()),
@@ -639,21 +653,25 @@ mod tests {
         TaskGrant::parse(format!("{MIN}{extra}").as_bytes())
     }
 
+    const SHIPPED: [(&str, &str); 2] = [
+        (
+            "claude-code",
+            include_str!("../../../packaging/grants/claude-code.toml"),
+        ),
+        (
+            "codex",
+            include_str!("../../../packaging/grants/codex.toml"),
+        ),
+    ];
+
     /// PRX-03: the grants that we ship name the agent's API and nothing else.
     #[test]
     fn prx03_the_default_grants_allow_one_host() {
-        for (grant, host, key) in [
-            (
-                include_str!("../../../packaging/grants/claude-code.toml"),
-                "api.anthropic.com",
-                "ANTHROPIC_API_KEY",
-            ),
-            (
-                include_str!("../../../packaging/grants/codex.toml"),
-                "api.openai.com",
-                "OPENAI_API_KEY",
-            ),
-        ] {
+        let expected = [
+            ("api.anthropic.com", "ANTHROPIC_API_KEY"),
+            ("api.openai.com", "OPENAI_API_KEY"),
+        ];
+        for ((_, grant), (host, key)) in SHIPPED.into_iter().zip(expected) {
             let g = TaskGrant::parse(grant.as_bytes()).unwrap();
             assert_eq!(g.net.allow_hosts.len(), 1);
             assert_eq!(g.net.allow_hosts[0].host, HostPattern::Exact(host.into()));
@@ -830,6 +848,34 @@ mod tests {
             assert!(list(fine, "").is_ok(), "{fine}");
         }
         assert!(parse(&format!("[fs]\n{all}\n[exec]\nallow = [\"/workspace/x\"]")).is_ok());
+    }
+
+    #[test]
+    fn bpf24_only_listed_programs_can_be_in_jit() {
+        let with = |allow: &str, jit: &str| {
+            let g = parse(&format!(
+                "[exec]\nmode = \"allowlist\"\nallow = [{allow}]\njit = [{jit}]"
+            ));
+            g.map(|g| g.exec.jit.len())
+        };
+        let (node, git) = ("\"/usr/bin/node\"", "\"/usr/bin/git\"");
+        assert_eq!(with(node, "").unwrap(), 0);
+        assert_eq!(with(&format!("{git}, {node}"), node).unwrap(), 1);
+        for (allow, jit) in [(git, node), ("", node), (node, "\"/usr/bin/\"")] {
+            assert!(with(allow, jit).is_err(), "{allow} {jit}");
+        }
+        assert!(parse("[exec]\njit = [\"/usr/bin/node\"]").is_err());
+    }
+
+    /// Strict is a choice of the user's: it stops the native tools of projects.
+    #[test]
+    fn bpf24_shipped_grants_are_not_strict() {
+        for (name, text) in SHIPPED {
+            let g = TaskGrant::parse(text.as_bytes()).unwrap();
+            assert!(!g.exec.strict(), "{name}");
+            // Said in the file, and not only the default.
+            assert!(text.contains("\n[exec]\n"), "{name}");
+        }
     }
 
     #[test]

@@ -98,15 +98,18 @@ pub fn list() -> Result<ExitCode, String> {
 
 pub fn events(id: &str) -> Result<ExitCode, String> {
     let id = id.parse().map_err(|_| "that is not a sandbox id")?;
-    let client = Client::connect().map_err(|e| e.to_string())?;
+    let mut client = Client::connect().map_err(|e| e.to_string())?;
     client
-        .follow(id, |r| {
-            if let Response::Event { event } = r
-                && let Ok(json) = serde_json::to_string(&event)
-            {
-                // SEC-14: paths and arguments are the agent's.
-                print(&format!("{}\n", ascii_json(&json)));
-            }
+        .subscribe(id, vec![])
+        .and_then(|()| {
+            client.follow(|r| {
+                if let Response::Event { event } = r
+                    && let Ok(json) = serde_json::to_string(&event)
+                {
+                    // SEC-14: paths and arguments are the agent's.
+                    print(&format!("{}\n", ascii_json(&json)));
+                }
+            })
         })
         .map_err(|e| e.to_string())?;
     Ok(ExitCode::SUCCESS)

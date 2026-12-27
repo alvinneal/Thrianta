@@ -34,7 +34,7 @@ const PROJECTS: &str = "thr_projects";
 /// Attached to nothing. The daemon runs it itself.
 const IDENTIFY: &str = "thr_identify";
 /// Programs in `observe.bpf.c` that are attached on every kernel.
-const PROGRAMS: usize = 35;
+const PROGRAMS: usize = 38;
 /// Programs for hooks that only newer kernels have, with the hook.
 const OPTIONAL: [(&str, &str); 2] = [
     ("thr_set_acl", "bpf_lsm_inode_set_acl"),

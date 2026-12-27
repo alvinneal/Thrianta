@@ -14,7 +14,7 @@ struct Aligned<T: ?Sized>(T);
 static OBJECT: &Aligned<[u8]> = &Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/probe.bpf.o")));
 
 /// The hooks spec §5.3 relies on.
-pub const SPEC_HOOKS: [&str; 20] = [
+pub const SPEC_HOOKS: [&str; 24] = [
     "file_open",
     "inode_create",
     "inode_mkdir",
@@ -25,12 +25,16 @@ pub const SPEC_HOOKS: [&str; 20] = [
     "inode_rename",
     "inode_setattr",
     "bprm_check_security",
+    "bprm_committing_creds",
+    "task_alloc",
     "socket_connect",
     "socket_create",
     "sb_mount",
     "move_mount",
     "sb_pivotroot",
     "ptrace_access_check",
+    "ptrace_traceme",
+    "mmap_file",
     "file_mprotect",
     "bpf",
     "perf_event_open",
@@ -38,7 +42,7 @@ pub const SPEC_HOOKS: [&str; 20] = [
 ];
 
 /// Alternatives and gap closers, reported but not required.
-pub const EXTRA_HOOKS: [&str; 19] = [
+pub const EXTRA_HOOKS: [&str; 18] = [
     "path_mknod",
     "path_mkdir",
     "path_link",
@@ -53,7 +57,6 @@ pub const EXTRA_HOOKS: [&str; 19] = [
     "inode_setxattr",
     "inode_removexattr",
     "file_truncate",
-    "mmap_file",
     "unix_stream_connect",
     "unix_may_send",
     "unix_find",

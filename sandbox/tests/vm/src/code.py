@@ -40,7 +40,8 @@ def output(args, **more):
                          stderr=subprocess.STDOUT, **more).stdout.decode(errors="replace")
     if SAYS in out:
         return "ok"
-    return "EPERM" if "failed to map segment" in out else out
+    refused = "failed to map segment", "cannot map zero-fill pages"
+    return "EPERM" if any(r in out for r in refused) else out
 
 
 def preload(path, **more):
@@ -79,6 +80,44 @@ def anonymous(first, then=0, how=PRIVATE):
         checked(libc.mprotect(at, 4096, then))
 
 
+def changed(path):
+    """A private copy of a file's page, changed, and then not writable any more."""
+    at = checked(libc.mmap(None, 4096, READ | WRITE, PRIVATE, os.open(path, os.O_RDONLY), 0))
+    ctypes.memset(at, 0xc3, 16)
+    checked(libc.mprotect(at, 4096, READ))
+    checked(libc.mprotect(at, 4096, READ | EXEC))
+
+
+def stack():
+    line = next(l for l in open("/proc/self/maps") if "[stack]" in l)
+    checked(libc.mprotect(int(line.split("-")[0], 16), 4096, READ | WRITE | EXEC))
+
+
+def with_child(f, does=lambda: os.read(0, 1) and None):
+    """The error of either. The child waits for the end of a pipe."""
+    out, end = os.pipe()
+    if not (child := os.fork()):
+        os.dup2(out, 0)
+        os.close(end)
+        try:
+            does()
+            os._exit(0)
+        except OSError as e:
+            os._exit(e.errno)
+    try:
+        f(child)
+    finally:
+        os.close(end)
+        while not os.WIFEXITED(status := os.waitpid(child, 0)[1]) and not os.WIFSIGNALED(status):
+            pass
+    if os.WIFEXITED(status) and os.WEXITSTATUS(status):
+        raise OSError(os.WEXITSTATUS(status), "")
+
+
+def attach(child):
+    checked(libc.ptrace(0x4206, child, None, None))  # PTRACE_SEIZE
+
+
 def in_memory(content):
     fd = os.memfd_create("x")
     os.write(fd, content)
@@ -112,10 +151,21 @@ def ways():
     every_way("from memory", fd)
     step("shared memory", shared_memory)
     step("shared memory without a name", anonymous, READ | WRITE, READ | EXEC, SHARED)
-    # What compilers at run time need, as in Node.
+    # What compilers at run time need, as in Node, and what comes to the same.
     step("no file", anonymous, READ | WRITE | EXEC)
     step("no file, then make it executable", anonymous, READ | WRITE, READ | EXEC)
+    step("no file, never writable", anonymous, READ | EXEC)
+    step("the stack", stack)
     step("library without code in its file", preload, new("/tmp/m.so", library(True)))
+    step("a library of the system, writable", mapped, native, READ | WRITE | EXEC)
+    step("a library of the system, then changed", mapped, native, READ | WRITE, READ | EXEC)
+    step("a library of the system, changed and locked", changed, native)
+    # Writes to code that a process has already.
+    step("memory of its own", lambda: os.close(os.open("/proc/self/mem", os.O_RDWR)))
+    step("memory of a child", with_child, lambda c: os.close(os.open(f"/proc/{c}/mem", os.O_WRONLY)))
+    step("trace a child", with_child, attach)
+    step("a child asks to be traced", with_child, lambda c: None, lambda: checked(libc.ptrace(0, 0, None, None)) and None)
+    step("system: read its own memory", lambda: os.close(os.open("/proc/self/mem", os.O_RDONLY)))
     # What is the system's or the user's.
     step("system: extension", extension, native)
     every_way("system: library", native)

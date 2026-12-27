@@ -33,7 +33,7 @@ permit (principal, action == Action::"file_read", resource)
 when { !resource.in_workspace };
 
 @id("exec.mode")
-permit (principal, action == Action::"exec", resource)
+permit (principal, action in [Action::"exec", Action::"make_code"], resource)
 when { principal.task.any_program };
 
 @id("exec.allow")
@@ -43,6 +43,15 @@ when { resource in principal.task.programs };
 @id("exec.allow_workspace")
 permit (principal, action == Action::"exec", resource)
 when { principal.task.writable_programs && resource.writable };
+
+// BPF-24. Where the agent's own programs run, refusing it to others stops nothing.
+@id("exec.allow_workspace")
+permit (principal, action == Action::"make_code", resource)
+when { principal.task.writable_programs };
+
+@id("exec.jit")
+permit (principal, action == Action::"make_code", resource)
+when { resource in principal.task.jit };
 
 // BPF-10. The sandbox has a network of its own, so this leads only to itself.
 @id("own loopback")

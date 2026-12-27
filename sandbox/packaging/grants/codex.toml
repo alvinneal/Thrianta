@@ -15,6 +15,13 @@ ask = ["/workspace/.git/config"]
 # Your hooks run when the agent commits. It cannot change them, or add one.
 read_only = ["/workspace/.git/hooks/"]
 
+[exec]
+# Any program may run, also what the agent builds or downloads, and all are recorded.
+# With mode = "allowlist", only those in `allow`. Keep allow_workspace = true with it,
+# unless you know that the task needs no native tools from node_modules or a virtual
+# environment. The README explains both.
+mode = "observe"
+
 [net]
 # The first is all it needs. Add what the task needs, for example:
 #   "registry.npmjs.org:443", "github.com:443"

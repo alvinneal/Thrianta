@@ -7,7 +7,7 @@
 //! in full, so nothing else can pass for a rule.
 
 use crate::grant::{MAX_RULE_DEPTH, MAX_RULE_NAME, SandboxPath};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Which rule marks a name. The first two of each pair: only that name, or also
 /// everything in it.
@@ -136,8 +136,9 @@ fn entry(directory: u32, name: &[u8], node: [u32; 2]) -> Entry {
 pub enum ProgramRules {
     Any,
     Only {
-        /// Device and inode number, as the kernel has them.
-        files: BTreeSet<(u32, u64)>,
+        /// Device and inode number, as the kernel has them, and whether the program
+        /// may make code in memory (BPF-24).
+        files: BTreeMap<(u32, u64), bool>,
         /// Also what lies where the agent can write.
         writable: bool,
     },
@@ -149,13 +150,14 @@ impl ProgramRules {
     pub fn entries(&self) -> Vec<Entry> {
         const ANY: u32 = 1;
         const WRITABLE: u32 = 1 << 1;
+        const JIT: u32 = 1;
         let (marks, files) = match self {
             Self::Any => (ANY, None),
             Self::Only { files, writable } => (if *writable { WRITABLE } else { 0 }, Some(files)),
         };
-        let listed = files.into_iter().flatten().map(|(device, inode)| {
+        let listed = files.into_iter().flatten().map(|((device, inode), jit)| {
             let name = [&device.to_ne_bytes()[..], &inode.to_ne_bytes()].concat();
-            entry(PROGRAMS, &name, [0, 0])
+            entry(PROGRAMS, &name, [0, if *jit { JIT } else { 0 }])
         });
         [entry(PROGRAMS, b"", [0, marks])]
             .into_iter()
@@ -211,11 +213,15 @@ mod tests {
         let any = ProgramRules::Any.entries();
         assert_eq!((any.len(), &any[0].1[4..]), (1, &1u32.to_ne_bytes()[..]));
         let only = |writable| ProgramRules::Only {
-            files: [(0x0102_0304, 0x0506_0708_090a_0b0c)].into(),
+            files: [
+                ((0x0102_0304, 0x0506_0708_090a_0b0c), false),
+                ((0x0102_0305, 1), true),
+            ]
+            .into(),
             writable,
         };
         let entries = only(false).entries();
-        assert_eq!(entries.len(), 2);
+        assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].0[..8], [255, 255, 255, 255, 0, 0, 0, 0]);
         assert_eq!(entries[0].1, [0; VALUE_SIZE]);
         let key = entries[1].0;
@@ -223,6 +229,8 @@ mod tests {
         assert_eq!(key[4..8], 0x0102_0304u32.to_ne_bytes());
         assert_eq!(key[8..16], 0x0506_0708_090a_0b0cu64.to_ne_bytes());
         assert_eq!(key[16..], [0; KEY_SIZE - 16]);
+        assert_eq!(entries[1].1, [0; VALUE_SIZE]);
+        assert_eq!(entries[2].1[4..], 1u32.to_ne_bytes());
         assert_eq!(only(true).entries()[0].1[4..], 2u32.to_ne_bytes());
     }
 
