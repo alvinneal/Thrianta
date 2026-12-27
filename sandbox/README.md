@@ -117,7 +117,8 @@ The list then blocks native code that the agent compiles or downloads: it cannot
 started, and listed programs load it neither as a library nor as a compiled module, unless
 you list that file and the agent cannot change it. Libraries of the system load as always.
 Listed programs also cannot make code in memory. Compilers at run time have to, such as
-Node, Java and Python's `cffi` callbacks, so they need to be in `jit` as well. If one is
+Node, Java and Python's `cffi` callbacks, so they need to be in `jit` as well. This can
+differ between distributions: on Arch, Python also needs it for `ctypes`. If one is
 refused and then fails, the end of the run names it. `grep -P`, `git grep -P` and `rg -P`
 work without it. The right belongs to the program and not to what it starts: `node`
 started by `node` has it, and any other program needs its own entry. Debuggers and

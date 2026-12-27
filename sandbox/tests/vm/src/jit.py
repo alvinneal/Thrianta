@@ -1,7 +1,7 @@
 """E50: only a program in `exec.jit` can make code in memory, and only while it runs.
 jit.py plant DIRECTORY   makes the programs, outside of the sandbox
 jit.py ROLE              what a program of that role can do, in the sandbox, as JSON"""
-import ctypes, errno, json, mmap, os, shutil, subprocess, sys, threading
+import errno, json, mmap, os, shutil, subprocess, sys, threading
 
 LOADER = "/lib64/ld-linux-x86-64.so.2"
 # In the grant: JIT, BROKEN and SCRIPT are in `jit`. PLAIN and LOADER are only listed.
@@ -98,6 +98,16 @@ def many():
 def write_to(pid):
     """Memory of another process. The address does not matter: the right to do it is
     checked first."""
+    try:
+        os.close(os.open(f"/proc/{pid}/mem", os.O_WRONLY))
+        return "ok"
+    except PermissionError as e:
+        refused = errno.errorcode[e.errno]
+    try:
+        import ctypes
+    except MemoryError:  # on Arch it needs code in memory itself
+        return refused
+
     class Part(ctypes.Structure):
         _fields_ = [("at", ctypes.c_void_p), ("size", ctypes.c_size_t)]
     libc = ctypes.CDLL(None, use_errno=True)
@@ -134,6 +144,7 @@ def role(name, other):
 
 def nested():
     """With mounts of its own, any program can have any path."""
+    import ctypes
     os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)
     for name, content in ("setgroups", "deny"), ("uid_map", "1000 1000 1"), ("gid_map", "1000 1000 1"):
         with open("/proc/self/" + name, "w") as f:

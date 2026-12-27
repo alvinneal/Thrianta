@@ -1489,3 +1489,22 @@ of the run names it (BPF-24).
 - The limit of the daemon for programs of a sandbox (DMN-19) has to count the files of presets. The four
   above are about 170 files on Fedora 45, and a list in a grant can have 256 entries.
 - The log says which files a preset became.
+
+## 2026-12-27 CI on `c04e7f9` was red: two faults of the checks, and Python on Arch needs `exec.jit` for `ctypes` (BPF-24, E50)
+The tests in the bare VMs passed. On the complete systems, checks of `vm/system.py` failed that had never
+run before the push, as complete systems do not run on the laptop.
+- **On all four:** the grant of the check for E50 listed a program in the project that the agent could change.
+  The launcher refused it, as it should (BPF-23). The check now protects it by `read_only`.
+- **On Arch:** Python was refused code in memory when it loaded `ctypes`, and ended. The refusal is right.
+  Python 3.14 makes a callback when it loads `ctypes`, and the `libffi` of Arch (3.8.3) needs memory for that
+  which can be written and run. The `libffi` of Fedora and Ubuntu does not.
+  - This corrects the table of `exec.jit`: Python with `ctypes` works without it on Fedora and
+    Ubuntu, but not on Arch. The README says so.
+  - The script of the checks needs `ctypes`. Where that does not load, Python gets `exec.jit`
+    for the check of the agent's libraries. They stay refused with it. What the check then
+    allows is only code in memory, as the grant says.
+  - Writing to the memory of another process is now also tried without `ctypes`, by `/proc/PID/mem`. Where
+    `ctypes` does not load, that is the only way that is tried. The others are tested in the bare VMs.
+- **Proof before the push:** the same part of `vm/system.py` ran in a bare VM with Ubuntu's Python 3.14 and the
+  `libffi` of Arch. The checks as they were pushed fail there in the same three places as in CI, and
+  the corrected ones pass. They also pass with the own `libffi` of Fedora and Ubuntu.

@@ -371,13 +371,20 @@ def programs():
     wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(("copy", "script in", "in memory")) else "EPERM")}
     check("the agent's own programs start if the grant says so, and no others", len(got) > 14 and wrong == {"on a mount without programs": "EACCES"}, wrong)
     ways = ["python3", "-I", "-c", "".join(open(f"{T}/src/tests/vm/src/{n}.py").read() for n in ("library", "code")), "ways"]
-    _, out, got = agent("", protected, "", *ways)
-    wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith("system: ") else "EPERM")}
+    told = os.path.realpath("/usr/bin/python3") + " was refused to make code in memory"
+    named = lambda code, out: code == 1 and out.count(told) == 1 and "add it to exec.jit" in out
+    code, out, _ = agent("", protected, "", "python3", "-I", "-c", "import mmap; mmap.mmap(-1, 4096, prot=7)")
+    check("one that is refused code in memory and fails is named at the end, with the way out", named(code, out), out)
+    # The script needs ctypes. On Arch, that makes code in memory as soon as it is loaded, so there Python gets
+    # exec.jit. What it starts does not.
+    code, out, _ = agent("", protected, "", "python3", "-I", "-c", "import ctypes")
+    print("MEASURED ctypes needs exec.jit:", bool(code))
+    check("ctypes loads, or the user is told what it needs", code == 0 or named(code, out), out)
+    more, its_own = ('jit = ["/usr/bin/python3"]\n', ("no file", "the stack", "a library of the system")) if code else ("", ())
+    _, out, got = agent("", protected, more, *ways)
+    wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(("system: ", *its_own)) else "EPERM")}
     check("no code of the agent's gets into a listed program", len(got) > 55 and not wrong, wrong)
     check("nothing is said about programs that went on without it", "exec.jit" not in out, out)
-    code, out, _ = agent("", protected, "", "python3", "-I", "-c", "import mmap; mmap.mmap(-1, 4096, prot=7)")
-    told = os.path.realpath("/usr/bin/python3") + " was refused to make code in memory"
-    check("one that fails is named at the end, with the way out", code == 1 and out.count(told) == 1 and "add it to exec.jit" in out, out)
     _, out, got = agent("", protected, 'jit = ["/usr/bin/python3", "/usr/bin/unshare"]\n', *ways)
     made = "no file", "library without code in its file", "the stack"
     wrong = {k: got.get(k) for k in made if got.get(k) != "ok"} | {k: v for k, v in got.items() if "/workspace" in k and v != "EPERM"}
@@ -386,7 +393,7 @@ def programs():
     subprocess.run(["/usr/bin/python3", "-I", "-c", source, "plant", tools], check=True)
     own = {n: f"/home/agent/.tools/{n}" for n in ("plain", "broken", "script")}
     jit = "jit = " + json.dumps(["/usr/bin/python3", own["broken"], own["script"]]) + "\n"
-    _, _, got = agent("", 'extra_ro_binds = ["~/.tools"]\n', jit, "python3", "-I", "-c", source, "jit",
+    _, _, got = agent("", protected + 'extra_ro_binds = ["~/.tools"]\n', jit, "python3", "-I", "-c", source, "jit",
                       also=["/lib64/ld-linux-x86-64.so.2", *own.values()])
     root("rm", "-rf", tools)
     keep = "jit stays", "jit becomes one in exec.jit", "plain becomes one in exec.jit"
