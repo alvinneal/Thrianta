@@ -111,6 +111,20 @@ the model as [TEXTCHECK.md](TEXTCHECK.md) says. Without the program there is no 
 time. A check takes about a second and 800 MB of memory while it runs; several wait for each
 other, and after 20 seconds the hook gives up and says so.
 
+## Inside scripts
+
+Before a script starts, the hook reads it and judges what is in it like a command:
+
+- shell scripts: `./build.sh`, `sh x`, `source x`, also those that a script starts, and one
+  that the same command has just written
+- scripts of `package.json`: `npm test`, `npm run x`, `yarn x`, also `pre…`, `post…` and what
+  `npm install` starts in your own project
+- programs for Python, Node, Ruby and Perl: only searched for the names of secrets
+
+The question says where it is: `publishes a package, with a command in "package.json, deploy"`.
+A script that is longer than 256 KB or cannot be understood gives no question of its own,
+and conditions are ignored: a command after `if` counts as if it runs.
+
 ## Connected servers (MCP)
 
 The hook asks once for each server, at its first use, and says what it starts or connects
@@ -198,9 +212,9 @@ Nothing is run or sent. `TestShellWords` compares the reader with the real `bash
 
 This is a question, not a wall. The sandbox is what holds a program that wants to hide.
 
-- **What a program does inside is not seen.** `npm test`, `make` or `./script.sh` can do
-  anything. Program text given to Python or Node is only searched for the names of
-  secrets.
+- **What a program does inside is not seen.** `make`, a compiled program, or a tool that
+  `npm test` starts can do anything. Shell scripts are read, those for Python or Node are
+  only searched for the names of secrets.
 - **The memory has holes.** It does not follow files that are unpacked from a downloaded
   archive, downloads by other programs (`git clone`, Python), changed copies written by a
   script, secrets that a script reads, or anything from another session.
@@ -211,7 +225,7 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
   harmless-looking input are not covered, also after a secret was read.
 - `git reset --hard`, `git clean`, moving a folder away, and deleting a single file or a
   folder deep inside another give no question.
-- Publishing with a script (`npm run deploy`) or through `npx`, and clicks in a browser.
+- Publishing through `npx` or with a Makefile, and clicks in a browser.
 - An MCP server chooses the names of its tools, so a malicious one can hide what they do.
 - What an agent writes to its own memory gives no question.
 - PowerShell is not read.

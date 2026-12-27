@@ -1,6 +1,6 @@
 # How far are we with the OWASP list?
 
-Counted on 2026-12-27 against the guidelines of the
+Counted on 2026-12-28 against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
 The goal is 7 of the 10 risks. **Today it is 0 of 10**; ASI04 is the closest.
 
@@ -103,13 +103,13 @@ S below falls away.
 
 | # | Guideline | Mark | Why |
 |---|---|---|---|
-| 1 | Check the code that the agent writes | partly | commands are checked, programs it writes are not |
+| 1 | Check the code that the agent writes | partly | commands, shell scripts and scripts of `package.json` are checked before they run; other programs only for the names of secrets |
 | 2 | Checks before production | partly | the agent works on a copy and `diff` marks dangerous files; nothing is tested |
 | 3 | No `eval` of unknown text | partly | the hook asks about hidden and downloaded commands |
 | 4 | Sandbox, no root, few rights | yes, S | |
 | 5 | Separate sessions, refuse when in doubt | yes, S | |
 | 6 | Approval, and a list for what runs alone | partly | the list exists in the sandbox; its questions do not |
-| 7 | Scan code before, watch while it runs | partly | the code scan covers servers and plugins, not the agent's own code |
+| 7 | Scan code before, watch while it runs | partly | the code scan covers servers and plugins; of the agent's own code, the hook reads scripts before they run |
 
 ## ASI06 Memory and context poisoning
 

@@ -177,3 +177,6 @@ At the first use, and again if its settings are others or its name looks like a 
 
 ## 2026-12-28 The second agent is Copilot CLI
 Of the hooks of Codex, Gemini CLI, Cursor and Copilot CLI, only those of Copilot can ask the person before any tool. A refusal instead of a question would make the hook unusable, because some of its questions are answered with yes. With event names in the form of Claude Code, Copilot sends nearly the same input, so the rules are shared. An input of an unknown form gives a question, for both agents: a field with another name must not mean that nothing is checked.
+
+## 2026-12-28 The hook looks inside scripts before they run
+An agent can put a dangerous command into a file and start that. The hook now reads shell scripts and the scripts of `package.json` with the same reader as commands. Errors in them are ignored and not asked about: `configure` and the like cannot be understood completely, and a question for each would make people click yes. Only 200 scripts of 256 KB are read for one command, so that nobody can make the hook too slow. A script that changes between the question and the start is not noticed.

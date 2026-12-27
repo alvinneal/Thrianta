@@ -37,7 +37,12 @@ func Ask(c Call, old Memory) (out []Warning, learned Memory, err error) {
 	w.began = w.cwd
 	w.new = Memory{Fetched: map[string]bool{}, Known: map[string]bool{}, Secrets: map[string]bool{}, Sent: map[string]bool{}}
 	w.b = &box{agent: &proc{}, fetched: map[string]bool{}, written: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
-	w.say = func(p *proc, level, rule, what, why string) { d.say(w.b, &event{}, p, level, rule, what, why) }
+	w.say = func(p *proc, level, rule, what, why string) {
+		if w.within != "" {
+			what += ", with a command in " + quote(w.within)
+		}
+		d.say(w.b, &event{}, p, level, rule, what, why)
+	}
 	w.shell = &proc{up: w.b.agent}
 	w.b.allowed = w.allowed
 	err = w.call(c)
@@ -176,6 +181,10 @@ type planned struct {
 	gone []string // files and folders that it deletes, or patterns for them
 	more bool     // and others that are not known
 	pkg  string   // package.json of what it publishes
+
+	looked map[string]bool   // scripts that were judged
+	made   map[string]string // files that the command writes, with their text
+	within string            // the script that is judged now
 
 	old, new Memory
 	line     pipeState
@@ -364,8 +373,11 @@ func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*pr
 		if len(c.subs) == 0 {
 			return nil, nil
 		}
-	case base == "source" || base == ".":
+	case base == "source" || argv[0] == ".":
 		p.exe = "/bin/sh"
+		if len(argv) > 1 {
+			w.inside(p, argv[1], "sh", argv[2:], depth)
+		}
 	case shells[base] || base == "su":
 		for i, a := range argv[1:] {
 			if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.HasSuffix(a, "c") && i+2 < len(argv) {
@@ -378,7 +390,9 @@ func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*pr
 				break
 			}
 		}
-		if file, ok := p.script(); ok && file == "" && c.input != "" {
+		if file, ok := p.script(); ok && file != "" && base != "su" {
+			w.inside(p, file, "sh", argv[slices.Index(argv, file)+1:], depth)
+		} else if ok && file == "" && c.input != "" {
 			if err := inner(c.input); err != nil {
 				return nil, err
 			}
@@ -418,10 +432,24 @@ func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*pr
 				code += "\n" + argv[i+2]
 			}
 		}
-		for _, x := range strings.FieldsFunc(code, func(r rune) bool { return strings.ContainsRune(" \t\n'\"`(),;[]{}<>|", r) }) {
-			if s := secretIn(x); s != nil && strings.Contains(x, "/") && !w.temp(x) {
-				w.b.secret(p, s, quote(x), w.say)
+		w.names(p, code)
+		if file, ok := p.script(); ok && file != "" {
+			w.inside(p, file, base, nil, depth)
+		}
+		if base == "bun" {
+			w.packageScripts(p, depth)
+		}
+	case base == "npm" || base == "pnpm" || base == "yarn":
+		w.packageScripts(p, depth)
+	case strings.Contains(argv[0], "/"):
+		w.inside(p, argv[0], "", argv[1:], depth)
+	}
+	for _, r := range c.redir {
+		if base == "cat" && len(argv) == 1 && c.input != "" && strings.HasPrefix(r.op, ">") {
+			if w.made == nil {
+				w.made = map[string]string{}
 			}
+			w.made[w.abs(r.file)] = c.input
 		}
 	}
 	defer w.files(p, n, c)()

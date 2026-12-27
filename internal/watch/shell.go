@@ -362,6 +362,14 @@ func (r *shellReader) quotedText(c *command, doc bool) (string, error) {
 }
 
 // dollar reads a variable or a substitution.
+// varLen is the length of the name of a variable, also of $1 and $@.
+func varLen(s string) int {
+	if s != "" && strings.IndexByte("0123456789@*", s[0]) >= 0 {
+		return 1
+	}
+	return nameLen(s)
+}
+
 func (r *shellReader) dollar(c *command) (string, error) {
 	switch {
 	case r.s[r.i] == '`':
@@ -415,13 +423,13 @@ func (r *shellReader) dollar(c *command) (string, error) {
 			return "", errShell
 		}
 		r.i = end
-		if n := nameLen(in); n > 0 && (n == len(in) || in[n] == ':' && n+1 < len(in) && strings.IndexByte("-?=+", in[n+1]) >= 0) {
+		if n := varLen(in); n > 0 && (n == len(in) || in[n] == ':' && n+1 < len(in) && strings.IndexByte("-?=+", in[n+1]) >= 0) {
 			return string(markVar) + in[:n] + string(markVarEnd), nil
 		}
 		return "${" + in + "}", nil
 	}
 	r.i++
-	n := nameLen(r.s[r.i:])
+	n := varLen(r.s[r.i:])
 	if n == 0 {
 		return "$", nil
 	}
