@@ -197,6 +197,8 @@ fn prove_programs_run(slice: &Slice, observer: &Observer) -> Result<u64, Box<dyn
     let code = child.wait()?;
     let ran = observer.counters(cg.id)?.is_some_and(|c| c.lsm_ran);
     observer.remove(cg.id)?;
+    // For a moment after `wait`, the kernel still counts the process.
+    cg.kill_and_wait()?;
     cg.remove()?;
     if code == 0 && ran {
         Ok(cg.id)
