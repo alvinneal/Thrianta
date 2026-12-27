@@ -1,0 +1,114 @@
+package cli
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/alvinneal/Thrianta/internal/watch"
+)
+
+const (
+	maxSession = 8 << 20
+	keepFor    = 30 * 24 * time.Hour
+)
+
+// session is the memory of one session of Claude Code: a file to which every
+// hook adds lines, because several can run at the same time. A line has what an
+// action would do. A second line with only its ID says that it ran; there is
+// none if the person refused it.
+type session struct {
+	file   string
+	memory watch.Memory
+	open   map[string]watch.Memory // not known to have run
+}
+
+type sessionLine struct {
+	ID   string        `json:"id"`
+	Plan *watch.Memory `json:"plan,omitempty"`
+}
+
+func (a *App) openSession(id string) (*session, error) {
+	s := &session{open: map[string]watch.Memory{}}
+	if id == "" {
+		return s, errors.New("no session")
+	}
+	// Claude Code can be started in the home folder. The check that the data dir
+	// is outside the project would fail there.
+	old := a.Cwd
+	a.Cwd = ""
+	d, err := a.DataDir()
+	a.Cwd = old
+	if err != nil {
+		return s, err
+	}
+	s.file = filepath.Join(d, "sessions", fmt.Sprintf("%x.jsonl", sha256.Sum256([]byte(id))))
+	st, err := os.Lstat(s.file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	if !st.Mode().IsRegular() || st.Size() > maxSession {
+		return s, errors.New("not a usable session file")
+	}
+	b, err := os.ReadFile(s.file)
+	if err != nil {
+		return s, err
+	}
+	for l := range bytes.Lines(b) {
+		var x sessionLine
+		if json.Unmarshal(l, &x) != nil {
+			continue // empty, or cut off when the computer stopped
+		}
+		if x.Plan != nil {
+			s.open[x.ID] = *x.Plan
+			s.memory.Add(*x.Plan, false)
+		} else if p, ok := s.open[x.ID]; ok {
+			s.memory.Add(p, true)
+			delete(s.open, x.ID)
+		}
+	}
+	return s, nil
+}
+
+func (s *session) add(l sessionLine) error {
+	if s.file == "" {
+		return errors.New("no session")
+	}
+	b, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(s.file)
+	if err := secureDataDir(dir); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(s.file); err != nil {
+		forgetOld(dir)
+	}
+	f, err := os.OpenFile(s.file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	// The line break comes first, in case the last line was cut off.
+	_, err = f.Write(append([]byte("\n"), b...))
+	return errors.Join(err, f.Close())
+}
+
+// forgetOld deletes the memory of sessions that ended long ago.
+func forgetOld(dir string) {
+	l, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	for _, f := range l {
+		if st, err := os.Lstat(f); err == nil && time.Since(st.ModTime()) > keepFor {
+			os.Remove(f)
+		}
+	}
+}

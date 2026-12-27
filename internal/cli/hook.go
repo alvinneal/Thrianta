@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/alvinneal/Thrianta/internal/watch"
@@ -62,32 +63,53 @@ func (a *App) judge(in io.Reader) (event, why string) {
 	b, err := io.ReadAll(io.LimitReader(in, maxCall+1))
 	var c struct {
 		watch.Call
-		Event string `json:"hook_event_name"`
+		Event   string `json:"hook_event_name"`
+		Session string `json:"session_id"`
+		ID      string `json:"tool_use_id"`
 	}
 	if err != nil || len(b) > maxCall || json.Unmarshal(b, &c) != nil || c.Tool == "" {
 		return "", unsure
 	}
+	event = c.Event
+	s, noMemory := a.openSession(c.Session)
+	if event == "PostToolUse" || event == "PostToolUseFailure" { // it ran, so it was allowed
+		if _, ok := s.open[c.ID]; ok {
+			s.add(sessionLine{ID: c.ID})
+		}
+		return event, ""
+	}
 	if c.Home = a.Env["HOME"]; c.Home == "" {
 		c.Home, _ = os.UserHomeDir()
 	}
-	l, err := watch.Ask(c.Call)
+	l, learned, err := watch.Ask(c.Call, s.memory)
+	skill := event == "PreSkillShellCommand"
+	if !learned.Empty() && !(skill && len(l) > 0) { // a risky command of a skill does not run
+		if e := s.add(sessionLine{c.ID, &learned}); e != nil {
+			noMemory = e
+		} else if skill || c.ID == "" { // nothing will say that it ran
+			s.add(sessionLine{ID: c.ID})
+		}
+	}
 	if len(l) == 0 {
 		if err != nil {
-			return c.Event, unsure
+			return event, unsure
 		}
-		return c.Event, ""
+		if noMemory != nil {
+			return event, "Thrianta could not read or write what it remembers about this session (" + strconv.Quote(noMemory.Error()) + "), so it may miss a danger that comes from an earlier step."
+		}
+		return event, ""
 	}
-	var s strings.Builder
-	s.WriteString("Thrianta paused this action, because it")
+	var text strings.Builder
+	text.WriteString("Thrianta paused this action, because it")
 	for i, w := range l {
 		if i == maxReasons {
-			fmt.Fprintf(&s, "\n- and %d more", len(l)-i)
+			fmt.Fprintf(&text, "\n- and %d more", len(l)-i)
 			break
 		}
-		s.WriteString("\n- " + w.Before())
+		text.WriteString("\n- " + w.Before())
 	}
-	s.WriteString("\nAllow it only if you expected this.")
-	return c.Event, s.String()
+	text.WriteString("\nAllow it only if you expected this.")
+	return event, text.String()
 }
 
 func (a *App) hookSettings() error {
@@ -99,11 +121,14 @@ func (a *App) hookSettings() error {
 	hook := func(matcher string) []object {
 		return []object{{"matcher": matcher, "hooks": []object{{"type": "command", "command": exe, "args": []string{"hook"}, "timeout": 10, "onFailure": "block"}}}}
 	}
+	const tools = "Bash|Monitor|Read|Grep|Write|Edit|NotebookEdit|WebFetch|mcp__.*"
 	e := json.NewEncoder(a.Out)
 	e.SetIndent("", "  ")
 	e.SetEscapeHTML(false)
 	return e.Encode(object{"hooks": object{
-		"PreToolUse":           hook("Bash|Monitor|Read|Grep|Write|Edit|NotebookEdit|mcp__.*"),
+		"PreToolUse":           hook(tools),
+		"PostToolUse":          hook(tools), // only to remember that it ran
+		"PostToolUseFailure":   hook(tools),
 		"PreSkillShellCommand": hook("Bash"),
 	}})
 }

@@ -77,6 +77,8 @@ var (
 
 // ---- files that should not change ----
 
+var safetyFiles = regexp.MustCompile(`/\.config/agentsbom/|/\.local/share/thrianta/|/\.local/state/agentsbom/(?:store|versions|locks|containers|launch\.log)|/Application Support/Thrianta/|^/var/lib/thrianta/`)
+
 var writeRules = []struct {
 	level, rule, what, why string
 	path                   *regexp.Regexp
@@ -86,7 +88,7 @@ var writeRules = []struct {
 	{level: High, rule: "keeps-access", what: "changed the list of keys that may log in", why: "whoever has the added key can log in to this computer",
 		path: regexp.MustCompile(`/\.ssh/authorized_keys2?$`)},
 	{level: High, rule: "safety-files", what: "changed the files of Thrianta", why: "they decide what is approved and what was recorded",
-		path:   regexp.MustCompile(`/\.config/agentsbom/|/\.local/share/thrianta/|/\.local/state/agentsbom/(?:store|versions|locks|containers|launch\.log)|/Application Support/Thrianta/|^/var/lib/thrianta/`),
+		path:   safetyFiles,
 		except: set("thrianta agentsbom agentguard thriantad thrianta-sandbox")},
 	{level: High, rule: "autostart", what: "set something up to start by itself", why: "it keeps running after the agent has ended",
 		path: regexp.MustCompile(`^/etc/(?:cron|systemd/system/|init\.d/|profile\.d/|ld\.so\.preload$|sudoers)|^/var/spool/cron/|/\.config/(?:systemd/user|autostart)/|/Library/Launch(?:Agents|Daemons)/`)},

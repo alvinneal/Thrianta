@@ -68,6 +68,7 @@ type box struct {
 	pipes    []*proc         // recent programs that are of interest in a pipe
 	said     map[string]bool
 	count    map[string]int
+	allowed  func(s *secret, to string) bool // by a person, earlier; can be nil
 }
 
 func (d *detector) event(e *event) {
@@ -349,6 +350,9 @@ func (b *box) sends(p *proc, to string, say sayFunc) {
 			if r.s.project && !senders[n] {
 				continue // A project's program reads its own .env and connects.
 			}
+			if b.allowed != nil && b.allowed(r.s, to) {
+				continue
+			}
 			level := High
 			if r.s.library && r.by == p && !senders[n] {
 				level = Medium
@@ -499,7 +503,7 @@ func remote(program, a string) string {
 		return ""
 	}
 	m := address.FindStringSubmatch(a)
-	if m == nil || plain && !strings.ContainsAny(m[1], ".:") {
+	if m == nil || !strings.Contains(a, "://") && !strings.ContainsAny(m[1], ".:") && (plain || fetchers[program]) { // "Accept: */*" is no address
 		return ""
 	}
 	host := strings.Trim(m[1], "[]")

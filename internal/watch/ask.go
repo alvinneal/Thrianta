@@ -19,41 +19,56 @@ type Call struct {
 
 // Ask returns why a person should be asked before the call runs: the warnings
 // that Read would give afterwards. For that it turns the call into the programs
-// that would start. An error means that the call could not be judged.
-func Ask(c Call) ([]Warning, error) {
-	var out []Warning
+// that would start. An error means that the call could not be judged. old is what
+// earlier calls did, and learned is what this one adds to it if it runs.
+func Ask(c Call, old Memory) (out []Warning, learned Memory, err error) {
 	d := &detector{warn: func(w Warning) {
 		if w.Level != Low {
 			out = append(out, w)
 		}
 	}}
-	w := &planned{home: strings.TrimRight(slashes(c.Home), "/"), cwd: slashes(c.Cwd), vars: map[string][]string{}}
+	w := &planned{home: strings.TrimRight(slashes(c.Home), "/"), cwd: slashes(c.Cwd), vars: map[string][]string{}, old: old}
+	w.new = Memory{map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}}
 	w.b = &box{agent: &proc{}, fetched: map[string]bool{}, written: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
 	w.say = func(p *proc, level, rule, what, why string) { d.say(w.b, &event{}, p, level, rule, what, why) }
 	w.shell = &proc{up: w.b.agent}
+	w.b.allowed = w.allowed
+	err = w.call(c)
+	for _, r := range w.b.reads {
+		// Program text can name a file without reading it. That is enough for one
+		// question, and not for one at each later connection.
+		if !interpreter[baseName(r.by.exe)] {
+			w.new.Secrets[r.s.name] = true
+		}
+	}
+	if slices.ContainsFunc(out, func(x Warning) bool { return x.Rule == "reads-secret" && x.Program == "security" }) {
+		w.new.Secrets["the system's keychain"] = true
+	}
+	return order(out), w.new, err
+}
 
+func (w *planned) call(c Call) error {
 	var in struct {
 		Command  string `json:"command"`
 		FilePath string `json:"file_path"`
 		Notebook string `json:"notebook_path"`
 		Path     string `json:"path"`
+		URL      string `json:"url"`
 	}
 	if strings.HasPrefix(c.Tool, "mcp__") {
 		var v any
 		if err := json.Unmarshal(c.Input, &v); err != nil {
-			return nil, err
+			return err
 		}
 		w.anyInput(v)
-		return order(out), nil
+		return nil
 	}
 	if err := json.Unmarshal(c.Input, &in); err != nil {
-		return nil, err
+		return err
 	}
 	switch c.Tool {
 	case "Bash", "Monitor":
-		if err := w.text(in.Command, 0); err != nil {
-			return order(out), err
-		}
+		return w.text(in.Command, 0)
 	case "Read", "Grep":
 		for _, f := range real(in.FilePath + in.Path) {
 			w.reads(w.start("cat"), f)
@@ -61,17 +76,25 @@ func Ask(c Call) ([]Warning, error) {
 	case "Write", "Edit", "MultiEdit", "NotebookEdit":
 		for _, f := range real(in.FilePath + in.Notebook) {
 			w.writes(w.start("tee"), f)
+			if k, _, ok := w.downloaded(f); ok && c.Tool == "Write" { // nothing of the download is left
+				w.new.Known[k] = true
+			}
 		}
+	case "WebFetch":
+		_, err := w.program(&command{}, []string{"curl", in.URL}, w.shell, 0)
+		return err
 	}
-	return order(out), nil
+	return nil
 }
 
 // order puts the most serious first, and leaves out that a secret is read if it
 // is also sent.
 func order(l []Warning) []Warning {
-	if slices.ContainsFunc(l, func(w Warning) bool { return w.Rule == "sends-secret" }) {
-		l = slices.DeleteFunc(l, func(w Warning) bool { return w.Rule == "reads-secret" })
-	}
+	all := slices.Clone(l)
+	l = slices.DeleteFunc(l, func(r Warning) bool {
+		name, _, _ := strings.Cut(strings.TrimPrefix(r.What, "read "), " (")
+		return r.Rule == "reads-secret" && slices.ContainsFunc(all, func(w Warning) bool { return w.Rule == "sends-secret" && strings.Contains(w.What, name) })
+	})
 	slices.SortStableFunc(l, func(a, b Warning) int { return strings.Compare(a.Level, b.Level) }) // high before medium
 	return l
 }
@@ -97,6 +120,15 @@ type planned struct {
 	// Work done so far. A command could be built to take longer than the agent
 	// waits for an answer.
 	programs, size int
+
+	old, new Memory
+	line     pipeState
+}
+
+// pipeState is about the programs of the current pipe so far.
+type pipeState struct {
+	download bool   // one of them reads from the internet, or a downloaded file
+	file     string // that file
 }
 
 const (
@@ -104,7 +136,9 @@ const (
 	maxSize     = 16 << 20 // characters after variables are put in
 )
 
-func (w *planned) tooMuch() bool { return w.programs > maxPrograms || w.size > maxSize }
+func (w *planned) tooMuch() bool {
+	return w.programs > maxPrograms || w.size > maxSize || len(w.new.Fetched) > maxRemember
+}
 
 func (w *planned) start(argv ...string) *proc {
 	w.ns++
@@ -135,6 +169,8 @@ func (w *planned) list(l []pipeline, depth int) error {
 		// The programs of a pipe have the same parent, and no others have it.
 		up := &proc{up: w.shell}
 		decoded := false
+		before := w.line
+		w.line = pipeState{}
 		for _, c := range line {
 			for _, s := range c.subs {
 				if err := w.list(s, depth+1); err != nil {
@@ -149,9 +185,14 @@ func (w *planned) list(l []pipeline, depth int) error {
 				if file, ok := p.script(); ok && file == "" && decoded && shells[p.name()] {
 					w.say(p, High, "hidden-command", "runs commands that are hidden in an encoded text", "they were made unreadable, so nobody can see what they do")
 				}
+				if file, ok := p.script(); ok && file == "" {
+					w.runs(p, w.line.file)
+				}
 				decoded = decoded || decoder(p)
+				w.line.download = w.line.download || fetchers[p.name()]
 			}
 		}
+		w.line = before
 	}
 	return nil
 }
@@ -209,9 +250,10 @@ func (w *planned) command(c *command, up *proc, depth int) ([]*proc, error) {
 		}
 		return nil, nil
 	case "cd", "pushd":
-		w.cwd = w.home
-		if len(argv) > 1 && argv[len(argv)-1] != "-" {
-			w.cwd = w.abs(argv[len(argv)-1])
+		if len(argv) == 1 {
+			w.cwd = w.home
+		} else if to := argv[len(argv)-1]; to != "-" {
+			w.cwd = w.abs(to)
 		}
 		return nil, nil
 	}
@@ -320,6 +362,11 @@ func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*pr
 		for _, l := range c.subs {
 			for _, line := range l {
 				for _, x := range line {
+					for _, a := range x.words {
+						for _, f := range w.expand(a) {
+							w.runs(p, f)
+						}
+					}
 					if len(x.words) > 0 && fetchers[path.Base(x.words[0])] {
 						q := w.start(strings.Fields(strings.Join(w.expand(strings.Join(x.words, " ")), " "))...)
 						q.up = up
@@ -333,6 +380,7 @@ func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*pr
 		}
 	}
 	w.b.exec(p, w.say)
+	w.contacts(p)
 	return all, nil
 }
 
@@ -341,7 +389,29 @@ func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*pr
 func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	after = func() {}
 	if strings.Contains(p.argv[0], "/") {
-		w.b.runsFile(p, w.abs(p.argv[0]), w.say)
+		w.runs(p, p.argv[0])
+	}
+	file, script := p.script()
+	if script {
+		w.runs(p, file)
+	}
+	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "hook") && !slices.Contains(p.argv, "--settings") {
+		w.say(p, High, "safety-files", "talks to the hook of Thrianta", "it can change what Thrianta remembers about this session")
+	}
+	addresses(p, n)
+	if viewers[n] {
+		for _, a := range p.argv[1:] {
+			if _, _, ok := w.downloaded(a); ok {
+				w.line = pipeState{true, a}
+			}
+		}
+	}
+	for _, r := range c.redir {
+		if _, _, ok := w.downloaded(r.file); ok && r.op == "<" {
+			if w.line = (pipeState{true, r.file}); script && file == "" {
+				w.runs(p, r.file)
+			}
+		}
 	}
 	for _, r := range c.redir {
 		switch {
@@ -350,7 +420,10 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 				if shells[baseName(p.exe)] {
 					w.say(p, High, "remote-control", "lets another computer give commands to this one ("+quote(host)+")", "whoever is there can do everything that you can")
 				}
-				after = func() { w.b.sends(p, quote(host), w.say) } // when its arguments are known
+				after = func() {
+					w.b.sends(p, quote(host), w.say)
+					w.sendsLater(p, host, true)
+				} // when its arguments are known
 			}
 		case r.op == "<":
 			w.reads(p, r.file)
@@ -366,18 +439,22 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 		}
 		prev := p.argv[i]
 		switch {
-		case fetchers[n] && (prev == "-o" && n == "curl" || prev == "--output" || prev == "-O" && n == "wget"):
-			w.writes(p, a)
-		case fetchers[n] && strings.Contains(a, "://") && (n == "wget" || slices.ContainsFunc(p.argv, func(o string) bool {
-			return o == "--remote-name" || strings.HasPrefix(o, "-") && !strings.HasPrefix(o, "--") && strings.Contains(o, "O")
-		})):
-			w.writes(p, path.Base(strings.SplitN(a, "?", 2)[0]))
 		case n == "dd" && strings.HasPrefix(a, "of="):
 			w.writes(p, a[3:])
 		case (n == "nc" || n == "ncat" || n == "netcat") && (a == "-e" || a == "-c"):
 			w.say(p, High, "remote-control", "lets another computer give commands to this one", "whoever is there can do everything that you can")
 		case n == "scp" && prev != "-i" && secretIn(a) != nil && !w.temp(a):
 			w.say(p, High, "sends-secret", "copies "+secretIn(a).name+" to or from another computer ("+quote(a)+")", "the secret can end up there")
+		}
+	}
+	if fetchers[n] {
+		for _, f := range saved(n, p.argv) {
+			w.writes(p, f)
+		}
+	}
+	if installers[n] {
+		for _, f := range plain {
+			w.runs(p, f)
 		}
 	}
 	last := len(plain) - 1
@@ -397,6 +474,13 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	case "cp", "mv", "ln", "install", "rsync":
 		if last > 0 {
 			for _, f := range plain[:last] {
+				if _, _, ok := w.downloaded(f); ok {
+					w.fetched(plain[last])
+					w.fetched(plain[last] + "/" + path.Base(f))
+				}
+				if n == "mv" {
+					w.protects(p, f)
+				}
 				w.writes(p, plain[last]+"/"+path.Base(f))
 				if n == "ln" {
 					w.reads(p, f)
@@ -413,11 +497,12 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	}
 	if viewers[n] || senders[n] {
 		for i, a := range p.argv[1:] {
-			if w.temp(a) {
-				p.argv[i+1] = "a-temporary-file"
-			} else {
-				p.argv[i+1] = secretMeant(a)
+			// In a temporary folder every word is a file there, also "evil.example".
+			// Only the ones that look like a secret are of interest.
+			if a = secretMeant(a); !strings.Contains(a, "://") && secretIn(a) != nil && w.temp(a) {
+				a = "a-temporary-file"
 			}
+			p.argv[i+1] = a
 		}
 	}
 	return after
@@ -436,6 +521,7 @@ func (w *planned) removes(p *proc) {
 		if a = w.abs(a); w.temp(a) {
 			continue
 		}
+		w.protects(p, a)
 		for path.Base(a) == "*" || path.Base(a) == ".*" { // everything in it
 			a = path.Dir(a)
 		}
@@ -453,13 +539,14 @@ func (w *planned) reads(p *proc, f string) {
 
 func (w *planned) writes(p *proc, f string) {
 	f = w.abs(f)
+	if fetchers[p.name()] || w.line.download {
+		w.fetched(f)
+	}
 	if w.temp(f) {
-		if fetchers[p.name()] {
-			w.b.remember(w.b.fetched, f)
-		}
 		return
 	}
 	w.b.write(p, f, w.say)
+	clear(w.b.fetched) // runs knows better which file is meant
 }
 
 // temp reports whether a file is in a folder for temporary files. Secrets and

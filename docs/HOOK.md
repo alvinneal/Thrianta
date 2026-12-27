@@ -34,13 +34,32 @@ and three that only commands show:
 It checks shell commands, files that are read, searched, written or edited, and the
 input of MCP tools for the names of secrets. Files in temporary folders are left out.
 
-- **It asks if it is unsure**: a command it cannot understand, or one that is built to
-  take very long.
+- **It asks if it is unsure**: a command it cannot understand, one that is built to
+  take very long, or if it cannot read or write its memory.
 - **It also asks when Claude Code is set to allow everything** (`bypassPermissions`),
   and if you allowed the program before. Without a person to ask (`claude -p`), the
   action is refused.
 - Commands that a skill runs while it loads cannot be asked about, so risky ones are
   refused.
+
+## What it remembers
+
+Within one session of Claude Code, also for its subagents:
+
+| Earlier step | Later step that asks |
+|---|---|
+| downloads a file with `curl` or `wget` | runs or installs that file, or a copy of it |
+| reads a key or a login | contacts another computer |
+| reads an `.env` file | sends data to another computer, or opens an address with a `?` |
+
+- After you allow it, the same file or the same computer gives no question again. A new
+  download of the file does, and so does the first data sent to a computer that was
+  only read from.
+- An action that you refused does not count as done.
+- The memory has file names, computer names and kinds of secrets, never contents. It is in
+  the folder `sessions` of Thrianta's data folder, only readable by you, and is deleted
+  after 30 days without use.
+- Deleting it with a command, or calling `thrianta hook` from one, gives a question.
 
 ## How it works
 
@@ -48,7 +67,7 @@ input of MCP tools for the names of secrets. Files in temporary folders are left
 known value, `{a,b}`, `$( )`, here-documents, pipes. `ask.go` turns it into the programs
 that would start and the files they would open, and gives them to the rules of
 `thrianta watch`. It follows `sh -c`, `eval`, `sudo`, `xargs`, `find -exec` and the like.
-Nothing is run, sent or stored. `TestShellWords` compares the reader with the real `bash`.
+Nothing is run or sent. `TestShellWords` compares the reader with the real `bash`.
 
 ## Known gaps
 
@@ -57,14 +76,16 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 - **What a program does inside is not seen.** `npm test`, `make` or `./script.sh` can do
   anything. Program text given to Python or Node is only searched for the names of
   secrets.
-- **Each action is judged alone.** A file downloaded in one step and run in the next, or a
-  `.env` read first and sent later, gives no question.
+- **The memory has holes.** It does not follow files that are unpacked from a downloaded
+  archive, downloads by other programs (`git clone`, Python), changed copies written by a
+  script, secrets that a script reads, or anything from another session.
+- Changing the memory from inside a program is not noticed.
 - Variables without a known value, copies of programs under another name, and commands
   on other computers (`ssh`, `docker exec`) are not followed.
-- `git push` to another repository, posts through `gh`, web addresses that Claude opens
-  itself, and what an MCP tool does with harmless-looking input are not covered.
+- `git push` to another repository, posts through `gh`, and what an MCP tool does with
+  harmless-looking input are not covered, also after a secret was read.
 - `find … -delete`, `git reset --hard` and `git clean` give no question.
 - PowerShell is not read.
 - An agent that may write to the folder of `thrianta` can replace it without a question.
-- After a yes, the same action asks again the next time.
+- After a yes, reading the same secret asks again the next time.
 - Only Claude Code has been tried.

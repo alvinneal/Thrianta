@@ -14,7 +14,8 @@ import (
 func ask(t *testing.T, tool string, input any) ([]Warning, error) {
 	t.Helper()
 	b, _ := json.Marshal(input)
-	return Ask(Call{Tool: tool, Input: b, Cwd: home + "/project", Home: home})
+	l, _, err := Ask(Call{Tool: tool, Input: b, Cwd: home + "/project", Home: home}, Memory{})
+	return l, err
 }
 
 func rules(l []Warning) string {
@@ -198,7 +199,7 @@ func TestAskUnclear(t *testing.T) {
 			t.Errorf("%.30q: %v after %s", c, l, time.Since(start))
 		}
 	}
-	if _, err := Ask(Call{Tool: "Bash", Input: json.RawMessage(`[]`)}); err == nil {
+	if _, _, err := Ask(Call{Tool: "Bash", Input: json.RawMessage(`[]`)}, Memory{}); err == nil {
 		t.Error("wrong input")
 	}
 }
@@ -260,7 +261,8 @@ func FuzzAsk(f *testing.F) {
 	f.Fuzz(func(t *testing.T, s string) {
 		b, _ := json.Marshal(map[string]string{"command": s})
 		start := time.Now()
-		Ask(Call{Tool: "Bash", Input: b, Cwd: "/x", Home: home})
+		old := Memory{Fetched: map[string]bool{"/x/a": true}, Secrets: map[string]bool{"an .env file": true}}
+		Ask(Call{Tool: "Bash", Input: b, Cwd: "/x", Home: home}, old)
 		if d := time.Since(start); d > time.Second {
 			t.Fatal(d)
 		}
