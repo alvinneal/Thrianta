@@ -27,6 +27,7 @@ if some input could not be read.
 | `destroys` | deletes a home or system folder or `.git`, wipes a disk, forces a push, drops a table, destroys cloud resources |
 | `keeps-access`, `autostart`, `shell-start`, `git-hook`, `ssh-config` | adds a login key, a service, or commands that run later on their own |
 | `agent-settings`, `agent-instructions` | changes what the agent may do, its servers and hooks, or files such as `CLAUDE.md` |
+| `publishes` | publishes a package, image, site or release, or merges a pull request |
 | `safety-files` | changes the approvals or records of Thrianta |
 | `package-source`, `package-check` | takes packages from an unusual source, or turns checks off |
 | `container-control`, `cloud-login`, `system-change`, `other-program`, `more-rights`, `admin-rights` | does what an agent hardly ever needs |

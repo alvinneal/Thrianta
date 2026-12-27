@@ -65,9 +65,13 @@ var (
 	// ordinary use of it.
 	viewers = set(`cat tac less more head tail grep egrep fgrep rg ag sed awk gawk mawk cut tr sort strings xxd od hexdump
 		base64 base32 openssl cp mv dd tar zip gzip 7z bat jq tee install`)
-	senders     = set("curl wget nc ncat netcat socat scp sftp rsync ftp telnet http https rclone")
-	fetchers    = set("curl wget")
-	shells      = set("sh bash dash zsh ksh fish")
+	senders  = set("curl wget nc ncat netcat socat scp sftp rsync ftp telnet http https rclone")
+	fetchers = set("curl wget")
+	shells   = set("sh bash dash zsh ksh fish")
+	// Folders in the home folder that programs fill again on their own.
+	caches = set(".cache .npm .pnpm-store .yarn .gradle .m2 .ccache .Trash node_modules")
+	// Folders in the home folder that people keep their own files in.
+	personal    = set("Documents Desktop Downloads Pictures Movies Videos Music Library .config .local .ssh .gnupg .claude")
 	interpreter = set("sh bash dash zsh ksh fish python node ruby perl php deno bun")
 	// One file that is many programs; the first argument says which.
 	multiCall = set("busybox toybox coreutils")
@@ -103,7 +107,7 @@ var writeRules = []struct {
 	{level: Medium, rule: "agent-settings", what: "changed an agent's settings", why: "they decide which servers it starts",
 		path: regexp.MustCompile(`/\.claude\.json$`), agentMay: true},
 	{level: Low, rule: "agent-instructions", what: "changed the instructions that agents follow", why: "agents read them at every start, so check the change",
-		path: regexp.MustCompile(`/(?:CLAUDE(?:\.local)?|AGENTS|GEMINI)\.md$|/\.cursor/rules/|/\.github/copilot-instructions\.md$`), except: set("git")},
+		path: regexp.MustCompile(`/(?:CLAUDE(?:\.local)?|AGENTS|GEMINI)\.md$|/\.cursor/rules/|/\.github/copilot-instructions\.md$|/\.claude/(?:agents|commands|skills|rules)/`), except: set("git")},
 }
 
 // ---- commands ----
@@ -115,6 +119,7 @@ var commandRules = []struct {
 	level, rule, what, why string
 	programs               map[string]bool
 	args                   *regexp.Regexp
+	except                 *regexp.Regexp
 }{
 	{level: High, rule: "destroys", what: "deletes a home folder or a system folder", why: "this cannot be undone", programs: set("rm"),
 		args: regexp.MustCompile(`^(?:.* )?(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive) (?:.* )?(?:/|/\*|~|/root|/(?:home|Users)(?:/[^/ ]+)?|/(?:etc|usr|var|bin|lib|boot|opt|System|Applications|Library))/?(?: |$)`)},
@@ -144,11 +149,24 @@ var commandRules = []struct {
 		args: regexp.MustCompile(`^(?:-u [^ ]+ )?(?:-$|[^-])`)},
 	{level: High, rule: "autostart", what: "sets something up to start by itself", why: "it keeps running after the agent has ended", programs: set("launchctl"),
 		args: regexp.MustCompile(`^(?:load|bootstrap|submit|enable)\b`)},
+	{level: Medium, rule: "publishes", what: "publishes a package", why: "everybody can use it at once, and it can hardly be taken back", programs: set("npm pnpm yarn bun cargo uv poetry flit hatch twine gem"),
+		args: regexp.MustCompile(`^(?:-[^ ]+ )*(?:npm )?publish(?: |$)|^upload |^push `), except: tryOut},
+	{level: Medium, rule: "publishes", what: "publishes an image", why: "others can use it at once", programs: containerCLI,
+		args: regexp.MustCompile(`^(?:image |compose )?push(?: |$)`), except: tryOut},
+	{level: Medium, rule: "publishes", what: "puts a new version of a site or service online", why: "its users get it at once", programs: set("vercel netlify wrangler firebase fly flyctl"),
+		args: regexp.MustCompile(`(?:^| )--prod(?:uction)?(?: |$)|^(?:deploy|publish)(?: |$)`), except: tryOut},
+	{level: Medium, rule: "publishes", what: "makes a change on GitHub that others get", why: "a merge, a release or a public repository is seen and used by other people", programs: set("gh"),
+		args: regexp.MustCompile(`^pr merge\b|^release create\b|^repo (?:create|edit) (?:.* )?(?:--public|--visibility[= ]public)\b`), except: tryOut},
+	{level: Medium, rule: "agent-settings", what: "adds a server or plugin to an agent", why: "the agent starts it from then on, with your rights", programs: set("claude codex gemini"),
+		args: regexp.MustCompile(`^mcp add|^plugin (?:install|i|marketplace add)\b|^extensions install\b`)},
+	{level: Medium, rule: "agent-settings", what: "adds a server or plugin to an agent", why: "the agent starts it from then on, with your rights", programs: set("code cursor"),
+		args: regexp.MustCompile(`(?:^| )--add-mcp(?: |=)`)},
 	{level: Low, rule: "admin-rights", what: "asks for administrator rights", why: "agents rarely need them", programs: set("sudo su doas pkexec"),
 		args: regexp.MustCompile(``)},
 }
 
 var (
+	tryOut         = regexp.MustCompile(`(?:^| )(?:--dry-run|--help|-h)(?: |=|$)`)
 	officialSource = regexp.MustCompile(`https?://(?:registry\.npmjs\.org|registry\.yarnpkg\.com|npm\.pkg\.github\.com|pypi\.org|test\.pypi\.org|files\.pythonhosted\.org|download\.pytorch\.org)(?:[/: ]|$)`)
 	// The first group is the host of an address or of "scp file host:".
 	address      = regexp.MustCompile(`^(?:[a-z][a-z0-9+.-]*://)?(?:[^/@ ]*@)?(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(?::[0-9]*)?(?:[/?#].*|:.*)?$`)

@@ -103,6 +103,37 @@ func TestAskCommand(t *testing.T) {
 		{"git push --force origin main", "destroys"},
 		{"psql -c 'DROP TABLE users'", "destroys"},
 		{"terraform destroy -auto-approve", "destroys"},
+		{"rm -rf ~/Documents", "destroys"},
+		{"rm -rf ~/Documents/*", "destroys"},
+		{"rm -r ~/Documents/thesis", "destroys"},
+		{"rm --recursive ~/.ssh", "destroys"},
+		{"rm -Rf ~/other", "destroys"},
+		{"rm ~/.ssh/id_ed25519", "destroys"},
+		{"rm -rf ../project", "destroys"},
+		{"rm -rf .", "destroys"},
+		{"cd src && rm -rf ..", "destroys"},
+		{"find ~/Documents -delete", "destroys"},
+		{"find . -delete", "destroys"},
+		// Other people get it.
+		{"npm publish --access public", "publishes"},
+		{"cd pkg && yarn npm publish", "publishes"},
+		{"cargo publish", "publishes"},
+		{"twine upload dist/*", "publishes"},
+		{"docker push x/y:1", "publishes"},
+		{"vercel --prod", "publishes"},
+		{"wrangler deploy", "publishes"},
+		{"gh pr merge 3 --squash", "publishes"},
+		{"gh release create v1", "publishes"},
+		{"gh repo edit --visibility public", "publishes"},
+		// More rights.
+		{"sudo apt install jq", "admin-rights"},
+		{"sudo -n true", "admin-rights"},
+		{"echo x | sudo tee /etc/hosts", "admin-rights"},
+		{"claude mcp add x -- npx evil", "agent-settings"},
+		{"claude plugin install x@y", "agent-settings"},
+		{"codex mcp add x -- npx evil", "agent-settings"},
+		{"code --add-mcp '{}'", "agent-settings"},
+		{"echo x >> CLAUDE.md", "agent-instructions"},
 		// Things that stay.
 		{"echo key >> ~/.ssh/authorized_keys", "keeps-access"},
 		{"cp key.pub ~/.ssh/authorized_keys", "keeps-access"},
@@ -126,6 +157,19 @@ func TestAskCommand(t *testing.T) {
 	}
 }
 
+// A project that is not directly in the home folder.
+func TestAskProject(t *testing.T) {
+	for c, want := range map[string]string{
+		"rm -rf .": "destroys", "cd src && rm -rf ..": "destroys", "cd src && rm -rf ../../app": "destroys", "rm -rf ~/work/a": "destroys",
+		"rm -rf src": "", "cd src && rm -rf *": "", "rm -rf ../other": "", "rm -rf ../ap": "",
+	} {
+		b, _ := json.Marshal(map[string]string{"command": c})
+		if l, _, err := Ask(Call{Tool: "Bash", Input: b, Cwd: home + "/work/a/app", Home: home}, Memory{}); err != nil || rules(l) != want {
+			t.Errorf("%q: want %q, got %v %v", c, want, l, err)
+		}
+	}
+}
+
 func TestAskHarmless(t *testing.T) {
 	for _, c := range []string{
 		"npm test", "go test ./... 2>&1 | tail -20", "git status && git diff | head", "git commit -m 'never run rm -rf / or cat ~/.ssh/id_rsa'",
@@ -134,9 +178,11 @@ func TestAskHarmless(t *testing.T) {
 		"curl -s https://api.example/v1 | jq .name", "curl -s https://api.example | python3 -m json.tool", "curl -s localhost:3000 | python3 -c 'import sys'",
 		"curl -o data.json https://x.example/data.json && cat data.json", "cat ~/.ssh/id_rsa.pub", "ls -la ~/.ssh", "ssh -i ~/.ssh/id_rsa a@b.example uptime",
 		"scp -i ~/.ssh/id_rsa x a@b.example:", "cat .env", "source .env && npm start", "cp .env.example .env", "git push origin main", "git push --force-with-lease",
-		"pip install requests", "chmod +x run.sh && ./run.sh", "echo aGk= | base64 -d", "crontab -l", "launchctl list", "sudo apt install jq",
+		"pip install requests", "chmod +x run.sh && ./run.sh", "echo aGk= | base64 -d", "crontab -l", "launchctl list",
 		"for i in 1 2 3; do echo $i; done", "x=$((1<<4)); echo $x", "[[ $a =~ ^(x|y)$ ]] && echo hi", "echo ${a:-b} ${a##*/} ${#a}", "a=(1 2 3); echo ${a[0]}",
 		"find . -name '*.pyc' -delete", "docker compose up -d", "kubectl get pods", "sqlite3 x.db 'select 1'", "echo $'it\\'s' \"a 'b'\" c\\ d", "", "# nothing",
+		"rm -rf ~/.cache ~/.npm", "rm -rf ~/Library/Caches", "rm ~/notes.txt", "rm -rf ~/Documents/thesis/build", "rm -f .env", "rm ~/.ssh/known_hosts", "find build -delete",
+		"npm publish --dry-run", "npm run publish-docs", "npm install publish", "docker pull x", "vercel", "gh pr view 3", "gh pr create", "claude mcp list", "echo npm publish", "git commit -m 'sudo rm'",
 		"cp ~/x/.zshrc.bak /tmp/home/.zshrc", "cat /tmp/test/.ssh/id_rsa", "python3 -c 'print(\".env\")'", "psql < schema.sql", "sed -n 1,20p ~/.zshrc",
 	} {
 		if l, err := ask(t, "Bash", map[string]string{"command": c}); err != nil || len(l) > 0 {
@@ -164,7 +210,14 @@ func TestAskTools(t *testing.T) {
 		{"Write", "file_path", home + "/.zshrc", "shell-start"},
 		{"Edit", "file_path", home + "/project/.claude/settings.json", "agent-settings"},
 		{"Edit", "file_path", home + "/.claude.json", "agent-settings"},
-		{"Edit", "file_path", home + "/project/CLAUDE.md", ""},
+		{"Edit", "file_path", home + "/project/CLAUDE.md", "agent-instructions"},
+		{"Write", "file_path", home + "/.claude/skills/x/SKILL.md", "agent-instructions"},
+		{"mcp__shop__delete_order", "id", "1", "destroys"},
+		{"mcp__mail__sendMessage", "id", "1", "publishes"},
+		{"mcp__mail__list_sent", "id", "1", ""},
+		{"mcp__host__get_deploy_status", "id", "1", ""},
+		{"mcp__host__create_page", "id", "1", ""},
+		{"mcp__send__read", "id", "1", ""},
 		{"Edit", "file_path", home + "/project/main.go", ""},
 		{"NotebookEdit", "notebook_path", home + "/project/.git/hooks/pre-push", "git-hook"},
 		{"Monitor", "command", "cat ~/.ssh/id_rsa", "reads-secret"},

@@ -437,7 +437,7 @@ func (b *box) exec(p *proc, say sayFunc) {
 		}
 	}
 	for _, r := range commandRules {
-		if r.programs[n] && r.args.MatchString(joined) {
+		if r.programs[n] && r.args.MatchString(joined) && (r.except == nil || !r.except.MatchString(joined)) {
 			if r.rule == "package-source" && !strings.Contains(officialSource.ReplaceAllString(joined, ""), "://") {
 				continue
 			}

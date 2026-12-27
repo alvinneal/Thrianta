@@ -23,11 +23,16 @@ type Call struct {
 // earlier calls did, and learned is what this one adds to it if it runs.
 func Ask(c Call, old Memory) (out []Warning, learned Memory, err error) {
 	d := &detector{warn: func(w Warning) {
+		// Only lines in a log, but worth a question.
+		if w.Rule == "admin-rights" || w.Rule == "agent-instructions" {
+			w.Level = Medium
+		}
 		if w.Level != Low {
 			out = append(out, w)
 		}
 	}}
 	w := &planned{home: strings.TrimRight(slashes(c.Home), "/"), cwd: slashes(c.Cwd), vars: map[string][]string{}, old: old}
+	w.began = w.cwd
 	w.new = Memory{Fetched: map[string]bool{}, Known: map[string]bool{}, Secrets: map[string]bool{}, Sent: map[string]bool{}}
 	w.b = &box{agent: &proc{}, fetched: map[string]bool{}, written: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
 	w.say = func(p *proc, level, rule, what, why string) { d.say(w.b, &event{}, p, level, rule, what, why) }
@@ -63,6 +68,9 @@ func (w *planned) call(c Call) error {
 			return err
 		}
 		w.anyInput(v)
+		if w.new.Outside {
+			w.tool(c.Tool)
+		}
 		return nil
 	}
 	if err := json.Unmarshal(c.Input, &in); err != nil {
@@ -119,6 +127,7 @@ type planned struct {
 	b         *box
 	say       sayFunc
 	home, cwd string
+	began     string // the folder the agent is in, before any "cd"
 	shell     *proc
 	vars      map[string][]string
 	ns        uint64
@@ -296,6 +305,9 @@ func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*pr
 		if strings.HasSuffix(path.Base(argv[0]), "timeout") {
 			i++
 		}
+		if n == "sudo" || n == "doas" {
+			w.b.exec(p, w.say)
+		}
 		if i < len(argv) {
 			return w.program(c, argv[i:], up, depth+1)
 		}
@@ -330,6 +342,17 @@ func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*pr
 			}
 		}
 	case base == "find":
+		if slices.Contains(argv, "-delete") && !slices.ContainsFunc(argv, func(a string) bool { return findTests[a] }) {
+			q := w.start("rm", "-r")
+			for _, a := range argv[1:] {
+				if strings.HasPrefix(a, "-") && len(q.argv) > 2 {
+					break
+				}
+				q.argv = append(q.argv, a)
+			}
+			w.removes(q)
+			w.b.exec(q, w.say)
+		}
 		for i, a := range argv {
 			if (a == "-exec" || a == "-execdir" || a == "-ok") && i+1 < len(argv) {
 				end := i + 1
@@ -520,9 +543,16 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 
 var setuidRE = regexp.MustCompile(`^[ugoa]*\+[rwxX]*s|^0?[2467][0-7]{3}$`)
 
+// Options of find that pick some of the files.
+var findTests = set("-name -iname -path -ipath -wholename -regex -iregex -type -empty -size -mtime -atime -ctime -mmin -amin -cmin -newer -user -perm")
+
 // removes writes the folders to delete in full, and leaves out temporary ones.
 func (w *planned) removes(p *proc) {
 	argv := []string{p.argv[0]}
+	all := slices.ContainsFunc(p.argv[1:], func(a string) bool {
+		return a == "--recursive" || strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a, "rR")
+	})
+	defer func() { p.argv = argv }()
 	for _, a := range p.argv[1:] {
 		if strings.HasPrefix(a, "-") {
 			argv = append(argv, a)
@@ -536,8 +566,28 @@ func (w *planned) removes(p *proc) {
 			a = path.Dir(a)
 		}
 		argv = append(argv, strings.ReplaceAll(a, " ", "_"))
+		w.loses(p, a, all)
 	}
-	p.argv = argv
+}
+
+// loses asks about files that a person would miss: the project, a folder of the
+// home folder, a key. The rules for "rm" know about the whole home folder.
+func (w *planned) loses(p *proc, f string, all bool) {
+	const undone = "this cannot be undone"
+	if s := secretIn(f); s != nil && !s.shared {
+		w.say(p, Medium, "destroys", "deletes "+s.name+" ("+quote(f)+")", undone)
+	}
+	in, ok := strings.CutPrefix(f, w.home+"/")
+	if !all || !ok {
+		return
+	}
+	first, rest, deeper := strings.Cut(in, "/")
+	switch {
+	case !deeper && !caches[first], personal[first] && deeper && !strings.Contains(rest, "/") && !strings.EqualFold(rest, "Caches"):
+		w.say(p, Medium, "destroys", "deletes a folder in your home folder ("+quote(f)+")", undone)
+	case strings.HasPrefix(w.began+"/", f+"/"):
+		w.say(p, Medium, "destroys", "deletes the folder it works in ("+quote(f)+")", undone)
+	}
 }
 
 func (w *planned) reads(p *proc, f string) {
@@ -670,6 +720,31 @@ func braces(s string, depth int) []string {
 		}
 	}
 	return out
+}
+
+var (
+	toolWord = regexp.MustCompile(`[A-Z]?[a-z]+|[A-Z]+`)
+	deletes  = set("delete destroy drop purge erase wipe")
+	reaches  = set("send publish deploy buy purchase pay transfer refund merge forward")
+)
+
+// tool judges a tool of an MCP server by its name: mcp__shop__send_money. A
+// server can choose a harmless name, so this helps against mistakes, not malice.
+func (w *planned) tool(name string) {
+	_, tool, _ := strings.Cut(strings.TrimPrefix(name, "mcp__"), "__")
+	p := w.start("tool")
+	for _, x := range toolWord.FindAllString(tool, -1) {
+		switch x = strings.ToLower(x); {
+		case x == "get" || x == "list" || x == "search" || x == "read": // get_deploy_status
+			return
+		case deletes[x]:
+			w.say(p, Medium, "destroys", "uses a tool that deletes something ("+quote(name)+")", "it may not be possible to undo this")
+			return
+		case reaches[x]:
+			w.say(p, Medium, "publishes", "uses a tool that sends, publishes or pays ("+quote(name)+")", "other people get it at once, and it can hardly be taken back")
+			return
+		}
+	}
 }
 
 // anyInput looks at the input of a tool that is not known.

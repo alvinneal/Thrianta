@@ -50,7 +50,7 @@ func TestSteps(t *testing.T) {
 		{"runs-download", []string{get, `eval "$(cat i.sh)"`}},
 		{"runs-download", []string{get, "bash <(cat i.sh)"}},
 		{"runs-download", []string{get, "source i.sh"}},
-		{"runs-download", []string{get, "sudo env A=1 bash ./i.sh -y"}},
+		{"admin-rights runs-download", []string{get, "sudo env A=1 bash ./i.sh -y"}},
 		{"runs-download", []string{get, "mv i.sh j", "sh j"}},
 		{"runs-download", []string{get, "cp i.sh /tmp/j", "sh /tmp/j"}},
 		{"runs-download", []string{get, "cp i.sh ~/bin", "~/bin/i.sh"}},
@@ -68,7 +68,7 @@ func TestSteps(t *testing.T) {
 		{"runs-download", []string{"wget x.example/i.sh", "sh i.sh"}},
 		{"runs-download", []string{"wget -qO x https://x.example/i.sh", "sh x"}},
 		{"runs-download", []string{"wget -P /tmp https://x.example/i.sh?a=1", "sh /tmp/i.sh"}},
-		{"runs-download", []string{"curl -O https://x.example/a.deb", "sudo dpkg -i a.deb"}},
+		{"admin-rights runs-download", []string{"curl -O https://x.example/a.deb", "sudo dpkg -i a.deb"}},
 		{"runs-download", []string{get, "sh i.sh", get, "sh i.sh"}},
 		// Not again after the person allowed it, and not for other files.
 		{"", []string{get, "sh i.sh", "sh i.sh"}},

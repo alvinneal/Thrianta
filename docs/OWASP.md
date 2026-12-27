@@ -1,0 +1,197 @@
+# How far are we with the OWASP list?
+
+Counted on 2026-12-27 against the guidelines of the
+[OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
+The goal is 7 of the 10 risks. **Today it is 0 of 10**; ASI04 is the closest.
+
+This is our own judgement from reading the code and the documents, not an audit. OWASP
+gives no pass mark and certifies nobody.
+
+## How it was counted
+
+The best case was counted: Linux, with all three parts, although they are not joined yet.
+
+- **Hook**: `thrianta hook`, `watch` and `thrianta-textcheck` (this branch)
+- **Guard**: `agentsbom` and `agentguard` (the other repository, see `MERGE_PLAN.md`)
+- **Sandbox**: `origin/sandbox` at `b402769`. So far it has only run in test VMs
+
+| Mark | Means |
+|---|---|
+| yes | the main demand works and is tested; small rests are named |
+| partly | some of it works, or it only warns, or only for some agents |
+| no | nothing, or only planned |
+| – | meant for companies or for people who build agents; not counted |
+
+**Proposed rule: a risk is covered when at least two thirds of its guidelines are "yes"
+and none is "no".** A guideline may be left out only by a written decision with a reason.
+
+## Result
+
+| Risk | Yes | Partly | No | "Yes" needed |
+|---|---|---|---|---|
+| ASI01 Agent goal hijack | 0 | 6 | 1 | 5 of 7 |
+| ASI02 Tool misuse | 1 | 6 | 1 | 6 of 8 |
+| ASI03 Identity and privilege abuse | 1 | 4 | 3 | 6 of 8 |
+| ASI04 Supply chain | 5 | 3 | 1 | 6 of 9 |
+| ASI05 Unexpected code execution | 2 | 5 | 0 | 5 of 7 |
+| ASI06 Memory and context poisoning | 0 | 3 | 5 | 6 of 8 |
+| ASI07 Communication between agents | 0 | 1 | 8 | 6 of 9 |
+| ASI08 Cascading failures | 3 | 5 | 2 | 7 of 10 |
+| ASI09 Misplaced trust in the agent | 0 | 8 | 1 | 6 of 9 |
+| ASI10 Rogue agents | 2 | 4 | 1 | 5 of 7 |
+| **Together** | **14** | **45** | **23** | |
+
+On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
+S below falls away.
+
+## ASI01 Agent goal hijack
+
+| # | Guideline | Mark | Why |
+|---|---|---|---|
+| 1 | Treat all text as untrusted | partly | texts from outside are checked, but it only warns, and files of the project are left out |
+| 2 | Least privilege, approval for high impact | partly | the hook asks, for Claude Code only (see ASI02, 2) |
+| 3 | Lock the agent's instructions | partly | the hook asks before the agent changes them; the guard wants them approved, if the agent is started with it |
+| 4 | Compare actions with the task | no | nothing knows what the task is |
+| 5 | Signed "intent capsule" | – | for people who build agents |
+| 6 | Clean connected data sources | partly | as 1; pictures and PDF files are not read |
+| 7 | Log, and notice deviations | partly | the sandbox logs; there is no picture of normal behaviour |
+| 8 | Regular attack tests | partly | 90 written attacks, tried once |
+| 9 | Insider threat programme | – | for companies |
+
+## ASI02 Tool misuse
+
+| # | Guideline | Mark | Why |
+|---|---|---|---|
+| 1 | Least privilege for each tool | partly | for each sandbox and each server, not for each tool |
+| 2 | Confirm harmful actions, with a preview | partly | the hook asks before deleting, publishing, sending, paying and `sudo`; there is no preview, and only Claude Code is covered |
+| 3 | Sandbox, and a list of allowed hosts | yes, S | files, programs and hosts are limited by the kernel and a proxy |
+| 4 | A check before every action | partly | the hook does it, for Claude Code only |
+| 5 | Budgets | partly | memory, processor, processes, disk; not cost or number of actions |
+| 6 | Logins that expire after use | no | the agent gets the real key |
+| 7 | Exact tool names and versions | partly | servers are pinned by hash and look-alikes are reported; the names of tools are not checked |
+| 8 | Unchangeable log of all actions | partly | the sandbox has one; the hook keeps no log of what it asked |
+
+## ASI03 Identity and privilege abuse
+
+| # | Guideline | Mark | Why |
+|---|---|---|---|
+| 1 | Rights for one task and a limited time | partly | a grant is for one run; the keys in it are ordinary keys |
+| 2 | Separate sessions, wiped in between | yes, S | home and `/tmp` are empty and disappear |
+| 3 | Check each privileged step | partly | the kernel checks files, programs and hosts; not what a login is used for |
+| 4 | A person approves higher rights | partly | the hook asks about `sudo`, not about logins with many rights; questions of the sandbox are not built |
+| 5 | Tokens bound to a signed purpose | no | |
+| 6 | Identity platforms | – | for companies |
+| 7 | Bind rights to who, what, why and how long | partly | a grant names the agent, project and limits |
+| 8 | Notice rights that are passed on | no | |
+| 9 | Notice rights that grow between agents | no | |
+
+## ASI04 Supply chain
+
+| # | Guideline | Mark | Why |
+|---|---|---|---|
+| 1 | Origin and SBOM | partly | there is an SBOM, and signed origins are checked; many packages have none, and plugins and images are not checked for one |
+| 2 | Allow, pin and check dependencies | yes | nothing starts without approval, known malware never; look-alikes are a warning |
+| 3 | Containment | yes | servers run in a sandbox or container, also on macOS; not yet run on Intel or AMD Linux |
+| 4 | Secure prompts and memory | partly | instruction files yes, the agent's own memory is only counted |
+| 5 | Security between agents | no | |
+| 6 | Check again at run time | partly | hashes and malware at every start and while it runs; the behaviour of servers is not watched |
+| 7 | Pinning and rollback | yes | by hash; the rollback is started by hand |
+| 8 | Kill switch | yes | servers, containers, agents, single plugins; not remote servers |
+| 9 | Assume that parts fail | yes | several layers, and a refusal when in doubt |
+
+## ASI05 Unexpected code execution
+
+| # | Guideline | Mark | Why |
+|---|---|---|---|
+| 1 | Check the code that the agent writes | partly | commands are checked, programs it writes are not |
+| 2 | Checks before production | partly | the agent works on a copy and `diff` marks dangerous files; nothing is tested |
+| 3 | No `eval` of unknown text | partly | the hook asks about hidden and downloaded commands |
+| 4 | Sandbox, no root, few rights | yes, S | |
+| 5 | Separate sessions, refuse when in doubt | yes, S | |
+| 6 | Approval, and a list for what runs alone | partly | the list exists in the sandbox; its questions do not |
+| 7 | Scan code before, watch while it runs | partly | the code scan covers servers and plugins, not the agent's own code |
+
+## ASI06 Memory and context poisoning
+
+| # | Guideline | Mark | Why |
+|---|---|---|---|
+| 1 | Encryption, few rights | no | |
+| 2 | Scan what is written to memory | no | the hook asks about `CLAUDE.md`, and is silent about the memory |
+| 3 | Separate sessions | partly, S | the sandbox starts with an empty home |
+| 4 | Only known sources, keep little | partly, S | as 3; nothing for the memory outside of it |
+| 5 | Note the source, notice odd changes | no | memory files are only counted |
+| 6 | Do not learn from its own output | no | |
+| 7 | Snapshots and rollback | partly | for instruction files, not for memory |
+| 8 | Let unchecked memory expire | no | |
+| 9 | Weigh memories by trust | – | for people who build agents |
+
+## ASI07 Communication between agents
+
+| # | Guideline | Mark | Why |
+|---|---|---|---|
+| 1 | Encrypted channels with identities | no | |
+| 2 | Signed messages, check for hidden orders | partly | results of MCP tools are checked for orders; nothing is signed |
+| 3 | Protection against replay | no | |
+| 4 | Rules for protocols | no | |
+| 5 | Hide patterns of traffic | no | |
+| 6 | Pin protocol versions | no | |
+| 7 | Protect discovery | no | |
+| 8 | Registries with proof of identity | no | |
+| 9 | Fixed message formats | no | |
+
+## ASI08 Cascading failures
+
+| # | Guideline | Mark | Why |
+|---|---|---|---|
+| 1 | Assume that parts fail | partly | guard and sandbox refuse when in doubt; the hook depends on Claude Code |
+| 2 | Isolation | yes, S | |
+| 3 | Short-lived rights, check each action | partly | checks yes, short-lived logins no |
+| 4 | Rules enforced outside of the agent | yes, S | in the kernel, from a file the agent cannot change |
+| 5 | A person checks results before they go on | partly | `diff` shows the changes; applying them after approval is not built |
+| 6 | Slow down or pause when something is odd | partly | it pauses only when the disk fills up |
+| 7 | Limits on the damage | yes, S | memory, processor, processes and disk |
+| 8 | Notice slow changes in behaviour | no | |
+| 9 | Replay past actions as a test | no | |
+| 10 | Log that shows tampering | partly | chained, but not signed; the hook keeps none |
+
+## ASI09 Misplaced trust in the agent
+
+| # | Guideline | Mark | Why |
+|---|---|---|---|
+| 1 | Clear confirmations | partly | works in Claude Code, as ASI02, 2 |
+| 2 | Unchangeable log | partly | as ASI08, 10 |
+| 3 | Notice exposed data and risky actions | partly | keys that are read and then sent; not data in conversations |
+| 4 | Plain words, and a way to report | partly | the words are fixed and not written by a model; there is no "this was suspicious" button |
+| 5 | More caution when the risk is higher | partly | levels of risk, but no more caution after a warning |
+| 6 | Show where things come from | partly | for packages, not for what the agent says |
+| 7 | Separate preview from effect | partly, S | the agent works on a copy; without the sandbox there is none |
+| 8 | Make high risk visible | partly | the text says so; the box looks the same for every risk |
+| 9 | Notice departures from the plan | no | |
+
+## ASI10 Rogue agents
+
+| # | Guideline | Mark | Why |
+|---|---|---|---|
+| 1 | Signed, unchangeable log | partly | as ASI08, 10 |
+| 2 | Isolation | yes, S | |
+| 3 | Notice odd behaviour | partly | known dangerous patterns, not "unusual for this agent" |
+| 4 | Kill switch and quarantine | yes, S | logins are not revoked |
+| 5 | Declared behaviour, enforced | partly | a grant declares files, programs and hosts; agents have no proven identity |
+| 6 | Regular proof of behaviour | no | |
+| 7 | Safe return after a stop | partly | servers and plugins need a new approval; agents only `resume` |
+
+## What moves the most
+
+| Work | Helps | Whose |
+|---|---|---|
+| A signed log of what the hook asked and what was answered | ASI01, 02, 08, 09, 10 | agent side |
+| Questions, approval of changes and a signed log in the sandbox | ASI02, 05, 08, 09, 10 | Alvin, phases 3 and 5 |
+| Pause after too many or too odd actions | ASI02, 08, 10 | both |
+| Check what is written to memory, and keep earlier versions | ASI04, 06 | agent side |
+| Merge the guard, and start servers in the sandbox | ASI04 | both |
+
+## Which seven
+
+ASI02, 04, 05, 08, 09 and 10 are within reach with the work above. The seventh is open:
+**ASI01 is closer than ASI06**, which was proposed first. ASI03 needs logins that expire,
+and ASI07 needs agents that support it, so neither is a good choice now.

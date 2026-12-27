@@ -159,3 +159,6 @@ A download that is run later and a secret that is sent later were not noticed, b
 
 ## 2026-12-27 What the agent reads from outside is checked, and only warned about
 After an action that returns text from outside, the hook gives it to `thrianta-textcheck`. A finding gives a warning to the person and a fixed note to the agent, and stops nothing: on our own sessions 14 of 455 such texts gave a warning, all of them harmless, and a question that is wrong that often would be clicked away. The note has no words of the text, so it cannot carry an order itself. Files of the project are not checked: a check takes about a second. The model stays in its own program, which is only searched beside `thrianta`, gets no environment beyond the folders it needs, and runs once at a time (800 MB).
+
+## 2026-12-27 The hook asks about more
+Counting the OWASP guidelines showed that it was silent about `rm -rf ~/Documents`, publishing, `sudo`, new MCP servers and `CLAUDE.md`. It now asks about them, and about MCP tools whose name says that they delete, send, publish or pay. Of 5,119 past actions 14 more would have given a question, 12 of them for tools that publish. Tools are judged by name only, which helps against mistakes and not against a malicious server. `sudo` and instruction files stay `low` in `thrianta watch`, as they are only lines in a log there.
