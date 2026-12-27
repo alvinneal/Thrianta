@@ -88,6 +88,10 @@ var knownPrefixRE = regexp.MustCompile(`^(sk-[A-Za-z0-9_\-]{8,}|sk_(live|test)_[
 
 var tokenCharsRE = regexp.MustCompile(`^[A-Za-z0-9_\-+=/.~]+$`)
 
+// IsKnownToken reports whether a value has the form of the keys of a known
+// service. In running text only that is sure enough: names and IDs look random too.
+func IsKnownToken(v string) bool { return knownPrefixRE.MatchString(v) }
+
 // LooksLikeSecretValue reports whether a bare value looks like a credential:
 // a known token prefix, or a long high-entropy token.
 func LooksLikeSecretValue(v string) bool {

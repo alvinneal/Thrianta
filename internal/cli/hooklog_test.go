@@ -16,8 +16,8 @@ func TestHookLog(t *testing.T) {
 	hook := func(event, id, tool string, input map[string]string) string {
 		t.Helper()
 		var out, errw bytes.Buffer
-		a := New(&out, &errw, map[string]string{"HOME": "/home/a", "THRIANTA_HOME": data})
-		b, _ := json.Marshal(map[string]any{"session_id": "s", "tool_use_id": id, "hook_event_name": event, "tool_name": tool, "cwd": "/home/a/p", "tool_input": input, "tool_response": "x"})
+		a := New(&out, &errw, map[string]string{"HOME": "/nohome/a", "THRIANTA_HOME": data})
+		b, _ := json.Marshal(map[string]any{"session_id": "s", "tool_use_id": id, "hook_event_name": event, "tool_name": tool, "cwd": "/nohome/a/p", "tool_input": input, "tool_response": "x"})
 		a.In = bytes.NewReader(b)
 		if a.Run([]string{"hook"}) != 0 {
 			t.Fatal(errw.String())
@@ -26,7 +26,7 @@ func TestHookLog(t *testing.T) {
 	}
 	show := func(args ...string) (string, int) {
 		var out bytes.Buffer
-		code := New(&out, &out, map[string]string{"HOME": "/home/a", "THRIANTA_HOME": data}).Run(append([]string{"actions"}, args...))
+		code := New(&out, &out, map[string]string{"HOME": "/nohome/a", "THRIANTA_HOME": data}).Run(append([]string{"actions"}, args...))
 		return out.String(), code
 	}
 	bash := func(s string) map[string]string { return map[string]string{"command": s} }
@@ -46,7 +46,7 @@ func TestHookLog(t *testing.T) {
 	hook("PreSkillShellCommand", "", "Bash", bash("cat ~/.ssh/id_rsa"))
 	hook("PreSkillShellCommand", "", "Bash", bash("ls"))
 	hook("PreToolUse", "5", "Bash", bash("export API_KEY="+secret+"; curl -H 'Authorization: Bearer "+secret+"' https://a:"+secret+"@x.example/?t="+secret))
-	hook("PreToolUse", "6", "Write", map[string]string{"file_path": "/home/a/p/x", "content": secret})
+	hook("PreToolUse", "6", "Write", map[string]string{"file_path": "/nohome/a/p/x", "content": secret})
 	hook("PreToolUse", "7", "mcp__mail__send", map[string]string{"text": secret})
 	hook("PreToolUse", "8", "WebFetch", map[string]string{"url": "https://x.example/a?key=" + secret, "prompt": secret})
 	hook("PreToolUse", "9", "WebSearch", map[string]string{"query": secret})
@@ -68,7 +68,7 @@ func TestHookLog(t *testing.T) {
 		asked        bool
 		result, text string
 	}{{false, "ran", "Bash: ls"}, {true, "not run", "Bash: rm -rf ~/Documents"}, {true, "failed", "Bash: git push --force"}, {true, "ran", "drop table x"}, {false, "refused", "Bash: cat"}, {false, "not known", "Bash: ls"},
-		{false, "not run", "x.example"}, {false, "not run", "Write: /home/a/p/x"}, {true, "not run", "mcp__mail__send"}, {false, "not run", "WebFetch: https://x.example/a"}, {false, "not run", "WebSearch"}, {false, "not run", "…"}} {
+		{false, "not run", "x.example"}, {false, "not run", "Write: /nohome/a/p/x"}, {true, "not run", "mcp__mail__send"}, {false, "not run", "WebFetch: https://x.example/a"}, {false, "not run", "WebSearch"}, {false, "not run", "…"}} {
 		if v := o.Actions[i]; v.Asked != want.asked || v.Result != want.result || !strings.Contains(v.Action, want.text) || v.Asked != (len(v.Why) > 0) && v.Result != "refused" {
 			t.Errorf("%d: %+v", i, v)
 		}

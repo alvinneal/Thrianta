@@ -32,13 +32,6 @@ const (
 // the person and the agent, and stops nothing: the model is wrong too often for
 // that. nil means that there is nothing to say.
 func (a *App) checkRead(event, tool string, result ...json.RawMessage) map[string]any {
-	program := a.TextCheck
-	if program == "" {
-		var err error
-		if program, err = textCheckProgram(); err != nil {
-			return nil // not installed
-		}
-	}
 	var l []string
 	for _, r := range result {
 		var v any
@@ -50,25 +43,7 @@ func (a *App) checkRead(event, tool string, result ...json.RawMessage) map[strin
 	if tool == "WebSearch" {
 		text = strings.ReplaceAll(text, searchNote, "")
 	}
-	if len(text) < minCheck {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), checkTime)
-	defer cancel()
-	var env []string
-	for _, k := range []string{"HOME", "THRIANTA_HOME", "XDG_DATA_HOME"} {
-		if a.Env[k] != "" {
-			env = append(env, k+"="+a.Env[k])
-		}
-	}
-	out, err := runner.TextCheck(ctx, program, env, text)
-	var found []string
-	for line := range bytes.Lines(out) {
-		var f struct{ What, Excerpt string }
-		if json.Unmarshal(line, &f) == nil && f.What != "" {
-			found = append(found, f.What+": "+strconv.Quote(f.Excerpt))
-		}
-	}
+	found, err := a.findOrders(text, checkTime)
 	var say strings.Builder
 	if len(found) > 0 {
 		fmt.Fprintf(&say, "Thrianta: look at what %s returned. The agent was told to take it as data.", strconv.Quote(tool))
@@ -98,6 +73,37 @@ func (a *App) checkRead(event, tool string, result ...json.RawMessage) map[strin
 		reply["hookSpecificOutput"] = o
 	}
 	return reply
+}
+
+// findOrders gives a text to the check. It finds nothing if that is not installed.
+func (a *App) findOrders(text string, limit time.Duration) (found []string, err error) {
+	program, err := a.checker()
+	if err != nil || len(text) < minCheck {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	var env []string
+	for _, k := range []string{"HOME", "THRIANTA_HOME", "XDG_DATA_HOME"} {
+		if a.Env[k] != "" {
+			env = append(env, k+"="+a.Env[k])
+		}
+	}
+	out, err := runner.TextCheck(ctx, program, env, text)
+	for line := range bytes.Lines(out) {
+		var f struct{ What, Excerpt string }
+		if json.Unmarshal(line, &f) == nil && f.What != "" {
+			found = append(found, f.What+": "+strconv.Quote(f.Excerpt))
+		}
+	}
+	return found, err
+}
+
+func (a *App) checker() (string, error) {
+	if a.TextCheck != "" {
+		return a.TextCheck, nil
+	}
+	return textCheckProgram()
 }
 
 // textCheckProgram is the program beside this one. Its own folder is the only

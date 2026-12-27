@@ -2,8 +2,8 @@
 
 Counted on 2026-12-28 against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
-The goal is 7 of the 10 risks. **Today it is 0 of 10**; ASI02 and ASI04
-are the closest, each with one "yes" too few and one "no".
+The goal is 7 of the 10 risks. **Today it is 0 of 10**; ASI04 is the
+closest, with enough "yes" and one "no", then ASI02 with one "yes" too few and one "no".
 
 This is our own judgement from reading the code and the documents, not an audit. OWASP
 gives no pass mark and certifies nobody.
@@ -38,14 +38,14 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | ASI01 Agent goal hijack | 0 | 6 | 1 | 5 of 7 |
 | ASI02 Tool misuse | 5 | 2 | 1 | 6 of 8 |
 | ASI03 Identity and privilege abuse | 1 | 4 | 3 | 6 of 8 |
-| ASI04 Supply chain | 5 | 3 | 1 | 6 of 9 |
+| ASI04 Supply chain | 6 | 2 | 1 | 6 of 9 |
 | ASI05 Unexpected code execution | 2 | 5 | 0 | 5 of 7 |
-| ASI06 Memory and context poisoning | 0 | 3 | 5 | 6 of 8 |
+| ASI06 Memory and context poisoning | 2 | 3 | 3 | 6 of 8 |
 | ASI07 Communication between agents | 0 | 1 | 8 | 6 of 9 |
 | ASI08 Cascading failures | 4 | 4 | 2 | 7 of 10 |
 | ASI09 Misplaced trust in the agent | 1 | 7 | 1 | 6 of 9 |
 | ASI10 Rogue agents | 2 | 4 | 1 | 5 of 7 |
-| **Together** | **20** | **39** | **23** | |
+| **Together** | **23** | **38** | **21** | |
 
 On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
 S below falls away.
@@ -98,7 +98,7 @@ S below falls away.
 | 1 | Origin and SBOM | partly | there is an SBOM, and signed origins are checked; many packages have none, and plugins and images are not checked for one |
 | 2 | Allow, pin and check dependencies | yes | nothing starts without approval, known malware never; look-alikes are a warning |
 | 3 | Containment | yes | servers run in a sandbox or container, also on macOS; not yet run on Intel or AMD Linux |
-| 4 | Secure prompts and memory | partly | instruction files yes, the agent's own memory is only counted |
+| 4 | Secure prompts and memory | yes | instruction files need approval; the memory of Claude Code is checked, and each version is kept. Copilot keeps none on this computer |
 | 5 | Security between agents | no | |
 | 6 | Check again at run time | partly | hashes and malware at every start and while it runs; the behaviour of servers is not watched |
 | 7 | Pinning and rollback | yes | by hash; the rollback is started by hand |
@@ -122,12 +122,12 @@ S below falls away.
 | # | Guideline | Mark | Why |
 |---|---|---|---|
 | 1 | Encryption, few rights | no | |
-| 2 | Scan what is written to memory | no | the hook asks about `CLAUDE.md`, and is silent about the memory |
+| 2 | Scan what is written to memory | partly | the hook checks it for orders and keys, and asks; quiet lies are not found, and nothing without the text check |
 | 3 | Separate sessions | partly, S | the sandbox starts with an empty home |
 | 4 | Only known sources, keep little | partly, S | as 3; nothing for the memory outside of it |
-| 5 | Note the source, notice odd changes | no | memory files are only counted |
+| 5 | Note the source, notice odd changes | yes | who changed it, in which session, and if that had read texts from outside; changes by others are reported at the next action |
 | 6 | Do not learn from its own output | no | |
-| 7 | Snapshots and rollback | partly | for instruction files, not for memory |
+| 7 | Snapshots and rollback | yes | every version that a hook saw, `thrianta memory restore` |
 | 8 | Let unchecked memory expire | no | |
 | 9 | Weigh memories by trust | – | for people who build agents |
 
@@ -193,7 +193,6 @@ S below falls away.
 | Questions, approval of changes and a signed log in the sandbox | ASI02, 05, 08, 09, 10 | Alvin, phases 3 and 5 |
 | Logins that expire, or that the agent never gets to see: the only "no" of ASI02 | ASI02, 03, 08 | both |
 | Pause after too many or too odd actions in the sandbox | ASI02, 08, 10 | Alvin |
-| Check what is written to memory, and keep earlier versions | ASI04, 06 | agent side |
 | Merge the guard, and start servers in the sandbox | ASI04 | both |
 
 ## Which seven

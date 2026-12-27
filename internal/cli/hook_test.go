@@ -19,7 +19,7 @@ import (
 func runHook(t *testing.T, data string, in io.Reader) (decision, reason string) {
 	t.Helper()
 	var out, errw bytes.Buffer
-	a := New(&out, &errw, map[string]string{"HOME": "/home/a", "THRIANTA_HOME": data})
+	a := New(&out, &errw, map[string]string{"HOME": "/nohome/a", "THRIANTA_HOME": data})
 	a.In = in
 	if code := a.Run([]string{"hook"}); code != 0 || errw.Len() > 0 {
 		t.Fatal(code, errw.String())
@@ -40,7 +40,7 @@ func TestHook(t *testing.T) {
 	data := t.TempDir()
 	run := func(in io.Reader) (string, string) { return runHook(t, data, in) }
 	call := func(event, command string) io.Reader {
-		b, _ := json.Marshal(map[string]any{"session_id": "s", "hook_event_name": event, "tool_name": "Bash", "cwd": "/home/a/p", "tool_input": map[string]string{"command": command}})
+		b, _ := json.Marshal(map[string]any{"session_id": "s", "hook_event_name": event, "tool_name": "Bash", "cwd": "/nohome/a/p", "tool_input": map[string]string{"command": command}})
 		return bytes.NewReader(b)
 	}
 	for _, x := range []struct {
@@ -48,7 +48,7 @@ func TestHook(t *testing.T) {
 		decision, want string
 	}{
 		{call("PreToolUse", "ls"), "", ""},
-		{call("PreToolUse", "cat ~/.ssh/id_rsa"), "ask", "paused this action, because it\n- reads an SSH private key (\"/home/a/.ssh/id_rsa\")"},
+		{call("PreToolUse", "cat ~/.ssh/id_rsa"), "ask", "paused this action, because it\n- reads an SSH private key (\"/nohome/a/.ssh/id_rsa\")"},
 		{call("PreToolUse", "rm -rf ~; cat ~/.ssh/id_rsa; crontab x; echo > ~/.zshrc; echo > ~/.bashrc"), "ask", "- and 2 more"},
 		{call("PreToolUse", "cat ~/.ssh/id_rsa '\x1b[2J"), "ask", "could not check"},
 		{call("PreToolUse", "cat '/x\x1b[2J/.ssh/id_rsa'"), "ask", `\x1b[2J`},
@@ -92,7 +92,7 @@ func TestHookRemembers(t *testing.T) {
 	n := 0
 	do := func(session, event, id, command string) string {
 		t.Helper()
-		b, _ := json.Marshal(map[string]any{"session_id": session, "tool_use_id": id, "hook_event_name": event, "tool_name": "Bash", "cwd": "/home/a/p", "tool_input": map[string]string{"command": command}})
+		b, _ := json.Marshal(map[string]any{"session_id": session, "tool_use_id": id, "hook_event_name": event, "tool_name": "Bash", "cwd": "/nohome/a/p", "tool_input": map[string]string{"command": command}})
 		d, _ := runHook(t, data, bytes.NewReader(b))
 		return d
 	}

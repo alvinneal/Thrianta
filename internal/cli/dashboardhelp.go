@@ -53,6 +53,12 @@ var helps = map[string]help{
 		do: []string{"Open the settings and undo what you do not know."}},
 	"agent-instructions": {kind: "Agent instructions", why: "Agents read these instructions at every start. A bad line works again in every session.",
 		do: []string{"Read the change, for example with git diff, and undo what you do not want."}},
+	"agent-memory": {kind: "Agent memory", why: "An agent reads its memory again in later sessions. A bad line works there too.",
+		do: []string{"Look at the change with: thrianta memory", "Put an earlier version back with: thrianta memory restore N"}},
+	"memory-changed": {kind: "Agent memory", why: "An agent reads its memory again in later sessions. Another program that writes to it can influence what the agent does.",
+		do: []string{"Look at the change with: thrianta memory", "Put an earlier version back with: thrianta memory restore N"}},
+	"memory-orders": {kind: "Agent memory", urgent: true, why: "An agent reads its memory again in later sessions, so planted orders work in all of them. This check is sometimes wrong.",
+		do: []string{"Look at the change with: thrianta memory", "Put an earlier version back with: thrianta memory restore N", "Look for the program or command that wrote it."}},
 	"ssh-config": {kind: "SSH settings", why: "It can send your logins to another computer without you noticing.",
 		do: []string{"Open ~/.ssh/config and remove what you do not know."}},
 	"git-hook": {kind: "Git hook", why: "Git runs it on your computer at the next commit or push.",
@@ -140,6 +146,14 @@ func fromAction(v *actionView, r pageAction) problem {
 		x.Title = "A text from outside seemed to give orders to " + r.Agent
 		x.Happened = []string{r.Agent + " got a text from outside this computer, and Thrianta found something in it that reads like an order to the agent.", "Both you and the agent were warned."}
 		_, x.Part = said(v.Action)
+	case why.rule == "memory-orders":
+		_, x.Part = said(v.Action)
+		x.Title = "Something put orders into what Claude Code remembers"
+		x.Happened = []string{"A file that Claude Code reads again in later sessions was changed, and not with its own tools. The new text looks like orders to the agent."}
+	case why.rule == "memory-changed":
+		_, x.Part = said(v.Action)
+		x.Title = "What Claude Code remembers was changed by something else"
+		x.Happened = []string{"A file that Claude Code reads again in later sessions was changed, and not with its own tools. It can have been you, a command or another program. Nothing in it looked like orders."}
 	case why.rule == "over-limit":
 		x.Title = r.Agent + " did very much in a short time"
 		x.Happened = []string{"The action " + why.what + "."}
@@ -223,7 +237,7 @@ func said(action string) (did, with string) {
 	}
 	did = map[string]string{"Bash": "Ran a command", "Monitor": "Watched a command", "Read": "Read a file", "Grep": "Searched in files", "Glob": "Looked for files", "Write": "Wrote a file",
 		"Edit": "Changed a file", "MultiEdit": "Changed a file", "NotebookEdit": "Changed a notebook", "WebFetch": "Opened a web page", "WebSearch": "Searched the web",
-		"Agent": "Started a helper agent", "Task": "Started a helper agent", "Skill": "Used a skill"}[tool]
+		"Memory": "Changed the agent's memory", "Agent": "Started a helper agent", "Task": "Started a helper agent", "Skill": "Used a skill"}[tool]
 	if did == "" {
 		did = "Used " + tool
 	}

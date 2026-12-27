@@ -15,8 +15,8 @@ func TestAskInside(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the paths of the commands are those of a Unix shell")
 	}
-	defer func(old []string) { tempDirs = old }(tempDirs)
-	tempDirs = []string{"/tmp-of-the-test/"}
+	defer func(old []string) { TempDirs = old }(TempDirs)
+	TempDirs = []string{"/tmp-of-the-test/"}
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	write := func(f, text string) {
 		t.Helper()

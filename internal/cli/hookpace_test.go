@@ -16,7 +16,7 @@ func TestHookLimits(t *testing.T) {
 	data := t.TempDir()
 	call := func(session, event, id, tool string, input any) string {
 		t.Helper()
-		b, _ := json.Marshal(map[string]any{"session_id": session, "tool_use_id": id, "hook_event_name": event, "tool_name": tool, "cwd": "/home/a/p", "tool_input": input})
+		b, _ := json.Marshal(map[string]any{"session_id": session, "tool_use_id": id, "hook_event_name": event, "tool_name": tool, "cwd": "/nohome/a/p", "tool_input": input})
 		_, why := runHook(t, data, bytes.NewReader(b))
 		return why
 	}
@@ -144,7 +144,7 @@ func TestHookLimits(t *testing.T) {
 
 func pacesOf(t *testing.T, data, id string) *session {
 	t.Helper()
-	s, err := New(nil, nil, map[string]string{"HOME": "/home/a", "THRIANTA_HOME": data}).openSession(id)
+	s, err := New(nil, nil, map[string]string{"HOME": "/nohome/a", "THRIANTA_HOME": data}).openSession(id)
 	if err != nil {
 		t.Fatal(err)
 	}

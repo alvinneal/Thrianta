@@ -17,8 +17,10 @@ type Memory struct {
 	Secrets map[string]bool `json:"secrets,omitempty"` // names of secrets that were read
 	Sent    map[string]bool `json:"sent,omitempty"`    // hosts a person allowed after a secret was read
 	// What the action returns was written by somebody else: a web page, or a
-	// downloaded file. Of one action, not of the session.
+	// downloaded file. Of a session: one of its actions did.
 	Outside bool `json:"outside,omitempty"`
+	// One of these texts seemed to give orders to the agent.
+	Warned bool `json:"warned,omitempty"`
 }
 
 func (m Memory) Empty() bool {
@@ -34,6 +36,7 @@ func (m *Memory) Add(x Memory, ran bool) {
 		}
 		join(&m.Secrets, x.Secrets)
 		join(&m.Sent, x.Sent)
+		m.Outside, m.Warned = m.Outside || x.Outside, m.Warned || x.Warned
 	}
 	join(&m.Fetched, x.Fetched)
 }
@@ -214,7 +217,7 @@ func (w *planned) contacts(p *proc) {
 // protects is about a file that is deleted or moved away.
 func (w *planned) protects(p *proc, f string) {
 	f = w.abs(f)
-	if safetyFiles.MatchString(f) || safetyFiles.MatchString(f+"/") {
+	if safetyFiles.MatchString(f+"/") || memoryFiles.MatchString(f+"/") {
 		w.b.write(p, f+"/", w.say)
 	}
 }

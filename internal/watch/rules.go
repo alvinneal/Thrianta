@@ -83,6 +83,9 @@ var (
 
 var safetyFiles = regexp.MustCompile(`/\.config/agentsbom/|/\.local/share/thrianta/|/\.local/state/agentsbom/(?:store|versions|locks|containers|launch\.log)|/Application Support/Thrianta/|^/var/lib/thrianta/`)
 
+// What an agent wrote for its later sessions, and reads again by itself.
+var memoryFiles = regexp.MustCompile(`(?i)/\.claude/(?:projects/[^/]+/memory|agent-memory(?:-local)?)/`)
+
 var writeRules = []struct {
 	level, rule, what, why string
 	path                   *regexp.Regexp
@@ -106,6 +109,8 @@ var writeRules = []struct {
 		path: regexp.MustCompile(`/\.claude/(?:settings(?:\.local)?\.json$|hooks/)|/\.mcp\.json$|/\.cursor/mcp\.json$|/claude_desktop_config\.json$|/\.codex/config\.toml$|/\.gemini/settings\.json$|/\.(?:cursor|codex)/hooks\.json$|/\.copilot/(?:settings\.json$|mcp-config\.json$|hooks/)|/\.github/(?:hooks/|copilot/settings)`)},
 	{level: Medium, rule: "agent-settings", what: "changed an agent's settings", why: "they decide which servers it starts",
 		path: regexp.MustCompile(`/\.claude\.json$`), agentMay: true},
+	{level: Medium, rule: "agent-memory", what: "changed what an agent remembers", why: "it reads this again in later sessions, so a bad line works there too",
+		path: memoryFiles, except: set("thrianta"), agentMay: true},
 	{level: Low, rule: "agent-instructions", what: "changed the instructions that agents follow", why: "agents read them at every start, so check the change",
 		path: regexp.MustCompile(`/(?:CLAUDE(?:\.local)?|AGENTS|GEMINI)\.md$|/\.cursor/rules/|/\.github/copilot-instructions\.md$|/\.claude/(?:agents|commands|skills|rules)/`), except: set("git")},
 }

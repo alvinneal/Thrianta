@@ -130,6 +130,7 @@ Results are grouped, and each group says what it holds:
 | `coverage [--all] [--scan <scan-id>]` | What the scan could not see, most serious first. `--all` also lists the checks that were complete. |
 | `watch [FILE]` | Warn about risky actions in the event log of the [sandbox](sandbox/README.md). Only advises, blocks nothing. See [docs/WATCH.md](docs/WATCH.md). |
 | `hook` | For Claude Code, and for Copilot CLI: pause and ask you before a risky action, and warn if a web page gives orders to the agent. `hook --settings` prints how to set it up. See [docs/HOOK.md](docs/HOOK.md). |
+| `memory` | What Claude Code remembers between sessions, who changed it, and earlier versions to put back. See [docs/HOOK.md](docs/HOOK.md#what-the-agent-remembers). |
 | `actions [--all]` | What the hook asked about, and what happened then. Also checks that its log was not changed. |
 | `dashboard [--no-open]` | All of this live in your browser: a landing picture of your agents, then what to check and why, what agents did over time, what each of them can reach, what changed, and what could not be checked. Only this computer can open it, with a key that works once. It changes nothing and uploads nothing. Ctrl-C stops it, and it stops by itself 15 minutes after the page is closed. |
 | `thrianta-textcheck [FILE]` | A separate program: warn if a text gives orders to an agent, with a small model on this computer. See [docs/TEXTCHECK.md](docs/TEXTCHECK.md). |

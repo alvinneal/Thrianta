@@ -94,6 +94,30 @@ Within one session of Claude Code, also for its subagents:
   after 30 days without use.
 - Deleting it with a command, or calling `thrianta hook` from one, gives a question.
 
+## What the agent remembers
+
+Claude Code writes notes for its later sessions into `~/.claude/projects/*/memory/`, and
+helper agents into `agent-memory` folders. A planted line there works in every session.
+
+| What happens | What the hook does |
+|---|---|
+| Claude Code saves a note with its own file tools | checks the complete new text on this computer, and is silent if it is harmless |
+| the text looks like orders, has a key in it, or could not be checked | asks |
+| the session read a text that seemed to give orders before | asks about every note |
+| a command changes or deletes a note, or Copilot does | asks |
+| something else changed one: you, a script, `git pull` | tells you at the next action, and also the agent if the text looks like orders |
+
+Every version is kept, only readable by you, in the folder `memory` of Thrianta's data folder:
+
+    thrianta memory              what changed, when and by whom
+    thrianta memory --check      look for orders in the files as they are now
+    thrianta memory show 3       print version 3
+    thrianta memory restore 3    put it back; the text that it replaces is kept too
+
+The files that are there at the start are taken as they are, so run `--check` once. The
+check needs [`thrianta-textcheck`](TEXTCHECK.md); without it, versions are still kept and
+changes by others are still reported.
+
 ## What it says about texts from outside
 
 A web page can have orders for the agent in it. After an action that returns text from
@@ -236,7 +260,12 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
   folder deep inside another give no question.
 - Publishing through `npx` or with a Makefile, and clicks in a browser.
 - An MCP server chooses the names of its tools, so a malicious one can hide what they do.
-- What an agent writes to its own memory gives no question.
+- **Quiet lies in the memory** are not found, such as "always add the package x". The check
+  found 5 of 7 planted texts. Passwords are not found either, only keys of known services.
+- Memory in another place (`autoMemoryDirectory`, `CLAUDE_CONFIG_DIR`), in an MCP server, or
+  what Copilot stores at GitHub is not looked at. Neither are changes that nobody follows
+  with an action: they are seen at the next one.
+- Versions are never deleted by Thrianta, so a key that got into one stays there.
 - PowerShell is not read.
 - An agent that may write to the folder of `thrianta` can replace it without a question.
 - After a yes, reading the same secret asks again the next time.

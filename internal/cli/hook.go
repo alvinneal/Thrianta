@@ -53,7 +53,18 @@ func (a *App) cmdHook(args []string) error {
 		reply = map[string]any{"hookSpecificOutput": map[string]string{
 			"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why}}
 	}
-	if note := a.record(log); note != "" {
+	if a.orders && event != "PreSkillShellCommand" {
+		h, _ := reply["hookSpecificOutput"].(map[string]string)
+		if h == nil {
+			h = map[string]string{"hookEventName": event}
+		}
+		h["additionalContext"] = strings.TrimSpace(h["additionalContext"] + "\n" + noteMemory)
+		if reply == nil {
+			reply = map[string]any{}
+		}
+		reply["hookSpecificOutput"] = h
+	}
+	if note := strings.TrimSpace(a.news + "\n" + a.record(log)); note != "" {
 		if reply == nil {
 			reply = map[string]any{}
 		}
@@ -122,6 +133,19 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	}
 	describe(&log, a.agentName(), c.Call, c.Session, c.ID)
 	s, noMemory := a.openSession(c.Session)
+	var remembered *memoryStore
+	if a.agent == agentClaude {
+		var err error
+		var changed []memoryLine
+		if remembered, err = a.memoryStore(); err == nil {
+			done := ""
+			if strings.HasPrefix(event, "PostToolUse") {
+				done = c.ID
+			}
+			changed, err = a.memoryChanged(remembered, c.Cwd, done)
+		}
+		a.news, a.orders = a.memoryNews(changed, err)
+	}
 	if event == "PostToolUse" || event == "PostToolUseFailure" { // it ran, so it was allowed
 		if log.Action = actionRan; event == "PostToolUseFailure" {
 			log.Action = actionFailed
@@ -137,6 +161,8 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		}
 		if after["hookSpecificOutput"] != nil {
 			because(&log, "gives-orders", "a text from outside seems to give orders to the agent")
+			s.add(sessionLine{c.ID, &watch.Memory{Warned: true}})
+			s.add(sessionLine{ID: c.ID})
 		} else if after != nil {
 			because(&log, "not-checked", "a text from outside could not be checked completely")
 		}
@@ -147,6 +173,10 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	}
 	l, learned, err := watch.Ask(c.Call, s.memory)
 	skill := event == "PreSkillShellCommand"
+	l, excerpt, e := a.remembers(remembered, c.Call, c.ID, c.Session, s, l)
+	if e != nil && noMemory == nil {
+		noMemory = e
+	}
 	risky := len(l) > 0
 	noServers := noName
 	if w, e := a.newServer(c.Call, c.Session+" "+c.ID); e != nil {
@@ -206,6 +236,9 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	}
 	if l[0].Preview != "" {
 		text.WriteString("\n" + l[0].Preview)
+	}
+	if excerpt != "" {
+		text.WriteString("\nIt would remember " + excerpt)
 	}
 	if err != nil || noServers != nil {
 		if err != nil {

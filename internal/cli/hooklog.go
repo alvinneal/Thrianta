@@ -55,8 +55,10 @@ func describe(e *contracts.Event, name string, c watch.Call, session, id string)
 	}
 	e.ID, e.Workspace = id, c.Cwd
 	e.Resource = strings.TrimSuffix(c.Tool+": "+what, ": ")
-	e.Actor = fmt.Sprintf("%s:%.6x", name, sha256.Sum256([]byte(session)))
+	e.Actor = name + ":" + sessionName(session)
 }
+
+func sessionName(id string) string { return fmt.Sprintf("%.6x", sha256.Sum256([]byte(id))) }
 
 func because(e *contracts.Event, rule, what string) {
 	e.Evidence = append(e.Evidence, contracts.Evidence{Scanner: "hook", Fact: rule + ": " + what, Basis: contracts.BasisInferred})

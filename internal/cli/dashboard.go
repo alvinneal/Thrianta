@@ -68,6 +68,7 @@ type (
 		Mark   string `json:"mark"`
 		Text   string `json:"text"`
 		Detail string `json:"detail"`
+		at     time.Time
 	}
 	blindSpot struct {
 		Name   string `json:"name"`
@@ -143,7 +144,7 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		}
 		day := times[c.ScanID].Local().Format(onPage)
 		x := changeOf(c)
-		x.When = day
+		x.When, x.at = day, times[c.ScanID]
 		p.Changes = append(p.Changes, x)
 
 		e, ok := v.byID[c.EntityID]
@@ -157,6 +158,22 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		}
 		seen[n.Title] = len(p.Problems)
 		add(n)
+	}
+	if m, err := a.memoryStore(); err == nil {
+		for i, x := range m.versions {
+			if x.By == byFirst {
+				continue
+			}
+			c := pageChange{When: x.Time.Local().Format(onPage), Mark: "changed", Text: "The agent's memory was changed", Detail: fmt.Sprintf("Version %d of %s, by: %s", i+1, v.tilde(x.File), memoryBy(x)), at: x.Time}
+			if x.Hash == "" {
+				c.Mark, c.Text = "gone", "A file of the agent's memory was deleted"
+			}
+			if n := memoryNote(x); n != "" {
+				c.Detail += " (" + n + ")"
+			}
+			p.Changes = append(p.Changes, c)
+		}
+		slices.SortStableFunc(p.Changes, func(x, y pageChange) int { return y.at.Compare(x.at) })
 	}
 	if sc, err := a.st.LatestCompleteScan(); errors.Is(err, store.ErrNotFound) {
 		add(problem{Label: "Set up", Title: "This computer was not scanned yet", Happened: []string{"Thrianta does not know which agents, servers and keys are on this computer."},
@@ -216,7 +233,7 @@ func (p *dashboard) actions(l []*actionView, now time.Time) {
 		p.Actions = append(p.Actions, r)
 
 		went := v.Result == "ran" || v.Result == "failed"
-		if now.Sub(v.Time) > recent || rule != "gives-orders" && !(v.Asked && went && rule != "") {
+		if now.Sub(v.Time) > recent || rule != "gives-orders" && !strings.HasPrefix(rule, "memory-") && !(v.Asked && went && rule != "") {
 			continue
 		}
 		x := fromAction(v, r)
@@ -257,7 +274,7 @@ func lane(action string) string {
 		return "Commands"
 	case "Read", "Grep", "Glob", "view":
 		return "Reading files"
-	case "Write", "Edit", "MultiEdit", "NotebookEdit", "create", "edit":
+	case "Write", "Edit", "MultiEdit", "NotebookEdit", "create", "edit", "Memory":
 		return "Changing files"
 	case "WebFetch", "WebSearch", "web_fetch":
 		return "Web"

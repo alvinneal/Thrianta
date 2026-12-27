@@ -510,6 +510,9 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "hook") && !slices.Contains(p.argv, "--settings") {
 		w.say(p, High, "safety-files", "talks to the hook of Thrianta", "it can change what Thrianta remembers about this session")
 	}
+	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "memory") && slices.Contains(p.argv, "restore") {
+		w.say(p, Medium, "agent-memory", "changed what an agent remembers", "it reads this again in later sessions, so a bad line works there too")
+	}
 	addresses(p, n)
 	if n == "gh" || senders[n] && slices.ContainsFunc(p.argv, func(a string) bool { return remote(n, a) != "" || strings.Contains(a, "$") }) {
 		w.new.Outside = true
@@ -710,13 +713,14 @@ func (w *planned) writes(p *proc, f string) {
 	clear(w.b.fetched) // runs knows better which file is meant
 }
 
-var tempDirs = []string{"/tmp/", "/private/tmp/", "/var/tmp/", "/var/folders/", "/private/var/folders/"} // changed by a test
+// TempDirs are folders for temporary files. Only tests change them.
+var TempDirs = []string{"/tmp/", "/private/tmp/", "/var/tmp/", "/var/folders/", "/private/var/folders/"}
 
 // temp reports whether a file is in a folder for temporary files. Secrets and
 // settings there belong to tests.
 func (w *planned) temp(f string) bool {
 	f = w.abs(f)
-	for _, d := range tempDirs {
+	for _, d := range TempDirs {
 		if strings.HasPrefix(f, d) {
 			return true
 		}
