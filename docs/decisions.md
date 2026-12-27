@@ -214,3 +214,6 @@ Four of OWASP's guidelines for ASI09 were in reach on one computer. Stopping is 
 
 ## 2026-12-28 Check the agents each day, and before they go on after a stop
 One fingerprint for each part (a skill, a plugin, a setting), so that the answer names what changed and fits in one file. The daily look runs after an action, where the hook has more time, and only its result is read before one. It asks once for each set of changes: updates are normal, and a question each day would be clicked away. Only for people who approved once, so nobody gets questions about a list they never saw. Claude Code on a Mac counts by the signature of its maker, because it updates itself every few days. The list is not signed: a key on the same computer, for the same user, would protect it only from programs that do not look for the key.
+
+## 2026-12-28 A search can name a secret without its name
+For `find`, Thrianta works out which of the known secrets the tests would select, and judges the program that gets them. Only known places in the home folder count, or a name that is clear by itself such as `id_rsa`: `config.json` in a project is no secret. In 228 real commands with `find` this gave no new question. Not followed: `fd`, `locate`, parentheses and `-prune` in detail, and lists that go through a file.

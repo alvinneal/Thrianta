@@ -54,6 +54,7 @@ and these that only the hook asks about:
 
 | Rule | Asks when a command |
 |---|---|
+| `reads-secret` | also if a search finds the file: `find ~ -name '*credentials' -exec cat {} +`, `find … \| xargs cat`, `cat $(find …)`. Not for `fd` and `locate`, or if the list goes through a file |
 | `hidden-command` | decodes a text and runs it as commands |
 | `remote-control` | connects a shell to another computer |
 | `destroys` | deletes a folder directly in the home folder or in one like `Documents`, the folder the agent works in, or a key; also with `find … -delete`. Folders that fill again, such as `~/.cache`, are left out |

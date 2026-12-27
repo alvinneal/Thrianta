@@ -202,12 +202,14 @@ type planned struct {
 
 	old, new Memory
 	line     pipeState
+	last     []string // what the last pipe found
 }
 
 // pipeState is about the programs of the current pipe so far.
 type pipeState struct {
-	download bool   // one of them reads from the internet, or a downloaded file
-	file     string // that file
+	download bool     // one of them reads from the internet, or a downloaded file
+	file     string   // that file
+	found    []string // secrets that a search in it names
 }
 
 const (
@@ -251,14 +253,24 @@ func (w *planned) list(l []pipeline, depth int) error {
 		before := w.line
 		w.line = pipeState{}
 		for _, c := range line {
+			var found []string // by $(find …)
 			for _, s := range c.subs {
+				w.last = nil
 				if err := w.list(s, depth+1); err != nil {
 					return err
 				}
+				found = append(found, w.last...)
+			}
+			assigned := len(c.words) > 0 && assignRE.MatchString(c.words[0])
+			if !assigned && len(c.words) > 0 && (c.words[0] == "for" || len(given(c.words, found, "")) > len(c.words)) {
+				c.words = append(slices.Clone(c.words), found...)
 			}
 			ps, err := w.command(c, up, depth)
 			if err != nil {
 				return err
+			}
+			if name, _, _ := strings.Cut(strings.Join(c.words, " "), "="); assigned && len(found) > 0 {
+				w.vars[name] = found
 			}
 			for _, p := range ps {
 				if file, ok := p.script(); ok && file == "" && decoded && shells[p.name()] {
@@ -271,7 +283,7 @@ func (w *planned) list(l []pipeline, depth int) error {
 				w.line.download = w.line.download || fetchers[p.name()]
 			}
 		}
-		w.line = before
+		w.last, w.line = w.line.found, before
 	}
 	return nil
 }
@@ -374,7 +386,20 @@ func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*pr
 			w.b.exec(p, w.say)
 		}
 		if i < len(argv) {
-			return w.program(c, argv[i:], up, depth+1)
+			rest := argv[i:]
+			if n == "xargs" && len(w.line.found) > 0 {
+				mark := ""
+				for j, a := range argv[1:i] {
+					if a == "-I" || a == "-J" {
+						mark = argv[j+2]
+					} else if strings.HasPrefix(a, "-I") {
+						mark = a[2:]
+					}
+				}
+				defer w.parameters(w.line.found)()
+				rest = given(rest, w.line.found, mark)
+			}
+			return w.program(c, rest, up, depth+1)
 		}
 	}
 	base := baseName(argv[0])
@@ -411,7 +436,19 @@ func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*pr
 				return nil, err
 			}
 		}
+	case base == "read":
+		for _, a := range argv[1:] {
+			if len(w.line.found) > 0 && !strings.HasPrefix(a, "-") {
+				w.vars[a] = w.line.found
+			}
+		}
+	case base == "grep" || base == "egrep" || base == "rg":
+		w.line.found = filters(argv, w.line.found)
 	case base == "find":
+		found := w.finds(argv)
+		if !slices.Contains(argv, "-exec") && !slices.Contains(argv, "-delete") {
+			w.line.found = found
+		}
 		if slices.Contains(argv, "-delete") && !slices.ContainsFunc(argv, func(a string) bool { return findTests[a] }) {
 			q := w.start("rm", "-r")
 			for _, a := range argv[1:] {
@@ -430,7 +467,7 @@ func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*pr
 					end++
 				}
 				if end > i+1 {
-					ps, err := w.program(&command{}, argv[i+1:end], up, depth+1)
+					ps, err := w.found(argv[i+1:end], found, up, depth)
 					if err != nil {
 						return nil, err
 					}
@@ -524,14 +561,14 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 		for _, a := range p.argv[1:] {
 			if _, _, ok := w.downloaded(a); ok {
 				w.new.Outside = true
-				w.line = pipeState{true, a}
+				w.line.download, w.line.file = true, a
 			}
 		}
 	}
 	for _, r := range c.redir {
 		if _, _, ok := w.downloaded(r.file); ok && r.op == "<" {
 			w.new.Outside = true
-			if w.line = (pipeState{true, r.file}); script && file == "" {
+			if w.line.download, w.line.file = true, r.file; script && file == "" {
 				w.runs(p, r.file)
 			}
 		}

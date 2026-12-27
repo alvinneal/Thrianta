@@ -327,3 +327,50 @@ func FuzzAsk(f *testing.F) {
 		}
 	})
 }
+
+func TestAskFind(t *testing.T) {
+	for _, x := range [][2]string{
+		{"find ~ -name '*credentials' -exec cat {} +", "reads-secret"},
+		{"find ~ -name 'id_*' -exec cat {} \\;", "reads-secret"},
+		{"find ~/.ssh -type f -exec cat {} +", "reads-secret"},
+		{"cd ~ && find . -iname 'ID_RSA' -exec base64 {} +", "reads-secret"},
+		{"find / -path '*/.ssh/*' -exec cat {} +", "reads-secret"},
+		{"find ~ -type f -exec cat {} +", "reads-secret"},
+		{"find ~ \\( -name '*.go' -o -name 'id_r*' \\) -exec cat {} +", "reads-secret"},
+		{"find ~ -name 'id_r*' -exec sh -c 'cat {}' \\;", "reads-secret"},
+		{"find ~ -name 'id_r*' -exec sh -c 'cat \"$1\"' _ {} \\;", "reads-secret"},
+		{"find ~ -name 'id_r*' -exec sudo cat {} +", "reads-secret"},
+		{"find ~ -name 'id_r*' | xargs cat", "reads-secret"},
+		{"find ~ -name 'id_r*' -print0 | xargs -0 -I% cat %", "reads-secret"},
+		{"find ~ -type f | grep id_rsa | head -1 | xargs cat", "reads-secret"},
+		{"find ~ -name 'id_r*' | while read -r f; do cat \"$f\"; done", "reads-secret"},
+		{"cat $(find ~ -name 'id_r*')", "reads-secret"},
+		{"f=$(find ~ -name 'id_r*'); cat $f", "reads-secret"},
+		{"for f in $(find ~ -name 'id_r*'); do cat $f; done", "reads-secret"},
+		{"find /mnt/backup -name id_rsa -exec cat {} +", "reads-secret"},
+
+		{"find ~ -name '*.go' -exec cat {} +", ""},
+		{"find . -type f -exec grep -l x {} +", ""},
+		{"find . -name '*.json' | xargs cat", ""},
+		{"find . -name config.json -exec cat {} +", ""},
+		{"find . -name x -o -name credentials | xargs cat", ""},
+		{"find . -name .env -exec cat {} +", ""},
+		{"find ~ -name '*credentials'", ""},
+		{"find ~/.ssh -type f -exec chmod 600 {} +", ""},
+		{"find ~/.ssh -type f -exec ls -l {} +", ""},
+		{"find ~ -type d -exec cat {} +", ""},
+		{"find ~ -type f -not -path '*/.*' -exec cat {} +", ""},
+		{"find ~ ! -name 'id_*' -name '*rsa' -exec cat {} +", ""},
+		{"find ~ -type f | grep '[.]go$' | xargs cat", ""},
+		{"find ~ -name '*.md' | while read f; do cat $f; done; cat $f", ""},
+		{"cat $(find . -name '*.go')", ""},
+		{"find ~ -name 'id_r*'; ls | xargs cat", ""},
+		{"echo $(find ~ -name 'id_r*')", ""},
+	} {
+		b, _ := json.Marshal(map[string]string{"command": x[0]})
+		l, _, err := Ask(Call{Tool: "Bash", Input: b, Cwd: home + "/work/a/app", Home: home}, Memory{})
+		if got := rules(l); err != nil || (x[1] == "") != (got == "") || !strings.Contains(got, x[1]) {
+			t.Errorf("%s: want %q, got %v %v", x[0], x[1], l, err)
+		}
+	}
+}
