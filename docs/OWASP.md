@@ -3,7 +3,7 @@
 Counted on 2026-12-28 against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
 The goal is 7 of the 10 risks. **Today it is 1 of 10: ASI04**, by the
-rule proposed below and counted for the best case. ASI09 is next, with one "yes" too few,
+rule proposed below and counted for the best case. ASI09 and ASI10 are next, each with one "yes" too few,
 then ASI02 with one "yes" too few and one "no".
 
 This is our own judgement from reading the code and the documents, not an audit. OWASP
@@ -45,8 +45,8 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | ASI07 Communication between agents | 0 | 1 | 8 | 6 of 9 |
 | ASI08 Cascading failures | 4 | 4 | 2 | 7 of 10 |
 | ASI09 Misplaced trust in the agent | 5 | 4 | 0 | 6 of 9 |
-| ASI10 Rogue agents | 2 | 4 | 1 | 5 of 7 |
-| **Together** | **27** | **36** | **19** | |
+| ASI10 Rogue agents | 4 | 3 | 0 | 5 of 7 |
+| **Together** | **29** | **35** | **18** | |
 
 On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
 S below falls away.
@@ -181,11 +181,11 @@ S below falls away.
 |---|---|---|---|
 | 1 | Signed, unchangeable log | partly | as ASI08, 10 |
 | 2 | Isolation | yes, S | |
-| 3 | Notice odd behaviour | partly | known dangerous patterns, not "unusual for this agent" |
+| 3 | Notice odd behaviour | yes | known dangerous patterns, too many or repeated actions, and sites and servers that are new in a folder; not the order of actions, and not agents that work together |
 | 4 | Kill switch and quarantine | yes, S | logins are not revoked |
 | 5 | Declared behaviour, enforced | partly | a grant declares files, programs and hosts; agents have no proven identity |
-| 6 | Regular proof of behaviour | no | |
-| 7 | Safe return after a stop | partly | servers and plugins need a new approval; agents only `resume` |
+| 6 | Regular proof of behaviour | partly | once a day: test actions for the hook, and a list of all programs, settings, skills and servers against the approved one; the list is not signed, the agent itself is not tested, and there are no logins for one run |
+| 7 | Safe return after a stop | yes | `resume` checks the agents against the approved list, tests the hook and the log, and a person has to approve what changed |
 
 ## What moves the most
 

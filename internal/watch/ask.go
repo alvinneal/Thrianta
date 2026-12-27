@@ -510,8 +510,8 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "hook") && !slices.Contains(p.argv, "--settings") {
 		w.say(p, High, "safety-files", "talks to the hook of Thrianta", "it can change what Thrianta remembers about this session")
 	}
-	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "resume") {
-		w.say(p, High, "safety-files", "lets stopped agents go on", "only you should decide that")
+	if path.Base(p.argv[0]) == "thrianta" && (slices.Contains(p.argv, "resume") || slices.ContainsFunc(p.argv, func(a string) bool { return strings.HasPrefix(strings.TrimLeft(a, "-"), "accept") })) {
+		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents are now", "only you should decide that")
 	}
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "memory") && slices.Contains(p.argv, "restore") {
 		w.say(p, Medium, "agent-memory", "changed what an agent remembers", "it reads this again in later sessions, so a bad line works there too")
@@ -746,6 +746,9 @@ var secretFiles = strings.Fields(".ssh/id_rsa .ssh/id_ed25519 .aws/credentials .
 func secretMeant(a string) string {
 	dir, base := path.Split(strings.TrimRight(a, "/"))
 	pattern := strings.ContainsAny(base, "*?[")
+	if strings.Contains(a, "://") && !strings.HasPrefix(base, ".") {
+		pattern = false // 'http://[^ ]*' looks for addresses; a shell would find no hidden file with it
+	}
 	for _, s := range secretFiles {
 		in, name := path.Split(s)
 		if in != "" && (base == strings.TrimRight(in, "/")) {

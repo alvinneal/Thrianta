@@ -183,7 +183,7 @@ func (a *App) dashboardData(dir string) func() ([]byte, string, error) {
 		defer mu.Unlock()
 		now := time.Now()
 		t := fmt.Sprintf(`"%d`, now.Unix()/3600)
-		for _, f := range []string{actionsFile, pausedFile, "audit.jsonl", "thrianta.db", "thrianta.db-wal"} {
+		for _, f := range []string{actionsFile, pausedFile, checkFile, "audit.jsonl", "thrianta.db", "thrianta.db-wal"} {
 			if st, err := os.Stat(filepath.Join(dir, f)); err == nil {
 				t += fmt.Sprintf("-%x-%x", st.Size(), st.ModTime().UnixNano())
 			}

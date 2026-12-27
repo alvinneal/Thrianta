@@ -41,7 +41,7 @@ function Stop({ paused }: { paused: boolean }) {
   const Icon = paused ? Play : OctagonX;
   return (
     <>
-      {error && <p role="alert" className="text-sm font-medium text-failed-text">{error}</p>}
+      {error && <p role="alert" className="order-last basis-full text-sm font-medium text-failed-text first-letter:uppercase">{error}</p>}
       <button type="button" disabled={wait} title={paused ? undefined : "Something looks suspicious? This refuses every new action of all agents."}
         onClick={async () => { setWait(true); const e = await setPaused(!paused); setError(e); if (e) setWait(false); }}
         className={"inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm font-medium whitespace-nowrap disabled:opacity-60 " + (paused ? "border-line bg-panel hover:bg-raised" : "border-failed text-failed-text hover:bg-failed-wash")}>

@@ -130,6 +130,7 @@ Results are grouped, and each group says what it holds:
 | `coverage [--all] [--scan <scan-id>]` | What the scan could not see, most serious first. `--all` also lists the checks that were complete. |
 | `watch [FILE]` | Warn about risky actions in the event log of the [sandbox](sandbox/README.md). Only advises, blocks nothing. See [docs/WATCH.md](docs/WATCH.md). |
 | `hook` | For Claude Code, and for Copilot CLI: pause and ask you before a risky action, and warn if a web page gives orders to the agent. `hook --settings` prints how to set it up. See [docs/HOOK.md](docs/HOOK.md). |
+| `check` | Are the agents still as you approved them, and does the hook still ask? `--accept` approves them. |
 | `pause`, `resume` | Something looks suspicious: stop all agents that use the hook at once, or let them go on. |
 | `memory` | What Claude Code remembers between sessions, who changed it, and earlier versions to put back. See [docs/HOOK.md](docs/HOOK.md#what-the-agent-remembers). |
 | `actions [--all]` | What the hook asked about, and what happened then. Also checks that its log was not changed. |

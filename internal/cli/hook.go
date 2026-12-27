@@ -193,6 +193,7 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 			because(&log, "key-shown", "returned a key, which is now in the conversation")
 			a.news = strings.TrimSpace(a.news + "\nThrianta: what " + strconv.Quote(c.Tool) + " returned seems to have a key in it. The company that runs the model has it now, so replace the key if it is a real one.")
 		}
+		a.dailyCheck()
 		if p.Outside {
 			after = a.checkRead(event, c.Tool, c.Result, c.Output, c.Error)
 		}
@@ -219,6 +220,9 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	l, excerpt, e := a.remembers(remembered, c.Call, c.ID, c.Session, s, l)
 	if e != nil && noMemory == nil {
 		noMemory = e
+	}
+	if w := a.changedAgent(); w != nil {
+		l = append(l, *w)
 	}
 	risky := len(l) > 0
 	noServers := noName

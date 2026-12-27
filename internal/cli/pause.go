@@ -2,9 +2,7 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,9 +65,11 @@ func (a *App) setPaused(on bool, why string) error {
 		if err := replaceFile(file, b); err != nil {
 			return err
 		}
-	} else if err := os.Remove(file); errors.Is(err, fs.ErrNotExist) {
+	} else if a.paused() == nil {
 		return nil
-	} else if err != nil {
+	} else if err := a.mayResume(); err != nil {
+		return err
+	} else if err := os.Remove(file); err != nil {
 		return err
 	}
 	if note := a.record(contracts.Event{Actor: byYou + ":-", Action: actionRan, Resource: strings.TrimSuffix(what+": "+why, ": "), Decision: contracts.DecisionNone}); note != "" {

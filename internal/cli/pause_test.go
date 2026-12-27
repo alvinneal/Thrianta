@@ -127,6 +127,10 @@ func TestTrust(t *testing.T) {
 	if f, _ := os.ReadFile(filepath.Join(data, actionsFile)); bytes.Contains(f, []byte(key)) || bytes.Contains(f, []byte("a normal message")) || bytes.Contains(f, []byte("what happened")) {
 		t.Error("the log has what a person typed")
 	}
+	if err := a.setPaused(false, ""); err == nil || a.paused() == nil {
+		t.Error("the agents went on, and nobody had approved them")
+	}
+	run("", "check", "--accept")
 	run("", "resume")
 	has(ask("s", "ls"), "")
 	has(ask("s", "thrianta resume"), `"ask"`, "lets stopped agents go on")

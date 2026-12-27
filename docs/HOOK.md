@@ -61,6 +61,7 @@ and these that only the hook asks about:
 | `admin-rights` | uses `sudo` or `doas` |
 | `agent-settings` | also adds an MCP server or plugin with a command, such as `claude mcp add` |
 | `agent-instructions` | changes `CLAUDE.md`, `AGENTS.md`, rules, skills or commands of an agent |
+| `agent-changed` | the daily check found that an agent is not as you approved it |
 | `after-orders` | contacts a computer for the first time within 30 minutes after a text that seemed to give orders |
 | `runs-download` | also `bash <(curl …)`, `sh -c "$(curl …)"`, `eval "$(curl …)"` |
 
@@ -105,6 +106,28 @@ or press **Stop all agents** on the dashboard. From then on every new action of 
 that uses the hook is refused, in all sessions, until you let them go on. The dashboard shows
 the last 20 actions before that. A command that runs already goes on until it ends, and an
 agent without the hook is not stopped.
+
+Before stopped agents go on, `thrianta resume` and the button look at them as described
+below. If something changed, or you never approved them, they stay stopped.
+
+## Are the agents still the same
+
+    thrianta check             # what changed, and does the hook still ask
+    thrianta check --accept    # you looked, and it is right
+
+It takes a fingerprint of everything that steers Claude Code and Copilot in all projects:
+their programs, settings, hooks, instructions, skills, plugins and servers, and Thrianta
+itself. It also gives the hook four dangerous test actions and a harmless one; none of them
+runs. After the first `--accept` the hook does this once a day, and if something changed,
+asks once before the next action. An agent that runs `check --accept` or `resume` gives a
+question with a high risk.
+
+- On a Mac, an update of Claude Code is no change if the signature of its maker is right.
+  Copilot, and Claude Code on Linux, have to be approved after each update.
+- A project can switch all hooks off with `disableAllHooks`. The check and the dashboard name
+  such files in the projects that Claude Code knows. Other files of a project are not checked.
+- The list is a private file and is not signed. A program that runs as you, without the hook,
+  could change it.
 
 ## How a question looks
 

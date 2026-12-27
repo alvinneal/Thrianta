@@ -75,6 +75,7 @@ Usage:
   thrianta actions [--all] [--json]     what the hook asked about and what happened then; checks that its log was not changed
   thrianta memory [--check] [--json]    what Claude Code remembers between sessions, and who changed it (--check looks for orders in it)
   thrianta memory show N | restore N    print an earlier version of such a file, or put it back
+  thrianta check [--accept]  are the agents still as you approved them, and does the hook still ask
   thrianta pause [--why TEXT] | resume  something is suspicious: stop all agents at once, or let them go on
   thrianta dashboard [--no-open]        show all of this live in your browser, for this computer only
   thrianta schema [<name>] [--json]     data contracts: field table, or JSON Schema with --json
@@ -142,6 +143,8 @@ func (a *App) dispatch(args []string) error {
 		return a.cmdHook(rest)
 	case "actions":
 		return a.cmdActions(rest)
+	case "check":
+		return a.cmdCheck(rest)
 	case "pause", "resume":
 		return a.cmdPause(cmd, rest)
 	case "memory":

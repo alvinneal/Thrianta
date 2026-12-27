@@ -125,6 +125,31 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		}
 		add(q)
 	}
+	if c, err := a.readCheck(); err != nil || len(c.Changed)+len(c.Failed) > 0 {
+		x := problem{Label: "Changed agent", Title: "Your agents are not as you approved them", Urgent: len(c.Failed) > 0, Part: strings.Join(append(c.Failed, c.Changed...), "\n"),
+			Happened: []string{"Thrianta compares the programs, settings, skills, plugins and servers of your agents with what you approved. These are different."},
+			Why:      "All of them decide what an agent does in every project. An update can explain a change, and so can an attack.",
+			Do:       []string{"If you know why each of them changed, run: thrianta check --accept", "If not, run: thrianta pause, and look at what changed."}}
+		if err != nil {
+			x.Part = "The file with what you approved cannot be read."
+		} else {
+			x.When = c.Last.Local().Format(onPage)
+		}
+		if len(c.Failed) > 0 {
+			x.Title = "Thrianta did not ask about a dangerous test action"
+		}
+		add(x)
+	} else if c.Parts == nil && len(l) > 0 {
+		add(problem{Label: "Set up", Title: "You have not approved your agents yet", Part: "thrianta check --accept",
+			Happened: []string{"Without that, Thrianta cannot notice when a program, a skill, a plugin or a setting of an agent is changed."},
+			Why:      "Whoever changes these steers your agents in every project.", Do: []string{"Run “thrianta check” to see what there is.", "If you trust it, run the line above."}})
+	}
+	for _, f := range a.switchedOff() {
+		add(problem{Label: "Changed agent", Urgent: true, Title: "Thrianta is switched off for Claude Code", Part: f,
+			Happened: []string{"This file has “disableAllHooks”. Where it applies, Claude Code does not ask Thrianta about anything."},
+			Why:      "A project can bring such a file with it, and then an agent works there without any protection.",
+			Do:       []string{"Remove that line, if you did not add it yourself.", "Look at what agents did in that folder."}})
+	}
 	for _, x := range unusual(l, now) {
 		add(x)
 	}
