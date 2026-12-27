@@ -1,0 +1,40 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  color-scheme: light;
+  --page: #f5f6f8; --panel: #ffffff; --raised: #eef0f3; --line: #dce0e6;
+  --text: #171a21; --soft: #535c6b; --link: #2456b8;
+  --normal: #3b6fd4; --asked: #d97706; --asked-text: #95500a; --asked-wash: #fdf1df;
+  --failed: #b4232f; --failed-text: #a51d29; --failed-wash: #fcebec; --stopped: #8b94a3; --good: #1a7f4e;
+  --art: #f1f1ee; --art-ink: #1a1a1a; --art-red: #e5341d;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #111317; --panel: #1a1d23; --raised: #252a32; --line: #323842;
+  --text: #eef0f4; --soft: #adb5c2; --link: #8db4ff;
+  --normal: #5b8def; --asked: #cc8420; --asked-text: #f3b45c; --asked-wash: #3a2b14;
+  --failed: #d94a55; --failed-text: #ff9aa2; --failed-wash: #401d22; --stopped: #7d8796; --good: #58c48d;
+  --art: #161615; --art-ink: #e6e6e1; --art-red: #ff4a30;
+}
+@theme inline {
+  --color-page: var(--page); --color-panel: var(--panel); --color-raised: var(--raised); --color-line: var(--line);
+  --color-text: var(--text); --color-soft: var(--soft); --color-link: var(--link);
+  --color-normal: var(--normal); --color-asked: var(--asked); --color-asked-text: var(--asked-text); --color-asked-wash: var(--asked-wash);
+  --color-failed: var(--failed); --color-failed-text: var(--failed-text); --color-failed-wash: var(--failed-wash); --color-stopped: var(--stopped); --color-good: var(--good);
+  --color-art: var(--art); --color-art-ink: var(--art-ink); --color-art-red: var(--art-red);
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --text-sm: 0.8125rem; --text-sm--line-height: 1.45;
+  --text-base: 0.9375rem; --text-base--line-height: 1.55;
+}
+@layer base {
+  body { background: var(--page); color: var(--text); font-family: var(--font-sans); font-size: 0.9375rem; line-height: 1.55; font-variant-numeric: tabular-nums; }
+  button:not(:disabled), select { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+  .recharts-surface:focus-visible, .recharts-wrapper *:focus { outline: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; } }

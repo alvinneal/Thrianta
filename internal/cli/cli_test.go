@@ -52,6 +52,22 @@ func TestSkeleton(t *testing.T) {
 	if r := runCLI(t, a, "inventory", "list"); r.code != 1 || !strings.Contains(r.err, "outside any project") {
 		t.Fatalf("%+v", r)
 	}
+	// the home folder and those above it are no projects, but one in it is
+	home := t.TempDir()
+	proj := filepath.Join(home, "proj")
+	if err := os.MkdirAll(filepath.Join(proj, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		cwd, data string
+		code      int
+	}{{home, "", 0}, {filepath.Dir(home), "", 0}, {proj, "", 0}, {proj, filepath.Join(proj, "data"), 1}} {
+		a := New(nil, nil, map[string]string{"HOME": home, "USERPROFILE": home, "LOCALAPPDATA": filepath.Join(home, "local"), "THRIANTA_HOME": c.data})
+		a.Cwd = c.cwd
+		if r := runCLI(t, a, "dashboard", "--json"); r.code != c.code {
+			t.Fatalf("%+v: %+v", c, r)
+		}
+	}
 }
 
 func TestDataDirHardening(t *testing.T) {

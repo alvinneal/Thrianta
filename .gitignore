@@ -4,6 +4,7 @@
 /dist/
 *.test
 *.out
+/web/node_modules/
 
 # Thrianta runtime data (normally in the OS data dir; never commit a copy)
 *.db

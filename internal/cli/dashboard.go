@@ -1,0 +1,447 @@
+package cli
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/alvinneal/Thrianta/internal/audit"
+	"github.com/alvinneal/Thrianta/internal/contracts"
+	"github.com/alvinneal/Thrianta/internal/discovery/registry"
+	"github.com/alvinneal/Thrianta/internal/inventory"
+	"github.com/alvinneal/Thrianta/internal/store"
+)
+
+const (
+	maxRows = 2000 // of each table
+	recent  = 7 * 24 * time.Hour
+	onPage  = "Jan 2, 15:04"
+)
+
+type (
+	// A problem answers: what happened, where exactly, why it matters, what to do.
+	problem struct {
+		Label    string   `json:"label"`
+		Title    string   `json:"title"`
+		When     string   `json:"when"`
+		Part     string   `json:"part"`
+		Why      string   `json:"why"`
+		Urgent   bool     `json:"urgent"`
+		Happened []string `json:"happened"`
+		Do       []string `json:"do"`
+		Actions  []int    `json:"actions"` // their IDs, the newest first
+		Node     string   `json:"node"`    // on the map
+	}
+	pageAction struct {
+		ID       int      `json:"id"` // stays the same while the log grows
+		Unix     int64    `json:"t"`
+		Agent    string   `json:"agent"`
+		Session  string   `json:"session"`
+		Lane     string   `json:"lane"`
+		Did      string   `json:"did"`
+		With     string   `json:"with"`
+		Action   string   `json:"action"`
+		Folder   string   `json:"folder"`
+		Outcome  string   `json:"outcome"`
+		Marked   bool     `json:"marked"` // Thrianta asked or warned
+		Why      []string `json:"why"`
+		Programs []string `json:"programs"`
+		Sites    []string `json:"sites"`
+	}
+	// A node of the map: an agent, or something that agents can reach.
+	node struct {
+		ID     string      `json:"id"` // stays the same while the log grows
+		Name   string      `json:"name"`
+		Column int         `json:"column"`
+		Kind   string      `json:"kind"`
+		Status string      `json:"status"`
+		On     bool        `json:"on"`
+		Facts  [][2]string `json:"facts"`
+	}
+	pageChange struct {
+		When   string `json:"when"`
+		Mark   string `json:"mark"`
+		Text   string `json:"text"`
+		Detail string `json:"detail"`
+	}
+	blindSpot struct {
+		Name   string `json:"name"`
+		Reason string `json:"reason"`
+		Partly bool   `json:"partly"`
+	}
+)
+
+// dashboard is the data that the page gets.
+type dashboard struct {
+	Unix     int64        `json:"made"`
+	Scan     string       `json:"scan"`
+	Older    int          `json:"older"` // actions that are not on the page
+	Problems []problem    `json:"problems"`
+	Actions  []pageAction `json:"actions"`
+	Nodes    []node       `json:"nodes"`
+	Links    [][2]string  `json:"links"`
+	Changes  []pageChange `json:"changes"`
+	Blind    []blindSpot  `json:"blind"`
+	Complete int          `json:"complete"`
+}
+
+// dashboard collects what the page shows.
+func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
+	p := &dashboard{Unix: now.Unix()}
+	add := func(x problem) { p.Problems = append(p.Problems, x) }
+
+	// The logs.
+	if r := audit.VerifyWithHead(filepath.Join(dir, "audit.jsonl"), a.st); !r.OK {
+		add(changedLog("The log of your scans", r.Error, filepath.Join(dir, "audit.jsonl")))
+	}
+	l, before, broken, err := readActions(dir)
+	if err != nil && broken == nil {
+		broken = err
+	}
+	if broken != nil {
+		add(changedLog("The log of what agents did", broken.Error(), filepath.Join(dir, actionsFile)))
+	}
+	for _, s := range before {
+		add(changedLog("An earlier log of what agents did", s, ""))
+	}
+	p.actions(l, now)
+
+	// The inventory.
+	inv, err := a.st.Current()
+	if err != nil {
+		return nil, err
+	}
+	v := newView(inv)
+	p.entities(v)
+	for _, e := range inv.Entities {
+		if e.Attributes.Unpinned {
+			add(unpinned(v, e))
+		}
+	}
+	scans, err := a.st.Scans()
+	if err != nil {
+		return nil, err
+	}
+	times := map[string]time.Time{}
+	for _, s := range scans {
+		times[s.ID] = s.Started
+	}
+	changes, err := a.st.Changes("")
+	if err != nil {
+		return nil, err
+	}
+	slices.Reverse(changes)
+	seen := map[string]int{} // several agents can have the same server
+	for _, c := range changes {
+		if inventory.IsRuntime(c) || len(p.Changes) == maxRows {
+			continue
+		}
+		day := times[c.ScanID].Local().Format(onPage)
+		x := changeOf(c)
+		x.When = day
+		p.Changes = append(p.Changes, x)
+
+		e, ok := v.byID[c.EntityID]
+		if !ok || c.Type != contracts.ChangeAdded || now.Sub(times[c.ScanID]) >= recent || c.Kind != contracts.KindAgent && c.Kind != contracts.KindMCPServer {
+			continue
+		}
+		n := newcomer(v, e, day)
+		if i, ok := seen[n.Title]; ok {
+			p.Problems[i].Happened = append(p.Problems[i].Happened, n.Happened[1:]...)
+			continue
+		}
+		seen[n.Title] = len(p.Problems)
+		add(n)
+	}
+	if sc, err := a.st.LatestCompleteScan(); errors.Is(err, store.ErrNotFound) {
+		add(problem{Label: "Set up", Title: "This computer was not scanned yet", Happened: []string{"Thrianta does not know which agents, servers and keys are on this computer."},
+			Why: "New or changed agents would go unnoticed.", Do: []string{"Run: thrianta scan", "Then run: thrianta dashboard"}})
+	} else if err != nil {
+		return nil, err
+	} else {
+		p.Scan = sc.Started.Local().Format(onPage)
+		if days := int(now.Sub(sc.Started).Hours() / 24); days >= 7 {
+			add(problem{Label: "Set up", Title: fmt.Sprintf("The last scan is %d days old", days), Happened: []string{"The scan of " + p.Scan + " is the newest one."},
+				Why: "Agents and servers that were added since then are missing on this page.", Do: []string{"Run: thrianta scan", "Then run: thrianta dashboard"}})
+		}
+		cov, err := a.st.Coverage(sc.ID)
+		if err != nil {
+			return nil, err
+		}
+		p.blind(cov)
+	}
+	if len(l) == 0 && broken == nil {
+		add(problem{Label: "Set up", Title: "Agents are not being watched yet", Happened: []string{"The hook has not recorded any action."},
+			Why: "Without it, nothing asks you before an agent does something risky, and this page cannot say what agents did.",
+			Do:  []string{"Run: thrianta hook --settings", "Follow the steps that it prints."}})
+	}
+
+	rank := func(x problem) int {
+		switch {
+		case x.Urgent:
+			return 0
+		case x.Label == "Set up":
+			return 2
+		}
+		return 1
+	}
+	slices.SortStableFunc(p.Problems, func(x, y problem) int { return cmp.Compare(rank(x), rank(y)) })
+	return p, nil
+}
+
+// actions fills the list of actions, and the problems that come from them.
+func (p *dashboard) actions(l []*actionView, now time.Time) {
+	p.Older = max(0, len(l)-maxRows)
+	l = l[p.Older:]
+	home := newView(contracts.Inventory{})
+	seen := map[string]int{}
+	for i := len(l) - 1; i >= 0; i-- {
+		v := l[i]
+		r := pageAction{ID: p.Older + i, Unix: v.Time.Unix(), Agent: agentName(v.Agent), Session: v.Session, Lane: lane(v.Action), Action: v.Action, Folder: home.tilde(v.Folder),
+			Outcome: outcome(v), Marked: v.Asked || len(v.Why) > 0, Programs: programs(v.Action), Sites: sites(v.Action)}
+		r.Did, r.With = said(v.Action)
+		rule := ""
+		for _, w := range v.Why {
+			w := readReason(w)
+			r.Why = appendOnce(r.Why, w.text())
+			if rule == "" || w.rule == "gives-orders" {
+				rule = w.rule
+			}
+		}
+		p.Actions = append(p.Actions, r)
+
+		went := v.Result == "ran" || v.Result == "failed"
+		if now.Sub(v.Time) > recent || rule != "gives-orders" && !(v.Asked && went && rule != "") {
+			continue
+		}
+		x := fromAction(v, r)
+		j, ok := seen[x.Title]
+		if !ok {
+			j = len(p.Problems)
+			seen[x.Title] = j
+			p.Problems = append(p.Problems, x)
+		}
+		p.Problems[j].Actions = append(p.Problems[j].Actions, r.ID)
+	}
+	for i := range p.Problems {
+		if q := &p.Problems[i]; len(q.Actions) > 1 {
+			q.Happened = append(q.Happened, fmt.Sprintf("This happened %d times in the last 7 days. The latest one is shown.", len(q.Actions)))
+		}
+	}
+}
+
+func outcome(v *actionView) string {
+	switch {
+	case v.Result == "refused" || v.Result == "not run":
+		return "Did not run"
+	case v.Asked && (v.Result == "ran" || v.Result == "failed"):
+		return "Ran after a question"
+	case v.Result == "failed":
+		return "Ended with an error"
+	case v.Result == "ran":
+		return "Ran"
+	}
+	return "Result not known"
+}
+
+// lane is the kind of an action.
+func lane(action string) string {
+	tool, _, _ := strings.Cut(action, ": ")
+	switch tool {
+	case "Bash", "Monitor", "bash":
+		return "Commands"
+	case "Read", "Grep", "Glob", "view":
+		return "Reading files"
+	case "Write", "Edit", "MultiEdit", "NotebookEdit", "create", "edit":
+		return "Changing files"
+	case "WebFetch", "WebSearch", "web_fetch":
+		return "Web"
+	}
+	if strings.HasPrefix(tool, "mcp__") {
+		return "Connected servers"
+	}
+	return "Other tools"
+}
+
+var (
+	quoted   = regexp.MustCompile(`'[^']*'|"[^"]*"`)
+	joints   = regexp.MustCompile(`&&|[;|&(]`)
+	setsVar  = regexp.MustCompile(`^\w+=`)
+	program  = regexp.MustCompile(`^[A-Za-z][\w.+-]*$`)
+	address  = regexp.MustCompile(`https?://(?:[^/\s@"']*@)?([\w.-]+)`)
+	shellWay = strings.Fields("! if then else elif fi for while until do done case esac in time exec command builtin nohup env sudo")
+	noWork   = strings.Fields("cd echo printf export set unset local source wait exit return true false test read shift trap")
+)
+
+// programs lists what a command starts.
+// ponytail: a guess from the shortened text of the log, good enough to count
+// with; the hook itself reads commands with a real parser.
+func programs(action string) (l []string) {
+	text, ok := strings.CutPrefix(action, "Bash: ")
+	if !ok {
+		return nil
+	}
+	text, _, _ = strings.Cut(text, "<<")
+	for _, part := range joints.Split(quoted.ReplaceAllString(text, "Q"), -1) {
+		words := strings.Fields(part)
+		if len(words) > 0 && words[0] == "for" {
+			continue // names and values, no program
+		}
+		for len(words) > 0 && (setsVar.MatchString(words[0]) || slices.Contains(shellWay, words[0])) {
+			words = words[1:]
+		}
+		if len(words) == 0 {
+			continue
+		}
+		name := words[0][strings.LastIndex(words[0], "/")+1:]
+		if program.MatchString(name) && name != "Q" && !slices.Contains(noWork, name) {
+			l = appendOnce(l, name)
+		}
+	}
+	return l
+}
+
+func sites(action string) (l []string) {
+	for _, m := range address.FindAllStringSubmatch(action, -1) {
+		l = appendOnce(l, strings.ToLower(m[1]))
+	}
+	return l
+}
+
+// entities fills the map: agents, and the servers, services and keys they reach.
+func (p *dashboard) entities(v *view) {
+	placed := map[string]bool{}
+	var agents []string
+	place := func(e contracts.Entity, column int, kind string) {
+		if placed[e.ID] {
+			return
+		}
+		placed[e.ID] = true
+		n := node{ID: e.ID, Name: e.Name, Column: column, Kind: kind, Status: statusWord(e), On: e.Status == contracts.StatusRunning}
+		fact := func(name, value string) {
+			if value != "" && value != "-" {
+				n.Facts = append(n.Facts, [2]string{name, value})
+			}
+		}
+		fact("Version", e.Version)
+		switch e.Kind {
+		case contracts.KindMCPServer:
+			fact("Used by", v.usedBy(e))
+			fact("Runs", v.runs(e))
+			fact("Note", v.notes(e))
+		case contracts.KindCredentialRef:
+			fact("Open to", v.usedBy(e))
+			fact("Kept in", v.where(e))
+		default:
+			fact("Found", v.where(e))
+		}
+		p.Nodes = append(p.Nodes, n)
+	}
+	for _, s := range []struct {
+		title, kind string
+		column      int
+	}{{"AGENTS", "Agent", 0}, {"EDITORS WITH AI", "Editor with AI", 0}, {"MCP SERVERS", "Connected server", 1}, {"INTEGRATIONS", "Service", 2}, {"CREDENTIALS", "Key or login", 2}} {
+		var list []contracts.Entity
+		for _, sec := range sections {
+			for _, e := range v.inv.Entities {
+				if sec.title == s.title && sec.member(e) {
+					list = append(list, e)
+				}
+			}
+		}
+		sortEntities(list)
+		for _, e := range list {
+			place(e, s.column, s.kind)
+			if s.kind == "Agent" {
+				agents = append(agents, e.ID)
+			}
+			if s.column == 0 {
+				continue
+			}
+			users := 0
+			for _, ed := range v.in[e.ID] {
+				from, ok := v.byID[ed.From]
+				if !ok || ed.Relation == contracts.RelConfigures || from.Kind == contracts.KindConfigSource || from.Kind == contracts.KindExecutable {
+					continue
+				}
+				place(from, 0, "Other program")
+				p.Links = append(p.Links, [2]string{from.ID, e.ID})
+				users++
+			}
+			if users == 0 && e.Kind == contracts.KindCredentialRef && e.Attributes.CredentialSource == "env" {
+				for _, a := range agents { // each program gets the variables of its terminal
+					p.Links = append(p.Links, [2]string{a, e.ID})
+				}
+			}
+		}
+	}
+}
+
+// runs is where, but with the complete command of a server.
+func (v *view) runs(e contracts.Entity) string {
+	if e.Kind != contracts.KindMCPServer || e.Attributes.URL != "" || e.Attributes.Command == "" {
+		return v.where(e)
+	}
+	s := oneLine(e.Attributes.Command+" "+strings.Join(e.Attributes.Args, " "), 400)
+	if v.home != "" {
+		s = strings.ReplaceAll(s, v.home+"/", "~/")
+	}
+	return s
+}
+
+func kindWord(k contracts.Kind) string {
+	switch k {
+	case contracts.KindMCPServer:
+		return "connected server"
+	case contracts.KindCredentialRef:
+		return "key or login"
+	case contracts.KindConfigSource:
+		return "settings file"
+	case contracts.KindExecutable, contracts.KindTool:
+		return "program"
+	}
+	return string(k)
+}
+
+var edgeWords = strings.NewReplacer(" --uses--> ", " now uses ", " --launches--> ", " now starts ", " --exposes--> ", " now offers ", " --connects_to--> ", " now connects to ",
+	" --configures--> ", " now sets up ", " (configured)", "", " (observed)", "", " (both)", "")
+
+func changeOf(c contracts.ChangeEvent) pageChange {
+	name := c.Name + " (" + kindWord(c.Kind) + ")"
+	switch {
+	case c.Field == "edge" && c.Type == contracts.ChangeRemoved:
+		return pageChange{Mark: "gone", Text: strings.Replace(edgeWords.Replace(c.Before), " now ", " no longer ", 1)}
+	case c.Field == "edge":
+		return pageChange{Mark: "new", Text: edgeWords.Replace(c.After)}
+	case c.Type == contracts.ChangeAdded:
+		return pageChange{Mark: "new", Text: name + " was added"}
+	case c.Type == contracts.ChangeRemoved:
+		return pageChange{Mark: "gone", Text: name + " is gone"}
+	case c.Field == "config":
+		return pageChange{Mark: "changed", Text: name + " has other settings", Detail: configDelta(c.Before, c.After)}
+	case c.Field == "unpinned":
+		return pageChange{Mark: "changed", Text: name + " now downloads its newest version at every start", Detail: c.After}
+	case c.Field == "sha256":
+		return pageChange{Mark: "changed", Text: name + " was changed"}
+	case c.Before == "":
+		return pageChange{Mark: "changed", Text: name + ": the " + strings.ReplaceAll(c.Field, "_", " ") + " is now known", Detail: c.After}
+	}
+	return pageChange{Mark: "changed", Text: name + " has another " + strings.ReplaceAll(c.Field, "_", " "), Detail: c.Before + " → " + orDash(c.After)}
+}
+
+func (p *dashboard) blind(cov []contracts.CoverageEntry) {
+	reg, _ := registry.Load()
+	for _, c := range cov {
+		if c.Status == contracts.CoverageUnavailable || c.Status == contracts.CoveragePartial {
+			p.Blind = append(p.Blind, blindSpot{scopeLabel(c.Scope, reg), orDash(c.Reason), c.Status == contracts.CoveragePartial})
+		} else {
+			p.Complete++
+		}
+	}
+	slices.SortStableFunc(p.Blind, func(x, y blindSpot) int { return cmp.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)) })
+}

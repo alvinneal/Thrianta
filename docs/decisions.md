@@ -187,5 +187,18 @@ The hook was written from the documentation and then tried with version 1.0.129,
 ## 2026-12-28 The OWASP count covers Claude Code and Copilot CLI
 A mark was "partly" if some agent was left out, which no work could ever change. Now the two agents that the hook supports count, and `OWASP.md` names them. Seven marks gave the agents as a reason. Five became "yes" by OWASP's own text: ASI02 2, 4 and 5 (which asks for a limit on cost, rate or tokens), ASI08 6 and ASI09 1. ASI01 2 and ASI02 7 stay "partly" for other reasons.
 
+## 2026-12-28 The dashboard explains each problem
+The first version listed the words of the log beside the raw command, which told nobody what to do. Each problem now says what happened, the exact file or address, why it matters and what to do. The texts are in `dashboardhelp.go`, one for each rule, and a test fails if a rule has none. For this the hook writes into its log also the part that a warning is about, redacted in the same way as the command beside it; before, that part was left out. Only a warning that points to an attack is "look now". The page does not say that all is well, only that nothing is urgent.
+
+## 2026-12-28 The dashboard is a live app on this computer
+Three versions as a single file were hard to read, and a file goes stale while agents work. `thrianta dashboard` now serves a page made with React, TypeScript and Recharts (`web/`), dark and dense like the usual monitoring tools, with one subject per page. It opens with the "disturbance" picture: lines that bend around the agents that were found, and red where something needs a look.
+
+A local server is one more thing that a website or a program could reach. So it listens on 127.0.0.1 only, refuses every other Host (a website can point its own name at 127.0.0.1), and gives data only for a token. The page gets the token once, for a key that comes through a file only the user can read, because every user can see the arguments of a program. The server only answers questions and changes nothing, and it ends 15 minutes after the last question. A program that runs as the same user can read the logs anyway, so the key does not protect against that.
+
+Names and commands on the page were written by others. React shows them as text only, a test refuses the ways around that, characters that turn a text around are written out, and the policy of the page allows only our own files. The page loads nothing from elsewhere, also no fonts.
+
+The built page is in the repository, so `go build` needs no Node, and CI builds it again and compares. The price is npm packages at build time: they are pinned with checksums, were at least two weeks old when chosen, and their install scripts are not run. There is no score for safety: it would hide what was not checked, which has its own page. The programs of a command are a guess from the shortened text in the log. Findings of the supply chain checks and of the sandbox are missing until those parts are joined.
+
+
 ## 2026-12-28 A group with only you in it may write
 Many Linux systems give each user a group of their own and make new files writable by it (umask 002). The check before Thrianta starts a program took that for "writable by other users", so the text check and the version probes did not run there. A group may now write if it is the main group of the user, has the same name, lists nobody else and is nobody else's main group, by `/etc/passwd` and `/etc/group`. Whatever is unclear is refused. Members that only a directory service such as LDAP knows are not seen. Also, the sticky bit now excuses only a folder that everyone can write to, never a file.

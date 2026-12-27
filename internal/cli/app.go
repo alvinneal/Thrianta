@@ -70,6 +70,7 @@ Usage:
   thrianta watch [FILE] [--json]        warn about risky actions in a sandbox's event log (default: standard input)
   thrianta hook [--settings]            for Claude Code: ask before a risky action (--settings prints how to set it up)
   thrianta actions [--all] [--json]     what the hook asked about and what happened then; checks that its log was not changed
+  thrianta dashboard [--no-open]        show all of this live in your browser, for this computer only
   thrianta schema [<name>] [--json]     data contracts: field table, or JSON Schema with --json
 
 Global flags (accepted by every command):
@@ -135,6 +136,8 @@ func (a *App) dispatch(args []string) error {
 		return a.cmdHook(rest)
 	case "actions":
 		return a.cmdActions(rest)
+	case "dashboard":
+		return a.cmdDashboard(rest)
 	case "schema":
 		return a.cmdSchema(rest)
 	case "audit":
@@ -181,6 +184,8 @@ func (a *App) resolver() platform.PathResolver { return platform.NewResolver(a.G
 
 // DataDir returns the data dir, validating that it is not inside the
 // current project (principle 5: control plane stays outside the workspace).
+// The home folder, or one above it, is not a project: the default data dir is
+// in it, and a new terminal starts there.
 func (a *App) DataDir() (string, error) {
 	d := a.dataDir
 	if d == "" {
@@ -195,7 +200,7 @@ func (a *App) DataDir() (string, error) {
 	}
 	if a.Cwd != "" {
 		root := projectRoot(a.Cwd)
-		if inside(d, root) {
+		if inside(d, root) && !inside(filepath.FromSlash(a.resolver().Home()), root) {
 			return "", fmt.Errorf("data dir %s is inside the project %s; the audit log and database must live outside any project or workspace", d, root)
 		}
 	}

@@ -44,6 +44,22 @@ jobs:
           CGO_ENABLED: "1"
         run: go test -race -count=1 ./...
 
+  # The built dashboard is in the repository, so that "go build" needs no Node.
+  # This checks that it was built from the source beside it.
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build again and compare
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          git add -A ../internal/cli/dashboard # puts line endings right
+          git diff --cached --stat --exit-code
+
   lint:
     runs-on: ubuntu-latest
     steps:
