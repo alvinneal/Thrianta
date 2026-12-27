@@ -14,6 +14,7 @@ use thrianta_common::event::{Decision, Event, EventClass, Target};
 const LIBRARY: &str = include_str!("library.py");
 const TOOLS: &str = include_str!("tools.py");
 const JIT: &str = include_str!("jit.py");
+const NODE: &str = include_str!("node.js");
 const AGENT: &str = concat!(include_str!("library.py"), include_str!("code.py"));
 
 pub const TESTS: &[(&str, fn())] = &[
@@ -22,6 +23,7 @@ pub const TESTS: &[(&str, fn())] = &[
     ("e48_read_only_mounts_of_the_agent", nested),
     ("e49_programs_that_make_code", tools),
     ("e50_exec_jit_belongs_to_the_program", jit),
+    ("e50_node_starts_node", node),
 ];
 
 const GRANT: &str = "[fs]\nwrite = [\"/workspace/\"]\nread_only = [\"/workspace/tools/\"]\n\
@@ -260,4 +262,25 @@ fn jit() {
     // It is the file that counts, wherever it is.
     expect(&r, &[("the first at the path of another", "ok")]);
     end(d);
+}
+
+/// One program in `exec.jit` starts another that is in it as well: both have it, however
+/// many programs are in between, as each is judged by its own entry.
+fn node() {
+    let d = Daemon::start();
+    project(&[b"src/a"]);
+    let grant = "[fs]\nwrite = [\"/workspace/\"]\n[exec]\nmode = \"allowlist\"\n\
+        allow = [\"/usr/bin/python3\", \"/usr/bin/node\", \"/usr/bin/java\", \"/usr/bin/sh\"]\n\
+        jit = [\"/usr/bin/node\", \"/usr/bin/java\"]\n";
+    let start = "import os, sys; os.execv('/usr/bin/node', ['node', '-e', sys.argv[1]])";
+    let (r, said) = agent_of(start, HOME, grant, &[NODE]);
+    assert_eq!(r.as_object().unwrap().len(), 10);
+    expect(&r, &[("works: ", "ok")]);
+    // Python was refused, and went on.
+    assert!(!said.contains("exec.jit"), "{said}");
+    let events = audit();
+    assert!(refusals(&events, "node").is_empty() && refusals(&events, "java").is_empty());
+    assert_eq!(refusals(&events, "python3").len(), 2);
+    forget_states();
+    finish(d);
 }

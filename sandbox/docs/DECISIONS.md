@@ -1454,3 +1454,19 @@ A quarter of `MemTotal` in `/proc/meminfo`, which is what the kernel has of the 
 limit of a container or VM, and not what is free now. A machine with 16 GB installed has about 15 GiB
 there, as firmware and graphics keep the rest, so the test VMs get about 3.8 GiB together.
 What is free (`MemAvailable`) only makes the limit lower, if less than 3 GB would be left.
+
+## 2026-12-27 `exec.jit`: Node starts Node, and Claude Code with a strict grant (BPF-24, E50)
+- **A program in `exec.jit` that starts another one in it:** both have it, as each start is judged by the
+  entry of the program that is started. E50 has real Node for this: Node by Node, up to four deep, with a
+  channel, through a shell that is not in `exec.jit` (as `npm run` does), a thread, and Java by
+  Node. What is only listed gets nothing from it: Python started by Node is refused.
+- **Claude Code with a strict grant** works (2.1.358, `vm/agent --fake claude --strict`, with the fake API):
+  it finds the fault, changes files, runs the test and commits, and runs Node, which runs Node.
+  - **It does not need `exec.jit`.** It is one program with its own JavaScript, and does not use Node.
+    It makes no code in memory: there was no event for it in any run, and its process has no
+    executable memory without a file. Node has some. This can change with a version. The
+    launcher then names it.
+  - With a strict grant, each command that it is to use has to be listed. `uname` was not, and
+    was refused.
+  - Claude Code puts a program `rm` of its own into its settings and tries it once. It is refused, as the
+    agent could have written it. After that, `rm` in its shell was that of the system, and worked.

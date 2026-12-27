@@ -117,8 +117,10 @@ you list that file and the agent cannot change it. Libraries of the system load 
 Listed programs also cannot make code in memory. Compilers at run time have to, such as
 Node, Java and Python's `cffi` callbacks, so they need to be in `jit` as well. If one is
 refused and then fails, the end of the run names it. `grep -P`, `git grep -P` and `rg -P`
-work without it. The right belongs to the program and not to what it starts: another
-program that `node` starts needs its own entry. Debuggers and `strace` do not work.
+work without it. The right belongs to the program and not to what it starts: `node`
+started by `node` has it, and any other program needs its own entry. Debuggers and
+`strace` do not work. Claude Code itself (2.1) only has to be in `allow`, and so does
+every command that it is to use.
 
 **The list does not limit what a listed program does.** Listed interpreters and programs
 in `jit` can still run any code they are given. Some in `jit` can also be given native
@@ -224,6 +226,7 @@ nothing uses sudo.
     vm/overhead      # the cost in time; about four minutes, not part of `make check`
     vm/agent --fake  # the real Claude Code in a sandbox, with a fake API: no key, no cost
     vm/agent --fake codex
+    vm/agent --fake claude --strict  # only listed programs, and exec.jit for Node
     vm/agent --local # with a model in Ollama on this machine: no key, no cost
     vm/agent         # with the real API; asks for a key, which it never stores
     vm/agent codex   # the same with Codex. All of these also take --interactive

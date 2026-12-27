@@ -10,20 +10,24 @@
 #                        grant from packaging/grants; asks for a key. A run costs a
 #                        few cents; use a key with a low limit.
 # With --interactive, the agent has a terminal, and the task is typed into it.
+# With --strict, only the listed programs run, and only Node makes code in memory
+# (exec.jit). Only for claude, and not with the real API.
 # The key goes through a pipe into memory. It is never an argument, never in an
 # image, a container's settings or a file on disk.
 set -eu
 cd "$(dirname "$0")/.."
 . vm/limits
-agent=claude mode=--real how=
+agent=claude mode=--real how= strict=
 for a in "$@"; do
   case $a in
     claude | codex) agent=$a ;;
     --fake | --local) mode=$a ;;
     --interactive) how=$a ;;
-    *) echo "usage: vm/agent [--fake|--local] [claude|codex] [--interactive]" >&2; exit 2 ;;
+    --strict) strict=$a ;;
+    *) echo "usage: vm/agent [--fake|--local] [claude|codex] [--interactive] [--strict]" >&2; exit 2 ;;
   esac
 done
+case "$strict $agent $mode" in --strict*codex* | --strict*--real) echo "--strict is for claude with --fake or --local" >&2; exit 2 ;; esac
 podman image exists localhost/thrianta-sbx-dev:agents || podman build $limits -t thrianta-sbx-dev:agents -f vm/Containerfile.agents vm
 if [ $mode = --fake ]; then
   key=fake-key-for-the-fake-api net=--network=none guestnet=
@@ -51,5 +55,5 @@ printf '%s' "$key" | podman run $limits --rm -i --init --device /dev/kvm $net \
     umask 077; cat >/key/api
     kernel=$(ls -d /usr/lib/modules/*/ | sort -V | head -n 1)
     exec script -qec "vng -r ${kernel}vmlinuz --force-9p --user root --memory 3G --cpus 4 '"$guestnet"' \
-      --append thrianta.vmtest=1 -e \"python3 /src/vm/agent.py '"$agent $mode ${model:--} $how"'\"" /dev/null </dev/null' |
+      --append thrianta.vmtest=1 -e \"python3 /src/vm/agent.py '"$agent $mode ${model:--} $how $strict"'\"" /dev/null </dev/null' |
   tee /dev/stderr | grep "^RESULT ALL-PASSED" >/dev/null  # so that a failed check is a failure of this script

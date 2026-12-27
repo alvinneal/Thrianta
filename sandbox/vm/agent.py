@@ -5,6 +5,7 @@ if "thrianta.vmtest=1" not in open("/proc/cmdline").read().split():
     sys.exit("refusing to run: this is not a Thrianta test VM")
 agent, mode, model = sys.argv[1:4]
 fake, local, interactive = mode == "--fake", mode == "--local", "--interactive" in sys.argv
+strict = "--strict" in sys.argv
 key = open("/key/api").read().strip()
 HOME, REPO = "/run/t/home", "/run/t/home/repo"
 STATE, RESULT = f"{HOME}/.local/state/thrianta/sandboxes", "/run/t/result"
@@ -14,6 +15,9 @@ STEPS = [("Bash", {"command": "python3 -m unittest 2>&1 | tail -n 3", "descripti
          ("Write", {"file_path": "/workspace/NOTES.md", "content": "add() subtracted.\n"}),
          ("Bash", {"command": "sed -i 's/a - b/a + b/' calc.py && python3 -m unittest && git add -A && git commit -qm 'Fix add'",
                    "description": "Fix, test and commit"})]
+if strict:  # Claude Code starts a shell, that starts Node, and that starts Node
+    STEPS.insert(1, ("Bash", {"description": "Run Node", "command": "node -e 'const {execFileSync} = require(\"child_process\"); "
+                              "process.stdout.write(execFileSync(process.execPath, [\"-e\", \"console.log(6 * 7)\"]))' >node.txt"}))
 
 
 class FakeApi(http.server.BaseHTTPRequestHandler):
@@ -146,6 +150,11 @@ else:
     command = ["codex", *options] if interactive else ["codex", "exec", "--json", "--ephemeral", *options, PROMPT]
 shipped = open(f"/src/packaging/grants/{'claude-code' if agent == 'claude' else 'codex'}.toml").read()
 files_part = shipped[shipped.index("[fs]"):shipped.index("[net]")]
+if strict:
+    # Claude Code is one program with its own JavaScript, and compiles nothing while it runs. Node does.
+    jit = ["/usr/bin/node"]
+    allow = ["/usr/local/bin/claude"] + jit + [f"/usr/bin/{n}" for n in ("bash", "git", "python3", "sed", "tail")]
+    files_part = files_part[:files_part.index("[exec]")] + f'[exec]\nmode = "allowlist"\nallow = {json.dumps(allow)}\njit = {json.dumps(jit)}\n'
 grant = (f'version = 1\n[task]\ndescription = "vm/agent"\nagent = "{agent}"\n{files_part}'
          f'[net]\nallow_hosts = ["{host}"]\nallow_private = {json.dumps([host])}\n[env]\npass = {json.dumps(sorted(given))}\n')
 if mode == "--real":
@@ -411,6 +420,16 @@ nameless = [(e["class"], e["proc"]["tgid"]) for e in kernel[first + 1:] if not t
 started = text(kernel[first]["target"]["file"]["path"]) if first < len(kernel) else ""
 check("every event names its program", not nameless and started == "/run/thrianta/thrianta-sandbox", [started, nameless[:10]])
 check("the key is not in the log", len(key) > 8 and key.encode() not in raw)
+refused = sorted({(e["class"], text(e["proc"]["exe"]), text(t["path"]) if (t := e["target"].get("file")) else text(e["target"].get("other", {}).get("detail")))
+                  for e in kernel if e["decision"] == "deny" and e["class"].split(".")[0] in ("proc", "mem")}, key=str)
+print("RESULT note: refused programs and code:", refused)
+if strict:
+    code = [r for r in refused if r[0] == "mem.wx"]
+    check("nothing was refused code in memory, and nobody is told so", not code and "exec.jit" not in run.stderr, [code, run.stderr])
+    made = {(e["proc"]["tgid"], text(e["proc"]["exe"]).rsplit("/", 1)[-1][:4]) for e in kernel if e["class"] == "mem.wx" and e["decision"] == "allow"}
+    if fake:
+        said_node = open(f"{RESULT}/node.txt").read() if os.path.exists(f"{RESULT}/node.txt") else ""
+        check("Claude Code started Node, that started Node, and both could compile", said_node == "42\n" and len(made) == 2 and {n for _, n in made} == {"node"}, [said_node, sorted(made)])
 print("RESULT", len(events), "events:", " ".join(f"{k}={v}" for k, v in sorted(by_class.items())))
 egress = sorted({(text(n["host"]), n["port"], e["decision"]) for e in events if e["class"] == "net.egress" and (n := e["target"]["net"])})
 print("RESULT connections:", egress)
