@@ -171,3 +171,6 @@ Four fixed limits per session, two to three times the most in 16 of our own sess
 
 ## 2026-12-27 The question says how much would be deleted
 The hook counts the files itself and runs nothing: `git clean -n` or a dry run of a tool could start programs named in the project. It counts for at most one second, because macOS can hold a program that opens another app's folder until the person answers, and Claude Code blocks the action if the hook takes too long. The whole home folder is not counted. The log gets the numbers and no names of files.
+
+## 2026-12-27 The hook asks once for each connected server
+At the first use, and again if its settings are others or its name looks like a known one. The settings are read at each use, because a project can change them; the hash leaves out headers and variables that hold secrets. The answer belongs to what was asked, so a change between question and answer is not allowed with it. Changed tool descriptions are not noticed: a hook gets only the name and the input of a tool, and starting the server to ask it is ruled out. That needs a program between agent and server, which fits the guard.

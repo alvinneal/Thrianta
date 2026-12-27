@@ -86,10 +86,6 @@ func (s *session) add(l sessionLine) error {
 	if s.file == "" {
 		return errors.New("no session")
 	}
-	b, err := json.Marshal(l)
-	if err != nil {
-		return err
-	}
 	dir := filepath.Dir(s.file)
 	if err := secureDataDir(dir); err != nil {
 		return err
@@ -97,7 +93,15 @@ func (s *session) add(l sessionLine) error {
 	if _, err := os.Lstat(s.file); err != nil {
 		forgetOld(dir)
 	}
-	f, err := os.OpenFile(s.file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	return appendLine(s.file, l)
+}
+
+func appendLine(file string, l any) error {
+	b, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}

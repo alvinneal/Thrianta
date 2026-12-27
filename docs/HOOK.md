@@ -94,6 +94,23 @@ the model as [TEXTCHECK.md](TEXTCHECK.md) says. Without the program there is no 
 time. A check takes about a second and 800 MB of memory while it runs; several wait for each
 other, and after 20 seconds the hook gives up and says so.
 
+## Connected servers (MCP)
+
+The hook asks once for each server, at its first use, and says what it starts or connects
+to. It asks again if
+
+- **the server is set up in another way** than when you allowed it: another command,
+  address or variable in `~/.claude.json` or the project's `.mcp.json`. So a project cannot
+  put another program behind a name you trust. A new password alone does not count.
+- **its name looks like one you know**, such as `githud` or `git-hub` for `github`.
+
+What you allowed is in `servers.jsonl` in the data folder. Delete the file to be asked anew.
+
+It sees names and settings, not what a server says about its tools. If a server that you
+allowed changes its tools or their descriptions, or its program is replaced in the same
+place, that is not noticed. The settings of plugins, of connectors from claude.ai and of
+`--mcp-config` are not read: for those, only the name counts.
+
 ## What would be lost
 
 If the question is about deleting files, it says how much is there:

@@ -79,6 +79,7 @@ func TestHookLimits(t *testing.T) {
 	older("c", time.Hour)
 	asks(next("c", "Bash", false), "")
 
+	next("z", "mcp__x__get", true) // the first use of a server gives a question
 	for range 3 {
 		quiet("d", "mcp__x__get", 50)
 		older("d", 2*time.Minute)

@@ -68,7 +68,7 @@ S below falls away.
 | 4 | A check before every action | partly | the hook does it, for Claude Code only |
 | 5 | Budgets | partly | memory, processor, processes, disk in the sandbox; the hook pauses after too many actions, for Claude Code only; nothing counts cost |
 | 6 | Logins that expire after use | no | the agent gets the real key |
-| 7 | Exact tool names and versions | partly | servers are pinned by hash and look-alikes are reported; the names of tools are not checked |
+| 7 | Exact tool names and versions | partly | the guard pins servers by hash; the hook asks about new, changed and look-alike servers, for Claude Code only; what a server says about its tools is not checked |
 | 8 | Unchangeable log of all actions | yes, S | the sandbox logs out of reach of the agent, and the hook logs commands, files, web and MCP tools of Claude Code, not its other tools; `watch` and the hook notice dangerous sequences. Without the sandbox, a program that runs as you can rewrite the log |
 
 ## ASI03 Identity and privilege abuse

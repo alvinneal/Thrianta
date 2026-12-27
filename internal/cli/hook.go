@@ -98,6 +98,7 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 			log.Action = actionFailed
 		}
 		s.wentOn(c.ID)
+		a.serverRan(c.Tool, c.Session+" "+c.ID)
 		p, ok := s.open[c.ID]
 		if ok {
 			s.add(sessionLine{ID: c.ID})
@@ -118,6 +119,12 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	l, learned, err := watch.Ask(c.Call, s.memory)
 	skill := event == "PreSkillShellCommand"
 	risky := len(l) > 0
+	var noServers error
+	if w, e := a.newServer(c.Call, c.Session+" "+c.ID); e != nil {
+		noServers = e
+	} else if w != nil {
+		l = append(l, *w)
+	}
 	// A skill cannot ask, and its commands are always the same: they only count.
 	if w, e := s.tooMany(c.Call, c.ID, learned.Outside, !skill); w != nil {
 		l = append(l, *w)
@@ -138,7 +145,13 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 			s.add(sessionLine{ID: c.ID})
 		}
 	}
+	if noServers != nil {
+		because(&log, "no-servers", "the connected server could not be checked")
+	}
 	if len(l) == 0 {
+		if noServers != nil {
+			return event, "Thrianta could not check whether you know this connected server (" + strconv.Quote(noServers.Error()) + ").", nil, log
+		}
 		if err != nil {
 			because(&log, "unclear", "the action could not be understood")
 			return event, unsure, nil, log
@@ -161,8 +174,10 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	if l[0].Preview != "" {
 		text.WriteString("\n" + l[0].Preview)
 	}
-	if err != nil {
-		because(&log, "unclear", "the action could not be understood")
+	if err != nil || noServers != nil {
+		if err != nil {
+			because(&log, "unclear", "the action could not be understood")
+		}
 		text.WriteString("\n- could not be checked completely")
 	}
 	text.WriteString("\nAllow it only if you expected this.")
