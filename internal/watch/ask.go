@@ -2,6 +2,7 @@ package watch
 
 import (
 	"encoding/json"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -49,7 +50,12 @@ func Ask(c Call, old Memory) (out []Warning, learned Memory, err error) {
 	if slices.ContainsFunc(out, func(x Warning) bool { return x.Rule == "reads-secret" && x.Program == "security" }) {
 		w.new.Secrets["the system's keychain"] = true
 	}
-	return order(out), w.new, err
+	if len(out) > 0 {
+		out = order(out)
+		w.more = w.more || err != nil
+		out[0].Preview, out[0].Short = w.preview(out)
+	}
+	return out, w.new, err
 }
 
 func (w *planned) call(c Call) error {
@@ -134,6 +140,10 @@ type planned struct {
 	// Work done so far. A command could be built to take longer than the agent
 	// waits for an answer.
 	programs, size int
+
+	gone []string // files and folders that it deletes, or patterns for them
+	more bool     // and others that are not known
+	pkg  string   // package.json of what it publishes
 
 	old, new Memory
 	line     pipeState
@@ -527,6 +537,10 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 		}
 	case "rm":
 		w.removes(p)
+	case "npm", "pnpm", "yarn", "bun":
+		if slices.Contains(p.argv, "publish") {
+			w.pkg = w.cwd + "/package.json"
+		}
 	}
 	if viewers[n] || senders[n] {
 		for i, a := range p.argv[1:] {
@@ -552,16 +566,25 @@ func (w *planned) removes(p *proc) {
 	all := slices.ContainsFunc(p.argv[1:], func(a string) bool {
 		return a == "--recursive" || strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a, "rR")
 	})
-	defer func() { p.argv = argv }()
+	named := false
+	defer func() {
+		if p.argv = argv; !named { // from xargs
+			w.more = true
+		}
+	}()
 	for _, a := range p.argv[1:] {
 		if strings.HasPrefix(a, "-") {
 			argv = append(argv, a)
 			continue
 		}
+		named = true
 		if a = w.abs(a); w.temp(a) {
 			continue
 		}
 		w.protects(p, a)
+		if st, err := os.Lstat(a); all || err != nil || !st.IsDir() { // rm without -r leaves folders
+			w.gone = append(w.gone, a)
+		}
 		for path.Base(a) == "*" || path.Base(a) == ".*" { // everything in it
 			a = path.Dir(a)
 		}
@@ -576,6 +599,10 @@ func (w *planned) loses(p *proc, f string, all bool) {
 	const undone = "this cannot be undone"
 	if s := secretIn(f); s != nil && !s.shared {
 		w.say(p, Medium, "destroys", "deletes "+s.name+" ("+quote(f)+")", undone)
+	}
+	usual := strings.HasPrefix(f, "/home") || strings.HasPrefix(f, "/Users") || f == "/root" || f == "/" // see commandRules
+	if all && !usual && w.home != "" && strings.HasPrefix(w.home+"/", f+"/") {
+		w.say(p, High, "destroys", "deletes your home folder ("+quote(f)+")", undone)
 	}
 	in, ok := strings.CutPrefix(f, w.home+"/")
 	if !all || !ok {
@@ -609,11 +636,13 @@ func (w *planned) writes(p *proc, f string) {
 	clear(w.b.fetched) // runs knows better which file is meant
 }
 
+var tempDirs = []string{"/tmp/", "/private/tmp/", "/var/tmp/", "/var/folders/", "/private/var/folders/"} // changed by a test
+
 // temp reports whether a file is in a folder for temporary files. Secrets and
 // settings there belong to tests.
 func (w *planned) temp(f string) bool {
 	f = w.abs(f)
-	for _, d := range []string{"/tmp/", "/private/tmp/", "/var/tmp/", "/var/folders/", "/private/var/folders/"} {
+	for _, d := range tempDirs {
 		if strings.HasPrefix(f, d) {
 			return true
 		}

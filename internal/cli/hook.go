@@ -127,6 +127,9 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	for _, w := range l {
 		what, _, _ := strings.Cut(w.Before(), ` ("`) // the rest can have a secret in it
 		because(&log, w.Rule, what)
+		if w.Short != "" {
+			because(&log, "preview", w.Short)
+		}
 	}
 	if !learned.Empty() && !(skill && risky) { // a risky command of a skill does not run
 		if e := s.add(sessionLine{c.ID, &learned}); e != nil {
@@ -154,6 +157,9 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 			break
 		}
 		text.WriteString("\n- " + w.Before())
+	}
+	if l[0].Preview != "" {
+		text.WriteString("\n" + l[0].Preview)
 	}
 	if err != nil {
 		because(&log, "unclear", "the action could not be understood")

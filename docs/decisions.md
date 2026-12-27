@@ -168,3 +168,6 @@ Counting the OWASP guidelines showed that it was silent about `rm -rf ~/Document
 
 ## 2026-12-27 The hook asks when an agent does too much
 Four fixed limits per session, two to three times the most in 16 of our own sessions. It asks and does not refuse, because a big task can be wanted. The counts are lines in a file beside the memory of the session, not in it, because the memory is read completely each time. Counting uses the last 64 KB of that file. The commands of a skill count but are never refused by a limit: nobody can be asked there, and their number is fixed.
+
+## 2026-12-27 The question says how much would be deleted
+The hook counts the files itself and runs nothing: `git clean -n` or a dry run of a tool could start programs named in the project. It counts for at most one second, because macOS can hold a program that opens another app's folder until the person answers, and Claude Code blocks the action if the hook takes too long. The whole home folder is not counted. The log gets the numbers and no names of files.

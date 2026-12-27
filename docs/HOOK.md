@@ -94,6 +94,20 @@ the model as [TEXTCHECK.md](TEXTCHECK.md) says. Without the program there is no 
 time. A check takes about a second and 800 MB of memory while it runs; several wait for each
 other, and after 20 seconds the hook gives up and says so.
 
+## What would be lost
+
+If the question is about deleting files, it says how much is there:
+
+    Thrianta paused this action, because it
+    - deletes a folder in your home folder ("/Users/you/Documents/thesis"): this cannot be undone
+    It would delete 1,204 files, 3.2 GB. The newest is "chapter4.tex", changed 2026-12-26 22:10.
+    Allow it only if you expected this.
+
+"At least" means that there can be more: a folder could not be read, counting took longer
+than a second, or a part of the command is not known before it runs. Without this line,
+nothing was found, or it is the whole home folder. If a package is published from its own
+folder with `npm`, `pnpm`, `yarn` or `bun`, the question has its name and version.
+
 ## When it is too much
 
 An agent that is stuck or out of control does many things, or the same thing again and
@@ -162,7 +176,7 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 - `git push` to another repository, posts through `gh`, and what an MCP tool does with
   harmless-looking input are not covered, also after a secret was read.
 - `git reset --hard`, `git clean`, moving a folder away, and deleting a single file or a
-  folder deep inside another give no question. It also does not say how much would be lost.
+  folder deep inside another give no question.
 - Publishing with a script (`npm run deploy`) or through `npx`, and clicks in a browser.
 - An MCP server chooses the names of its tools, so a malicious one can hide what they do.
 - What an agent writes to its own memory gives no question.

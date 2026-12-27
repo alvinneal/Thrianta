@@ -63,7 +63,7 @@ S below falls away.
 | # | Guideline | Mark | Why |
 |---|---|---|---|
 | 1 | Least privilege for each tool | partly | for each sandbox and each server, not for each tool |
-| 2 | Confirm harmful actions, with a preview | partly | the hook asks before deleting, publishing, sending, paying and `sudo`; there is no preview, and only Claude Code is covered |
+| 2 | Confirm harmful actions, with a preview | partly | the hook asks before deleting, publishing, sending, paying and `sudo`, and says how many files would be lost or which package is published; only Claude Code is covered |
 | 3 | Sandbox, and a list of allowed hosts | yes, S | files, programs and hosts are limited by the kernel and a proxy |
 | 4 | A check before every action | partly | the hook does it, for Claude Code only |
 | 5 | Budgets | partly | memory, processor, processes, disk in the sandbox; the hook pauses after too many actions, for Claude Code only; nothing counts cost |

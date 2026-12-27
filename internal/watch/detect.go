@@ -21,10 +21,13 @@ type Warning struct {
 	What    string `json:"what"`
 	Why     string `json:"why"`
 	Program string `json:"program,omitempty"`
-	PID     uint32 `json:"pid,omitempty"`
-	Sandbox string `json:"sandbox_id"`
-	Event   uint64 `json:"event"` // seq in the log
-	TimeNS  uint64 `json:"ts_ns"`
+	// What it would do exactly, of the first warning of an action. Short has no
+	// names of files.
+	Preview, Short string `json:"-"`
+	PID            uint32 `json:"pid,omitempty"`
+	Sandbox        string `json:"sandbox_id"`
+	Event          uint64 `json:"event"` // seq in the log
+	TimeNS         uint64 `json:"ts_ns"`
 }
 
 // All limits are per sandbox. An agent can fill them on purpose, which is why

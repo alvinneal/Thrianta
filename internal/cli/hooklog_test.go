@@ -99,3 +99,22 @@ func TestHookLog(t *testing.T) {
 		t.Error(out)
 	}
 }
+
+func TestHookPreview(t *testing.T) {
+	dir, err := os.Getwd()
+	if err != nil || strings.Contains(dir, "/tmp/") || strings.Contains(dir, "/var/folders/") || filepath.Separator != '/' {
+		t.Skip("temporary folders give no question")
+	}
+	// The hook only looks.
+	data, home := t.TempDir(), filepath.Dir(dir)
+	var out bytes.Buffer
+	a := New(&out, &out, map[string]string{"HOME": home, "THRIANTA_HOME": data})
+	b, _ := json.Marshal(map[string]any{"session_id": "s", "tool_use_id": "1", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/", "tool_input": map[string]string{"command": "rm -rf ~/" + filepath.Base(dir)}})
+	a.In = bytes.NewReader(b)
+	if a.Run([]string{"hook"}) != 0 || !strings.Contains(out.String(), `"ask"`) || !strings.Contains(out.String(), "\\nIt would delete ") {
+		t.Error(out.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(data, actionsFile)); !bytes.Contains(b, []byte("preview: would delete ")) || bytes.Contains(b, []byte("newest")) {
+		t.Errorf("%s", b)
+	}
+}
