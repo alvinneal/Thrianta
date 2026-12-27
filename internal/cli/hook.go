@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/alvinneal/Thrianta/internal/contracts"
 	"github.com/alvinneal/Thrianta/internal/watch"
 )
 
@@ -36,14 +37,25 @@ func (a *App) cmdHook(args []string) error {
 	if in == nil {
 		in = os.Stdin
 	}
-	event, why, reply := a.judge(in)
+	event, why, reply, log := a.judge(in)
+	log.Decision = contracts.DecisionNone
 	if why != "" {
 		decision := "ask"
 		if event == "PreSkillShellCommand" { // nobody can be asked there
 			decision = "deny"
 		}
+		log.Decision = contracts.Decision(decision)
 		reply = map[string]any{"hookSpecificOutput": map[string]string{
 			"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why}}
+	}
+	if note := a.record(log); note != "" {
+		if reply == nil {
+			reply = map[string]any{}
+		}
+		if old, ok := reply["systemMessage"]; ok {
+			note = fmt.Sprint(old, "\n", note)
+		}
+		reply["systemMessage"] = note
 	}
 	if reply == nil {
 		return nil
@@ -57,14 +69,15 @@ func (a *App) cmdHook(args []string) error {
 }
 
 // judge returns why a person should be asked before an action, or what to say
-// after it.
-func (a *App) judge(in io.Reader) (event, why string, after any) {
+// after it. log is what the log says about it.
+func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log contracts.Event) {
 	const unsure = "Thrianta could not check this action, so look at it yourself before you allow it."
 	defer func() {
 		if recover() != nil {
 			why = unsure
 		}
 	}()
+	log.Action = actionPlan
 	b, err := io.ReadAll(io.LimitReader(in, maxCall+1))
 	var c struct {
 		watch.Call
@@ -75,11 +88,15 @@ func (a *App) judge(in io.Reader) (event, why string, after any) {
 		Error   json.RawMessage `json:"error"` // of a failed action
 	}
 	if err != nil || len(b) > maxCall || json.Unmarshal(b, &c) != nil || c.Tool == "" {
-		return "", unsure, nil
+		return "", unsure, nil, log
 	}
 	event = c.Event
+	describe(&log, c.Call, c.Session, c.ID)
 	s, noMemory := a.openSession(c.Session)
 	if event == "PostToolUse" || event == "PostToolUseFailure" { // it ran, so it was allowed
+		if log.Action = actionRan; event == "PostToolUseFailure" {
+			log.Action = actionFailed
+		}
 		p, ok := s.open[c.ID]
 		if ok {
 			s.add(sessionLine{ID: c.ID})
@@ -87,12 +104,21 @@ func (a *App) judge(in io.Reader) (event, why string, after any) {
 		if p.Outside {
 			after = a.checkRead(event, c.Tool, c.Result, c.Error)
 		}
-		return event, "", after
+		if after["hookSpecificOutput"] != nil {
+			because(&log, "gives-orders", "a text from outside seems to give orders to the agent")
+		} else if after != nil {
+			because(&log, "not-checked", "a text from outside could not be checked completely")
+		}
+		return event, "", after, log
 	}
 	if c.Home = a.Env["HOME"]; c.Home == "" {
 		c.Home, _ = os.UserHomeDir()
 	}
 	l, learned, err := watch.Ask(c.Call, s.memory)
+	for _, w := range l {
+		what, _, _ := strings.Cut(w.Before(), ` ("`) // the rest can have a secret in it
+		because(&log, w.Rule, what)
+	}
 	skill := event == "PreSkillShellCommand"
 	if !learned.Empty() && !(skill && len(l) > 0) { // a risky command of a skill does not run
 		if e := s.add(sessionLine{c.ID, &learned}); e != nil {
@@ -103,12 +129,14 @@ func (a *App) judge(in io.Reader) (event, why string, after any) {
 	}
 	if len(l) == 0 {
 		if err != nil {
-			return event, unsure, nil
+			because(&log, "unclear", "the action could not be understood")
+			return event, unsure, nil, log
 		}
 		if noMemory != nil {
-			return event, "Thrianta could not read or write what it remembers about this session (" + strconv.Quote(noMemory.Error()) + "), so it may miss a danger that comes from an earlier step.", nil
+			because(&log, "no-memory", "the memory of the session could not be used")
+			return event, "Thrianta could not read or write what it remembers about this session (" + strconv.Quote(noMemory.Error()) + "), so it may miss a danger that comes from an earlier step.", nil, log
 		}
-		return event, "", nil
+		return event, "", nil, log
 	}
 	var text strings.Builder
 	text.WriteString("Thrianta paused this action, because it")
@@ -120,7 +148,7 @@ func (a *App) judge(in io.Reader) (event, why string, after any) {
 		text.WriteString("\n- " + w.Before())
 	}
 	text.WriteString("\nAllow it only if you expected this.")
-	return event, text.String(), nil
+	return event, text.String(), nil, log
 }
 
 func (a *App) hookSettings() error {

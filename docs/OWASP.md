@@ -30,7 +30,7 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | Risk | Yes | Partly | No | "Yes" needed |
 |---|---|---|---|---|
 | ASI01 Agent goal hijack | 0 | 6 | 1 | 5 of 7 |
-| ASI02 Tool misuse | 1 | 6 | 1 | 6 of 8 |
+| ASI02 Tool misuse | 2 | 5 | 1 | 6 of 8 |
 | ASI03 Identity and privilege abuse | 1 | 4 | 3 | 6 of 8 |
 | ASI04 Supply chain | 5 | 3 | 1 | 6 of 9 |
 | ASI05 Unexpected code execution | 2 | 5 | 0 | 5 of 7 |
@@ -39,7 +39,7 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | ASI08 Cascading failures | 3 | 5 | 2 | 7 of 10 |
 | ASI09 Misplaced trust in the agent | 0 | 8 | 1 | 6 of 9 |
 | ASI10 Rogue agents | 2 | 4 | 1 | 5 of 7 |
-| **Together** | **14** | **45** | **23** | |
+| **Together** | **15** | **44** | **23** | |
 
 On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
 S below falls away.
@@ -54,7 +54,7 @@ S below falls away.
 | 4 | Compare actions with the task | no | nothing knows what the task is |
 | 5 | Signed "intent capsule" | – | for people who build agents |
 | 6 | Clean connected data sources | partly | as 1; pictures and PDF files are not read |
-| 7 | Log, and notice deviations | partly | the sandbox logs; there is no picture of normal behaviour |
+| 7 | Log, and notice deviations | partly | the sandbox and the hook log; there is no picture of normal behaviour |
 | 8 | Regular attack tests | partly | 90 written attacks, tried once |
 | 9 | Insider threat programme | – | for companies |
 
@@ -69,7 +69,7 @@ S below falls away.
 | 5 | Budgets | partly | memory, processor, processes, disk; not cost or number of actions |
 | 6 | Logins that expire after use | no | the agent gets the real key |
 | 7 | Exact tool names and versions | partly | servers are pinned by hash and look-alikes are reported; the names of tools are not checked |
-| 8 | Unchangeable log of all actions | partly | the sandbox has one; the hook keeps no log of what it asked |
+| 8 | Unchangeable log of all actions | yes, S | the sandbox logs out of reach of the agent, and the hook logs commands, files, web and MCP tools of Claude Code, not its other tools; `watch` and the hook notice dangerous sequences. Without the sandbox, a program that runs as you can rewrite the log |
 
 ## ASI03 Identity and privilege abuse
 
@@ -152,7 +152,7 @@ S below falls away.
 | 7 | Limits on the damage | yes, S | memory, processor, processes and disk |
 | 8 | Notice slow changes in behaviour | no | |
 | 9 | Replay past actions as a test | no | |
-| 10 | Log that shows tampering | partly | chained, but not signed; the hook keeps none |
+| 10 | Log that shows tampering | partly | chained, but not signed; the hook keeps one, too |
 
 ## ASI09 Misplaced trust in the agent
 
@@ -184,7 +184,6 @@ S below falls away.
 
 | Work | Helps | Whose |
 |---|---|---|
-| A signed log of what the hook asked and what was answered | ASI01, 02, 08, 09, 10 | agent side |
 | Questions, approval of changes and a signed log in the sandbox | ASI02, 05, 08, 09, 10 | Alvin, phases 3 and 5 |
 | Pause after too many or too odd actions | ASI02, 08, 10 | both |
 | Check what is written to memory, and keep earlier versions | ASI04, 06 | agent side |

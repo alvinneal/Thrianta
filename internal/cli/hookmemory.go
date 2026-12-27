@@ -39,12 +39,7 @@ func (a *App) openSession(id string) (*session, error) {
 	if id == "" {
 		return s, errors.New("no session")
 	}
-	// Claude Code can be started in the home folder. The check that the data dir
-	// is outside the project would fail there.
-	old := a.Cwd
-	a.Cwd = ""
-	d, err := a.DataDir()
-	a.Cwd = old
+	d, err := a.hookDir()
 	if err != nil {
 		return s, err
 	}
@@ -77,6 +72,14 @@ func (a *App) openSession(id string) (*session, error) {
 		}
 	}
 	return s, nil
+}
+
+// hookDir is the data dir. Claude Code can be started in the home folder, where
+// the check that the data dir is outside the project would fail.
+func (a *App) hookDir() (string, error) {
+	defer func(old string) { a.Cwd = old }(a.Cwd)
+	a.Cwd = ""
+	return a.DataDir()
 }
 
 func (s *session) add(l sessionLine) error {

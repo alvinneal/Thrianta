@@ -2,7 +2,7 @@
   "$id": "https://github.com/alvinneal/Thrianta/schema/audit-record.v1.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "One line of audit.jsonl: an append-only, SHA-256 hash-chained record. hash = sha256 of the canonical JSON of the record with hash empty; prev_hash links to the previous record.",
+  "description": "One line of audit.jsonl or actions.jsonl: an append-only, SHA-256 hash-chained record. hash = sha256 of the canonical JSON of the record with hash empty; prev_hash links to the previous record.",
   "properties": {
     "actor": {
       "description": "Who caused the record: user@host, or a component.",
@@ -30,7 +30,7 @@
       "type": "string"
     },
     "type": {
-      "description": "Record type: scan.started, scan.finished, scan.failed, inventory.change, inventory.annotate, manual.add, manual.edit, manual.remove.",
+      "description": "Record type: scan.started, scan.finished, scan.failed, inventory.change, inventory.annotate, manual.add, manual.edit, manual.remove; in actions.jsonl hook.action (the payload is an event), log.restarted, log.continued.",
       "type": "string"
     },
     "v": {

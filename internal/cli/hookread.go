@@ -31,7 +31,7 @@ const (
 // checkRead looks for orders to the agent in what an action returned. It warns
 // the person and the agent, and stops nothing: the model is wrong too often for
 // that. nil means that there is nothing to say.
-func (a *App) checkRead(event, tool string, result ...json.RawMessage) any {
+func (a *App) checkRead(event, tool string, result ...json.RawMessage) map[string]any {
 	program := a.TextCheck
 	if program == "" {
 		var err error

@@ -68,6 +68,7 @@ Usage:
   thrianta audit verify [--json]
   thrianta watch [FILE] [--json]        warn about risky actions in a sandbox's event log (default: standard input)
   thrianta hook [--settings]            for Claude Code: ask before a risky action (--settings prints how to set it up)
+  thrianta actions [--all] [--json]     what the hook asked about and what happened then; checks that its log was not changed
   thrianta schema [<name>] [--json]     data contracts: field table, or JSON Schema with --json
 
 Global flags (accepted by every command):
@@ -126,6 +127,8 @@ func (a *App) dispatch(args []string) error {
 		return a.cmdWatch(rest)
 	case "hook":
 		return a.cmdHook(rest)
+	case "actions":
+		return a.cmdActions(rest)
 	case "schema":
 		return a.cmdSchema(rest)
 	case "audit":

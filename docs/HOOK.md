@@ -94,6 +94,32 @@ the model as [TEXTCHECK.md](TEXTCHECK.md) says. Without the program there is no 
 time. A check takes about a second and 800 MB of memory while it runs; several wait for each
 other, and after 20 seconds the hook gives up and says so.
 
+## What it writes down
+
+Every action that the hook sees is in a log on this computer, `actions.jsonl` in
+Thrianta's data folder: one line before it, with what the hook said, and one after it,
+if it ran.
+
+    thrianta actions          # questions and warnings, and what happened then
+    thrianta actions --all    # every action the hook sees
+
+    TIME          ASKED  RESULT   ACTION                             WHY
+    Dec 27 15:13  yes    not run  Bash: cat ~/.ssh/trial-missing.key reads-secret: reads an SSH private key
+
+- **Not seen**: tools that `hook --settings` does not list, such as searching for file
+  names and starting a subagent. What the subagent itself does is seen.
+- **Not in it**: what files and messages contain, results, the input of MCP tools, and what
+  is searched for. Passwords and keys in commands are replaced by `<redacted>`. That is
+  pattern matching, so an unusual one can be missed.
+- **Changes are noticed.** Each line has the hash of the one before, and a second file has
+  the length and the last hash. If the end was changed, you are told at the next action, the
+  old log is kept, and a new one begins. `thrianta actions` checks every line.
+- **It is not a proof against somebody who tries.** A program that runs as you can write
+  both files anew, or delete both. The hook asks before a command does that, but does not
+  see what a script does. Only the log of the sandbox is out of the agent's reach.
+- If the log cannot be written, the action goes on, and you are told each time.
+- It stays until you delete it. After 32 MB, about 50,000 actions, a new file begins.
+
 ## How it works
 
 `internal/watch/shell.go` reads the command as a shell would: quotes, variables with a

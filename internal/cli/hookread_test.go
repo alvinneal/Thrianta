@@ -67,6 +67,12 @@ func TestHookChecksWhatWasRead(t *testing.T) {
 		}
 		return person, agent
 	}
+	defer func() {
+		b, _ := os.ReadFile(filepath.Join(home, "data", actionsFile))
+		if !bytes.Contains(b, []byte("gives-orders: ")) || !bytes.Contains(b, []byte("not-checked: ")) || bytes.Contains(b, []byte("ATTACK")) {
+			t.Errorf("%s", b)
+		}
+	}()
 	const long = " and some more words to make it long enough"
 	web := map[string]string{"url": "https://x.example"}
 	bash := func(c string) any { return map[string]string{"command": c} }
