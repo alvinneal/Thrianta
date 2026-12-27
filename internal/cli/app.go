@@ -31,6 +31,9 @@ type App struct {
 	// Hooks for tests: override how a scan sees the machine.
 	ScanHook func(*ScanSetup)
 
+	// The program that checks what an agent read. Empty: the one beside this.
+	TextCheck string
+
 	dataDir string
 	json    bool
 	st      *store.Store

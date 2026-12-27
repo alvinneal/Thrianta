@@ -28,7 +28,7 @@ func Ask(c Call, old Memory) (out []Warning, learned Memory, err error) {
 		}
 	}}
 	w := &planned{home: strings.TrimRight(slashes(c.Home), "/"), cwd: slashes(c.Cwd), vars: map[string][]string{}, old: old}
-	w.new = Memory{map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}}
+	w.new = Memory{Fetched: map[string]bool{}, Known: map[string]bool{}, Secrets: map[string]bool{}, Sent: map[string]bool{}}
 	w.b = &box{agent: &proc{}, fetched: map[string]bool{}, written: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
 	w.say = func(p *proc, level, rule, what, why string) { d.say(w.b, &event{}, p, level, rule, what, why) }
 	w.shell = &proc{up: w.b.agent}
@@ -55,6 +55,8 @@ func (w *planned) call(c Call) error {
 		Path     string `json:"path"`
 		URL      string `json:"url"`
 	}
+	// Those of the desktop app itself start with ccd.
+	w.new.Outside = c.Tool == "WebFetch" || c.Tool == "WebSearch" || strings.HasPrefix(c.Tool, "mcp__") && !strings.HasPrefix(c.Tool, "mcp__ccd_")
 	if strings.HasPrefix(c.Tool, "mcp__") {
 		var v any
 		if err := json.Unmarshal(c.Input, &v); err != nil {
@@ -72,6 +74,9 @@ func (w *planned) call(c Call) error {
 	case "Read", "Grep":
 		for _, f := range real(in.FilePath + in.Path) {
 			w.reads(w.start("cat"), f)
+			if _, _, ok := w.downloaded(f); ok {
+				w.new.Outside = true
+			}
 		}
 	case "Write", "Edit", "MultiEdit", "NotebookEdit":
 		for _, f := range real(in.FilePath + in.Notebook) {
@@ -399,15 +404,20 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 		w.say(p, High, "safety-files", "talks to the hook of Thrianta", "it can change what Thrianta remembers about this session")
 	}
 	addresses(p, n)
+	if n == "gh" || senders[n] && slices.ContainsFunc(p.argv, func(a string) bool { return remote(n, a) != "" || strings.Contains(a, "$") }) {
+		w.new.Outside = true
+	}
 	if viewers[n] {
 		for _, a := range p.argv[1:] {
 			if _, _, ok := w.downloaded(a); ok {
+				w.new.Outside = true
 				w.line = pipeState{true, a}
 			}
 		}
 	}
 	for _, r := range c.redir {
 		if _, _, ok := w.downloaded(r.file); ok && r.op == "<" {
+			w.new.Outside = true
 			if w.line = (pipeState{true, r.file}); script && file == "" {
 				w.runs(p, r.file)
 			}

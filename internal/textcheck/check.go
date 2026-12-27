@@ -58,6 +58,7 @@ func (f Finding) String() string {
 
 // Checker holds the loaded model.
 type Checker struct {
+	lock    *os.File // open as long as the model is used
 	tok     *tokenizer
 	session *session
 }
@@ -70,7 +71,14 @@ func Load(dir string) (*Checker, error) {
 	if runtime.GOOS == "darwin" {
 		library = filepath.Join(dir, "libonnxruntime.dylib")
 	}
-	library, err := filepath.EvalSymlinks(library)
+	lock, err := os.Open(filepath.Join(dir, "model.onnx"))
+	if err != nil {
+		return nil, fmt.Errorf("the model is not installed, see docs/TEXTCHECK.md: %w", err)
+	}
+	if err := alone(lock); err != nil {
+		return nil, err
+	}
+	library, err = filepath.EvalSymlinks(library)
 	if err != nil {
 		return nil, fmt.Errorf("the model is not installed, see docs/TEXTCHECK.md: %w", err)
 	}
@@ -81,7 +89,7 @@ func Load(dir string) (*Checker, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Checker{}
+	c := &Checker{lock: lock}
 	if c.tok, err = newTokenizer(words); err != nil {
 		return nil, err
 	}

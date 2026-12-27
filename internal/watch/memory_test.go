@@ -194,3 +194,33 @@ func TestTemporaryFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestOutside(t *testing.T) {
+	old := Memory{Fetched: map[string]bool{"/p/i": true}}
+	for _, x := range []struct {
+		tool, key, value string
+		want             bool
+	}{
+		{"WebFetch", "url", "https://x.example", true},
+		{"WebSearch", "query", "x", true},
+		{"mcp__mail__read", "id", "1", true},
+		{"mcp__ccd_turn__update_plan", "x", "1", false},
+		{"Bash", "command", "curl -s https://x.example | jq .a", true},
+		{"Bash", "command", "curl x.example", true},
+		{"Bash", "command", "curl $URL", true},
+		{"Bash", "command", `echo "$(curl https://x.example)"`, true},
+		{"Bash", "command", "cd /q && gh issue view 3", true},
+		{"Bash", "command", "cat i", true},
+		{"Bash", "command", "head < i", true},
+		{"Bash", "command", "curl -s http://localhost:3000", false},
+		{"Bash", "command", "cat j; npm test", false},
+		{"Read", "file_path", "/p/i", true},
+		{"Read", "file_path", "/p/j", false},
+		{"Write", "file_path", "/p/i", false},
+	} {
+		b, _ := json.Marshal(map[string]string{x.key: x.value})
+		if _, m, err := Ask(Call{Tool: x.tool, Input: b, Cwd: "/p", Home: home}, old); err != nil || m.Outside != x.want {
+			t.Errorf("%s %s: %v %v", x.tool, x.value, m.Outside, err)
+		}
+	}
+}

@@ -36,16 +36,19 @@ func (a *App) cmdHook(args []string) error {
 	if in == nil {
 		in = os.Stdin
 	}
-	event, why := a.judge(in)
-	if why == "" {
+	event, why, reply := a.judge(in)
+	if why != "" {
+		decision := "ask"
+		if event == "PreSkillShellCommand" { // nobody can be asked there
+			decision = "deny"
+		}
+		reply = map[string]any{"hookSpecificOutput": map[string]string{
+			"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why}}
+	}
+	if reply == nil {
 		return nil
 	}
-	decision := "ask"
-	if event == "PreSkillShellCommand" { // nobody can be asked there
-		decision = "deny"
-	}
-	b, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
-		"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why}})
+	b, err := json.Marshal(reply)
 	if err != nil {
 		return err
 	}
@@ -53,7 +56,9 @@ func (a *App) cmdHook(args []string) error {
 	return nil
 }
 
-func (a *App) judge(in io.Reader) (event, why string) {
+// judge returns why a person should be asked before an action, or what to say
+// after it.
+func (a *App) judge(in io.Reader) (event, why string, after any) {
 	const unsure = "Thrianta could not check this action, so look at it yourself before you allow it."
 	defer func() {
 		if recover() != nil {
@@ -63,20 +68,26 @@ func (a *App) judge(in io.Reader) (event, why string) {
 	b, err := io.ReadAll(io.LimitReader(in, maxCall+1))
 	var c struct {
 		watch.Call
-		Event   string `json:"hook_event_name"`
-		Session string `json:"session_id"`
-		ID      string `json:"tool_use_id"`
+		Event   string          `json:"hook_event_name"`
+		Session string          `json:"session_id"`
+		ID      string          `json:"tool_use_id"`
+		Result  json.RawMessage `json:"tool_response"`
+		Error   json.RawMessage `json:"error"` // of a failed action
 	}
 	if err != nil || len(b) > maxCall || json.Unmarshal(b, &c) != nil || c.Tool == "" {
-		return "", unsure
+		return "", unsure, nil
 	}
 	event = c.Event
 	s, noMemory := a.openSession(c.Session)
 	if event == "PostToolUse" || event == "PostToolUseFailure" { // it ran, so it was allowed
-		if _, ok := s.open[c.ID]; ok {
+		p, ok := s.open[c.ID]
+		if ok {
 			s.add(sessionLine{ID: c.ID})
 		}
-		return event, ""
+		if p.Outside {
+			after = a.checkRead(event, c.Tool, c.Result, c.Error)
+		}
+		return event, "", after
 	}
 	if c.Home = a.Env["HOME"]; c.Home == "" {
 		c.Home, _ = os.UserHomeDir()
@@ -92,12 +103,12 @@ func (a *App) judge(in io.Reader) (event, why string) {
 	}
 	if len(l) == 0 {
 		if err != nil {
-			return event, unsure
+			return event, unsure, nil
 		}
 		if noMemory != nil {
-			return event, "Thrianta could not read or write what it remembers about this session (" + strconv.Quote(noMemory.Error()) + "), so it may miss a danger that comes from an earlier step."
+			return event, "Thrianta could not read or write what it remembers about this session (" + strconv.Quote(noMemory.Error()) + "), so it may miss a danger that comes from an earlier step.", nil
 		}
-		return event, ""
+		return event, "", nil
 	}
 	var text strings.Builder
 	text.WriteString("Thrianta paused this action, because it")
@@ -109,7 +120,7 @@ func (a *App) judge(in io.Reader) (event, why string) {
 		text.WriteString("\n- " + w.Before())
 	}
 	text.WriteString("\nAllow it only if you expected this.")
-	return event, text.String()
+	return event, text.String(), nil
 }
 
 func (a *App) hookSettings() error {
@@ -118,17 +129,20 @@ func (a *App) hookSettings() error {
 		return err
 	}
 	type object = map[string]any
-	hook := func(matcher string) []object {
-		return []object{{"matcher": matcher, "hooks": []object{{"type": "command", "command": exe, "args": []string{"hook"}, "timeout": 10, "onFailure": "block"}}}}
+	hook := func(matcher string, seconds int) []object {
+		return []object{{"matcher": matcher, "hooks": []object{{"type": "command", "command": exe, "args": []string{"hook"}, "timeout": seconds, "onFailure": "block"}}}}
 	}
-	const tools = "Bash|Monitor|Read|Grep|Write|Edit|NotebookEdit|WebFetch|mcp__.*"
+	const tools = "Bash|Monitor|Read|Grep|Write|Edit|NotebookEdit|WebFetch|WebSearch|mcp__.*"
+	if _, err := textCheckProgram(); err != nil {
+		fmt.Fprintln(a.Err, "Note: thrianta-textcheck is not beside this program, so what the agent reads is not checked. See docs/TEXTCHECK.md.")
+	}
 	e := json.NewEncoder(a.Out)
 	e.SetIndent("", "  ")
 	e.SetEscapeHTML(false)
 	return e.Encode(object{"hooks": object{
-		"PreToolUse":           hook(tools),
-		"PostToolUse":          hook(tools), // only to remember that it ran
-		"PostToolUseFailure":   hook(tools),
-		"PreSkillShellCommand": hook("Bash"),
+		"PreToolUse":           hook(tools, 10),
+		"PostToolUse":          hook(tools, 30), // remembers that it ran, and checks what it returned
+		"PostToolUseFailure":   hook(tools, 30),
+		"PreSkillShellCommand": hook("Bash", 10),
 	}})
 }

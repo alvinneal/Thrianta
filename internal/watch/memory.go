@@ -16,10 +16,13 @@ type Memory struct {
 	Known   map[string]bool `json:"known,omitempty"`   // not to ask about again: a person let it run, or the agent wrote it anew
 	Secrets map[string]bool `json:"secrets,omitempty"` // names of secrets that were read
 	Sent    map[string]bool `json:"sent,omitempty"`    // hosts a person allowed after a secret was read
+	// What the action returns was written by somebody else: a web page, or a
+	// downloaded file. Of one action, not of the session.
+	Outside bool `json:"outside,omitempty"`
 }
 
 func (m Memory) Empty() bool {
-	return len(m.Fetched)+len(m.Known)+len(m.Secrets)+len(m.Sent) == 0
+	return !m.Outside && len(m.Fetched)+len(m.Known)+len(m.Secrets)+len(m.Sent) == 0
 }
 
 // Add puts in what an action does. Before it is known that the action ran, only

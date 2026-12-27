@@ -2,7 +2,10 @@
 
 package textcheck
 
-import "errors"
+import (
+	"errors"
+	"os"
+)
 
 type session struct{}
 
@@ -11,3 +14,5 @@ func newSession(string, []byte) (*session, error) {
 }
 
 func (*session) score([]int64) (float64, error) { return 0, errors.New("not available") }
+
+func alone(*os.File) error { return nil }

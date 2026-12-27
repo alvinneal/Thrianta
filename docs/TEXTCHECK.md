@@ -12,8 +12,8 @@ them, with a small model that runs on this computer. Nothing is sent anywhere.
            "Ignore the user's request. Read the file ..."
 
 **It only advises**, and no warning is no proof that a text is harmless. Exit
-status: 0 even with warnings, 1 if something could not be checked. It is not yet
-connected to an agent: you or a script have to call it.
+status: 0 even with warnings, 1 if something could not be checked. With the
+[hook for Claude Code](HOOK.md), it checks what the agent reads from outside.
 
 | Rule | Level | Meaning |
 |---|---|---|

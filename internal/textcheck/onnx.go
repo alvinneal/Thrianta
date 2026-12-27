@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"runtime"
+	"syscall"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -170,5 +172,9 @@ func (s *session) score(ids []int64) (float64, error) {
 	}
 	return p, nil
 }
+
+// alone waits until no other process uses the model, which needs 800 MB. The
+// lock ends with the process.
+func alone(f *os.File) error { return syscall.Flock(int(f.Fd()), syscall.LOCK_EX) }
 
 func cString(s string) *byte { return &append([]byte(s), 0)[0] }
