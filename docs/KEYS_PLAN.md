@@ -1,6 +1,7 @@
 # Plan: keep real keys away from the agent
 
-Status: proposal of 2026-12-28, for Alvin and Khera. Nothing is built yet. Delete this
+Status: proposal of 2026-12-28, for Alvin and Kartik. Step 1, the trial, worked; nothing is
+built in the product yet. Delete this
 file when it is done, and keep what was decided in `decisions.md`.
 
 ## The problem
@@ -55,10 +56,35 @@ For them the model login stays in the sandbox for now. The other keys are still 
    refused, and the log says so.
 6. The log has the name of the key, the host, method and path. Never a value (SEC-12).
 7. If anything is unclear, refuse. Never fall back to passing the real key.
-8. `pass` refuses names that look like keys, unless the user adds an explicit exception.
+8. A host that has a key is **not also in `allow_hosts`**. Otherwise a tricked agent could
+   go there directly with the key of an attacker, and put the data in the attacker's account.
+9. `pass` refuses names that look like keys, unless the user adds an explicit exception.
 
 Real keys are typed into a hidden prompt (`thrianta-sandbox key add NAME --host HOST`),
 never given as an argument. The daemon keeps them where only root can read, like the log.
+
+## What the trial showed
+
+On a Mac, on 2026-12-28, with invented keys, services and model answers. The agents had an
+empty home, no Keychain, and no network except the stand-in proxy.
+
+| Tried | Result |
+|---|---|
+| Claude Code 2.1.358, normal and with `--bare` | works, and runs commands |
+| Copilot CLI 1.0.129, normal and offline | works, and runs commands |
+| `git` clone and push over https | works; a push to a repository that is not named is refused |
+| npm install of a private package | works, also with addresses of `registry.npmjs.org` in it; publishing is refused |
+| Search for the real keys in 1394 files of the agents, their variables included | none |
+| No, wrong or another key's placeholder, a second login | refused, 401 |
+| Other paths, `..` in a path, other hosts, the real host without encryption | refused, 403 |
+| Another `Host` header | ignored; the request goes to the host of the key |
+| A redirect to another host | given to the agent, not followed |
+
+Also seen: Claude Code tries to reach `api.anthropic.com` directly as well, and Copilot
+`api.github.com`. Both work when that is refused, so rule 8 costs nothing here.
+
+Not shown: Linux, Alvin's real proxy, the real services, long answers, and more than one
+request on a connection. Steps 4 to 6 have to show those.
 
 ## What it does not solve
 
@@ -83,13 +109,13 @@ Until the sandbox runs on a Mac:
 
 | # | Step | Whose | Done when |
 |---|---|---|---|
-| 1 | **Trial**, outside the product: a small stand-in proxy, a fake key and a fake model | Khera | Claude Code, Copilot CLI, `git` and npm work through it, and the fake key appears nowhere on the agent's side |
+| 1, done | **Trial**, outside the product: a small stand-in proxy, a fake key and a fake model | Kartik | Claude Code, Copilot CLI, `git` and npm work through it, and the fake key appears nowhere on the agent's side |
 | 2 | Agree on this plan, and add it to the sandbox spec | both | Alvin has said yes to the rules and the storage |
-| 3 | `key add`, `list`, `remove`, and keys in the grant | Alvin, or Khera with Alvin's review | a value never shows in output, log or process list |
+| 3 | `key add`, `list`, `remove`, and keys in the grant | Alvin, or Kartik with Alvin's review | a value never shows in output, log or process list |
 | 4 | The proxy puts in the model key | same | a real task runs, and a search of everything in the sandbox does not find the key |
 | 5 | `git` and npm, with rule 5 | same | an install and a fetch work; a push to another repository is refused |
 | 6 | Attacks as tests: wrong host, another sandbox's placeholder, redirect, login in the address, very long headers, a second request hidden in the first | both | all are refused and logged |
-| 7 | Suggest the safe setup on a Mac, and show in the dashboard which keys an agent holds for real | Khera | |
+| 7 | Suggest the safe setup on a Mac, and show in the dashboard which keys an agent holds for real | Kartik | |
 | Later | https-only tools and subscription logins, with the certificate authority of phase 6 | Alvin | first check that the terms of the provider allow it |
 
 ## Effect on the OWASP count
