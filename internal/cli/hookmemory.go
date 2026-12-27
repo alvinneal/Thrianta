@@ -109,7 +109,8 @@ func (s *session) add(l sessionLine) error {
 // forgetOld deletes the memory of sessions that ended long ago.
 func forgetOld(dir string) {
 	l, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
-	for _, f := range l {
+	m, _ := filepath.Glob(filepath.Join(dir, "*.pace"))
+	for _, f := range append(l, m...) {
 		if st, err := os.Lstat(f); err == nil && time.Since(st.ModTime()) > keepFor {
 			os.Remove(f)
 		}

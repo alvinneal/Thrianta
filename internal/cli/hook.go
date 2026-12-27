@@ -97,6 +97,7 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		if log.Action = actionRan; event == "PostToolUseFailure" {
 			log.Action = actionFailed
 		}
+		s.wentOn(c.ID)
 		p, ok := s.open[c.ID]
 		if ok {
 			s.add(sessionLine{ID: c.ID})
@@ -115,12 +116,19 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		c.Home, _ = os.UserHomeDir()
 	}
 	l, learned, err := watch.Ask(c.Call, s.memory)
+	skill := event == "PreSkillShellCommand"
+	risky := len(l) > 0
+	// A skill cannot ask, and its commands are always the same: they only count.
+	if w, e := s.tooMany(c.Call, c.ID, learned.Outside, !skill); w != nil {
+		l = append(l, *w)
+	} else if e != nil && noMemory == nil {
+		noMemory = e
+	}
 	for _, w := range l {
 		what, _, _ := strings.Cut(w.Before(), ` ("`) // the rest can have a secret in it
 		because(&log, w.Rule, what)
 	}
-	skill := event == "PreSkillShellCommand"
-	if !learned.Empty() && !(skill && len(l) > 0) { // a risky command of a skill does not run
+	if !learned.Empty() && !(skill && risky) { // a risky command of a skill does not run
 		if e := s.add(sessionLine{c.ID, &learned}); e != nil {
 			noMemory = e
 		} else if skill || c.ID == "" { // nothing will say that it ran
@@ -146,6 +154,10 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 			break
 		}
 		text.WriteString("\n- " + w.Before())
+	}
+	if err != nil {
+		because(&log, "unclear", "the action could not be understood")
+		text.WriteString("\n- could not be checked completely")
 	}
 	text.WriteString("\nAllow it only if you expected this.")
 	return event, text.String(), nil, log

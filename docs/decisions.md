@@ -165,3 +165,6 @@ Counting the OWASP guidelines showed that it was silent about `rm -rf ~/Document
 
 ## 2026-12-27 The hook keeps a log
 `actions.jsonl` has every action the hook sees, before and after, as `event` records in the chain format of `audit.jsonl`. It is a file of its own: `audit.jsonl` is read completely each time it is opened, which is too slow for a program that runs twice per action. A second file has the length and the last hash, so that adding a record needs only the last line. A changed end is reported at once and the log is set aside, so that one damaged line does not stop the log for good. It is not signed: a key that the hook can use, every program of the user can use. If the log fails, actions go on, because it protects nothing by itself.
+
+## 2026-12-27 The hook asks when an agent does too much
+Four fixed limits per session, two to three times the most in 16 of our own sessions. It asks and does not refuse, because a big task can be wanted. The counts are lines in a file beside the memory of the session, not in it, because the memory is read completely each time. Counting uses the last 64 KB of that file. The commands of a skill count but are never refused by a limit: nobody can be asked there, and their number is fixed.

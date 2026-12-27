@@ -66,7 +66,7 @@ S below falls away.
 | 2 | Confirm harmful actions, with a preview | partly | the hook asks before deleting, publishing, sending, paying and `sudo`; there is no preview, and only Claude Code is covered |
 | 3 | Sandbox, and a list of allowed hosts | yes, S | files, programs and hosts are limited by the kernel and a proxy |
 | 4 | A check before every action | partly | the hook does it, for Claude Code only |
-| 5 | Budgets | partly | memory, processor, processes, disk; not cost or number of actions |
+| 5 | Budgets | partly | memory, processor, processes, disk in the sandbox; the hook pauses after too many actions, for Claude Code only; nothing counts cost |
 | 6 | Logins that expire after use | no | the agent gets the real key |
 | 7 | Exact tool names and versions | partly | servers are pinned by hash and look-alikes are reported; the names of tools are not checked |
 | 8 | Unchangeable log of all actions | yes, S | the sandbox logs out of reach of the agent, and the hook logs commands, files, web and MCP tools of Claude Code, not its other tools; `watch` and the hook notice dangerous sequences. Without the sandbox, a program that runs as you can rewrite the log |
@@ -148,7 +148,7 @@ S below falls away.
 | 3 | Short-lived rights, check each action | partly | checks yes, short-lived logins no |
 | 4 | Rules enforced outside of the agent | yes, S | in the kernel, from a file the agent cannot change |
 | 5 | A person checks results before they go on | partly | `diff` shows the changes; applying them after approval is not built |
-| 6 | Slow down or pause when something is odd | partly | it pauses only when the disk fills up |
+| 6 | Slow down or pause when something is odd | partly | the hook pauses after too many or the same actions, for Claude Code only; the sandbox only when the disk fills up |
 | 7 | Limits on the damage | yes, S | memory, processor, processes and disk |
 | 8 | Notice slow changes in behaviour | no | |
 | 9 | Replay past actions as a test | no | |
@@ -185,7 +185,8 @@ S below falls away.
 | Work | Helps | Whose |
 |---|---|---|
 | Questions, approval of changes and a signed log in the sandbox | ASI02, 05, 08, 09, 10 | Alvin, phases 3 and 5 |
-| Pause after too many or too odd actions | ASI02, 08, 10 | both |
+| The hook for a second agent: most of what it does counts as "partly" because only Claude Code is covered | ASI02, 08 | agent side |
+| Pause after too many or too odd actions in the sandbox | ASI02, 08, 10 | Alvin |
 | Check what is written to memory, and keep earlier versions | ASI04, 06 | agent side |
 | Merge the guard, and start servers in the sandbox | ASI04 | both |
 

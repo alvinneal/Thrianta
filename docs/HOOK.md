@@ -94,6 +94,24 @@ the model as [TEXTCHECK.md](TEXTCHECK.md) says. Without the program there is no 
 time. A check takes about a second and 800 MB of memory while it runs; several wait for each
 other, and after 20 seconds the hook gives up and says so.
 
+## When it is too much
+
+An agent that is stuck or out of control does many things, or the same thing again and
+again. The hook asks when a session, with its subagents, has
+
+| More than | Within |
+|---|---|
+| 60 actions | a minute |
+| 400 actions | an hour |
+| 150 uses of the web and of connected tools (MCP) | an hour |
+| 15 times exactly the same action | ten minutes |
+
+If you allow the action, the count starts anew. If you refuse, it asks again until the
+time is over. In 16 of our own sessions, the most was 24, 178, 72 and 8, so none would
+have been paused. The limits cannot be changed yet. They count actions, not money, and
+not what a script does inside. If you leave an agent alone for the night, it waits at
+such a question.
+
 ## What it writes down
 
 Every action that the hook sees is in a log on this computer, `actions.jsonl` in
@@ -138,7 +156,7 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 - **The memory has holes.** It does not follow files that are unpacked from a downloaded
   archive, downloads by other programs (`git clone`, Python), changed copies written by a
   script, secrets that a script reads, or anything from another session.
-- Changing the memory from inside a program is not noticed.
+- Changing the memory or the counts from inside a program is not noticed.
 - Variables without a known value, copies of programs under another name, and commands
   on other computers (`ssh`, `docker exec`) are not followed.
 - `git push` to another repository, posts through `gh`, and what an MCP tool does with
