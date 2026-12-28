@@ -68,6 +68,8 @@ Usage:
   thrianta inventory disable <id|name> [--enable]
   thrianta inventory remove <id|name>
   thrianta inventory export [--json]
+  thrianta sbom [DIR...] [--addons] [--image FILE]... [--for NAME] [--packages] [--code] [--osv DIR] [--approve | --check] [--json]
+                                        what MCP servers, plugins and skills consist of (thrianta sbom --help says more)
   thrianta graph [--format text|json|dot]
   thrianta changes [--since <scan-id>] [--all] [--json]
   thrianta coverage [--scan <scan-id>] [--json]
@@ -101,6 +103,9 @@ func (a *App) Run(args []string) int {
 		fmt.Fprintln(a.Err, cw)
 		return 2
 	}
+	if errors.Is(err, errNotApproved) {
+		return 3
+	}
 	var ue usageError
 	code := 1
 	if errors.As(err, &ue) || errors.Is(err, flag.ErrHelp) {
@@ -129,6 +134,8 @@ func (a *App) dispatch(args []string) error {
 	switch cmd {
 	case "scan":
 		return a.cmdScan(rest)
+	case "sbom":
+		return a.cmdSBOM(rest)
 	case "inventory", "inv":
 		if len(rest) == 0 {
 			return usageError{"inventory: subcommand required"}

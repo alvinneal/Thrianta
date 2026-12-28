@@ -1,6 +1,6 @@
 //go:build unix
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/alvinneal/Thrianta/internal/dialog"
-	"github.com/alvinneal/Thrianta/internal/sbom"
 )
 
 type fakeTerminal struct {
@@ -38,7 +37,13 @@ func TestApprove(t *testing.T) {
 			}
 			return fakeTerminal{strings.NewReader(answer), &tty}, nil
 		}
-		return run([]string{flag, d}, strings.NewReader("yes\n"), &out, sbom.Env{Home: home})
+		a := New(&out, &out, map[string]string{"HOME": home})
+		a.In = strings.NewReader("yes\n")
+		err := a.cmdSBOM([]string{flag, d})
+		if code := New(io.Discard, io.Discard, map[string]string{"HOME": home}).Run([]string{"sbom", "--check", d}); err == errNotApproved && code != 3 {
+			t.Error("exit code", code)
+		}
+		return err
 	}
 	if err := do("", "--check"); err != errNotApproved {
 		t.Fatal(err)

@@ -269,13 +269,13 @@ func TestNoNetworkNoExec(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("no go command here")
 	}
-	out, err := exec.Command("go", "list", "-deps", "../../cmd/agentsbom").Output()
+	out, err := exec.Command("go", "list", "-deps", ".").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range strings.Fields(string(out)) {
 		if p == "net" || p == "os/exec" {
-			t.Errorf("the program links %s", p)
+			t.Errorf("the package links %s", p)
 		}
 	}
 }

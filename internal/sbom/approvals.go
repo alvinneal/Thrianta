@@ -132,7 +132,7 @@ func (a *Approvals) Approve(l []Status, now time.Time) error {
 	for _, s := range l {
 		s.now.Approved = now.UTC().Truncate(time.Second)
 		s.now.Allow = s.Allow
-		if old := a.Items[s.Key]; old != nil { // thrianta-guard finds them out, agentsbom has no network
+		if old := a.Items[s.Key]; old != nil { // thrianta-guard finds them out, "thrianta sbom" has no network
 			s.now.Publishers = old.Publishers
 		}
 		a.Items[s.Key] = s.now

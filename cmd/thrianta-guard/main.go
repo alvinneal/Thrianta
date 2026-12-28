@@ -67,7 +67,7 @@ system's, write to a folder of its own, and has no network:
   --read DIR    let it read this folder or file (repeatable)
   --write DIR   let it read and change this folder (repeatable)
   --env NAME    pass on this environment variable (repeatable)
-  --osv DIR     look for known vulnerabilities as well (see agentsbom)
+  --osv DIR     look for known vulnerabilities as well (see "thrianta sbom --help")
   --offline     do not ask npm and PyPI who published its packages
 `
 

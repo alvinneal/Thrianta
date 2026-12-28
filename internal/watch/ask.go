@@ -556,8 +556,11 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "hook") && !slices.Contains(p.argv, "--settings") {
 		w.say(p, High, "safety-files", "talks to the hook of Thrianta", "it can change what Thrianta remembers about this session")
 	}
-	if path.Base(p.argv[0]) == "thrianta" && (slices.Contains(p.argv, "resume") || slices.ContainsFunc(p.argv, func(a string) bool { return strings.HasPrefix(strings.TrimLeft(a, "-"), "accept") })) {
-		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents are now", "only you should decide that")
+	if own := path.Base(p.argv[0]); (own == "thrianta" || own == "thrianta-guard") && slices.ContainsFunc(p.argv[1:], func(a string) bool {
+		a, _, _ = strings.Cut(strings.TrimLeft(a, "-"), "=")
+		return a == "resume" || a == "approve" || a == "rollback" || a == "protect" || strings.HasPrefix(a, "accept")
+	}) {
+		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents or servers are now", "only you should decide that")
 	}
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "memory") && slices.Contains(p.argv, "restore") {
 		w.say(p, Medium, "agent-memory", "changed what an agent remembers", "it reads this again in later sessions, so a bad line works there too")

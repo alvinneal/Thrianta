@@ -1,10 +1,9 @@
-// Command agentsbom lists the packages behind the MCP servers of AI
-// agents. It only reads files and never uses the network.
-package main
+package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -18,25 +17,25 @@ import (
 	"github.com/alvinneal/Thrianta/internal/sbom"
 )
 
-const usage = `agentsbom: what your AI agents are made of
+// This file shows what MCP servers, plugins and skills consist of. It only
+// reads files, except for the approvals: nothing is started, and the network is
+// not used.
 
-Usage:
-  thrianta inventory export | agentsbom --inventory - [--for NAME] [--packages | --json]
-  agentsbom [--packages | --json] DIR...
-  agentsbom [--packages | --json] --image FILE
-  agentsbom [--packages | --json] --addons [--for NAME]
+const sbomUsage = `Usage:
+  thrianta sbom [--for NAME] [--packages | --json]    the MCP servers of the last scan
+  thrianta sbom [--packages | --json] DIR...          an installed server in this folder
+  thrianta sbom [--packages | --json] --image FILE    a container image, from "docker save -o FILE IMAGE"
+  thrianta sbom [--packages | --json] --addons [--for NAME]
 
-  --inventory FILE   MCP servers from a Thrianta inventory ("-": standard input)
-  DIR                examine an installed server in this folder instead
-  --image FILE       a container image, from "docker save -o FILE IMAGE"
-                     (repeatable; with --inventory, for the servers that use it)
-  --addons           also what extends or steers the agents in your home folder:
+  --addons           what extends or steers the agents in your home folder:
                      plugins and the servers they bring, desktop extensions,
                      skills, instruction files, commands, subagents, and
                      settings that run programs, and local models
+  --servers          with --addons or --image: also the MCP servers of the last
+                     scan. Images are then for the servers that use them
   --hash-models      with --addons: check large model files too (slow)
   --osv DIR          check the packages against the OSV databases in this folder
-                     (npm.zip, PyPI.zip, ...; the README says how to get them)
+                     (npm.zip, PyPI.zip, ...; docs/SUPPLY_CHAIN.md says how to get them)
   --code             read the code of all packages for what attacks do
   --approve          accept what is shown as it is now. You have to confirm
                      that in a terminal
@@ -47,37 +46,17 @@ Usage:
   --for NAME         only this agent, server or add-on
   --packages         list every package
   --json             CycloneDX 1.6 JSON
-
-It only reads files, except for the approvals: no server is started and the
-network is not used.
 `
 
-func main() {
-	home, _ := os.UserHomeDir()
-	env := sbom.NewEnv(home, os.Getenv)
-	err := run(os.Args[1:], os.Stdin, os.Stdout, env)
-	if errors.Is(err, errUsage) {
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
+func (a *App) cmdSBOM(args []string) error {
+	if slices.ContainsFunc(args, func(s string) bool { return s == "-h" || s == "-help" || s == "--help" }) {
+		fmt.Fprint(a.Out, sbomUsage)
+		return nil
 	}
-	if errors.Is(err, errNotApproved) {
-		os.Exit(3)
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "agentsbom:", clean(err.Error()))
-		os.Exit(1)
-	}
-}
-
-var errUsage = errors.New("usage")
-
-func run(args []string, in io.Reader, out io.Writer, env sbom.Env) error {
-	fs := flag.NewFlagSet("agentsbom", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	inventory := fs.String("inventory", "", "")
+	fs := a.flags("sbom")
+	fromScan := fs.Bool("servers", false, "")
 	only := fs.String("for", "", "")
 	packages := fs.Bool("packages", false, "")
-	asJSON := fs.Bool("json", false, "")
 	withAddons := fs.Bool("addons", false, "")
 	osv := fs.String("osv", "", "")
 	code := fs.Bool("code", false, "")
@@ -87,10 +66,15 @@ func run(args []string, in io.Reader, out io.Writer, env sbom.Env) error {
 	hashModels := fs.Bool("hash-models", false, "")
 	var archives []string
 	fs.Func("image", "", func(f string) error { archives = append(archives, f); return nil })
-	if err := fs.Parse(args); err != nil || (*inventory != "" && fs.NArg() > 0) || (*inventory == "" && fs.NArg() == 0 && len(archives) == 0 && !*withAddons) ||
-		(*approve && *check) || (*asJSON && (*approve || *check)) {
-		return errUsage
+	dirs, err := parse(fs, args)
+	if err != nil {
+		return err
 	}
+	if *approve && *check || a.json && (*approve || *check) || *fromScan && len(dirs) > 0 {
+		return usageError{"sbom: these options do not go together"}
+	}
+	*fromScan = *fromScan || len(dirs)+len(archives) == 0 && !*withAddons
+	out, env := a.Out, sbom.NewEnv(a.home(), func(k string) string { return a.Env[k] })
 	var images []*sbom.Image
 	for _, name := range archives {
 		list, err := readImages(name, *code)
@@ -100,26 +84,14 @@ func run(args []string, in io.Reader, out io.Writer, env sbom.Env) error {
 		images = append(images, list...)
 	}
 	var servers []sbom.Server
-	if *inventory == "" {
+	if !*fromScan {
 		for _, img := range images {
 			servers = append(servers, img.Server())
 		}
+	} else if servers, err = a.scannedServers(); err != nil {
+		return err
 	}
-	if *inventory != "" {
-		if *inventory != "-" {
-			f, err := os.Open(*inventory)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			in = f
-		}
-		var err error
-		if servers, err = sbom.ReadInventory(in); err != nil {
-			return err
-		}
-	}
-	for _, d := range fs.Args() {
+	for _, d := range dirs {
 		abs, err := filepath.Abs(d)
 		if err != nil {
 			return err
@@ -133,10 +105,10 @@ func run(args []string, in io.Reader, out io.Writer, env sbom.Env) error {
 	}
 	if *only != "" {
 		var some []*sbom.Addon
-		for _, a := range addons {
-			for _, n := range append([]string{a.Name}, a.Agents...) {
+		for _, x := range addons {
+			for _, n := range append([]string{x.Name}, x.Agents...) {
 				if strings.EqualFold(n, *only) {
-					some = append(some, a)
+					some = append(some, x)
 					break
 				}
 			}
@@ -195,7 +167,7 @@ func run(args []string, in io.Reader, out io.Writer, env sbom.Env) error {
 		}
 		return approveAll(out, rep, *approvals, *packages, *osv != "")
 	}
-	if *asJSON {
+	if a.json {
 		return rep.WriteCycloneDX(out, time.Now(), env.Home)
 	}
 	if err := show(out, rep, *packages); err != nil {
@@ -204,6 +176,26 @@ func run(args []string, in io.Reader, out io.Writer, env sbom.Env) error {
 	showCode(out, rep, *packages)
 	showVulnerabilities(out, rep, time.Now())
 	return nil
+}
+
+// scannedServers takes the servers from the inventory, in which secrets are hidden.
+func (a *App) scannedServers() ([]sbom.Server, error) {
+	if err := a.open(); err != nil {
+		return nil, err
+	}
+	inv, err := a.st.Current()
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(inv)
+	if err != nil {
+		return nil, err
+	}
+	l, err := sbom.ReadInventory(bytes.NewReader(b))
+	if err == nil && len(l) == 0 {
+		err = errors.New("the last scan found no MCP servers. Run: thrianta scan")
+	}
+	return l, err
 }
 
 func readImages(name string, withCode bool) ([]*sbom.Image, error) {
@@ -446,7 +438,7 @@ func showVulnerabilities(out io.Writer, rep *sbom.Report, now time.Time) {
 				}
 				labels, by = append(labels, p.Label()+note), append(by, users[d]...)
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", severity, v.ID, clean(short(labels)), clean(fixed), clean(short(by)), clean(v.Summary))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", severity, v.ID, clean(shortList(labels)), clean(fixed), clean(shortList(by)), clean(v.Summary))
 		}
 		w.Flush()
 	}
@@ -461,8 +453,8 @@ func showVulnerabilities(out io.Writer, rep *sbom.Report, now time.Time) {
 	}
 }
 
-// short joins different names, at most three.
-func short(l []string) string {
+// shortList joins different names, at most three.
+func shortList(l []string) string {
 	slices.Sort(l)
 	l = slices.Compact(l)
 	if len(l) > 3 {

@@ -135,7 +135,7 @@ func TestPublisher(t *testing.T) {
 	}
 }
 
-// What was known outlives an approval without a network and one by agentsbom.
+// What was known outlives an approval without a network and one by thrianta sbom.
 func TestPublisherKept(t *testing.T) {
 	x := setup(t)
 	r := newRegistry(t)
@@ -164,7 +164,7 @@ func TestPublisherKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Approve(a.Compare(rep)[:1], time.Now()); err != nil { // as agentsbom does
+	if err := a.Approve(a.Compare(rep)[:1], time.Now()); err != nil { // as thrianta sbom does
 		t.Fatal(err)
 	}
 	n := 0
