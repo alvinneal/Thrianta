@@ -122,8 +122,8 @@ func dialUnix(p string) error {
 
 // TestContainer needs Docker, and builds an image from this test program.
 func TestContainer(t *testing.T) {
-	if os.Getenv("AGENTGUARD_DOCKER") == "" {
-		t.Skip("set AGENTGUARD_DOCKER=1 to test with the real Docker")
+	if os.Getenv("THRIANTA_GUARD_DOCKER") == "" {
+		t.Skip("set THRIANTA_GUARD_DOCKER=1 to test with the real Docker")
 	}
 	x := setup(t)
 	docker, err := exec.LookPath("docker")
@@ -141,7 +141,7 @@ func TestContainer(t *testing.T) {
 	// Docker's own settings are in the real home folder.
 	x.env.Home, _ = os.UserHomeDir()
 	x.env.Path = os.Getenv("PATH")
-	const ref = "agentguard-test:1"
+	const ref = "thrianta-guard-test:1"
 	image := func(extra string) {
 		dir := t.TempDir()
 		build := exec.Command("go", "test", "-c", "-o", dir+"/server", ".")

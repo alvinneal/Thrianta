@@ -47,7 +47,7 @@ var (
 	shortOpts = map[byte]string{'i': "--interactive", 't': "--tty", 'q': "--quiet", 'v': "--volume", 'e': "--env", 'w': "--workdir", 'u': "--user", 'm': "--memory", 'h': "--hostname", 'l': "--label"}
 )
 
-const containerLabel = "agentguard"
+const containerLabel = "thrianta-guard"
 
 func isDocker(argv []string) bool { return path.Base(argv[0]) == "docker" }
 
@@ -411,7 +411,7 @@ func (g *guard) containerBox(server string, c *container, p *sbom.Permissions) (
 	if err := os.WriteFile(mark, []byte(c.program), 0o600); err != nil {
 		return nil, err
 	}
-	b := &box{Name: "agentguard-" + server + "-" + strings.ToLower(rand.Text()[:12]), Env: g.dockerEnv()}
+	b := &box{Name: "thrianta-guard-" + server + "-" + strings.ToLower(rand.Text()[:12]), Env: g.dockerEnv()}
 	b.Argv = c.start(server, b.Name, p.Net)
 	for _, e := range c.env {
 		if v, ok := os.LookupEnv(e); ok && !slices.ContainsFunc(b.Env, func(s string) bool { return strings.HasPrefix(s, e+"=") }) {

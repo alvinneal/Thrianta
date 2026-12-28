@@ -107,7 +107,7 @@ func (g *guard) protect(own string) error {
 		}
 	case made:
 		fmt.Fprintln(g.out, "Choose a passphrase. You need it each time you approve something.")
-		if _, err := runKeygen(g.env.Home, nil, "-q", "-t", "ed25519", "-a", "100", "-C", "agentguard", "-f", file); err != nil {
+		if _, err := runKeygen(g.env.Home, nil, "-q", "-t", "ed25519", "-a", "100", "-C", "thrianta-guard", "-f", file); err != nil {
 			return fmt.Errorf("no key was made: %w", err)
 		}
 	}
@@ -162,11 +162,11 @@ Keep the passphrase safe. Without it, remove that file with sudo and start again
 		if exe, err = filepath.EvalSymlinks(exe); err == nil {
 			if p, err := dialog.OnlyWritableBy(exe, 0); err != nil || p != "" {
 				fmt.Fprintf(g.out, `
-Malware could also replace agentguard itself, since you can change it without
+Malware could also replace thrianta-guard itself, since you can change it without
 sudo. To prevent that, install it and use that one:
 
-  sudo install -d /usr/local/libexec/agentguard
-  sudo install -m 755 %s /usr/local/libexec/agentguard/agentguard
+  sudo install -d /usr/local/libexec/thrianta-guard
+  sudo install -m 755 %s /usr/local/libexec/thrianta-guard/thrianta-guard
 `, dialog.Clean(exe))
 			}
 		}

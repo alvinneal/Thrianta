@@ -94,7 +94,7 @@ func agentSetup(t *testing.T) *fixture {
 func (x *fixture) agent() (*exec.Cmd, chan struct{}) {
 	x.t.Helper()
 	c := exec.Command(x.exe, "guard", "start", "claude", "agent", x.home+"/"+lint)
-	c.Env = []string{"HOME=" + x.home, "PATH=" + x.env.Path, "AGENTGUARD_TEST_FAST=1"}
+	c.Env = []string{"HOME=" + x.home, "PATH=" + x.env.Path, "THRIANTA_GUARD_TEST_FAST=1"}
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c.Stderr = os.Stderr
 	if err := c.Start(); err != nil {
@@ -166,6 +166,10 @@ func TestStopAgent(t *testing.T) {
 		}
 	}
 	syscall.Kill(c.Process.Pid, syscall.SIGSTOP)
+	l, _ := filepath.Glob(filepath.Join(x.agentsDir(), "*.json"))
+	for _, f := range l { // what the watcher was writing at that moment
+		os.WriteFile(f+".123", nil, 0o600)
+	}
 	x.must("stop", "--all")
 	x.allGone(done)
 	x.must("resume", "--all")

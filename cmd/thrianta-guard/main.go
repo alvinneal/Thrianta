@@ -1,6 +1,6 @@
 //go:build unix
 
-// Command agentguard starts an MCP server only if it is exactly what the user
+// Command thrianta-guard starts an MCP server only if it is exactly what the user
 // approved, and keeps it in a sandbox.
 package main
 
@@ -26,20 +26,20 @@ import (
 	"github.com/alvinneal/Thrianta/internal/sbom"
 )
 
-const usage = `agentguard: start MCP servers only as you approved them, in a sandbox
+const usage = `thrianta-guard: start MCP servers only as you approved them, in a sandbox
 
 Usage:
-  agentguard approve [options] NAME -- COMMAND ARGS...
-  agentguard run NAME -- COMMAND ARGS...
-  agentguard stop NAME | AGENT | --all | --plugin PLUGIN
-  agentguard resume NAME | AGENT | --all | --plugin PLUGIN
-  agentguard versions NAME
-  agentguard diff NAME [NUMBER] [-- COMMAND ARGS...]
-  agentguard rollback NAME [NUMBER]
-  agentguard versions | diff | rollback --plugin PLUGIN | --file FILE [NUMBER]
-  agentguard start [--osv DIR] AGENT ARGS...
-  agentguard update [--all]
-  agentguard protect [KEY]
+  thrianta-guard approve [options] NAME -- COMMAND ARGS...
+  thrianta-guard run NAME -- COMMAND ARGS...
+  thrianta-guard stop NAME | AGENT | --all | --plugin PLUGIN
+  thrianta-guard resume NAME | AGENT | --all | --plugin PLUGIN
+  thrianta-guard versions NAME
+  thrianta-guard diff NAME [NUMBER] [-- COMMAND ARGS...]
+  thrianta-guard rollback NAME [NUMBER]
+  thrianta-guard versions | diff | rollback --plugin PLUGIN | --file FILE [NUMBER]
+  thrianta-guard start [--osv DIR] AGENT ARGS...
+  thrianta-guard update [--all]
+  thrianta-guard protect [KEY]
 
   approve   show what the command would start and ask you to accept it
   run       check that nothing has changed since, then start it. Put this into
@@ -103,7 +103,7 @@ func main() {
 	if g.state == "" {
 		g.state = filepath.Join(home, ".local", "state")
 	}
-	g.state = filepath.Join(g.state, "agentsbom")
+	g.state = filepath.Join(g.state, "thrianta", "guard")
 	code, err := g.do(os.Args[1:])
 	if err != nil {
 		fail(err)
@@ -116,7 +116,7 @@ func fail(err error) {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
-	fmt.Fprintln(os.Stderr, "agentguard:", dialog.Clean(err.Error()))
+	fmt.Fprintln(os.Stderr, "thrianta-guard:", dialog.Clean(err.Error()))
 	os.Exit(1)
 }
 
@@ -323,7 +323,7 @@ func (g *guard) approve(name string, argv []string, p *sbom.Permissions, osv str
 		if l.box != nil {
 			showImage(w, l.box, inner, imageErr)
 		} else if s.State == "changed" {
-			g.showUpdate(w, before, l.Folders, v.Main, "agentguard diff NAME -- COMMAND")
+			g.showUpdate(w, before, l.Folders, v.Main, "thrianta-guard diff NAME -- COMMAND")
 		}
 		strong, files := 0, map[string]bool{}
 		for _, f := range inner.Code {
@@ -422,7 +422,7 @@ func (g *guard) approve(name string, argv []string, p *sbom.Permissions, osv str
 		return err
 	}
 	g.log(name, "approved", "")
-	fmt.Fprintf(g.out, "%s is approved. In the agent's settings, start it with:\n  agentguard run %s -- %s ...\n", name, name, dialog.Clean(argv[0]))
+	fmt.Fprintf(g.out, "%s is approved. In the agent's settings, start it with:\n  thrianta-guard run %s -- %s ...\n", name, name, dialog.Clean(argv[0]))
 	if keepErr != nil {
 		fmt.Fprintf(g.out, "No copy of it is kept, so you cannot go back to it later: %s\n", dialog.Clean(keepErr.Error()))
 	} else {
@@ -498,12 +498,12 @@ func (g *guard) checkPermissions(p *sbom.Permissions, l *launch) error {
 			if i == 0 {
 				continue
 			}
-			for _, own := range []string{g.config, g.state} {
+			for _, own := range []string{filepath.Dir(g.config), filepath.Dir(g.state)} { // also those of the sandbox
 				if r, err := filepath.EvalSymlinks(own); err == nil {
 					own = r
 				}
 				if inside(own, real) || inside(real, own) {
-					return fmt.Errorf("%s holds agentguard's own files", d)
+					return fmt.Errorf("%s holds Thrianta's own files", d)
 				}
 			}
 			for _, r := range l.Read {
@@ -532,7 +532,7 @@ func loadsCode(name string) bool {
 func (g *guard) run(name string, argv []string) (int, error) {
 	refuse := func(why string) (int, error) {
 		g.log(name, "refused", why)
-		fmt.Fprintf(os.Stderr, "agentguard: %s was not started: %s\n", name, dialog.Clean(why))
+		fmt.Fprintf(os.Stderr, "thrianta-guard: %s was not started: %s\n", name, dialog.Clean(why))
 		return 3, nil
 	}
 	if os.Geteuid() == 0 {
@@ -545,7 +545,7 @@ func (g *guard) run(name string, argv []string) (int, error) {
 	}
 	defer lock.Close()
 	if g.stopped(name) {
-		return refuse("it is stopped (agentguard resume)")
+		return refuse("it is stopped (thrianta-guard resume)")
 	}
 	g.refreshMalware(os.Stderr) // before the files are looked at, as it can take a while
 	rep, l, _, s, err := g.examine(name, argv)
@@ -554,7 +554,7 @@ func (g *guard) run(name string, argv []string) (int, error) {
 	}
 	if s.State != "approved" || s.Allow == nil {
 		dialog.ShowStatus(os.Stderr, *s, false)
-		return refuse("it is " + s.State + ". Look at it with: agentguard approve " + name)
+		return refuse("it is " + s.State + ". Look at it with: thrianta-guard approve " + name)
 	}
 	// The file can have been edited since: check again.
 	if err := g.checkPermissions(s.Allow, l); err != nil {
@@ -575,7 +575,7 @@ func (g *guard) run(name string, argv []string) (int, error) {
 		return refuse(err.Error())
 	}
 	for _, n := range notes {
-		fmt.Fprintf(os.Stderr, "agentguard: %s: %s\n", name, dialog.Clean(n))
+		fmt.Fprintf(os.Stderr, "thrianta-guard: %s: %s\n", name, dialog.Clean(n))
 	}
 	var b *box
 	if l.box != nil {
@@ -703,7 +703,7 @@ func (g *guard) supervise(name string, b *box, malware <-chan error) (int, error
 			defer func() {
 				if err := g.removeContainer(b.Argv[0], b.Name); err != nil {
 					g.log(name, "may still run", err.Error())
-					fmt.Fprintf(os.Stderr, "agentguard: %s may still run: %s\n", name, dialog.Clean(err.Error()))
+					fmt.Fprintf(os.Stderr, "thrianta-guard: %s may still run: %s\n", name, dialog.Clean(err.Error()))
 				}
 			}()
 		} else {
@@ -749,11 +749,11 @@ func (g *guard) supervise(name string, b *box, malware <-chan error) (int, error
 		case s := <-signals:
 			return end(s.String())
 		case err := <-malware:
-			fmt.Fprintf(os.Stderr, "agentguard: %s was stopped: %s\n", name, dialog.Clean(err.Error()))
+			fmt.Fprintf(os.Stderr, "thrianta-guard: %s was stopped: %s\n", name, dialog.Clean(err.Error()))
 			return end(err.Error())
 		case <-tick.C:
 			if g.stopped(name) {
-				fmt.Fprintf(os.Stderr, "agentguard: %s was stopped\n", name)
+				fmt.Fprintf(os.Stderr, "thrianta-guard: %s was stopped\n", name)
 				return end("kill switch")
 			}
 		}
@@ -800,7 +800,7 @@ func (g *guard) kill(name string, stop bool) error {
 		if agentErr != nil {
 			return fmt.Errorf("%s will not start again, but an agent may still run: %w", what, agentErr)
 		}
-		fmt.Fprintf(g.out, "%s is stopped and will not start again until: agentguard resume %s\n", what, name)
+		fmt.Fprintf(g.out, "%s is stopped and will not start again until: thrianta-guard resume %s\n", what, name)
 		return nil
 	}
 	err := dialog.Confirm("Let "+what+" start again?", func(io.Writer) {})

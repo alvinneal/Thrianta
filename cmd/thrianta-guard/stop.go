@@ -166,6 +166,18 @@ func (r *running) write(file string) error {
 	return os.Rename(tmp, file)
 }
 
+// forget removes the note about an agent that has ended, and what its watcher was
+// writing when it was ended with it.
+func forget(file string) error {
+	l, _ := filepath.Glob(file + ".*")
+	for _, f := range append(l, file) {
+		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 func readRunning(file string) (*running, error) {
 	b, err := os.ReadFile(file)
 	if err != nil {
@@ -205,8 +217,8 @@ func (g *guard) keepTrack(name string) (undo func(), err error) {
 	// Its output leads nowhere: who reads that of the agent would wait for it.
 	env := append(slices.DeleteFunc(os.Environ(), func(s string) bool {
 		return strings.HasPrefix(s, "HOME=") || strings.HasPrefix(s, "XDG_STATE_HOME=") || strings.HasPrefix(s, "XDG_CONFIG_HOME=")
-	}), "HOME="+g.env.Home, "XDG_STATE_HOME="+filepath.Dir(g.state), "XDG_CONFIG_HOME="+filepath.Dir(g.config))
-	p, err := os.StartProcess(self, []string{"agentguard", watching, file}, &os.ProcAttr{Env: env, Files: []*os.File{null, null, null}, Sys: &syscall.SysProcAttr{Setpgid: true}})
+	}), "HOME="+g.env.Home, "XDG_STATE_HOME="+filepath.Dir(filepath.Dir(g.state)), "XDG_CONFIG_HOME="+filepath.Dir(filepath.Dir(g.config)))
+	p, err := os.StartProcess(self, []string{"thrianta-guard", watching, file}, &os.ProcAttr{Env: env, Files: []*os.File{null, null, null}, Sys: &syscall.SysProcAttr{Setpgid: true}})
 	if err != nil {
 		os.Remove(file)
 		return nil, err
@@ -242,7 +254,7 @@ func (g *guard) watch(file string) error {
 			g.log(r.Name, "stopped", err.Error())
 			end := g.endAgent(file)
 			if tty, err2 := os.OpenFile("/dev/tty", os.O_WRONLY, 0); err2 == nil {
-				fmt.Fprintf(tty, "\r\nagentguard: %s was ended: %s\r\n", r.Name, dialog.Clean(err.Error()))
+				fmt.Fprintf(tty, "\r\nthrianta-guard: %s was ended: %s\r\n", r.Name, dialog.Clean(err.Error()))
 				tty.Close()
 			}
 			return end
@@ -284,10 +296,7 @@ func (g *guard) endAgent(file string) error {
 		alive, known := r.members(all)
 		if len(alive) == 0 {
 			g.log(r.Name, "ended", "kill switch")
-			if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-			return nil
+			return forget(file)
 		}
 		r.Procs = known
 		force := time.Since(start) > patience
@@ -327,7 +336,7 @@ func (g *guard) agentFiles(name string) ([]string, error) {
 			continue
 		}
 		if alive, _ := r.members(procs); len(alive) == 0 {
-			os.Remove(f) // the computer was switched off, for example
+			forget(f) // the computer was switched off, for example
 		} else if name == all || name == r.Name {
 			out = append(out, f)
 		}
@@ -425,9 +434,9 @@ func (g *guard) stopPlugin(name string) error {
 		fmt.Fprintf(g.out, "Ended %d running programs of it.\n", n)
 	}
 	if files, _ := g.agentFiles(all); len(files) > 0 {
-		fmt.Fprintln(g.out, "An agent that runs can still have its instructions, hooks and servers that are not in its folder. To be sure, end it too: agentguard stop AGENT, then agentguard resume AGENT")
+		fmt.Fprintln(g.out, "An agent that runs can still have its instructions, hooks and servers that are not in its folder. To be sure, end it too: thrianta-guard stop AGENT, then thrianta-guard resume AGENT")
 	}
-	fmt.Fprintf(g.out, "To put it back: agentguard resume --plugin %s\n", dialog.Clean(name))
+	fmt.Fprintf(g.out, "To put it back: thrianta-guard resume --plugin %s\n", dialog.Clean(name))
 	return err
 }
 
@@ -520,7 +529,7 @@ func (g *guard) withoutBlocked(l []*sbom.Addon) ([]*sbom.Addon, error) {
 			return false
 		}
 		if _, err := os.Lstat(a.Folder()); err == nil {
-			again = fmt.Errorf("%s was stopped, but is there again: agentguard stop --plugin %s", a.Name, a.Name)
+			again = fmt.Errorf("%s was stopped, but is there again: thrianta-guard stop --plugin %s", a.Name, a.Name)
 		}
 		return true
 	}), again

@@ -43,7 +43,7 @@ Usage:
   --check            compare with what you approved. Exit code 3: something is
                      new or changed, or known malware
   --approvals FILE   where approvals are kept
-                     (default: ~/.config/agentsbom/approvals.json)
+                     (default: ~/.config/thrianta/guard/approvals.json)
   --for NAME         only this agent, server or add-on
   --packages         list every package
   --json             CycloneDX 1.6 JSON

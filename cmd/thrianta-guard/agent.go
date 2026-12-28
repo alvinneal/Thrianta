@@ -32,7 +32,7 @@ func (g *guard) startAgent(argv []string, osv string) (int, error) {
 	}
 	refuse := func(why string) (int, error) {
 		g.log(name, "refused", why)
-		fmt.Fprintf(os.Stderr, "agentguard: %s was not started: %s\n", name, dialog.Clean(why))
+		fmt.Fprintf(os.Stderr, "thrianta-guard: %s was not started: %s\n", name, dialog.Clean(why))
 		return 3, nil
 	}
 	program, err := g.find(argv[0])
@@ -40,7 +40,7 @@ func (g *guard) startAgent(argv []string, osv string) (int, error) {
 		return 0, err
 	}
 	if g.stopped(name) {
-		return refuse("it is stopped (agentguard resume)")
+		return refuse("it is stopped (thrianta-guard resume)")
 	}
 	a, err := dialog.Read(g.approvals())
 	if err != nil {
@@ -56,7 +56,7 @@ func (g *guard) startAgent(argv []string, osv string) (int, error) {
 		return refuse(err.Error())
 	}
 	for _, n := range notes {
-		fmt.Fprintf(os.Stderr, "agentguard: %s\n", dialog.Clean(n))
+		fmt.Fprintf(os.Stderr, "thrianta-guard: %s\n", dialog.Clean(n))
 	}
 	if osv != "" {
 		known := rep.Vulnerabilities
@@ -118,11 +118,11 @@ func (g *guard) startAgent(argv []string, osv string) (int, error) {
 		}
 		g.log(name, "approved", fmt.Sprintf("%d add-ons", len(open)))
 		if err := keep(before); err != nil {
-			fmt.Fprintf(os.Stderr, "agentguard: note: not every copy is kept: %s\n", dialog.Clean(err.Error()))
+			fmt.Fprintf(os.Stderr, "thrianta-guard: note: not every copy is kept: %s\n", dialog.Clean(err.Error()))
 		}
 	}
 	if memory > 0 {
-		fmt.Fprintf(os.Stderr, "agentguard: note: %d files with the agent's own memory are not checked\n", memory)
+		fmt.Fprintf(os.Stderr, "thrianta-guard: note: %d files with the agent's own memory are not checked\n", memory)
 	}
 	undo, err := g.keepTrack(name)
 	if err != nil {
@@ -130,7 +130,7 @@ func (g *guard) startAgent(argv []string, osv string) (int, error) {
 	}
 	if g.stopped(name) { // in the meantime, when it was not yet known to run
 		undo()
-		return refuse("it is stopped (agentguard resume)")
+		return refuse("it is stopped (thrianta-guard resume)")
 	}
 	g.log(name, "started", "")
 	if err := execAgent(program, argv, os.Environ()); err != nil {
@@ -182,7 +182,7 @@ func openAddons(a *sbom.Approvals, rep *sbom.Report, agent string) (open []sbom.
 			bad = fmt.Sprintf("%s contains known malware (%s)", s.Name, strings.Join(s.Malware, ", "))
 			for _, r := range rep.Results {
 				if v := r.Server; v.Addon != "" && s.Key == "server:"+v.ID {
-					bad = fmt.Sprintf("the add-on %s contains known malware (%s). To take it away: agentguard stop --plugin %s", v.Addon, strings.Join(s.Malware, ", "), v.Addon)
+					bad = fmt.Sprintf("the add-on %s contains known malware (%s). To take it away: thrianta-guard stop --plugin %s", v.Addon, strings.Join(s.Malware, ", "), v.Addon)
 				}
 			}
 		case s.State == "approved":

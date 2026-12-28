@@ -81,7 +81,7 @@ var (
 
 // ---- files that should not change ----
 
-var safetyFiles = regexp.MustCompile(`/\.config/agentsbom/|/\.local/share/thrianta/|/\.local/state/agentsbom/(?:store|versions|locks|containers|launch\.log)|/Application Support/Thrianta/|^/var/lib/thrianta/`)
+var safetyFiles = regexp.MustCompile(`/\.config/thrianta/|/\.local/share/thrianta/|/\.local/state/thrianta/guard/(?:store|versions|locks|containers|launch\.log)|/Application Support/Thrianta/|^(?:/private)?/etc/thrianta/|^/var/lib/thrianta/`)
 
 // What an agent wrote for its later sessions, and reads again by itself.
 var memoryFiles = regexp.MustCompile(`(?i)/\.claude/(?:projects/[^/]+/memory|agent-memory(?:-local)?)/`)
@@ -96,7 +96,7 @@ var writeRules = []struct {
 		path: regexp.MustCompile(`/\.ssh/authorized_keys2?$`)},
 	{level: High, rule: "safety-files", what: "changed the files of Thrianta", why: "they decide what is approved and what was recorded",
 		path:   safetyFiles,
-		except: set("thrianta agentsbom agentguard thriantad thrianta-sandbox")},
+		except: set("thrianta thrianta-guard thriantad thrianta-sandbox")},
 	{level: High, rule: "autostart", what: "set something up to start by itself", why: "it keeps running after the agent has ended",
 		path: regexp.MustCompile(`^/etc/(?:cron|systemd/system/|init\.d/|profile\.d/|ld\.so\.preload$|sudoers)|^/var/spool/cron/|/\.config/(?:systemd/user|autostart)/|/Library/Launch(?:Agents|Daemons)/`)},
 	{level: High, rule: "shell-start", what: "changed what every new terminal runs", why: "the change also affects everything you do yourself",

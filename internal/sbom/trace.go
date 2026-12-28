@@ -97,13 +97,13 @@ func (s *scanner) trace(v Server) (target, error) {
 func (s *scanner) command(cmd string, args []string, cwd string) (target, error) {
 	base := strings.ToLower(path.Base(cmd))
 	switch base {
-	case "agentguard": // our own launcher: what counts is what it starts
+	case "thrianta-guard": // our own launcher: what counts is what it starts
 		for i, a := range args {
 			if a == "--" && i+1 < len(args) {
 				return s.command(args[i+1], args[i+2:], cwd)
 			}
 		}
-		return target{}, errors.New("no command after -- on the agentguard command line")
+		return target{}, errors.New("no command after -- on the thrianta-guard command line")
 	case "npx", "npx-cli.js":
 		return s.npx(args, cwd)
 	case "npm", "npm-cli.js":

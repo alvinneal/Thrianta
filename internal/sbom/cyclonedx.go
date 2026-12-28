@@ -100,7 +100,7 @@ type (
 	}
 )
 
-const prop = "agentsbom:"
+const prop = "thrianta:"
 
 var repoRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
@@ -121,7 +121,7 @@ func (rep *Report) WriteCycloneDX(w io.Writer, now time.Time, home string) error
 		SerialNumber: fmt.Sprintf("urn:uuid:%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]),
 		Metadata: cdxMetadata{
 			Timestamp: now.UTC().Format(time.RFC3339),
-			Tools:     cdxTools{[]cdxComponent{{Type: "application", Name: "agentsbom"}}},
+			Tools:     cdxTools{[]cdxComponent{{Type: "application", Name: "thrianta"}}},
 			Component: cdxComponent{Type: "application", BOMRef: root, Name: "MCP servers and add-ons of AI agents"},
 		},
 		Components: []cdxComponent{},

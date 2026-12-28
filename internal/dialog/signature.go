@@ -25,8 +25,8 @@ import (
 // there is one, approvals without its signature do not count.
 
 const (
-	Namespace = "agentguard-approvals"
-	KeyDir    = "/etc/agentguard"
+	Namespace = "thrianta-guard-approvals"
+	KeyDir    = "/etc/thrianta/guard"
 
 	marker    = "-----BEGIN SSH SIGNATURE-----\n"
 	plainKey  = "ssh-ed25519"

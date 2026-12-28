@@ -94,7 +94,7 @@ func (g *guard) lockAlone(name string) (*os.File, error) {
 func (g *guard) lockStore() (*os.File, error) {
 	f, err := g.lockAlone("_store")
 	if err != nil {
-		err = fmt.Errorf("another agentguard is at work: try again when it is done (%w)", err)
+		err = fmt.Errorf("another thrianta-guard is at work: try again when it is done (%w)", err)
 	}
 	return f, err
 }
@@ -402,14 +402,14 @@ func pick(l []*version, a *sbom.Approvals, name string, number int) (*version, e
 		if v := current(l, a); v != nil {
 			return v, nil
 		}
-		return nil, fmt.Errorf("the version approved now is not kept: choose one from agentguard versions %s", name)
+		return nil, fmt.Errorf("the version approved now is not kept: choose one from thrianta-guard versions %s", name)
 	}
 	for _, v := range l {
 		if v.Number == number {
 			return v, nil
 		}
 	}
-	return nil, fmt.Errorf("version %d is not kept: see agentguard versions %s", number, name)
+	return nil, fmt.Errorf("version %d is not kept: see thrianta-guard versions %s", number, name)
 }
 
 // ---- rollback ----
@@ -439,7 +439,7 @@ func (g *guard) checkPlace(f sbom.Folder) error {
 	if real, err := filepath.EvalSymlinks(at); err != nil || real != at {
 		return fmt.Errorf("%s leads to another folder now", at)
 	}
-	t, err := os.CreateTemp(at, ".agentguard-*")
+	t, err := os.CreateTemp(at, ".thrianta-guard-*")
 	if err != nil {
 		return fmt.Errorf("%s cannot be changed", at)
 	}
@@ -553,7 +553,7 @@ func (g *guard) rollback(name string, number int) error {
 	aside, err := g.restore(name, v, dirs, b)
 	if err != nil {
 		g.log(name, "rollback failed", err.Error())
-		return fmt.Errorf("%w. %s stays stopped: try again, or approve it as it is and use agentguard resume", err, name)
+		return fmt.Errorf("%w. %s stays stopped: try again, or approve it as it is and use thrianta-guard resume", err, name)
 	}
 	if !wasStopped {
 		if err := os.Remove(g.stopFile(name)); err != nil {
@@ -566,7 +566,7 @@ func (g *guard) rollback(name string, number int) error {
 		fmt.Fprintf(g.out, "What it replaced is in %s\n", dialog.Clean(aside))
 	}
 	if g.stopped(name) {
-		fmt.Fprintf(g.out, "It is still stopped, as before: agentguard resume\n")
+		fmt.Fprintf(g.out, "It is still stopped, as before: thrianta-guard resume\n")
 	}
 	for _, n := range notes {
 		fmt.Fprintln(g.out, "note: "+dialog.Clean(n))
@@ -695,7 +695,7 @@ func (g *guard) putBack(root *os.Root, p string, e entry) error {
 	if err := root.MkdirAll(path.Dir(p), 0o755); err != nil {
 		return err
 	}
-	tmp := path.Join(path.Dir(p), fmt.Sprintf(".agentguard-%d", time.Now().UnixNano()))
+	tmp := path.Join(path.Dir(p), fmt.Sprintf(".thrianta-guard-%d", time.Now().UnixNano()))
 	if e.Hash == "" {
 		if err := root.Symlink(e.Link, tmp); err != nil {
 			return err

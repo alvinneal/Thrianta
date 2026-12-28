@@ -49,7 +49,7 @@ func (g *guard) showAddonUpdate(w io.Writer, a *sbom.Approvals, s sbom.Status) {
 	if s.Addon.Folder() != "" {
 		what = "--plugin "
 	}
-	g.showUpdate(w, g.approvedCopy(a, s.Key), s.Addon.Folders(), "", "agentguard diff "+what+dialog.Clean(s.Name))
+	g.showUpdate(w, g.approvedCopy(a, s.Key), s.Addon.Folders(), "", "thrianta-guard diff "+what+dialog.Clean(s.Name))
 }
 
 // copyAddons puts the files of newly approved add-ons into the store, and notes
@@ -126,7 +126,7 @@ func (g *guard) findCopies(name string) ([]*version, *sbom.Approvals, error) {
 	}
 	switch len(keys) {
 	case 0:
-		return nil, nil, fmt.Errorf("no copy of %s is kept. Copies are made when you approve it in agentguard start", name)
+		return nil, nil, fmt.Errorf("no copy of %s is kept. Copies are made when you approve it in thrianta-guard start", name)
 	case 1:
 	default:
 		return nil, nil, fmt.Errorf("there are several called %s. Give the folder instead: %s", name, strings.Join(places, ", "))
@@ -208,7 +208,7 @@ func (g *guard) rollbackAddon(v *version, a *sbom.Approvals, now *sbom.Addon) er
 		return err
 	}
 	if slices.ContainsFunc(off, func(x blocked) bool { return x.Kind == v.Approval.Kind && x.Name == name }) {
-		return fmt.Errorf("%s is stopped: first use agentguard resume --plugin %s", name, name)
+		return fmt.Errorf("%s is stopped: first use thrianta-guard resume --plugin %s", name, name)
 	}
 	if now == nil && v.Approval.Kind == "plugin" {
 		return fmt.Errorf("%s is not installed any more, so the agent would not use it: install it there first", name)
@@ -264,7 +264,7 @@ func (g *guard) rollbackAddon(v *version, a *sbom.Approvals, now *sbom.Addon) er
 	}
 	if err != nil {
 		g.log(name, "rollback failed", err.Error())
-		return fmt.Errorf("%w. Try again: until then, agentguard start asks before the agent uses it", err)
+		return fmt.Errorf("%w. Try again: until then, thrianta-guard start asks before the agent uses it", err)
 	}
 	g.log(name, "rolled back", fmt.Sprintf("version %d", v.Number))
 	fmt.Fprintf(g.out, "%s is back at version %d. Restart the agent: one that runs goes on with what it has read.\n", dialog.Clean(name), v.Number)
@@ -369,7 +369,7 @@ func (g *guard) pointBack(from string, v *version) (func() error, error) {
 		if err != nil {
 			return err
 		}
-		tmp := file + ".agentguard"
+		tmp := file + ".thrianta-guard"
 		if err := os.WriteFile(tmp, b, mode); err != nil {
 			return err
 		}

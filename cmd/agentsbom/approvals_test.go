@@ -27,7 +27,7 @@ func TestApprove(t *testing.T) {
 	home, d := t.TempDir(), t.TempDir()
 	pkg := filepath.Join(d, "package.json")
 	os.WriteFile(pkg, []byte(`{"name":"srv\u001b[2J","version":"1"}`), 0o600)
-	file := filepath.Join(home, ".config/agentsbom/approvals.json")
+	file := filepath.Join(home, ".config/thrianta/guard/approvals.json")
 	var out, tty bytes.Buffer
 	do := func(answer, flag string) error {
 		out.Reset()

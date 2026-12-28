@@ -47,7 +47,7 @@ func approveAll(out io.Writer, rep *sbom.Report, name string, all, checked bool)
 	if key, err := dialog.TrustedKey(); err != nil {
 		return err
 	} else if key != nil { // this program starts no others, so it cannot sign
-		return errors.New("your approvals are signed: approve with agentguard approve, or agentguard start")
+		return errors.New("your approvals are signed: approve with thrianta-guard approve, or thrianta-guard start")
 	}
 	a, err := dialog.Read(name)
 	if err != nil {

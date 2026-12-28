@@ -110,7 +110,7 @@ func Path(config, home string) string {
 	if config == "" {
 		config = filepath.Join(home, ".config")
 	}
-	return filepath.Join(config, "agentsbom", "approvals.json")
+	return filepath.Join(config, "thrianta", "guard", "approvals.json")
 }
 
 // Confirm shows something in the terminal and asks for a "yes" there.

@@ -37,7 +37,7 @@ func startBox(b *box) (*os.Process, error) {
 	}
 	defer w.Close()
 	runtime.LockOSThread() // Pdeathsig is tied to this thread
-	p, err := os.StartProcess("/proc/self/exe", []string{"agentguard", boxed}, &os.ProcAttr{
+	p, err := os.StartProcess("/proc/self/exe", []string{"thrianta-guard", boxed}, &os.ProcAttr{
 		Env:   []string{},
 		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr, r},
 		Sys:   &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL},
@@ -58,7 +58,7 @@ func enterBox() error {
 	f := os.NewFile(3, "spec")
 	b := &box{}
 	if err := json.NewDecoder(f).Decode(b); err != nil || len(b.Argv) == 0 {
-		return errors.New("only agentguard itself uses this")
+		return errors.New("only thrianta-guard itself uses this")
 	}
 	f.Close()
 	if err := syscall.Chdir(b.Cwd); err != nil {

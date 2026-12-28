@@ -17,7 +17,7 @@ const (
 	boxGap = "see the arguments and environment variables of your other programs, which can hold keys (macOS cannot prevent it)"
 )
 
-func enterBox() error { return errors.New("only agentguard itself uses this") }
+func enterBox() error { return errors.New("only thrianta-guard itself uses this") }
 
 // startBox uses the sandbox of macOS. Apple calls sandbox-exec deprecated, but
 // has no other way for a program that is not an app, and its own tools use it.

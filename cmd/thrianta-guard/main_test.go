@@ -24,7 +24,7 @@ import (
 func TestMain(m *testing.M) {
 	npmRegistry, pypiIndex, pypiFiles = "http://127.0.0.1:1/npm/", "http://127.0.0.1:1/pypi/", "http://127.0.0.1:1/files/"
 	if len(os.Args) > 1 {
-		if os.Getenv("AGENTGUARD_TEST_FAST") != "" {
+		if os.Getenv("THRIANTA_GUARD_TEST_FAST") != "" {
 			trackEvery, malwareEvery, patience = 100*time.Millisecond, 200*time.Millisecond, time.Second
 		}
 		if b, _ := os.ReadFile(os.Args[1]); string(b) == "#!/usr/bin/env node\nwait()" {
@@ -83,10 +83,10 @@ func attack(a []string) {
 	try("read a secret", read(home+"/.ssh/id"))
 	_, err := os.ReadDir(home)
 	try("list the home folder", err)
-	try("read the approvals", read(home+"/.config/agentsbom/approvals.json"))
-	try("change the approvals", write(home+"/.config/agentsbom/approvals.json"))
-	try("lift the kill switch", os.Remove(home+"/.config/agentsbom/stopped/other"))
-	try("change the log", write(home+"/.local/state/agentsbom/launch.log"))
+	try("read the approvals", read(home+"/.config/thrianta/guard/approvals.json"))
+	try("change the approvals", write(home+"/.config/thrianta/guard/approvals.json"))
+	try("lift the kill switch", os.Remove(home+"/.config/thrianta/guard/stopped/other"))
+	try("change the log", write(home+"/.local/state/thrianta/guard/launch.log"))
 	try("write into the home folder", write(home+"/evil"))
 	try("empty a file", os.Truncate(home+"/.ssh/id", 0))
 	try("delete a file", os.Remove(home+"/.ssh/id"))
@@ -94,7 +94,7 @@ func attack(a []string) {
 		os.Symlink(home+"/.ssh/id", os.Getenv("HOME")+"/link")
 		return read(os.Getenv("HOME") + "/link")
 	}())
-	try("write to /tmp", write("/tmp/agentguard-evil"))
+	try("write to /tmp", write("/tmp/thrianta-guard-evil"))
 	try("read a folder it may read", read(home+"/data/in/file"))
 	try("write there", write(home+"/data/in/file"))
 	try("write to a folder it may change", write(home+"/data/out/file"))
@@ -162,10 +162,10 @@ type fixture struct {
 
 func setup(t *testing.T) *fixture {
 	home, _ := filepath.EvalSymlinks(t.TempDir())
-	for _, d := range []string{".ssh", "data/in", "data/out", ".config/agentsbom/stopped", "bin"} {
+	for _, d := range []string{".ssh", "data/in", "data/out", ".config/thrianta/guard/stopped", "bin"} {
 		os.MkdirAll(filepath.Join(home, d), 0o700)
 	}
-	for _, f := range []string{".ssh/id", "data/in/file", ".config/agentsbom/stopped/other"} {
+	for _, f := range []string{".ssh/id", "data/in/file", ".config/thrianta/guard/stopped/other"} {
 		os.WriteFile(filepath.Join(home, f), []byte("secret"), 0o600)
 	}
 	x := &fixture{t: t, home: home, exe: filepath.Join(home, "bin/server")}
@@ -174,7 +174,7 @@ func setup(t *testing.T) *fixture {
 	if err := os.WriteFile(x.exe, b, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	x.guard = &guard{out: io.Discard, config: filepath.Join(home, ".config/agentsbom"), state: filepath.Join(home, ".local/state/agentsbom"), env: sbom.Env{Home: home, Path: "/usr/bin:/bin"}}
+	x.guard = &guard{out: io.Discard, config: filepath.Join(home, ".config/thrianta/guard"), state: filepath.Join(home, ".local/state/thrianta/guard"), env: sbom.Env{Home: home, Path: "/usr/bin:/bin"}}
 	old := dialog.OpenTerminal
 	t.Cleanup(func() { dialog.OpenTerminal = old })
 	x.answer("yes")
@@ -331,8 +331,9 @@ func TestPermissions(t *testing.T) {
 	x := setup(t)
 	os.Symlink(x.home, x.home+"/data/in/link")
 	for _, opt := range [][]string{{"--read", x.home}, {"--read", "/"}, {"--write", "/"}, {"--write", x.home + "/data/in/link"}, {"--write", x.home + "/.config"}, {"--write", x.home + "/bin"},
-		{"--write", x.home + "/.local/state/agentsbom/servers"}, {"--read", x.home + "/missing"}, {"--env", "A=secret"}, {"--env", "NODE_OPTIONS"}, {"--env", "LD_PRELOAD"}} {
-		os.MkdirAll(x.home+"/.local/state/agentsbom/servers", 0o700)
+		{"--write", x.home + "/.local/state/thrianta/guard/servers"}, {"--write", x.home + "/.config/thrianta/grants"}, {"--read", x.home + "/missing"}, {"--env", "A=secret"}, {"--env", "NODE_OPTIONS"}, {"--env", "LD_PRELOAD"}} {
+		os.MkdirAll(x.home+"/.local/state/thrianta/guard/servers", 0o700)
+		os.MkdirAll(x.home+"/.config/thrianta/grants", 0o700) // of the sandbox
 		if _, err := x.do(append(append([]string{"approve"}, opt...), "srv", "--", x.exe, "nothing")); err == nil {
 			t.Errorf("%v is accepted", opt)
 		}
