@@ -169,7 +169,7 @@ func saved(n string, argv []string) []string {
 		if f == "-" {
 			continue
 		}
-		if !path.IsAbs(f) {
+		if !isAbs(f) {
 			f = dir + f
 		}
 		out = append(out, f)

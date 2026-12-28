@@ -67,7 +67,7 @@ type Checker struct {
 // Load reads the model from a folder. The files must be exactly the known
 // ones, and nobody else may be able to change the library, which runs as part
 // of this program.
-func Load(dir string) (*Checker, error) {
+func Load(dir string) (_ *Checker, err error) {
 	library := filepath.Join(dir, "libonnxruntime.so")
 	if runtime.GOOS == "darwin" {
 		library = filepath.Join(dir, "libonnxruntime.dylib")
@@ -76,6 +76,11 @@ func Load(dir string) (*Checker, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the model is not installed, see docs/TEXTCHECK.md: %w", err)
 	}
+	defer func() {
+		if err != nil {
+			lock.Close()
+		}
+	}()
 	if err := alone(lock); err != nil {
 		return nil, err
 	}

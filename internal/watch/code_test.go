@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alvinneal/Thrianta/internal/testfixture"
 )
 
 func askCode(t testing.TB, dir, program, code string, old Memory) []Warning {
@@ -140,6 +142,7 @@ func TestAskCodeFiles(t *testing.T) {
 		l, _, err := Ask(Call{Tool: "Bash", Input: b, Cwd: slashes(dir), Home: home}, Memory{})
 		if got := rules(l); err != nil || want == "" && got != "" || !strings.Contains(got, want) {
 			t.Errorf("%s: want %q, got %v %v", c, want, l, err)
+			continue
 		}
 		if want == "admin-rights" && !strings.Contains(l[0].What, ".py") {
 			t.Error("the question does not say where it is:", l[0].What)
@@ -156,7 +159,7 @@ func TestAskCodeLimits(t *testing.T) {
 		for _, p := range []string{"python3", "node", "ruby", "perl", "php"} {
 			start := time.Now()
 			askCode(t, "/nohome", p, s, Memory{})
-			if d := time.Since(start); d > 2*time.Second {
+			if d := time.Since(start); d > 2*time.Second*testfixture.Slowdown() {
 				t.Errorf("%s with %.20q took %v", p, s, d)
 			}
 		}

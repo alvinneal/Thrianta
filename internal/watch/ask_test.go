@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -276,6 +277,9 @@ func TestBefore(t *testing.T) {
 
 // The reader has to see the same words as a real shell.
 func TestShellWords(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("bash cannot be given another open file there")
+	}
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("no bash")

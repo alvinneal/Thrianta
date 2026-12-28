@@ -172,6 +172,10 @@ func order(l []Warning) []Warning {
 	return l
 }
 
+// isAbs also knows C:/x, but only on Windows: elsewhere that is a file in the
+// current folder.
+func isAbs(f string) bool { return path.IsAbs(f) || filepath.IsAbs(filepath.FromSlash(f)) }
+
 func slashes(s string) string { return strings.ReplaceAll(s, `\`, "/") }
 
 // real returns a file and what it is a link to.
@@ -781,7 +785,7 @@ func (w *planned) temp(f string) bool {
 }
 
 func (w *planned) abs(f string) string {
-	if !path.IsAbs(f) {
+	if !isAbs(f) {
 		f = w.cwd + "/" + f
 	}
 	return path.Clean(f)
