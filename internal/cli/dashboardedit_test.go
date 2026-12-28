@@ -68,6 +68,12 @@ func TestDashboardEdit(t *testing.T) {
 	if err := a.setChecked(data, p, x.Key, true); err != nil || !find(page(), title).Checked {
 		t.Error("not checked", err)
 	}
+	// What the person does has words of its own in the list of actions.
+	for _, action := range []string{"Checked: x", "Not checked: x", "Tool rights: ask x", "Stop agents", "Resume agents"} {
+		if did, _ := said(action); strings.HasPrefix(did, "Used ") {
+			t.Error(action, did)
+		}
+	}
 	if err := a.setChecked(data, page(), x.Key, false); err != nil || find(page(), title).Checked {
 		t.Error("still checked", err)
 	}

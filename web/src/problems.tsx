@@ -1,12 +1,12 @@
-import { Bot, Check, ChevronRight, CircleAlert, FileLock2, FileText, Globe, KeyRound, type LucideIcon, Plug, Settings2, ShieldAlert, ShieldCheck, Sparkles, Terminal, Trash2, TriangleAlert, Wrench } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { Bot, Check, ChevronRight, CircleAlert, FileLock2, KeyRound, type LucideIcon, Plug, Settings2, ShieldAlert, Sparkles, Trash2, TriangleAlert, Wrench } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Command } from "./control";
-import { type Action, type Data, type Problem, count, setChecked, statusOf, time } from "./data";
-import { type Props, Rows } from "./pages";
+import { type Action, type Data, type Problem, count, setChecked, time } from "./data";
+import type { Props } from "./pages";
+import { ActionPath, ActionRow, Plate, Way } from "./parts";
 import { Badge, Button, Code, Heading, Panel } from "./ui";
 
 const icons: Record<string, LucideIcon> = { "Files of Thrianta": FileLock2, "Orders from outside": ShieldAlert, Secret: KeyRound, "Agent settings": Settings2, "Deleted files": Trash2, "Connected server": Plug, Unusual: Sparkles, "New program": Bot, "Set up": Wrench };
-const lanes: Record<string, LucideIcon> = { Commands: Terminal, "Reading files": FileText, "Changing files": FileText, Web: Globe, "Connected servers": Plug };
 const tone = (p: Problem) => (p.checked ? "bg-raised text-soft" : p.urgent ? "bg-failed-wash text-failed-text" : "bg-asked-wash text-asked-text");
 
 function Mark({ p }: { p: Problem }) {
@@ -30,36 +30,12 @@ export function ProblemRow({ p, onClick, open }: { p: Problem; onClick: () => vo
   );
 }
 
-// ---- The way of the newest action, or of a thing to the agents that use it
-
-function Plate({ icon: Icon, name, about, look = "" }: { icon: LucideIcon; name: string; about: ReactNode; look?: string }) {
-  return (
-    <li className="flex w-36 min-w-0 flex-col items-center text-center">
-      <span className="plate" aria-hidden><span className="plate-foot" /><span className={"plate-top " + look}><Icon className="size-8" strokeWidth={1.75} /></span></span>
-      <span className="mt-1 line-clamp-2 max-w-full font-semibold break-words">{name}</span>
-      <span className="mt-1 text-sm text-soft">{about}</span>
-    </li>
-  );
-}
-
 function Path({ p, data, action }: { p: Problem; data: Data; action?: Action }) {
+  if (action) return <ActionPath a={action} urgent={p.urgent} />;
   const node = data.nodes.find((n) => n.id === p.node), users = node ? data.links.filter(([, to]) => to === node.id).map(([from]) => data.nodes.find((n) => n.id === from)!).filter(Boolean) : [];
-  let steps: ReactNode[];
-  if (action) {
-    const ran = action.outcome.startsWith("Ran"), where = action.sites[0] ?? action.programs[0] ?? action.lane;
-    steps = [
-      <Plate key="a" icon={Bot} name={action.agent} about={action.folder ? "in " + action.folder : "Agent"} />,
-      <Plate key="t" icon={ShieldCheck} look="text-accent" name="Thrianta" about={action.marked ? "stepped in" : "saw nothing risky"} />,
-      <Plate key="w" icon={action.sites.length ? Globe : lanes[action.lane] ?? Wrench} look={ran ? (p.urgent ? "text-failed" : "text-asked") : ""} name={where} about={<Badge status={statusOf(action)}>{action.outcome}</Badge>} />,
-    ];
-  } else if (node && users.length) steps = [<Plate key="a" icon={Bot} name={users[0].name} about={users.length > 1 ? `and ${users.length - 1} more` : "can use it"} />, <Plate key="n" icon={icons[p.label] ?? Plug} look="text-asked" name={node.name} about={node.on ? "running" : node.status} />];
-  else if (node) steps = [<Plate key="n" icon={node.column ? Plug : Bot} look="text-asked" name={node.name} about={node.on ? "running" : node.status} />];
-  else return null;
-  return (
-    <ol aria-label="What went where" className="flex items-start justify-center gap-1 rounded-2xl bg-raised/60 px-4 pt-6 pb-5">
-      {steps.map((s, i) => <Fragment key={i}>{i > 0 && <li aria-hidden className="mt-14 h-0.5 max-w-24 min-w-4 flex-1 rounded bg-accent" />}{s}</Fragment>)}
-    </ol>
-  );
+  if (!node) return null;
+  const thing = <Plate key="n" icon={node.column ? icons[p.label] ?? Plug : Bot} look="text-asked" name={node.name} about={node.on ? "running" : node.status} />;
+  return <Way>{users.length ? [<Plate key="a" icon={Bot} name={users[0].name} about={users.length > 1 ? `and ${users.length - 1} more` : "can use it"} />, thing] : [thing]}</Way>;
 }
 
 // Each time that it happened, between the first and now.
@@ -115,7 +91,7 @@ export function ProblemsPage({ data, params, go }: Props) {
             <section><h3 className="mb-2 font-semibold">What to do</h3><ol className="grid gap-2">{p.do.map((s, i) => { const run = s.match(/^Run: (.+)$/); return (
               <li key={s} className="flex items-center gap-3"><span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-raised text-sm font-semibold">{i + 1}</span><span className="min-w-0">{run ? <>Run: <Command>{run[1]}</Command></> : s}</span></li>); })}</ol></section>
             {actions.length > 1 && <Times list={actions} now={data.made} onOpen={openAction} />}
-            {actions.length > 0 && <section className="-mx-6"><h3 className="mb-2 px-6 font-semibold">{actions.length === 1 ? "The action" : actions.length > 5 ? "The last 5 of " + count(actions.length, "action") : "The actions"}</h3><Rows list={actions.slice(0, 5)} onOpen={openAction} /></section>}
+            {actions.length > 0 && <section className="-mx-6"><h3 className="mb-2 px-6 font-semibold">{actions.length === 1 ? "The action" : actions.length > 5 ? "The last 5 of " + count(actions.length, "action") : "The actions"}</h3>{actions.slice(0, 5).map((a) => <ActionRow key={a.id} a={a} onClick={() => openAction(a)} />)}</section>}
             {(actions[0] || p.node) && <div className="flex flex-wrap gap-3">
               {actions[0] && <Button onClick={() => go("activity", { from: String(actions[0].t - 300), to: String(actions[0].t + 300), agent: "" })}>Show what happened around it</Button>}
               {p.node && data.nodes.some((n) => n.id === p.node) && <Button onClick={() => go("agents", { open: p.node })}>Show its details</Button>}

@@ -1,12 +1,13 @@
-import { FilePen, FileText, Globe, type LucideIcon, Minus, Plug, Plus, RotateCcw, ShieldCheck, Terminal, Wrench } from "lucide-react";
+import { Minus, Plus, RotateCcw, ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Action, type Data, type Status, count, number, statusOf, statuses, time } from "./data";
 import { gate, onBoard, problemsOf, work } from "./machine-data";
-import { type Board, type View, createView, limits, startAngle } from "./scene";
+import { laneIcons } from "./parts";
+import { type Board, type View, createView, startAngle } from "./scene";
+import { limits } from "./stage";
 import { Swatch } from "./ui";
 
 const kinds: Status[] = ["normal", "asked", "failed", "stopped"], bins = 14;
-const icons: Record<string, LucideIcon> = { Commands: Terminal, "Reading files": FileText, "Changing files": FilePen, Web: Globe, "Connected servers": Plug, "Other tools": Wrench };
 
 // What is under the pointer, in a few lines.
 function Card({ id, data, actions }: { id: string; data: Data; actions: Action[] }) {
@@ -51,6 +52,7 @@ export default function Machine({ data, actions, from, to, chosen, onPick }: { d
     return () => { view.current?.end(); view.current = null; };
   }, []);
   useEffect(() => view.current?.set(board, chosen), [board, chosen]);
+  useEffect(() => view.current?.redraw(), [over]); // the card is there only now, so give it its place
 
   const label = (id: string) => (el: HTMLElement | null) => { if (el) labels.current.set(id, el); else labels.current.delete(id); };
   const closer = (z: number) => { const n = Math.max(1, Math.min(2.2, z)); setNear(n); view.current?.zoom(n); };
@@ -64,7 +66,7 @@ export default function Machine({ data, actions, from, to, chosen, onPick }: { d
       {failed ? <div className="grid size-full content-center justify-center gap-2 p-6">{[...agents.map((n) => [n.id, n.name]), ...work.map((w) => [w, w])].map(([id, name]) => <button key={id} type="button" onClick={() => onPick(id)} className={"rounded-full px-4 py-1.5 " + (id === chosen ? "bg-text text-panel" : "bg-raised")}>{name}</button>)}</div> : <>
         {board.lanes.map((l) => (
           <button key={l.id} ref={label(l.id)} type="button" aria-pressed={l.id === chosen} onClick={() => onPick(l.id)} className={tag + "rounded-md px-1.5"}>
-            {(() => { const Icon = icons[l.id]; return <span className="flex items-center gap-1.5 text-lg font-semibold"><Icon className="size-4 text-soft max-sm:hidden" aria-hidden />{number(l.parts.reduce((a, b) => a + b, 0))}</span>; })()}<span className={"text-sm " + (l.id === chosen ? "text-text" : "text-soft max-md:hidden")}>{l.id}</span>
+            {(() => { const Icon = laneIcons[l.id]; return <span className="flex items-center gap-1.5 text-lg font-semibold"><Icon className="size-4 text-soft max-sm:hidden" aria-hidden />{number(l.parts.reduce((a, b) => a + b, 0))}</span>; })()}<span className={"text-sm " + (l.id === chosen ? "text-text" : "text-soft max-md:hidden")}>{l.id}</span>
           </button>))}
         {agents.map((n) => (
           <button key={n.id} ref={label(n.id)} type="button" aria-pressed={n.id === chosen} onClick={() => onPick(n.id)}

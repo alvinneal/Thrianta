@@ -36,7 +36,7 @@ export function Button({ children, onClick, main, pressed, label }: { children: 
 
 export function Select({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: [string, string][] }) {
   return (
-    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="h-9 max-w-44 rounded-full border border-transparent bg-raised px-3.5 text-sm font-medium hover:border-line">
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="h-9 max-w-44 max-sm:max-w-40 rounded-full border border-transparent bg-raised px-3.5 text-sm font-medium hover:border-line">
       {options.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
     </select>
   );

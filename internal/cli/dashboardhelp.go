@@ -263,7 +263,7 @@ func said(action string) (did, with string) {
 	}
 	did = map[string]string{"Bash": "Ran a command", "Monitor": "Watched a command", "Read": "Read a file", "Grep": "Searched in files", "Glob": "Looked for files", "Write": "Wrote a file",
 		"Edit": "Changed a file", "MultiEdit": "Changed a file", "NotebookEdit": "Changed a notebook", "WebFetch": "Opened a web page", "WebSearch": "Searched the web",
-		"Stop agents": "Stopped all agents", "Resume agents": "Let the agents go on", "Memory": "Changed the agent's memory", "Agent": "Started a helper agent", "Task": "Started a helper agent", "Skill": "Used a skill"}[tool]
+		"Stop agents": "Stopped all agents", "Resume agents": "Let the agents go on", "Checked": "Marked a problem as checked", "Not checked": "Marked a problem as not checked", "Tool rights": "Changed what a tool may do", "Memory": "Changed the agent's memory", "Agent": "Started a helper agent", "Task": "Started a helper agent", "Skill": "Used a skill"}[tool]
 	if did == "" {
 		did = "Used " + tool
 	}

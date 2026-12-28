@@ -1,86 +1,9 @@
 import { ChevronRight, X } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
-import { Legend, Timeline } from "./charts";
-import { type Action, type Change, type Data, type Go, type Node, type Params, type Status, count, exact, number, statusOf, statuses, time, top } from "./data";
-import { Badge, Button, Code, Empty, Facts, Heading, Panel, Select } from "./ui";
+import { type ReactNode, useEffect } from "react";
+import { type Action, type Change, type Data, type Go, type Node, type Params, type Status, count } from "./data";
+import { Badge, Button, Empty, Facts, Heading, Panel } from "./ui";
 
 export type Props = { data: Data; actions: Action[]; from: number; to: number; params: Params; go: Go; onZoom: (from: number, to: number) => void; controls: ReactNode };
-
-export function Rows({ list, onOpen, open }: { list: Action[]; onOpen: (a: Action) => void; open?: number }) {
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-sm">
-        <thead className="text-soft"><tr>{["Time", "What", "Details", "Result"].map((h) => <th key={h} scope="col" className="border-b border-line px-3 py-2 font-medium first:pl-6 last:pr-6">{h}</th>)}</tr></thead>
-        <tbody>
-          {list.map((a) => (
-            <tr key={a.id} onClick={() => onOpen(a)} aria-selected={open === a.id} className={"cursor-pointer border-b border-line last:border-0 hover:bg-raised " + (open === a.id ? "bg-raised" : "")}>
-              <td className="px-3 py-2.5 pl-6 whitespace-nowrap text-soft">{time(a.t)}</td>
-              <td className="min-w-32 px-3 py-2.5"><button type="button" onClick={(e) => { e.stopPropagation(); onOpen(a); }} className="text-left font-medium">{a.did}</button></td>
-              <td className="w-full max-w-0 min-w-28 truncate px-3 py-2.5 font-mono text-soft">{a.with}</td>
-              <td className="px-3 py-2.5 pr-6"><Badge status={statusOf(a)}>{a.marked && a.outcome === "Ran" ? "Ran, with a warning" : a.outcome}</Badge></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-const filters: [key: string, name: string, of: (a: Action) => string[]][] = [
-  ["status", "Result", (a) => [statusOf(a)]], ["kind", "Kind", (a) => [a.lane]], ["program", "Program", (a) => a.programs],
-  ["folder", "Folder", (a) => (a.folder ? [a.folder] : [])], ["site", "Web address", (a) => a.sites], ["session", "Session", (a) => [a.session]],
-];
-
-export function ActivityPage({ data, actions, from, to, params, go, onZoom, controls }: Props) {
-  const [rows, setRows] = useState(50);
-  const words = (params.q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-  const passes = (a: Action, but?: string) => filters.every(([k, , of]) => k === but || !params[k] || of(a).includes(params[k]!)) && words.every((w) => [a.action, a.did, a.folder, a.agent, a.outcome, ...a.why].join(" ").toLowerCase().includes(w));
-  const list = actions.filter((a) => passes(a));
-  const session = (s: string) => { const l = data.actions.filter((a) => a.session === s); return l.length ? "Started " + time(l[l.length - 1].t) : s; };
-  const name = (k: string, v: string) => (k === "status" ? statuses[v as Status]?.name ?? v : k === "session" ? session(v) : v);
-  const pick = (k: string, v: string) => go(undefined, { [k]: params[k] === v ? "" : v });
-  const options = (k: string, of: (a: Action) => string[]): [string, string][] => {
-    const l = top(actions.filter((a) => passes(a, k)), of).slice(0, 100).map((x): [string, string] => [x.name, name(k, x.name) + " (" + number(x.all) + ")"]);
-    if (params[k] && !l.some(([v]) => v === params[k])) l.unshift([params[k]!, name(k, params[k]!)]);
-    return l;
-  };
-  const open = data.actions.find((a) => String(a.id) === params.action), i = open ? list.indexOf(open) : -1;
-  const chosen = filters.filter(([k]) => params[k]);
-  return (
-    <>
-      <div className="flex flex-wrap items-start justify-between gap-x-8"><Heading title="Activity" about="Everything that your agents did, the newest first. Click an action for its details." /><div className="mb-6 flex flex-wrap gap-2.5">{controls}</div></div>
-      <Panel title={count(list.length, "action") + (list.length !== data.actions.length ? " of " + number(data.actions.length) : "")} about="Drag across the chart to zoom in." side={<Legend list={actions.filter((a) => passes(a, "status"))} picked={params.status} onPick={(s) => pick("status", s)} />}>
-        <Timeline list={list} from={from} to={to} onZoom={onZoom} height={170} />
-      </Panel>
-      <div className="my-5 flex flex-wrap items-center gap-2.5">
-        {filters.map(([k, title, of]) => { const l = options(k, of); return l.length > 0 && <Select key={k} label={title} value={params[k] ?? ""} onChange={(v) => go(undefined, { [k]: v })} options={[["", title + ": all"], ...l]} />; })}
-        {(chosen.length > 0 || words.length > 0) && <Button onClick={() => go("activity")}>Clear filters</Button>}
-      </div>
-      <Panel flush title="Actions">
-        {list.length ? <Rows list={list.slice(0, rows)} open={open?.id} onOpen={(a) => go(undefined, { action: String(a.id) })} /> : <Empty>{data.actions.length ? "No action matches. Clear a filter, or choose a longer time." : "No agent is recorded yet. Run “thrianta hook --settings” and follow the steps."}</Empty>}
-        {(list.length > rows || data.older > 0) && (
-          <div className="flex flex-wrap items-center gap-4 border-t border-line px-6 py-3 text-sm text-soft">
-            {list.length > rows && <Button onClick={() => setRows(rows + 200)}>Show more</Button>}
-            {data.older > 0 && <span>{count(data.older, "older action is", "older actions are")} not here. See them with: thrianta actions --all --json</span>}
-          </div>
-        )}
-      </Panel>
-      {open && (
-        <Drawer title={open.did} onClose={() => go(undefined, { action: "" })}>
-          <Badge status={statusOf(open)}>{open.outcome}</Badge>
-          {open.why.length > 0 && <section><h3 className="mb-1 font-semibold">Why Thrianta stepped in</h3>{open.why.map((w) => <p key={w} className="break-words">{w}</p>)}</section>}
-          <Code>{open.with || open.action}</Code>
-          <Facts list={[["Time", exact(open.t)], ["Agent", open.agent], ["Folder", open.folder], ["Session", session(open.session)], ["Programs", open.programs.join(", ")], ["Addresses", open.sites.join(", ")]]} />
-          <div className="flex flex-wrap gap-2.5">
-            {i >= 0 && i < list.length - 1 && <Button onClick={() => go(undefined, { action: String(list[i + 1].id) })}>Earlier</Button>}
-            {i > 0 && <Button onClick={() => go(undefined, { action: String(list[i - 1].id) })}>Later</Button>}
-            <Button onClick={() => go("activity", { from: String(open.t - 300), to: String(open.t + 300), action: String(open.id) })}>Show what happened around it</Button>
-          </div>
-        </Drawer>
-      )}
-    </>
-  );
-}
 
 export function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {

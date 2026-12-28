@@ -255,3 +255,5 @@ On our own computer 44 changes were in one list, and a new server looked like an
 
 ## 2026-12-28 The Overview is a 3D picture of the computer
 The dashboard gets a new look, page by page, and starts with the frame and the Overview. The picture shows only what is in the data: agents as blocks, bars for the work they did, and lines between them. three.js draws it (MIT, one package, pinned). It is in a file of its own that is loaded after the page, and the security policy of the page did not have to change. The gate in the middle stands for the hook, which looked at each action that is shown. It draws only when something moves. Each block and bar is also a button, and the panel beside it says the same in words, so that the page also works without 3D.
+
+Activity has a second picture: time, kind of work, and how much. A flat chart of the same is one click away, because heights are easier to compare there, and phones start with it.
