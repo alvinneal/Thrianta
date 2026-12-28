@@ -226,3 +226,9 @@ A key on the same computer, for the same user, protects a log only from programs
 
 ## 2026-12-28 Look for slow changes, and judge the past again
 Slow changes are shares of actions, compared for each agent between the last 7 days and before, and only from 100 actions on both sides. They are shown, not asked about. Twenty times "yes" in a row is shown as well: it means that nobody reads the questions, or that a rule asks too much. A new version of Thrianta is a new policy, so `check --accept` first judges the past actions again and refuses if it would ask less. OWASP wants the actions run again in a copy of the computer. That needs the sandbox.
+
+## 2026-12-28 Show the task, instead of judging it
+Nothing on the computer can tell for sure whether an action fits to a task. We tried a rule on our past sessions: ask if a package or computer is named in a text from outside and never by the person. It would have asked at 149 of 417 installs, nearly all harmless. So each question shows the last message of the person, who can compare, and only in the 30 minutes after a suspicious text are packages asked about that this message does not name. The price is that the start of the message is in the memory of the session, on this computer.
+
+## 2026-12-28 Check documents, but not code
+Of what the agent read before, the text check warned about 2 of 37 files and 7 of 70 outputs of programs, all harmless and mostly code. So it looks at documents, and at all files in folders that others fill, once for each version in a session. Orders in a comment of the project's own code are missed.

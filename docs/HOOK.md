@@ -65,7 +65,7 @@ and these that only the hook asks about:
 | `agent-settings` | also adds an MCP server or plugin with a command, such as `claude mcp add` |
 | `agent-instructions` | changes `CLAUDE.md`, `AGENTS.md`, rules, skills or commands of an agent |
 | `agent-changed` | the daily check found that an agent is not as you approved it |
-| `after-orders` | contacts a computer for the first time within 30 minutes after a text that seemed to give orders |
+| `after-orders` | within 30 minutes after a text that seemed to give orders: contacts a computer for the first time, or installs or clones something that your last message did not name |
 | `runs-download` | also `bash <(curl …)`, `sh -c "$(curl …)"`, `eval "$(curl …)"` |
 
 It checks shell commands, files that are read, searched, written or edited, and the
@@ -95,7 +95,9 @@ Within one session of Claude Code, also for its subagents:
   download of the file does, and so does the first data sent to a computer that was
   only read from.
 - An action that you refused does not count as done.
-- The memory has file names, computer names and kinds of secrets, never contents. It is in
+- The memory has file names, computer names and kinds of secrets, never contents of files. It
+  also has the start of **your last message** (600 characters, without known forms of keys and
+  passwords), because each question shows it: compare it with what the agent wants to do. It is in
   the folder `sessions` of Thrianta's data folder, only readable by you, and is deleted
   after 30 days without use.
 - Deleting it with a command, or calling `thrianta hook` from one, gives a question.
@@ -121,14 +123,15 @@ below. If something changed, or you never approved them, they stay stopped.
 It takes a fingerprint of everything that steers Claude Code and Copilot in all projects:
 their programs, settings, hooks, instructions, skills, plugins and servers, and Thrianta
 itself. It also gives the hook five dangerous test actions and a harmless one; none of them
-runs. After the first `--accept` the hook does this once a day, and if something changed,
+runs. It also gives the text check three texts with orders and a harmless one. After the first `--accept` the hook does this once a day, and if something changed,
 asks once before the next action. An agent that runs `check --accept` or `resume` gives a
 question with a high risk.
 
 - On a Mac, an update of Claude Code is no change if the signature of its maker is right.
   Copilot, and Claude Code on Linux, have to be approved after each update.
 - A project can switch all hooks off with `disableAllHooks`. The check and the dashboard name
-  such files in the projects that Claude Code knows. Other files of a project are not checked.
+  such files in the projects that Claude Code knows. Of a project, its instructions count, too:
+  `CLAUDE.md`, `AGENTS.md`, and its rules, skills, agents and commands. Other files do not.
 - The list is a private file and is not signed. Its fingerprint is in the log of actions, so a
   list that somebody exchanged is reported, as long as that log is right (see
   [below](#what-it-writes-down)).
@@ -210,10 +213,11 @@ What the orders would lead to, such as sending a key away, is asked about as alw
 
 | Checked | Not checked |
 |---|---|
-| `WebFetch`, `WebSearch` | files of the project, also those of a cloned repository |
+| `WebFetch`, `WebSearch` | code, unless it is in a folder of others |
+| documents that the agent opens (`.md`, `.txt`, `.html`, `README`, …), and all files in `node_modules`, `vendor`, `Downloads` and the like; each version once in a session | what a search (`grep`) finds in them |
 | results of MCP tools | output of other programs, such as `npm view` or a Python script |
 | commands that contact another computer (`curl`, `gh`, …) | pages from this computer (`localhost`) |
-| files that `curl` or `wget` downloaded | pictures, PDF files, and commands that a skill runs |
+| files that `curl` or `wget` downloaded | pictures, PDF and Office files: the agent is told that they are data and were not checked; commands that a skill runs |
 
 To switch it on, put `thrianta-textcheck` into the same folder as `thrianta`, and install
 the model as [TEXTCHECK.md](TEXTCHECK.md) says. Without the program there is no check, and

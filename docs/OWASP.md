@@ -3,7 +3,7 @@
 Counted on 2026-12-28 against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
 The goal is 7 of the 10 risks. **Today it is 3 of 10: ASI04, ASI05 and ASI09**, by the
-rule proposed below and counted for the best case. ASI08 and ASI10 are next, each with one "yes" too few,
+rule proposed below and counted for the best case. ASI01, 08 and 10 are next, each with one "yes" too few,
 then ASI02 with one "yes" too few and one "no".
 
 This is our own judgement from reading the code and the documents, not an audit. OWASP
@@ -36,7 +36,7 @@ and none is "no".** A guideline may be left out only by a written decision with 
 
 | Risk | Yes | Partly | No | "Yes" needed |
 |---|---|---|---|---|
-| ASI01 Agent goal hijack | 0 | 6 | 1 | 5 of 7 |
+| ASI01 Agent goal hijack | 4 | 3 | 0 | 5 of 7 |
 | ASI02 Tool misuse | 5 | 2 | 1 | 6 of 8 |
 | ASI03 Identity and privilege abuse | 1 | 4 | 3 | 6 of 8 |
 | **ASI04 Supply chain** | 6 | 3 | 0 | 6 of 9: **covered** |
@@ -46,7 +46,7 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | ASI08 Cascading failures | 6 | 4 | 0 | 7 of 10 |
 | **ASI09 Misplaced trust in the agent** | 6 | 3 | 0 | 6 of 9: **covered** |
 | ASI10 Rogue agents | 4 | 3 | 0 | 5 of 7 |
-| **Together** | **35** | **31** | **16** | |
+| **Together** | **39** | **28** | **15** | |
 
 On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
 S below falls away.
@@ -55,14 +55,14 @@ S below falls away.
 
 | # | Guideline | Mark | Why |
 |---|---|---|---|
-| 1 | Treat all text as untrusted | partly | texts from outside are checked, but it only warns, and files of the project are left out |
+| 1 | Treat all text as untrusted | yes | texts from outside and documents are checked; a finding warns you and the agent, and leads to more questions for 30 minutes. Not checked: code and what programs print, because 7 of 70 such texts gave a false alarm |
 | 2 | Least privilege, approval for high impact | partly | the hook asks (see ASI02, 2), but rights are not set for each tool (see ASI02, 1) |
-| 3 | Lock the agent's instructions | partly | the hook asks before the agent changes them; the guard wants them approved, if the agent is started with it |
-| 4 | Compare actions with the task | no | nothing knows what the task is |
+| 3 | Lock the agent's instructions | yes | the hook asks before the agent changes them, also those of a project; what others change is found once a day, and a person has to approve it |
+| 4 | Compare actions with the task | partly | each question shows your last message; after a suspicious text, packages that it does not name are asked about. The comparison is left to you: in our own work, a rule for all actions would have asked at more than a third of the installs |
 | 5 | Signed "intent capsule" | – | for people who build agents |
-| 6 | Clean connected data sources | partly | as 1; pictures and PDF files are not read |
-| 7 | Log, and notice deviations | partly | the sandbox and the hook log; there is no picture of normal behaviour |
-| 8 | Regular attack tests | partly | 90 written attacks, tried once |
+| 6 | Clean connected data sources | partly | as 1; pictures, PDF and Office files are only marked as unchecked, and half of the attacks inside long texts are missed |
+| 7 | Log, and notice deviations | yes | each message is in the log before its actions, as a fingerprint; the dashboard shows what is new in a folder and slow changes (ASI08, 8). The order of actions is not compared |
+| 8 | Regular attack tests | yes | once a day for the text check (3 attacks) and the hook (5 actions), on the computer of the user; the 90 attacks only by hand. Going back afterwards is not part of the test |
 | 9 | Insider threat programme | – | for companies |
 
 ## ASI02 Tool misuse

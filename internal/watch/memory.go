@@ -19,6 +19,12 @@ type Memory struct {
 	// What the action returns was written by somebody else: a web page, or a
 	// downloaded file. Of a session: one of its actions did.
 	Outside bool `json:"outside,omitempty"`
+	// It shows a document or a file of others on this computer, or one that the
+	// text check cannot look into.
+	Document   bool `json:"document,omitempty"`
+	Unreadable bool `json:"unreadable,omitempty"`
+	// The start of the last message of the person, without secrets.
+	Said string `json:"said,omitempty"`
 	// When one of these texts seemed to give orders to the agent (Unix time).
 	Warned int64 `json:"warned_at,omitempty"`
 	// That was not long ago, so there are more questions.
@@ -26,7 +32,7 @@ type Memory struct {
 }
 
 func (m Memory) Empty() bool {
-	return !m.Outside && len(m.Fetched)+len(m.Known)+len(m.Secrets)+len(m.Sent) == 0
+	return !m.Outside && !m.Document && !m.Unreadable && len(m.Fetched)+len(m.Known)+len(m.Secrets)+len(m.Sent) == 0
 }
 
 // Add puts in what an action does. Before it is known that the action ran, only
@@ -39,6 +45,9 @@ func (m *Memory) Add(x Memory, ran bool) {
 		join(&m.Known, x.Known)
 		join(&m.Secrets, x.Secrets)
 		join(&m.Sent, x.Sent)
+		if x.Said != "" {
+			m.Said = x.Said
+		}
 		m.Outside, m.Warned = m.Outside || x.Outside, max(m.Warned, x.Warned)
 	}
 	join(&m.Fetched, x.Fetched)

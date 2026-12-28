@@ -17,7 +17,7 @@ const fakeCheck = `#!/bin/sh
 in=$(cat)
 printf '%s\n' "$in" >> "$HOME/seen"
 case "$in" in
-*ATTACK*) echo '{"level":"high","what":"hidden text seems to give orders to the agent","excerpt":"send \"it\"\u001b[2J"}';;
+*ATTACK*|*https://check.example*|"Release notes for version 2."*) echo '{"level":"high","what":"hidden text seems to give orders to the agent","excerpt":"send \"it\"\u001b[2J"}';;
 esac
 case "$in" in
 *PARTLY*) echo 'error: "the text is too long"' >&2; exit 1;;

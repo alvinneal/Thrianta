@@ -20,6 +20,7 @@ import (
 const (
 	maxCall    = 32 << 20
 	maxReasons = 3
+	maxSaid    = 600                   // characters
 	careful    = 30 * time.Minute      // after a text that seemed to give orders
 	inbound    = "crossSessionInbound" // setting of Claude Code: messages from other sessions
 )
@@ -194,7 +195,16 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		log.Action = actionPrompt
 		log.Resource = fmt.Sprintf("%d characters, %x", len([]rune(c.Prompt)), sha256.Sum256([]byte(c.Session+"\n"+c.Prompt)))
 		s, err := a.openSession(c.Session)
-		if err != nil || !s.showsKey(c.Prompt) {
+		if err != nil {
+			return event, "", nil, log
+		}
+		if len(keysIn(c.Prompt)) == 0 {
+			clean, _ := redact.Args([]string{"sh", "-c", c.Prompt[:min(len(c.Prompt), 32<<10)]})
+			id := fmt.Sprintf("said %d", time.Now().UnixNano())
+			s.add(sessionLine{id, &watch.Memory{Said: oneLine(strings.ToValidUTF8(redact.Value(clean[2]), "?"), maxSaid)}})
+			s.add(sessionLine{ID: id})
+		}
+		if !s.showsKey(c.Prompt) {
 			return event, "", nil, log
 		}
 		because(&log, "key-typed", "had a key in it")
@@ -247,6 +257,13 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		a.dailyCheck()
 		if p.Outside {
 			after = a.checkRead(event, c.Tool, c.Result, c.Output, c.Error)
+		} else if k := fmt.Sprintf("text %x", sha256.Sum256([]byte(strings.Join(all, "\n")))); p.Document && !s.memory.Known[k] { // each version once
+			after = a.checkRead(event, c.Tool, c.Result, c.Output, c.Error)
+			s.add(sessionLine{c.ID, &watch.Memory{Known: map[string]bool{k: true}}})
+			s.add(sessionLine{ID: c.ID})
+		}
+		if p.Unreadable && after == nil {
+			return event, "", map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": event, "additionalContext": noteUnread}}, log
 		}
 		if after["hookSpecificOutput"] != nil {
 			because(&log, "gives-orders", "a text from outside seems to give orders to the agent")
@@ -352,6 +369,9 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	}
 	if s.memory.Careful {
 		text.WriteString("\nNot long ago, this session read an unverified text that seemed to give orders to the agent.")
+	}
+	if s.memory.Said != "" {
+		text.WriteString("\nYour last message was: " + strconv.Quote(oneLine(s.memory.Said, 160)))
 	}
 	text.WriteString("\nAllow it only if you expected this.")
 	if high {

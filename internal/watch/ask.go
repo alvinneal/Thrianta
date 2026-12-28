@@ -127,6 +127,9 @@ func (w *planned) call(c Call) error {
 			}
 			for _, f := range real(s) {
 				w.reads(w.start("cat"), f)
+				if c.Tool == "Read" {
+					w.opens(f)
+				}
 				if _, _, ok := w.downloaded(f); ok {
 					w.new.Outside = true
 				}
@@ -561,6 +564,9 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	}
 	if viewers[n] {
 		for _, a := range p.argv[1:] {
+			if shows[n] {
+				w.opens(a)
+			}
 			if _, _, ok := w.downloaded(a); ok {
 				w.new.Outside = true
 				w.line.download, w.line.file = true, a
@@ -614,6 +620,7 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 			w.writes(p, f)
 		}
 	}
+	w.installsNew(p, n, plain)
 	if installers[n] {
 		for _, f := range plain {
 			w.runs(p, f)
