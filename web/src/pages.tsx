@@ -1,126 +1,23 @@
-import { Check, ChevronRight, X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { Legend, Ranking, Timeline } from "./charts";
-import { type Action, type Data, type Go, type Node, type Params, type Problem, type Status, count, exact, number, setChecked, statusOf, statuses, time, top } from "./data";
+import { Legend, Timeline } from "./charts";
+import { type Action, type Change, type Data, type Go, type Node, type Params, type Status, count, exact, number, statusOf, statuses, time, top } from "./data";
 import { Badge, Button, Code, Empty, Facts, Heading, Panel, Select } from "./ui";
 
-export type Props = { data: Data; actions: Action[]; from: number; to: number; params: Params; go: Go; onZoom: (from: number, to: number) => void };
+export type Props = { data: Data; actions: Action[]; from: number; to: number; params: Params; go: Go; onZoom: (from: number, to: number) => void; controls: ReactNode };
 
-function Tile({ value, name, about, onClick, warn }: { value: string; name: string; about: string; onClick: () => void; warn?: boolean }) {
-  return (
-    <button type="button" onClick={onClick} className="rounded-lg border border-line bg-panel px-5 py-4 text-left hover:border-soft">
-      <span className="block font-medium">{name}</span>
-      <span className={"mt-1 block text-3xl font-semibold tracking-tight " + (warn ? "text-asked-text" : "")}>{value}</span>
-      <span className="mt-1 block text-sm text-soft">{about}</span>
-    </button>
-  );
-}
-
-function Mark({ p }: { p: Problem }) {
-  if (p.checked) return <Badge status="normal">Checked</Badge>;
-  return <Badge status={p.urgent ? "failed" : "asked"}>{p.urgent ? "Look now" : "Check"}</Badge>;
-}
-
-function ProblemRow({ p, onClick, open }: { p: Problem; onClick: () => void; open?: boolean }) {
-  return (
-    <button type="button" onClick={onClick} aria-current={open || undefined} className={"flex w-full items-center gap-4 border-t border-line px-5 py-3 text-left hover:bg-raised " + (open ? "bg-raised" : "")}>
-      <span className="min-w-0 flex-1">
-        <span className="block font-medium break-words">{p.title}</span>
-        <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-soft">
-          <Mark p={p} />{p.label}{p.when && <span>{p.when}</span>}{p.actions.length > 1 && p.label !== "Stopped" && <span>{p.actions.length} times</span>}
-        </span>
-      </span>
-      <ChevronRight className="size-4 shrink-0 text-soft" aria-hidden />
-    </button>
-  );
-}
-
-export function OverviewPage({ data, actions, from, to, go, onZoom }: Props) {
-  const urgent = data.problems.filter((p) => p.urgent).length, n = data.problems.length;
-  const asked = actions.filter((a) => a.marked).length, stopped = actions.filter((a) => a.marked && a.outcome === "Did not run").length;
-  const agents = data.nodes.filter((x) => x.kind === "Agent"), on = agents.filter((x) => x.on).length;
-  const title = urgent ? count(urgent, "thing needs", "things need") + " your attention now" : n ? "Nothing urgent, " + count(n, "thing") + " to check" : "Nothing to check";
-  return (
-    <>
-      <Heading title={title} about={urgent ? "An agent may have done something harmful, or somebody may have tried to hide it." : n ? "Make sure that you expected each of them." : "That holds for what Thrianta can see. “Not checked” lists what it cannot."} />
-      <div className="mb-5 grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
-        <Tile name="Problems to check" value={number(n)} about={urgent ? `${number(urgent)} of them urgent` : "None of them urgent"} warn={n > 0} onClick={() => go("problems")} />
-        <Tile name="Actions by agents" value={number(actions.length)} about="Commands, files, web and servers" onClick={() => go("activity")} />
-        <Tile name="Thrianta stepped in" value={number(asked)} about={asked ? `${number(asked - stopped)} went on, ${number(stopped)} did not run` : "Nothing looked risky"} onClick={() => go("activity", { status: "asked" })} />
-        <Tile name="Agents running" value={`${on} of ${agents.length}`} about={data.scan ? "At the scan of " + data.scan : "No scan yet: run “thrianta scan”"} onClick={() => go("agents")} />
-      </div>
-      <div className="grid gap-5 xl:grid-cols-3">
-        <div className="xl:col-span-3">
-          <Panel title="What your agents did over time" about="Each bar counts the actions in that time. Drag across the chart to zoom in." side={<Legend list={actions} onPick={(s) => go("activity", { status: s })} />}>
-            {actions.length ? <Timeline list={actions} from={from} to={to} onZoom={onZoom} /> : <Empty>{data.actions.length ? "No actions in this time. Choose a longer time above." : "No agent is recorded yet. Run “thrianta hook --settings” and follow the steps."}</Empty>}
-          </Panel>
-        </div>
-        <div className="xl:col-span-2">
-          <Panel flush title="What to check first" about="The most serious ones are at the top." side={n > 5 && <Button onClick={() => go("problems")}>Show all {n}</Button>}>
-            {n ? data.problems.slice(0, 5).map((p) => <ProblemRow key={p.title} p={p} onClick={() => go("problems", { open: p.title })} />) : <Empty>Nothing to check.</Empty>}
-          </Panel>
-        </div>
-        <Panel title="What kind of work it was" about="Actions by kind.">
-          <Ranking list={top(actions, (a) => [a.lane])} onPick={(v) => go("activity", { kind: v })} empty="No actions in this time." />
-        </Panel>
-      </div>
-    </>
-  );
-}
-
-export function ProblemsPage({ data, params, go }: Props) {
-  const [error, setError] = useState("");
-  const l = data.problems, done = data.checked, p = [...l, ...done].find((x) => x.title === params.open) ?? l[0] ?? done[0];
-  useEffect(() => setError(""), [p?.title]);
-  if (!p) return <><Heading title="Problems" about="Risky actions, new agents and servers, and changed logs show up here." /><Panel title="Nothing to check"><p className="text-soft">That holds for what Thrianta can see. “Not checked” lists what it cannot.</p></Panel></>;
-  const row = (x: Problem) => <ProblemRow key={x.title} p={x} open={x === p} onClick={() => { go(undefined, { open: x.title }); if (innerWidth < 1280) document.getElementById("problem")?.scrollIntoView(); }} />;
-  const actions = p.actions.map((i) => data.actions.find((a) => a.id === i)).filter((a) => !!a);
-  return (
-    <>
-      <Heading title="Problems" about="Choose one to see what happened, why it matters and what to do. Thrianta judges a command by its text, so a harmless one can be here too." />
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div className="grid min-w-0 gap-5">
-          <Panel flush title={l.length ? count(l.length, "problem") : "Nothing left to check"} about={l.length ? "The most serious ones are at the top." : "You checked everything that Thrianta found."}>
-            {l.map(row)}
-          </Panel>
-          {done.length > 0 && <Panel flush title={`Checked by you (${done.length})`} about="One comes back to the top if it happens again.">{done.map(row)}</Panel>}
-        </div>
-        <article id="problem" className="min-w-0 scroll-mt-20 rounded-lg border border-line bg-panel px-6 py-6">
-          <div className="flex flex-wrap items-center gap-3 text-sm text-soft"><Mark p={p} />{p.label}{p.when && <span>{p.when}</span>}
-            {p.key && <span className="ml-auto"><Button onClick={async () => { const e = await setChecked(p.key, !p.checked); setError(e); if (!e) go(undefined, { open: "" }); }}><Check className="size-4" aria-hidden />{p.checked ? "Not checked after all" : "Mark as checked"}</Button></span>}
-          </div>
-          {error && <p role="alert" className="mt-3 text-sm font-medium text-failed-text first-letter:uppercase">{error}</p>}
-          {!p.key && <p className="mt-3 text-sm text-soft">This one goes away when it is repaired.</p>}
-          <h2 className="mt-3 mb-4 text-xl font-semibold tracking-tight text-balance break-words">{p.title}</h2>
-          {p.part && <Code>{p.part}</Code>}
-          <div className="mt-6 grid max-w-[70ch] gap-6">
-            <section><h3 className="mb-1 font-semibold">What happened</h3>{p.happened.map((s) => <p key={s} className="break-words">{s}</p>)}</section>
-            <section><h3 className="mb-1 font-semibold">Why it matters</h3><p>{p.why}</p></section>
-            <section><h3 className="mb-1 font-semibold">What to do</h3><ol className="list-decimal space-y-1 pl-5">{p.do.map((s) => <li key={s}>{s}</li>)}</ol></section>
-          </div>
-          {actions.length > 0 && <section className="mt-7"><h3 className="mb-2 font-semibold">{actions.length === 1 ? "The action" : "The actions"}</h3><Rows list={actions.slice(0, 10)} onOpen={(a) => go("activity", { range: "all", from: "", to: "", agent: "", action: String(a.id) })} /></section>}
-          <div className="mt-5 flex flex-wrap gap-3">
-            {actions[0] && <Button main onClick={() => go("activity", { from: String(actions[0].t - 300), to: String(actions[0].t + 300), agent: "" })}>Show what happened around it</Button>}
-            {p.node && data.nodes.some((n) => n.id === p.node) && <Button onClick={() => go("agents", { open: p.node })}>Show its details</Button>}
-          </div>
-        </article>
-      </div>
-    </>
-  );
-}
-
-function Rows({ list, onOpen, open }: { list: Action[]; onOpen: (a: Action) => void; open?: number }) {
+export function Rows({ list, onOpen, open }: { list: Action[]; onOpen: (a: Action) => void; open?: number }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-left text-sm">
-        <thead className="text-soft"><tr>{["Time", "What", "Details", "Result"].map((h) => <th key={h} scope="col" className="border-b border-line px-3 py-2 font-medium first:pl-5 last:pr-5">{h}</th>)}</tr></thead>
+        <thead className="text-soft"><tr>{["Time", "What", "Details", "Result"].map((h) => <th key={h} scope="col" className="border-b border-line px-3 py-2 font-medium first:pl-6 last:pr-6">{h}</th>)}</tr></thead>
         <tbody>
           {list.map((a) => (
             <tr key={a.id} onClick={() => onOpen(a)} aria-selected={open === a.id} className={"cursor-pointer border-b border-line last:border-0 hover:bg-raised " + (open === a.id ? "bg-raised" : "")}>
-              <td className="px-3 py-2.5 pl-5 whitespace-nowrap text-soft">{time(a.t)}</td>
+              <td className="px-3 py-2.5 pl-6 whitespace-nowrap text-soft">{time(a.t)}</td>
               <td className="min-w-32 px-3 py-2.5"><button type="button" onClick={(e) => { e.stopPropagation(); onOpen(a); }} className="text-left font-medium">{a.did}</button></td>
               <td className="w-full max-w-0 min-w-28 truncate px-3 py-2.5 font-mono text-soft">{a.with}</td>
-              <td className="px-3 py-2.5 pr-5"><Badge status={statusOf(a)}>{a.marked && a.outcome === "Ran" ? "Ran, with a warning" : a.outcome}</Badge></td>
+              <td className="px-3 py-2.5 pr-6"><Badge status={statusOf(a)}>{a.marked && a.outcome === "Ran" ? "Ran, with a warning" : a.outcome}</Badge></td>
             </tr>
           ))}
         </tbody>
@@ -134,7 +31,7 @@ const filters: [key: string, name: string, of: (a: Action) => string[]][] = [
   ["folder", "Folder", (a) => (a.folder ? [a.folder] : [])], ["site", "Web address", (a) => a.sites], ["session", "Session", (a) => [a.session]],
 ];
 
-export function ActivityPage({ data, actions, from, to, params, go, onZoom }: Props) {
+export function ActivityPage({ data, actions, from, to, params, go, onZoom, controls }: Props) {
   const [rows, setRows] = useState(50);
   const words = (params.q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   const passes = (a: Action, but?: string) => filters.every(([k, , of]) => k === but || !params[k] || of(a).includes(params[k]!)) && words.every((w) => [a.action, a.did, a.folder, a.agent, a.outcome, ...a.why].join(" ").toLowerCase().includes(w));
@@ -151,7 +48,7 @@ export function ActivityPage({ data, actions, from, to, params, go, onZoom }: Pr
   const chosen = filters.filter(([k]) => params[k]);
   return (
     <>
-      <Heading title="Activity" about="Everything that your agents did, the newest first. Click an action for its details." />
+      <div className="flex flex-wrap items-start justify-between gap-x-8"><Heading title="Activity" about="Everything that your agents did, the newest first. Click an action for its details." /><div className="mb-6 flex flex-wrap gap-2.5">{controls}</div></div>
       <Panel title={count(list.length, "action") + (list.length !== data.actions.length ? " of " + number(data.actions.length) : "")} about="Drag across the chart to zoom in." side={<Legend list={actions.filter((a) => passes(a, "status"))} picked={params.status} onPick={(s) => pick("status", s)} />}>
         <Timeline list={list} from={from} to={to} onZoom={onZoom} height={170} />
       </Panel>
@@ -162,7 +59,7 @@ export function ActivityPage({ data, actions, from, to, params, go, onZoom }: Pr
       <Panel flush title="Actions">
         {list.length ? <Rows list={list.slice(0, rows)} open={open?.id} onOpen={(a) => go(undefined, { action: String(a.id) })} /> : <Empty>{data.actions.length ? "No action matches. Clear a filter, or choose a longer time." : "No agent is recorded yet. Run “thrianta hook --settings” and follow the steps."}</Empty>}
         {(list.length > rows || data.older > 0) && (
-          <div className="flex flex-wrap items-center gap-4 border-t border-line px-5 py-3 text-sm text-soft">
+          <div className="flex flex-wrap items-center gap-4 border-t border-line px-6 py-3 text-sm text-soft">
             {list.length > rows && <Button onClick={() => setRows(rows + 200)}>Show more</Button>}
             {data.older > 0 && <span>{count(data.older, "older action is", "older actions are")} not here. See them with: thrianta actions --all --json</span>}
           </div>
@@ -208,7 +105,7 @@ export function AgentsPage({ data, params, go }: Props) {
   const agents = data.nodes.filter((n) => n.column === 0), rest = data.nodes.filter((n) => n.column > 0);
   const did = open ? data.actions.filter((a) => a.agent === open.name) : [];
   const Names = ({ list, none }: { list: Node[]; none: string }) => (list.length ? <div className="flex flex-wrap gap-1.5">{list.map((n) => <button key={n.id} type="button" onClick={(e) => { e.stopPropagation(); show(n); }} className="rounded border border-line px-2 py-0.5 text-left break-all hover:bg-raised">{n.name}</button>)}</div> : <span className="text-soft">{none}</span>);
-  const head = "border-b border-line px-3 py-2 font-medium first:pl-5 last:pr-5", cell = "px-3 py-3 align-top first:pl-5 last:pr-5";
+  const head = "border-b border-line px-3 py-2 font-medium first:pl-6 last:pr-6", cell = "px-3 py-3 align-top first:pl-6 last:pr-6";
   return (
     <>
       <Heading title="Agents and access" about={data.scan ? `What was on this computer at the scan of ${data.scan}. Run “thrianta scan” to look again.` : "Run “thrianta scan” to find the agents, servers and keys on this computer."} />
@@ -248,20 +145,40 @@ export function AgentsPage({ data, params, go }: Props) {
   );
 }
 
-export function ChangesPage({ data }: Props) {
-  const days = [...new Set(data.changes.map((c) => c.when))];
-  const look: Record<string, Status> = { new: "asked", gone: "failed", changed: "normal" };
+export function ChangesPage({ data, go }: Props) {
+  const title = (c: Change) => (c.kind === "note" ? "Notes of Claude Code, " : "Scan of ") + c.when;
+  const groups = Map.groupBy(data.changes, title), n = data.changes.filter((c) => c.why).length;
+  const looks: Record<string, Status> = { new: "asked", gone: "failed", changed: "normal" };
+  const known = (c: Change) => (c.kind === "note" ? data.notes.some((x) => x.file === c.open) : data.nodes.some((x) => x.id === c.open));
   return (
     <>
-      <Heading title="Changes" about="What was added, changed or removed between scans. Programs that only started or stopped are left out." />
+      <Heading title={!data.changes.length ? "Changes" : n ? count(n, "change") + " to look at" : "Only ordinary changes"} about="What was added, changed or removed between scans. What can give an agent more power is shown first, with the reason. Updates and the like are below it." />
       <div className="grid gap-5">
-        {days.length ? days.map((d) => (
-          <Panel flush key={d} title={"Scan of " + d}>
-            <ul>{data.changes.filter((c) => c.when === d).map((c, i) => (
-              <li key={i} className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-3 border-t border-line px-5 py-2.5"><span><Badge status={look[c.mark] ?? "normal"}>{c.mark[0].toUpperCase() + c.mark.slice(1)}</Badge></span><div className="min-w-0 break-words">{c.text}{c.detail && <div className="font-mono text-sm text-soft">{c.detail}</div>}</div></li>
-            ))}</ul>
-          </Panel>
-        )) : <Panel title="No changes"><p className="text-soft">Changes show up from the second scan on. Run “thrianta scan” now and then.</p></Panel>}
+        {groups.size ? [...groups].map(([name, all]) => {
+          const look = all.filter((c) => c.why).sort((a, b) => Number(b.mark === "new") - Number(a.mark === "new")), items = [...Map.groupBy(all.filter((c) => !c.why), (c) => c.item + "\n" + c.kind)], rest = all.length - look.length;
+          return (
+            <Panel flush key={name} title={name} about={look.length ? undefined : "Nothing here stands out."}>
+              {look.length > 0 && <ul>{look.map((c, i) => (
+                <li key={i} className="flex flex-wrap items-start gap-x-4 gap-y-2 border-t border-line px-6 py-3 sm:flex-nowrap">
+                  <span className="w-20 shrink-0"><Badge status={looks[c.mark] ?? "normal"}>{c.mark[0].toUpperCase() + c.mark.slice(1)}</Badge></span>
+                  <div className="min-w-0 flex-1 break-words">
+                    <p><span className="font-medium">{c.item}</span> {c.text} <span className="text-soft">({c.kind})</span></p>
+                    <p className="text-soft">{c.why}</p>
+                    {c.detail && <p className="mt-0.5 font-mono text-sm text-soft">{c.detail}</p>}
+                  </div>
+                  {known(c) && <Button onClick={() => go(c.kind === "note" ? "memory" : "agents", { open: c.open })} label={"Show details of " + c.item}>Details</Button>}
+                </li>))}</ul>}
+              {rest > 0 && <details className="group border-t border-line">
+                <summary className="flex cursor-pointer list-none items-center gap-2 px-6 py-3 font-medium hover:bg-raised [&::-webkit-details-marker]:hidden"><ChevronRight className="size-4 text-soft group-open:rotate-90" aria-hidden />{count(rest, "ordinary change")}{items.length > 1 && <span className="font-normal text-soft">to {items.length} things</span>}</summary>
+                <ul>{items.map(([key, l]) => (
+                  <li key={key} className="grid gap-x-6 gap-y-1 border-t border-line px-6 py-2.5 md:grid-cols-[18rem_minmax(0,1fr)]">
+                    <div className="min-w-0 break-words"><span className="font-medium">{l[0].item}</span>{l[0].kind && <span className="text-sm text-soft"> ({l[0].kind})</span>}</div>
+                    <ul className="min-w-0 break-words">{l.map((c, i) => <li key={i}><span className="inline-block first-letter:uppercase">{c.text}</span>{c.detail && <span className="ml-3 font-mono text-sm text-soft">{c.detail}</span>}</li>)}</ul>
+                  </li>))}</ul>
+              </details>}
+            </Panel>
+          );
+        }) : <Panel title="No changes"><p className="text-soft">Changes show up from the second scan on. Run “thrianta scan” now and then.</p></Panel>}
       </div>
     </>
   );
@@ -276,7 +193,7 @@ export function CoveragePage({ data }: Props) {
         {!data.scan && <Panel title="There was no scan yet"><p className="text-soft">So nothing on this computer was checked. Run “thrianta scan”.</p></Panel>}
         {groups.map(([title, about, partly]) => { const l = data.blind.filter((b) => b.partly === partly); return l.length > 0 && (
           <Panel flush key={title} title={`${title} (${l.length})`} about={about}>
-            <ul>{l.map((b) => <li key={b.name + b.reason} className="grid gap-x-6 border-t border-line px-5 py-2.5 md:grid-cols-[18rem_minmax(0,1fr)]"><span className="font-medium break-words">{b.name}</span><span className="break-words text-soft">{b.reason}</span></li>)}</ul>
+            <ul>{l.map((b) => <li key={b.name + b.reason} className="grid gap-x-6 border-t border-line px-6 py-2.5 md:grid-cols-[18rem_minmax(0,1fr)]"><span className="font-medium break-words">{b.name}</span><span className="break-words text-soft">{b.reason}</span></li>)}</ul>
           </Panel>); })}
       </div>
     </>

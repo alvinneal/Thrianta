@@ -5,7 +5,7 @@ import { Drawer, type Props } from "./pages";
 import { Badge, Button, Code, Empty, Facts, Heading, Panel } from "./ui";
 
 // A command for the terminal: what the page does not do itself.
-function Command({ children }: { children: string }) {
+export function Command({ children }: { children: string }) {
   const [done, setDone] = useState(false);
   return (
     <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-raised py-0.5 pr-0.5 pl-2.5 font-mono text-sm">
@@ -19,7 +19,7 @@ function Command({ children }: { children: string }) {
 }
 
 const plain = (name: string) => name.replace(/^mcp__/, "");
-const head = "border-b border-line px-3 py-2 font-medium first:pl-5 last:pr-5", cell = "px-3 py-3 align-top first:pl-5 last:pr-5";
+const head = "border-b border-line px-3 py-2 font-medium first:pl-6 last:pr-6", cell = "px-3 py-3 align-top first:pl-6 last:pr-6";
 
 export function ToolsPage({ data, go }: Props) {
   const [error, setError] = useState("");
@@ -32,7 +32,7 @@ export function ToolsPage({ data, go }: Props) {
   );
   const Table = ({ list, whole }: { list: Tool[]; whole?: Tool }) => (
     <div className="overflow-x-auto"><table className="w-full min-w-3xl table-fixed text-left text-sm">
-      <thead className="text-soft"><tr>{[["Tool", "w-[24%]"], ["What happens", ""], ["Used", "w-[14%]"], ["Make it stricter", "w-52"]].map(([h, width]) => <th key={h} scope="col" className={head + " " + width}>{h}</th>)}</tr></thead>
+      <thead className="text-soft"><tr>{[["Tool", "w-[24%]"], ["What happens", ""], ["Used", "w-[14%]"], ["Make it stricter", "w-60"]].map(([h, width]) => <th key={h} scope="col" className={head + " " + width}>{h}</th>)}</tr></thead>
       <tbody>{list.map((t) => (
         <tr key={t.name} className="border-b border-line last:border-0">
           <td className={cell + " font-medium break-all"}>{t.tool}</td>

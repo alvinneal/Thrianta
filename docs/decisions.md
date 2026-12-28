@@ -249,3 +249,9 @@ One yes to a server allowed all of its tools, also those that it got later. Now 
 A list of problems that never gets shorter is soon ignored. So a problem can be marked as checked. It moves to its own list, is written into the log, and comes back if it happens again; one without actions comes back after 30 days. What has to be repaired, such as a changed log or a hook that is switched off, cannot be marked.
 
 The dashboard also shows the tools with their rights, and the notes of Claude Code with their text. It can ask about a tool each time or block it, but not allow more and not confirm a note: that stays in the terminal, so that a page that somebody took over cannot give an agent more rights. An agent could start the dashboard itself and use its address, so the hook asks about that, too.
+
+## 2026-12-28 Changes are sorted by what they mean
+On our own computer 44 changes were in one list, and a new server looked like an update. Now each change that can give an agent more power, or that hides who made a program, comes first and says why. The rest is folded and grouped by thing. A program whose content changed without its version is in the first group: an update normally changes both. The sorting is a guess from the kind of change, so nothing is left out.
+
+## 2026-12-28 The Overview is a 3D picture of the computer
+The dashboard gets a new look, page by page, and starts with the frame and the Overview. The picture shows only what is in the data: agents as blocks, bars for the work they did, and lines between them. three.js draws it (MIT, one package, pinned). It is in a file of its own that is loaded after the page, and the security policy of the page did not have to change. The gate in the middle stands for the hook, which looked at each action that is shown. It draws only when something moves. Each block and bar is also a button, and the panel beside it says the same in words, so that the page also works without 3D.

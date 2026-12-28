@@ -6,22 +6,26 @@
 
 :root {
   color-scheme: light;
-  --page: #f5f6f8; --panel: #ffffff; --raised: #eef0f3; --line: #dce0e6;
-  --text: #171a21; --soft: #535c6b; --link: #2456b8;
-  --normal: #3b6fd4; --asked: #d97706; --asked-text: #95500a; --asked-wash: #fdf1df;
-  --failed: #b4232f; --failed-text: #a51d29; --failed-wash: #fcebec; --stopped: #8b94a3; --good: #1a7f4e;
+  --page: #e9e9e7; --panel: #fbfbfa; --panel-2: #f4f4f2; --raised: #ebebe8; --line: #dcdcd8;
+  --text: #17181a; --soft: #55585e; --link: #2456b8; --accent: #d9480f;
+  --normal: #6c7a92; --asked: #d98e04; --asked-text: #865000; --asked-wash: #fbeccb;
+  --failed: #c92a3a; --failed-text: #a51d29; --failed-wash: #fbe3e4; --stopped: #b3b8c1; --good: #1a7f4e; --good-wash: #dcf1e5;
   --art: #f1f1ee; --art-ink: #1a1a1a; --art-red: #e5341d;
+  --m-body: #c9cac8; --m-top: #dededb; --m-block: #a9abad; --m-dark: #8f9294; --m-bar: #8593ab; --m-trace: #a2a5a8; --m-light: 0.75; --m-shadow: 0.16; --m-glass: #3a3d42;
+  --shade: 0 1px 2px rgb(0 0 0 / .05), 0 14px 34px -18px rgb(0 0 0 / .22);
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #111317; --panel: #1a1d23; --raised: #252a32; --line: #323842;
-  --text: #eef0f4; --soft: #adb5c2; --link: #8db4ff;
-  --normal: #5b8def; --asked: #cc8420; --asked-text: #f3b45c; --asked-wash: #3a2b14;
-  --failed: #d94a55; --failed-text: #ff9aa2; --failed-wash: #401d22; --stopped: #7d8796; --good: #58c48d;
+  --page: #0a0a0b; --panel: #1c1d1f; --panel-2: #151617; --raised: #2a2b2e; --line: #303135;
+  --text: #f5f5f3; --soft: #a9abb0; --link: #a9c4ff; --accent: #ff7038;
+  --normal: #95a2b8; --asked: #f2b134; --asked-text: #f7c55f; --asked-wash: #3b2d12;
+  --failed: #f0525f; --failed-text: #ff9aa2; --failed-wash: #431c21; --stopped: #5d636d; --good: #6fdc9a; --good-wash: #17341f;
   --art: #161615; --art-ink: #e6e6e1; --art-red: #ff4a30;
+  --m-body: #3a3b3f; --m-top: #232427; --m-block: #5d6067; --m-dark: #121314; --m-bar: #8b97ad; --m-trace: #565a62; --m-light: 0.6; --m-shadow: 0.55; --m-glass: #08090a;
+  --shade: inset 0 1px 0 rgb(255 255 255 / .05), 0 24px 48px -28px rgb(0 0 0 / .9);
 }
 @theme inline {
-  --color-page: var(--page); --color-panel: var(--panel); --color-raised: var(--raised); --color-line: var(--line);
+  --color-page: var(--page); --color-panel: var(--panel); --color-panel-2: var(--panel-2); --color-accent: var(--accent); --color-good-wash: var(--good-wash); --color-raised: var(--raised); --color-line: var(--line);
   --color-text: var(--text); --color-soft: var(--soft); --color-link: var(--link);
   --color-normal: var(--normal); --color-asked: var(--asked); --color-asked-text: var(--asked-text); --color-asked-wash: var(--asked-wash);
   --color-failed: var(--failed); --color-failed-text: var(--failed-text); --color-failed-wash: var(--failed-wash); --color-stopped: var(--stopped); --color-good: var(--good);
@@ -32,9 +36,26 @@
   --text-base: 0.9375rem; --text-base--line-height: 1.55;
 }
 @layer base {
-  body { background: var(--page); color: var(--text); font-family: var(--font-sans); font-size: 0.9375rem; line-height: 1.55; font-variant-numeric: tabular-nums; }
+  body { background: radial-gradient(120rem 60rem at 70% -20rem, color-mix(in srgb, var(--panel) 85%, transparent), transparent) fixed, var(--page); color: var(--text); font-family: var(--font-sans); font-size: 0.9375rem; line-height: 1.55; font-variant-numeric: tabular-nums; }
   button:not(:disabled), select { cursor: pointer; }
   :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
   .recharts-surface:focus-visible, .recharts-wrapper *:focus { outline: none; }
+}
+/* A small block that stands on the page, in the same view as the picture of the computer. */
+@utility plate {
+  position: relative; display: block; width: 6.5rem; height: 6.5rem; transform-style: preserve-3d;
+  & > span { position: absolute; inset: 0.9rem; border-radius: 1.1rem; transform: rotateX(54deg) rotateZ(45deg); }
+}
+@utility plate-foot { background: var(--m-dark); translate: 0 0.95rem; box-shadow: 0.9rem 0.9rem 1.2rem rgb(0 0 0 / var(--m-shadow)); }
+@utility plate-top {
+  display: grid; place-items: center; color: var(--text); background: linear-gradient(135deg, var(--m-block), var(--m-body)); border: 1px solid color-mix(in srgb, white 18%, transparent);
+  box-shadow: 1px 1px 0 var(--m-body), 3px 3px 0 var(--m-body), 5px 5px 0 var(--m-body), 7px 7px 0 var(--m-body), 9px 9px 0 var(--m-body);
+  & > svg { transform: rotateZ(-45deg) scaleY(1.35); }
+}
+@utility surface { background: linear-gradient(180deg, var(--panel), var(--panel-2)); border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); box-shadow: var(--shade); }
+@utility turn {
+  appearance: none; height: 1.75rem; background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+  &::-webkit-slider-thumb { appearance: none; width: 2.75rem; height: 1.5rem; border-radius: 99px; background: var(--raised); border: 1px solid var(--line); cursor: grab; }
+  &::-moz-range-thumb { width: 2.75rem; height: 1.5rem; border-radius: 99px; background: var(--raised); border: 1px solid var(--line); cursor: grab; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; } }

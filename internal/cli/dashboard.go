@@ -67,10 +67,14 @@ type (
 		Facts  [][2]string `json:"facts"`
 	}
 	pageChange struct {
-		When   string `json:"when"`
+		When   string `json:"when"` // the scan, or the day for a note
+		Item   string `json:"item"` // what changed
+		Kind   string `json:"kind"`
 		Mark   string `json:"mark"`
 		Text   string `json:"text"`
 		Detail string `json:"detail"`
+		Why    string `json:"why"`  // to look at it; empty: an ordinary change
+		Open   string `json:"open"` // on the page with the agents, or the notes
 		at     time.Time
 	}
 	blindSpot struct {
@@ -183,13 +187,14 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		return nil, err
 	}
 	slices.Reverse(changes)
+	cs := newChangeSet(v, inv, changes)
 	seen := map[string]int{} // several agents can have the same server
 	for _, c := range changes {
 		if inventory.IsRuntime(c) || len(p.Changes) == maxRows {
 			continue
 		}
 		day := times[c.ScanID].Local().Format(onPage)
-		x := changeOf(c)
+		x := cs.of(c)
 		x.When, x.at = day, times[c.ScanID]
 		p.Changes = append(p.Changes, x)
 
@@ -207,17 +212,11 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 	}
 	if m, err := a.memoryStore(); err == nil {
 		p.notes(m, a.home(), v.tilde)
-		for i, x := range m.versions {
+		for _, x := range m.versions {
 			if x.By == byFirst {
 				continue
 			}
-			c := pageChange{When: x.Time.Local().Format(onPage), Mark: "changed", Text: "The agent's memory was changed", Detail: fmt.Sprintf("Version %d of %s, by: %s", i+1, v.tilde(x.File), memoryBy(x)), at: x.Time}
-			if x.Hash == "" {
-				c.Mark, c.Text = "gone", "A file of the agent's memory was deleted"
-			}
-			if n := memoryNote(x); n != "" {
-				c.Detail += " (" + n + ")"
-			}
+			c := noteChange(x, v.tilde(x.File))
 			p.Changes = append(p.Changes, c)
 		}
 		slices.SortStableFunc(p.Changes, func(x, y pageChange) int { return y.at.Compare(x.at) })
@@ -544,29 +543,6 @@ func kindWord(k contracts.Kind) string {
 
 var edgeWords = strings.NewReplacer(" --uses--> ", " now uses ", " --launches--> ", " now starts ", " --exposes--> ", " now offers ", " --connects_to--> ", " now connects to ",
 	" --configures--> ", " now sets up ", " (configured)", "", " (observed)", "", " (both)", "")
-
-func changeOf(c contracts.ChangeEvent) pageChange {
-	name := c.Name + " (" + kindWord(c.Kind) + ")"
-	switch {
-	case c.Field == "edge" && c.Type == contracts.ChangeRemoved:
-		return pageChange{Mark: "gone", Text: strings.Replace(edgeWords.Replace(c.Before), " now ", " no longer ", 1)}
-	case c.Field == "edge":
-		return pageChange{Mark: "new", Text: edgeWords.Replace(c.After)}
-	case c.Type == contracts.ChangeAdded:
-		return pageChange{Mark: "new", Text: name + " was added"}
-	case c.Type == contracts.ChangeRemoved:
-		return pageChange{Mark: "gone", Text: name + " is gone"}
-	case c.Field == "config":
-		return pageChange{Mark: "changed", Text: name + " has other settings", Detail: configDelta(c.Before, c.After)}
-	case c.Field == "unpinned":
-		return pageChange{Mark: "changed", Text: name + " now downloads its newest version at every start", Detail: c.After}
-	case c.Field == "sha256":
-		return pageChange{Mark: "changed", Text: name + " was changed"}
-	case c.Before == "":
-		return pageChange{Mark: "changed", Text: name + ": the " + strings.ReplaceAll(c.Field, "_", " ") + " is now known", Detail: c.After}
-	}
-	return pageChange{Mark: "changed", Text: name + " has another " + strings.ReplaceAll(c.Field, "_", " "), Detail: c.Before + " → " + orDash(c.After)}
-}
 
 func (p *dashboard) blind(cov []contracts.CoverageEntry) {
 	reg, _ := registry.Load()
