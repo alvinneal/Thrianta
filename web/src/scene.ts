@@ -1,6 +1,6 @@
-import { BoxGeometry, CanvasTexture, CatmullRomCurve3, CylinderGeometry, Mesh, MeshBasicMaterial, PlaneGeometry, SphereGeometry, SRGBColorSpace, TorusGeometry, TubeGeometry, Vector3 } from "three";
+import { BoxGeometry, CanvasTexture, CatmullRomCurve3, Mesh, MeshBasicMaterial, PlaneGeometry, SphereGeometry, SRGBColorSpace, TubeGeometry, Vector3 } from "three";
 import { gate } from "./machine-data";
-import { boardTop, box, createStage, type Handlers } from "./stage";
+import { boardTop, box, createStage, type Handlers, thing } from "./stage";
 
 // This computer as an object: agents are blocks on a board, bars behind them are
 // the work they did, and a trace joins an agent with each kind of work. On its
@@ -54,13 +54,6 @@ export function createView(canvas: HTMLCanvasElement, labels: Map<string, HTMLEl
   const across = (i: number, n: number, width: number, most: number) => (n < 2 ? 0 : (i - (n - 1) / 2) * Math.min(most, width / (n - 1)));
   const lead = (l: Vector3[]) => new CatmullRomCurve3(l, false, "catmullrom", 0.02);
 
-  // A server is a rack, a key or login is a lock, a service is a disc.
-  const form = (kind: string, on: boolean, x: number, own: (o: Mesh) => void) => {
-    if (kind === "Key or login") { own(mesh(box(0.44, 0.36, 0.26, 0.06), m.block, x, boardTop + 0.18, 3)); own(mesh(new TorusGeometry(0.13, 0.035, 12, 24, Math.PI), m.trace, x, boardTop + 0.35, 3)); return; }
-    if (kind === "Service") { for (const y of [0.08, 0.24]) own(mesh(new CylinderGeometry(0.28, 0.28, 0.12, 36), m.block, x, boardTop + y, 3)); return; }
-    for (const y of [0.09, 0.27]) { own(mesh(box(0.72, 0.15, 0.52, 0.04), m.block, x, boardTop + y, 3)); mesh(box(0.34, 0.03, 0.02, 0.01), m.dark, x - 0.1, boardTop + y, 3.262); mesh(new SphereGeometry(0.025, 12, 8), on ? m.lamp : m.off, x + 0.26, boardTop + y, 3.265); }
-  };
-
   const build = () => {
     stage.clear(); bars = []; traces = []; bases = new Map(); places.set(gate, new Vector3(6.25, boardTop + 0.36, -1.3)); solid.push(gateBox); beats = new Map(); alarms = new Map();
     const own = (id: string, o: Mesh) => { o.userData.id = id; solid.push(o); };
@@ -101,7 +94,7 @@ export function createView(canvas: HTMLCanvasElement, labels: Map<string, HTMLEl
     });
     board.things.forEach((t, i) => {
       const x = across(i, board.things.length, 9.5, 1.5);
-      form(t.kind, t.on, x, (o) => own(t.id, o));
+      thing(stage, t.kind, t.on, x, boardTop, 3, (o) => own(t.id, o));
       places.set(t.id, new Vector3(x, boardTop + 0.5, 3));
       for (const a of t.agents) {
         const from = xa.get(a);

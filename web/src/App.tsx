@@ -4,7 +4,8 @@ import { type Data, number, setPaused, time, useAddress, useData } from "./data"
 import { Disturbance } from "./Disturbance";
 import { MemoryPage, ToolsPage } from "./control";
 import { ActivityPage } from "./activity";
-import { AgentsPage, ChangesPage, CoveragePage } from "./pages";
+import { AgentsPage } from "./agents";
+import { ChangesPage, CoveragePage } from "./pages";
 import { ProblemsPage } from "./problems";
 import { OverviewPage } from "./overview";
 import { Button, Select } from "./ui";

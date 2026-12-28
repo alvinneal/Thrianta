@@ -1,7 +1,7 @@
 import { ChevronRight, X } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
-import { type Action, type Change, type Data, type Go, type Node, type Params, type Status, count } from "./data";
-import { Badge, Button, Empty, Facts, Heading, Panel } from "./ui";
+import { type Action, type Change, type Data, type Go, type Params, type Status, count } from "./data";
+import { Badge, Button, Heading, Panel } from "./ui";
 
 export type Props = { data: Data; actions: Action[]; from: number; to: number; params: Params; go: Go; onZoom: (from: number, to: number) => void; controls: ReactNode };
 
@@ -16,55 +16,6 @@ export function Drawer({ title, onClose, children }: { title: string; onClose: (
       <header className="sticky top-0 flex items-start justify-between gap-4 bg-panel px-6 pt-5 pb-3"><h2 className="text-xl font-semibold tracking-tight break-words">{title}</h2><Button onClick={onClose} label="Close"><X className="size-4" aria-hidden /></Button></header>
       <div className="grid gap-5 px-6 pb-8 *:min-w-0 *:justify-self-start [&>dl]:w-full [&>pre]:w-full [&>section]:w-full">{children}</div>
     </aside>
-  );
-}
-
-export function AgentsPage({ data, params, go }: Props) {
-  const by = new Map(data.nodes.map((n) => [n.id, n]));
-  const uses = (id: string, col: number) => data.links.filter(([from, to]) => from === id && by.get(to)?.column === col).map(([, to]) => by.get(to)!);
-  const users = (id: string) => data.links.filter(([, to]) => to === id).map(([from]) => by.get(from)).filter((n) => !!n);
-  const show = (n: Node) => go(undefined, { open: n.id });
-  const open = by.get(params.open ?? "");
-  const agents = data.nodes.filter((n) => n.column === 0), rest = data.nodes.filter((n) => n.column > 0);
-  const did = open ? data.actions.filter((a) => a.agent === open.name) : [];
-  const Names = ({ list, none }: { list: Node[]; none: string }) => (list.length ? <div className="flex flex-wrap gap-1.5">{list.map((n) => <button key={n.id} type="button" onClick={(e) => { e.stopPropagation(); show(n); }} className="rounded border border-line px-2 py-0.5 text-left break-all hover:bg-raised">{n.name}</button>)}</div> : <span className="text-soft">{none}</span>);
-  const head = "border-b border-line px-3 py-2 font-medium first:pl-6 last:pr-6", cell = "px-3 py-3 align-top first:pl-6 last:pr-6";
-  return (
-    <>
-      <Heading title="Agents and access" about={data.scan ? `What was on this computer at the scan of ${data.scan}. Run “thrianta scan” to look again.` : "Run “thrianta scan” to find the agents, servers and keys on this computer."} />
-      <div className="grid gap-5">
-        <Panel flush title="Agents" about="AI programs, and what each of them can reach.">
-          {agents.length ? <div className="overflow-x-auto"><table className="w-full min-w-3xl text-left text-sm">
-            <thead className="text-soft"><tr>{["Name", "Status", "Connected servers", "Keys, logins and services"].map((h) => <th key={h} scope="col" className={head}>{h}</th>)}</tr></thead>
-            <tbody>{agents.map((n) => (
-              <tr key={n.id} onClick={() => show(n)} className="cursor-pointer border-b border-line last:border-0 hover:bg-raised">
-                <td className={cell}><button type="button" className="text-left font-medium">{n.name}</button><div className="text-soft">{n.kind}</div></td>
-                <td className={cell + (n.on ? " font-medium text-good" : " text-soft")}>{n.on ? "Running" : n.status[0].toUpperCase() + n.status.slice(1)}</td>
-                <td className={cell}><Names list={uses(n.id, 1)} none="None" /></td><td className={cell}><Names list={uses(n.id, 2)} none="None found" /></td>
-              </tr>))}</tbody>
-          </table></div> : <Empty>No agent was found.</Empty>}
-        </Panel>
-        <Panel flush title="Servers, keys and services" about="What agents can use, and who can use it. Thrianta never reads the value of a key.">
-          {rest.length ? <div className="overflow-x-auto"><table className="w-full min-w-3xl text-left text-sm">
-            <thead className="text-soft"><tr>{["Name", "Kind", "Who can use it", "Where"].map((h) => <th key={h} scope="col" className={head}>{h}</th>)}</tr></thead>
-            <tbody>{rest.map((n) => (
-              <tr key={n.id} onClick={() => show(n)} className="cursor-pointer border-b border-line last:border-0 hover:bg-raised">
-                <td className={cell}><button type="button" className="text-left font-medium break-all">{n.name}</button></td><td className={cell + " whitespace-nowrap text-soft"}>{n.kind}</td>
-                <td className={cell}><Names list={users(n.id)} none="Nobody that Thrianta knows of" /></td><td className={cell + " max-w-md break-words text-soft"}>{n.facts.find(([k]) => k === "Runs" || k === "Kept in" || k === "Found")?.[1]}</td>
-              </tr>))}</tbody>
-          </table></div> : <Empty>Nothing was found.</Empty>}
-        </Panel>
-      </div>
-      {open && (
-        <Drawer title={open.name} onClose={() => go(undefined, { open: "" })}>
-          <p className="text-soft">{open.kind}, {open.status}</p>
-          {data.problems.some((p) => p.node === open.id) && <section><h3 className="mb-2 font-semibold">To check</h3>{data.problems.filter((p) => p.node === open.id).map((p) => <Button key={p.title} onClick={() => go("problems", { open: p.title })}>{p.label}: show the problem</Button>)}</section>}
-          <Facts list={open.facts} />
-          <section><h3 className="mb-2 font-semibold">{open.column ? "Who can use it" : "What it can reach"}</h3><Names list={open.column ? users(open.id) : [...uses(open.id, 1), ...uses(open.id, 2)]} none="Thrianta found no connection." /></section>
-          {did.length > 0 && <Button main onClick={() => go("activity", { agent: open.name, range: "all" })}>Show its {count(did.length, "action")}</Button>}
-        </Drawer>
-      )}
-    </>
   );
 }
 

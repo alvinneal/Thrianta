@@ -1,9 +1,8 @@
-import { RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Action, clock, day, number, type Status, statusOf, statuses, time } from "./data";
 import { work } from "./machine-data";
-import { limits } from "./stage";
 import { createView, type Ground, startAngle, type View } from "./terrain-scene";
+import { Turn } from "./turn";
 import { Swatch } from "./ui";
 
 const bins = 32, order = ["stopped", "normal", "failed", "asked"] as const, marks = 6;
@@ -55,10 +54,7 @@ export default function Terrain({ list, from, to, kind, onKind, onCell, onFail }
         <ul className="mt-2 grid gap-1">{(["normal", "asked", "failed", "stopped"] as Status[]).map((s) => ({ s, n: at.filter((a) => statusOf(a) === s).length })).filter((x) => x.n).map(({ s, n }) => <li key={s} className="flex items-center gap-2"><Swatch status={s} /><span className="flex-1">{statuses[s].name}</span><span className="font-semibold">{number(n)}</span></li>)}</ul>
         <p className="mt-2 text-soft">Click to look closer</p>
       </div>}
-      <div className="absolute inset-x-0 bottom-0 mx-auto flex w-64 items-center gap-2">
-        <input type="range" aria-label="Turn the picture" className="turn min-w-0 flex-1" min={limits[0]} max={limits[1]} step={0.01} value={angle} onChange={(e) => { const a = Number(e.target.value); setAngle(a); view.current?.turn(a); }} />
-        <button type="button" aria-label="Back to the first view" title="Back to the first view" onClick={() => { setAngle(startAngle); view.current?.turn(startAngle); }} className="grid size-8 place-items-center rounded-full text-soft hover:bg-raised hover:text-text"><RotateCcw className="size-4" aria-hidden /></button>
-      </div>
+      <Turn angle={angle} first={startAngle} onTurn={(a) => { setAngle(a); view.current?.turn(a); }} />
     </div>
   );
 }

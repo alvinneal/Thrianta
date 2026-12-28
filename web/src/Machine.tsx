@@ -1,27 +1,12 @@
 import { Minus, Plus, RotateCcw, ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type Action, type Data, type Status, count, number, statusOf, statuses, time } from "./data";
+import { type Action, type Data, count, number, statusOf, time } from "./data";
 import { gate, onBoard, problemsOf, work } from "./machine-data";
-import { laneIcons } from "./parts";
+import { Card, laneIcons } from "./parts";
 import { type Board, type View, createView, startAngle } from "./scene";
 import { limits } from "./stage";
-import { Swatch } from "./ui";
 
-const kinds: Status[] = ["normal", "asked", "failed", "stopped"], bins = 14;
-
-// What is under the pointer, in a few lines.
-function Card({ id, data, actions }: { id: string; data: Data; actions: Action[] }) {
-  const node = data.nodes.find((n) => n.id === id), list = id === gate ? actions : actions.filter((a) => (node ? a.agent === node.name : a.lane === id));
-  const problems = node ? problemsOf(data, node).length : 0, users = node && data.links.filter(([, to]) => to === id).map(([from]) => data.nodes.find((n) => n.id === from)?.name).filter(Boolean).join(", ");
-  return <>
-    <p className="font-semibold break-words">{node?.name ?? id}</p>
-    <p className="text-soft">{node ? `${node.kind}, ${node.on ? "running" : node.status}` : id === gate ? "Looks at each action before it runs" : "By all agents"}</p>
-    {node && node.column > 0 ? <p className="mt-2">Used by {users || "nobody"}</p> : list.length ? <>
-      <ul className="mt-2 grid gap-1">{kinds.map((k) => ({ k, n: list.filter((a) => statusOf(a) === k).length })).filter((x) => x.n).map(({ k, n }) => <li key={k} className="flex items-center gap-2"><Swatch status={k} /><span className="flex-1">{statuses[k].name}</span><span className="font-semibold">{number(n)}</span></li>)}</ul>
-      <p className="mt-2 text-soft">Last action {time(list[0].t)}</p></> : <p className="mt-2 text-soft">No actions seen in this time</p>}
-    {problems > 0 && <p className="mt-2 font-medium text-asked-text">{count(problems, "thing")} to check</p>}
-  </>;
-}
+const bins = 14;
 
 export default function Machine({ data, actions, from, to, chosen, onPick }: { data: Data; actions: Action[]; from: number; to: number; chosen: string; onPick: (id: string) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null), view = useRef<View>(null), labels = useRef(new Map<string, HTMLElement>());

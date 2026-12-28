@@ -1,6 +1,6 @@
 import {
   ACESFilmicToneMapping, BoxGeometry, Color, CylinderGeometry, DirectionalLight, Group, HemisphereLight, Mesh, MeshStandardMaterial, type Object3D,
-  PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, PointLight, Raycaster, Scene, ShadowMaterial, Vector2, Vector3, WebGLRenderer,
+  PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, PointLight, Raycaster, Scene, ShadowMaterial, SphereGeometry, TorusGeometry, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -11,7 +11,7 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 export type Handlers = { pick: (id: string) => void; turned: (angle: number) => void; over: (id: string) => void };
 export type Room = { head: number; below: number; left: number; right: number }; // for texts around the board, in pixels
 type How = {
-  size: [width: number, depth: number]; first: number; room: () => Room;
+  size: [width: number, depth: number]; first: number; view?: [up: number, back: number]; room: () => Room;
   points: () => [x: number, y: number, z: number][]; // what has to fit into the window besides the board
   step: (ease: number, t: number) => boolean; // moves things, and says if there is more to move
   paint: () => void; ink?: (css: CSSStyleDeclaration) => void;
@@ -62,7 +62,7 @@ export function createStage(canvas: HTMLCanvasElement, labels: Map<string, HTMLE
   };
 
   // The case, which is always the same.
-  const [W, D] = how.size, X = W / 2, Z = D / 2;
+  const [rise, back] = how.view ?? [0.55, 0.835], [W, D] = how.size, X = W / 2, Z = D / 2;
   mesh(box(W, 0.62, D, 0.28), m.body, 0, 0, 0, world);
   mesh(box(W - 0.5, 0.06, D - 0.5, 0.03), m.top, 0, boardTop - 0.02, 0, world);
   for (let i = 0; i < 16; i++) mesh(new BoxGeometry(0.09, 0.2, 0.05), m.dark, X - 3.2 + i * 0.17, 0, Z, world);
@@ -101,14 +101,14 @@ export function createStage(canvas: HTMLCanvasElement, labels: Map<string, HTMLE
         el.style.transform = `translate(${right ? x + 70 : Math.max(12, x - 70 - cw)}px, ${Math.max(12, Math.min(h - ch - 12, y - 20))}px)`;
         continue;
       }
-      el.style.transform = `translate(${el.dataset.side === "left" ? "-100%, -50%" : el.dataset.side === "below" ? "-50%, 0" : "-50%, -100%"}) translate(${((point.x + 1) / 2) * w}px, ${((1 - point.y) / 2) * h}px)`;
+      el.style.transform = `translate(${el.dataset.side === "left" ? "-100%, -50%" : el.dataset.side === "below" ? "-50%, 0" : el.dataset.side === "right" ? "0, -50%" : "-50%, -100%"}) translate(${((point.x + 1) / 2) * w}px, ${((1 - point.y) / 2) * h}px)`;
     }
   };
   const up = new Vector3(0, 1, 0), corner = new Vector3();
   // Where all of it lies in the window, in pixels; the camera then moves so that it is in the middle.
   const fits = (far: number, w: number, h: number) => {
     camera.clearViewOffset();
-    camera.position.set(0, far * 0.55, far * 0.835); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+    camera.position.set(0, far * rise, far * back); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
     let left = w, right = 0, top = h, foot = 0;
     const add = (x: number, y: number, z: number) => { corner.set(x, y, z).applyAxisAngle(up, angle).project(camera); const px = ((corner.x + 1) / 2) * w, py = ((1 - corner.y) / 2) * h; left = Math.min(left, px); right = Math.max(right, px); top = Math.min(top, py); foot = Math.max(foot, py); };
     for (const x of [-X - 0.1, X + 0.1]) for (const z of [-Z - 0.1, Z + 0.1]) { add(x, -0.4, z); add(x, 0.4, z); }
@@ -171,4 +171,11 @@ export function createStage(canvas: HTMLCanvasElement, labels: Map<string, HTMLE
       Object.values(m).forEach((x) => x.dispose()); scene.environment?.dispose(); renderer.dispose();
     },
   };
+}
+
+// A server is a rack, a key or login is a lock, a service is a disc.
+export function thing({ m, mesh }: ReturnType<typeof createStage>, kind: string, on: boolean, x: number, y: number, z: number, own: (o: Mesh) => void) {
+  if (kind === "Key or login") { own(mesh(box(0.44, 0.36, 0.26, 0.06), m.block, x, y + 0.18, z)); own(mesh(new TorusGeometry(0.13, 0.035, 12, 24, Math.PI), m.trace, x, y + 0.35, z)); return; }
+  if (kind === "Service") { for (const h of [0.08, 0.24]) own(mesh(new CylinderGeometry(0.28, 0.28, 0.12, 36), m.block, x, y + h, z)); return; }
+  for (const h of [0.09, 0.27]) { own(mesh(box(0.72, 0.15, 0.52, 0.04), m.block, x, y + h, z)); mesh(box(0.34, 0.03, 0.02, 0.01), m.dark, x - 0.1, y + h, z + 0.262); mesh(new SphereGeometry(0.025, 12, 8), on ? m.lamp : m.off, x + 0.26, y + h, z + 0.265); }
 }

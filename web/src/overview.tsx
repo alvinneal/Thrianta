@@ -1,34 +1,14 @@
 import { ArrowUpRight, ChevronRight, TriangleAlert } from "lucide-react";
 import { lazy, Suspense, useMemo } from "react";
 import { Legend, Ranking, Timeline } from "./charts";
-import { type Action, type Status, count, number, statusOf, statuses, time, top } from "./data";
+import { count, number, time, top } from "./data";
 import { gate, onBoard, problemsOf, work } from "./machine-data";
 import type { Props } from "./pages";
+import { Dial } from "./parts";
 import { ProblemRow } from "./problems";
-import { Button, Empty, Facts, Heading, Panel, Swatch } from "./ui";
+import { Button, Empty, Facts, Heading, Panel } from "./ui";
 
 const Machine = lazy(() => import("./Machine")); // 3D is large, so it comes after the page
-
-const kinds: Status[] = ["normal", "asked", "failed", "stopped"];
-
-// What became of the actions, as a dial. The parts are buttons beside it.
-function Dial({ list, onPick }: { list: Action[]; onPick: (s: Status) => void }) {
-  const n = kinds.map((k) => list.filter((a) => statusOf(a) === k).length), r = 52, ticks = 60;
-  const ends = n.map((_, i) => n.slice(0, i + 1).reduce((a, b) => a + b, 0) / Math.max(1, list.length));
-  const kindAt = (f: number) => kinds[ends.findIndex((e) => f < e)] ?? "stopped";
-  return (
-    <div className="flex items-center gap-5">
-      <svg viewBox="0 0 132 132" className="size-32 shrink-0" role="img" aria-label={kinds.map((k, i) => `${statuses[k].name}: ${n[i]}`).join(", ")}>
-        {Array.from({ length: ticks }, (_, i) => { const w = (i / ticks) * 2 * Math.PI - Math.PI / 2, c = Math.cos(w), s = Math.sin(w); return <line key={i} x1={66 + c * r} y1={66 + s * r} x2={66 + c * (r + 11)} y2={66 + s * (r + 11)} strokeWidth={3.4} strokeLinecap="round" stroke={list.length ? statuses[kindAt((i + 0.5) / ticks)].color : "var(--line)"} />; })}
-        <text x={66} y={68} textAnchor="middle" className="fill-text text-[26px] font-semibold tracking-tight">{number(list.length)}</text>
-        <text x={66} y={85} textAnchor="middle" className="fill-soft text-[12px]">actions</text>
-      </svg>
-      <ul className="min-w-0 flex-1">{kinds.map((k, i) => (
-        <li key={k}><button type="button" onClick={() => onPick(k)} title={statuses[k].about} className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 py-1 text-left text-sm hover:bg-raised"><Swatch status={k} /><span className="min-w-0 flex-1">{statuses[k].name}</span><span className="font-semibold">{number(n[i])}</span></button></li>))}
-      </ul>
-    </div>
-  );
-}
 
 function Detail({ data, actions, params, go, chosen }: Props & { chosen: string }) {
   const node = data.nodes.find((n) => n.id === chosen), lane = !node;
