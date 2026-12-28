@@ -1,7 +1,12 @@
 # Plan: bring the supply-chain work into Thrianta
 
-Status: proposal of 2026-12-27, nothing is moved yet. Delete this file when the merge
-is done.
+Status of 2026-12-28: steps 1 to 4 are done on the branch `feat/supply-chain`. Open are the
+three questions for Alvin and Kartik below, and a run on Intel or AMD Linux. Delete this
+file when that is settled.
+
+Different from the plan: the guard itself did not compile on Windows, not only its tests,
+so there it is now a program that only says so. Its files are in `~/.config/thrianta/guard/`,
+apart from those of the sandbox.
 
 - From: `Agentic-Supply-Chain-Security`, branch `feat/agentic-sbom` (`0d63c57`)
 - Into: Thrianta, a new branch `feat/supply-chain` on top of `feat/event-rules` (`e4f9cbd`)
@@ -62,7 +67,7 @@ Not tried: the moved code on Linux, and the CI itself.
 ## Things to take care of
 
 1. **Folder names.** The files are in `agentsbom` folders today. They move to
-   `~/.config/thrianta/`, `~/.local/state/thrianta/guard/` and
+   `~/.config/thrianta/guard/`, `~/.local/state/thrianta/guard/` and
    `/etc/thrianta/guard/`. Alvin's sandbox already uses the first for its grants, and
    `~/.local/state/thrianta/sandboxes/`, so the guard must stay out of those files.
    Changing the names is cheap now, as nobody uses the programs yet.

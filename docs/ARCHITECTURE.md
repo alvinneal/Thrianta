@@ -47,7 +47,9 @@ internal/schema/              JSON Schema generation for the contracts
 internal/watch/               warnings from the sandbox's event log (docs/WATCH.md), and before an action of Claude Code (docs/HOOK.md)
 cmd/thrianta-textcheck/       separate program: is a text giving orders to the agent (docs/TEXTCHECK.md)
 internal/textcheck/           its text cleaning, tokenizer and model
-internal/supplychain/         Phase 2 interfaces (stubs; no network)
+internal/sbom/                what servers, plugins and skills consist of (docs/SUPPLY_CHAIN.md); reads files only
+cmd/thrianta-guard/           separate program: starts servers and agents only as they were approved
+internal/dialog/, internal/provenance/   its approvals, and signed records of npm and PyPI
 internal/repocheck/           tests that keep secrets and personal paths out of the repository
 testdata/home/{linux,darwin,windows}/   fake home directories used by every test
 ```

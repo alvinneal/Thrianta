@@ -1,27 +1,24 @@
-# Agentic-Supply-Chain-Security
+# What servers, plugins and skills are made of
 
-Shows what is really inside the MCP servers, plugins and skills of your AI
-agents, and what steers them.
-
-`agentsbom` traces each MCP server to the npm package, Python package or
+`thrianta sbom` traces each MCP server to the npm package, Python package or
 container image it comes from, lists every package it loads, and writes the
 result as a CycloneDX SBOM (a parts list that security tools can read). It only
 reads files: it never starts a server and never uses the network.
 
-This is developed next to [Thrianta](https://github.com/alvinneal/Thrianta) and
-will become part of it. Linux comes first, then macOS.
+`thrianta-guard` is a program of its own. It starts servers and agents only as you
+approved them. Both work on Linux and macOS.
 
 ## Use
 
 ```sh
-go build ./cmd/agentsbom
+go build ./cmd/thrianta
 
 thrianta scan
-thrianta inventory export | ./agentsbom --inventory -                     # overview
-thrianta inventory export | ./agentsbom --inventory - --for "Claude Code" --packages
-thrianta inventory export | ./agentsbom --inventory - --json > agents.cdx.json
+thrianta sbom   # overview
+thrianta sbom --for "Claude Code" --packages
+thrianta sbom --json > agents.cdx.json
 
-./agentsbom /path/to/an/installed/server                                  # without Thrianta
+thrianta sbom /path/to/an/installed/server  # without a scan
 ```
 
 What a container image holds is read from an archive, so that this tool needs
@@ -29,8 +26,8 @@ no access to Docker (which would give it control of the whole machine):
 
 ```sh
 docker save -o image.tar mcp/some-server
-./agentsbom --image image.tar                                             # the image by itself
-thrianta inventory export | ./agentsbom --inventory - --image image.tar   # for the servers using it
+thrianta sbom --image image.tar   # the image by itself
+thrianta sbom --servers --image image.tar   # for the servers using it
 ```
 
 With `--addons` it also lists what extends or steers the agents in your home
@@ -39,15 +36,15 @@ instruction files, commands, subagents, settings that run programs, and local
 models:
 
 ```sh
-./agentsbom --addons                                                      # by themselves
-thrianta inventory export | ./agentsbom --inventory - --addons            # everything
-./agentsbom --addons --hash-models                                        # also check large model files
+thrianta sbom --addons   # by themselves
+thrianta sbom --servers --addons   # everything
+thrianta sbom --addons --hash-models   # also check large model files
 ```
 
 ### Check for known vulnerabilities and malware
 
 The packages are compared with a copy of the [OSV](https://osv.dev) databases on
-your disk, so nobody learns what you have installed. `agentsbom` does not
+your disk, so nobody learns what you have installed. `thrianta sbom` does not
 download them itself (370 MB). Do that again regularly: new malware is
 added every day.
 
@@ -57,7 +54,7 @@ for e in npm PyPI Debian Alpine; do
   curl -sSf -o ~/.cache/osv/$e.zip https://storage.googleapis.com/osv-vulnerabilities/$e/all.zip
 done
 
-thrianta inventory export | ./agentsbom --inventory - --addons --osv ~/.cache/osv
+thrianta sbom --servers --addons --osv ~/.cache/osv
 ```
 
 Ubuntu images need `Ubuntu` too (1 GB). `MALWARE` means that the package itself is
@@ -88,12 +85,12 @@ Packages straight from a code host such as GitHub are pointed out too, because l
 of known malware do not cover them. Only the host of an address is shown, never a
 password in it.
 
-`agentguard approve` shows these warnings before it asks, and nothing starts
+`thrianta-guard approve` shows these warnings before it asks, and nothing starts
 without your approval. After that they are not repeated, but if an update brings a
 new one, the server does not start. If your company has its own registry, you
 approve it once for each server. Limits:
 
-- Only names in `sbom/known/` are protected: about 8,400 npm and 1,300 Python names
+- Only names in `internal/sbom/known/` are protected: about 8,400 npm and 1,300 Python names
   that are used a lot. Container images and plugins are not compared.
 - Names with a word added, such as `express-helper`, are not reported: thousands of
   harmless packages are called like that.
@@ -106,11 +103,11 @@ approve it once for each server. Limits:
 ### Look for suspicious code
 
 ```sh
-./agentsbom --inventory inventory.json --addons --code
+thrianta sbom --servers --addons --code
 ```
 
 `--code` reads the JavaScript, TypeScript, Python and shell code of every package
-and add-on, also in images given with `--image`, and the text of skills and instruction files. `agentguard approve`
+and add-on, also in images given with `--image`, and the text of skills and instruction files. `thrianta-guard approve`
 always does it. Nothing is run or sent anywhere. A **WARNING** is something
 harmless packages rarely do:
 
@@ -145,9 +142,8 @@ with copies of known attacks written for that purpose, not with real malware.
 ### Approve what you have, and notice changes
 
 ```sh
-thrianta inventory export > inventory.json
-./agentsbom --inventory inventory.json --addons --osv ~/.cache/osv --approve
-./agentsbom --inventory inventory.json --addons --osv ~/.cache/osv --check
+thrianta sbom --servers --addons --osv ~/.cache/osv --approve
+thrianta sbom --servers --addons --osv ~/.cache/osv --check
 ```
 
 `--approve` shows what is new or changed and asks you to accept it. Add
@@ -166,7 +162,7 @@ such as a damaged approvals file.
 Known malware cannot be approved. The question is asked in your terminal and not
 on standard input, so an agent cannot approve its own changes by accident or with
 a simple pipe. This is no protection from malware that already runs as you: it
-can fake a terminal or edit `~/.config/agentsbom/approvals.json`. To notice that,
+can fake a terminal or edit `~/.config/thrianta/guard/approvals.json`. To notice that,
 [sign the approvals](#sign-your-approvals).
 
 Memory files such as `MEMORY.md` are expected to change often. They are reported
@@ -174,25 +170,25 @@ all the same, because agents obey them.
 
 ### Start only what you approved, in a sandbox
 
-`agentsbom` only reports. `agentguard`, a separate program, does the blocking:
+`thrianta sbom` only reports. `thrianta-guard`, a separate program, does the blocking:
 it starts a server only if it is exactly what you approved, and locks it in.
 
 ```sh
-go build ./cmd/agentguard
-./agentguard approve --osv ~/.cache/osv --read ~/Documents/reports pdf -- npx -y @modelcontextprotocol/server-pdf --stdio
+go build ./cmd/thrianta-guard
+./thrianta-guard approve --osv ~/.cache/osv --read ~/Documents/reports pdf -- npx -y @modelcontextprotocol/server-pdf --stdio
 ```
 
 Then replace the command in the agent's settings, with the full path of
-`agentguard`:
+`thrianta-guard`:
 
 ```json
-{"command": "/path/to/agentguard", "args": ["run", "pdf", "--", "npx", "-y", "@modelcontextprotocol/server-pdf", "--stdio"]}
+{"command": "/path/to/thrianta-guard", "args": ["run", "pdf", "--", "npx", "-y", "@modelcontextprotocol/server-pdf", "--stdio"]}
 ```
 
 Get the list of known malware once:
 
 ```sh
-./agentguard update
+./thrianta-guard update
 ```
 
 At every start it looks the server's npm and Python packages up in that list, so a
@@ -215,11 +211,11 @@ What a server can do in the sandbox:
 `--net` is all or nothing: a server that has it can send out everything it can
 read, and reach programs on this computer. Values of variables are never stored.
 
-`agentguard stop NAME` or `stop --all` ends running servers within three seconds
-and keeps them from starting until `agentguard resume`, which asks you. `--all`
+`thrianta-guard stop NAME` or `stop --all` ends running servers within three seconds
+and keeps them from starting until `thrianta-guard resume`, which asks you. `--all`
 includes agents. A server that runs is ended by itself if one of its packages
 becomes known as malware: the list is brought up to date every six hours. Starts,
-refusals and stops are recorded in `~/.local/state/agentsbom/launch.log`.
+refusals and stops are recorded in `~/.local/state/thrianta/guard/launch.log`.
 
 #### Who published it
 
@@ -244,7 +240,7 @@ record that is checked.
 
 #### The list of known malware
 
-`agentguard update` downloads the [OSV](https://osv.dev) databases for npm and
+`thrianta-guard update` downloads the [OSV](https://osv.dev) databases for npm and
 Python (270 MB) and keeps only what they say about malware (80 MB). From then on a
 start brings a list that is older than six hours up to date itself. That loads only
 what changed, takes at most five seconds, and the start goes on if it fails.
@@ -256,7 +252,7 @@ installed. The same list is used by `approve` and `start`.
 - Without a network, the last list counts. If it is older than a day, each start
   tells you its date. The messages are in the agent's log of the server.
 - With a list that is damaged or cannot be read, nothing that needs it starts.
-  `agentguard update --all` replaces it.
+  `thrianta-guard update --all` replaces it.
 - If an entry was a mistake, OSV withdraws it and the server starts again. There is
   no way to start known malware anyway.
 - The list only holds what someone reported.
@@ -265,10 +261,10 @@ installed. The same list is used by `approve` and `start`.
 
 #### Servers in containers
 
-`agentguard` also starts servers that are given as `docker run ...`:
+`thrianta-guard` also starts servers that are given as `docker run ...`:
 
 ```sh
-./agentguard approve --osv ~/.cache/osv files -- docker run -i --rm -v ~/Documents/reports:/data:ro mcp/filesystem /data
+./thrianta-guard approve --osv ~/.cache/osv files -- docker run -i --rm -v ~/Documents/reports:/data:ro mcp/filesystem /data
 ```
 
 It never runs that command as it is. It reads the options, and builds its own
@@ -281,8 +277,8 @@ and suspicious code first, without running it.
 Options that open a way out are refused, such as `--privileged`, `--cap-add`,
 `--network host`, `--device`, `--pid` and `--security-opt`, and so is every option
 it does not know. A folder must be yours, and must not be your whole home folder or
-lead to Docker itself. `agentguard stop` removes the container, even if
-`agentguard` itself was killed. Limits:
+lead to Docker itself. `thrianta-guard stop` removes the container, even if
+`thrianta-guard` itself was killed. Limits:
 
 - Only `docker run` with a Docker on this computer, not podman or compose.
 - An image that changes its user or the owner of files when it starts will fail,
@@ -298,8 +294,8 @@ Plugins, hooks, skills and instruction files are loaded by the agent itself, so
 they are checked before it starts:
 
 ```sh
-./agentguard start claude
-alias claude='agentguard start claude'   # to do it always
+./thrianta-guard start claude
+alias claude='thrianta-guard start claude'   # to do it always
 ```
 
 This knows `claude`, `codex`, `gemini`, `cursor`, `copilot` and `opencode`. It looks
@@ -307,26 +303,26 @@ at everything the agent would load for you and in the current folder. If all of 
 is approved, the agent starts. Otherwise it shows what is new or changed and asks;
 without a terminal it refuses. So a project you just downloaded cannot run its hooks
 before you have seen them. The approvals are the same as those of
-`agentsbom --addons --approve`. Limits:
+`thrianta sbom --addons --approve`. Limits:
 
 - It checks, but does not lock in: an approved plugin and its hooks run with all
   your rights, like the agent.
 - What changes while the agent runs is noticed at its next start.
-- An agent started without `agentguard`, such as from an editor, is not checked.
+- An agent started without `thrianta-guard`, such as from an editor, is not checked.
 - The agent's own memory (`MEMORY.md`) changes all the time, so it is only counted.
 - The program of the agent itself, and the MCP servers in its settings, are not
-  part of this. Start servers with `agentguard run`.
+  part of this. Start servers with `thrianta-guard run`.
 
 #### Stop an agent, or a single plugin
 
 ```sh
-./agentguard stop claude              # ends it with everything it started
-./agentguard resume claude            # let it start again; asks you
-./agentguard stop --plugin NAME       # takes one plugin, extension or skill away
-./agentguard resume --plugin NAME     # puts it back; asks you
+./thrianta-guard stop claude              # ends it with everything it started
+./thrianta-guard resume claude            # let it start again; asks you
+./thrianta-guard stop --plugin NAME       # takes one plugin, extension or skill away
+./thrianta-guard resume --plugin NAME     # puts it back; asks you
 ```
 
-A watcher runs beside each agent that was started with `agentguard start`. It notes
+A watcher runs beside each agent that was started with `thrianta-guard start`. It notes
 which programs the agent starts, so `stop` also ends those that run in the
 background. They get five seconds to end by themselves. If a plugin brings a server
 that becomes known as malware, the watcher ends the agent, and it does not start
@@ -340,7 +336,7 @@ Limits:
 - An agent that runs keeps what it has already read: the text of a skill, hooks that
   are plain commands, and servers a plugin starts with `npx` or `uvx`. Stop the agent
   too, to be sure.
-- Only agents started through `agentguard` are found.
+- Only agents started through `thrianta-guard` are found.
 - A program that leaves its process group, and whose parent ends, within three
   seconds of its start can be missed.
 - An agent and its plugins run with your rights, so a malicious one can end the
@@ -349,7 +345,7 @@ Limits:
 #### See what an update changed, and go back
 
 Every approval keeps a copy of the server's files. If an update changes them, the
-server does not start, and `agentguard approve` shows the changed lines before it
+server does not start, and `thrianta-guard approve` shows the changed lines before it
 asks:
 
 ```
@@ -358,11 +354,11 @@ asks:
 ```
 
 ```
-./agentguard versions pdf      # the versions of which a copy is kept
-./agentguard diff pdf          # every line that differs from the approved version
-./agentguard diff pdf 2 -- npx -y @modelcontextprotocol/server-pdf --stdio
-./agentguard rollback pdf      # back to the version approved last
-./agentguard rollback pdf 2    # back to version 2
+./thrianta-guard versions pdf      # the versions of which a copy is kept
+./thrianta-guard diff pdf          # every line that differs from the approved version
+./thrianta-guard diff pdf 2 -- npx -y @modelcontextprotocol/server-pdf --stdio
+./thrianta-guard rollback pdf      # back to the version approved last
+./thrianta-guard rollback pdf 2    # back to version 2
 ```
 
 `diff` with a command compares what that would start now. For `uvx` this is
@@ -371,7 +367,7 @@ needed, because it puts each version into a new folder.
 `rollback` shows what it will change and asks. It checks the copy, ends the server
 if it runs, puts the files and the old approval with its permissions back, and
 lets it start again. Files it replaces or removes are moved to
-`~/.local/state/agentsbom/replaced/`, never deleted. If anything goes wrong, the
+`~/.local/state/thrianta/guard/replaced/`, never deleted. If anything goes wrong, the
 server stays stopped. Limits:
 
 - The last five versions are kept, each up to 1 GB and 100,000 files. A larger
@@ -386,7 +382,7 @@ server stays stopped. Limits:
 
 #### The same for plugins, skills and instruction files
 
-When you approve these in `agentguard start`, a copy of each is kept too. If one
+When you approve these in `thrianta-guard start`, a copy of each is kept too. If one
 changes, the next start shows the changed lines before it asks. For example, a new
 line in a `CLAUDE.md` that tells the agent to send your files away:
 
@@ -396,10 +392,10 @@ CHANGED ~/app/CLAUDE.md (instructions, used by Claude Code)
 ```
 
 ```
-./agentguard diff --file CLAUDE.md          # what changed since you approved it
-./agentguard rollback --file CLAUDE.md      # back to the approved text
-./agentguard versions --plugin NAME         # the same for a plugin, extension or skill
-./agentguard rollback --plugin NAME 2
+./thrianta-guard diff --file CLAUDE.md          # what changed since you approved it
+./thrianta-guard rollback --file CLAUDE.md      # back to the approved text
+./thrianta-guard versions --plugin NAME         # the same for a plugin, extension or skill
+./thrianta-guard rollback --plugin NAME 2
 ```
 
 An instruction file is restored together with the files it imports. For a Claude Code
@@ -409,8 +405,8 @@ the agent afterwards. Limits:
 
 - Settings are not copied: they can hold passwords, and agents rewrite them all the
   time. The start still says when a hook in them changed.
-- Only what was approved in `agentguard start` is copied, not with
-  `agentsbom --approve`. What you approved before this existed gets its first copy
+- Only what was approved in `thrianta-guard start` is copied, not with
+  `thrianta sbom --approve`. What you approved before this existed gets its first copy
   when you approve it the next time.
 - A marketplace that updates by itself can bring the update back. The next start asks.
 - Codex keeps several versions of a plugin and decides itself which one it uses.
@@ -424,12 +420,12 @@ the agent afterwards. Limits:
 Without this, malware that runs as you could write its own approval into the file.
 
 ```sh
-./agentguard protect                  # makes a key with a passphrase, and signs
-./agentguard protect ~/.ssh/id_ed25519     # or uses an SSH key you have
+./thrianta-guard protect                  # makes a key with a passphrase, and signs
+./thrianta-guard protect ~/.ssh/id_ed25519     # or uses an SSH key you have
 ```
 
 It shows what is approved now and asks whether that is yours. Then it prints a
-command with `sudo` that puts your public key into `/etc/agentguard`, where only an
+command with `sudo` that puts your public key into `/etc/thrianta/guard`, where only an
 administrator can change it. From then on:
 
 - each approval and each rollback asks for the passphrase. Starts do not.
@@ -438,17 +434,17 @@ administrator can change it. From then on:
 
 The key must be of the type ed25519, with a passphrase, or on a security key
 (ed25519-sk), which is the strongest: it needs a touch for each signature.
-`agentsbom --approve` cannot sign, so approve with `agentguard`. To turn this off,
-remove your file from `/etc/agentguard` with `sudo`.
+`thrianta sbom --approve` cannot sign, so approve with `thrianta-guard`. To turn this off,
+remove your file from `/etc/thrianta/guard` with `sudo`.
 
 It makes tampering visible, but does not stop malware that already runs as you:
 
-- It can go around `agentguard`: start programs itself, or change the agent's
+- It can go around `thrianta-guard`: start programs itself, or change the agent's
   settings so that they no longer use it.
 - It can read the passphrase while you type it, or show a fake question. A security
   key prevents the first.
 - It can put back an older file that you signed, and so undo a later approval.
-- It can replace `agentguard`, unless you install that with `sudo` as well.
+- It can replace `thrianta-guard`, unless you install that with `sudo` as well.
   `protect` prints the commands.
 - The log, the stop marks, the list of known malware and the notes about images are
   not signed.
@@ -458,7 +454,7 @@ It makes tampering visible, but does not stop malware that already runs as you:
 The sandbox needs Linux 6.2 or later with Landlock, on amd64 or arm64, or macOS.
 On Linux it uses Landlock and seccomp, on macOS `sandbox-exec`. Limits:
 
-- It covers only servers that are started through `agentguard`. Remote servers,
+- It covers only servers that are started through `thrianta-guard`. Remote servers,
   servers that plugins bring, hooks and the agent's own tools are not.
 - On macOS a server can read the arguments and environment variables of your
   other programs, which can include keys. It can also leave a process behind that
@@ -469,7 +465,7 @@ On Linux it uses Landlock and seccomp, on macOS `sandbox-exec`. Limits:
 - Python's own standard library, and other packages of a Python that several
   programs share, can be read by the server but are not hashed.
 - Known vulnerabilities are looked up when you approve, not at each start. Run
-  `agentsbom --check --osv` for what became known later.
+  `thrianta sbom --check --osv` for what became known later.
 - Folders shared from macOS into a Docker container do not work with Landlock:
   a server in one fails to start.
 
@@ -481,11 +477,11 @@ to see the key. A key with a passphrase or on a hardware token is best: malware
 running as you could use one without.
 
 ```sh
-./agentsbom --addons --json > agents.cdx.json
-ssh-keygen -Y sign -n agentsbom -f ~/.ssh/id_ed25519 agents.cdx.json      # writes agents.cdx.json.sig
+thrianta sbom --addons --json > agents.cdx.json
+ssh-keygen -Y sign -n thrianta -f ~/.ssh/id_ed25519 agents.cdx.json      # writes agents.cdx.json.sig
 
 echo "me $(cat ~/.ssh/id_ed25519.pub)" > allowed_signers                  # once; keep it somewhere safe
-ssh-keygen -Y verify -n agentsbom -I me -f allowed_signers -s agents.cdx.json.sig < agents.cdx.json
+ssh-keygen -Y verify -n thrianta -I me -f allowed_signers -s agents.cdx.json.sig < agents.cdx.json
 ```
 
 ## What it can trace
@@ -551,7 +547,7 @@ skills and servers, a SHA-256 over all its files, and:
 A server that cannot be resolved stays in the list with the reason. In the
 CycloneDX file such a server is marked `unknown`, and a server or
 add-on with gaps `incomplete`. Details CycloneDX has no field for are properties that start with
-`agentsbom:`.
+`thrianta:`.
 
 ## What it does not do yet
 
@@ -583,10 +579,10 @@ add-on with gaps `incomplete`. Details CycloneDX has no field for are properties
   not among project or global installs
 - code a package loads from outside its dependencies, such as `NODE_PATH`,
   `node --require`, or downloads while it runs
-- stop or restore anything but servers started through `agentguard`: `--check`
+- stop or restore anything but servers started through `thrianta-guard`: `--check`
   only reports
 - notice a change of the environment variables a server is started with, or, except
-  with `agentguard`, of the `node` and `python` programs themselves
+  with `thrianta-guard`, of the `node` and `python` programs themselves
 - check for vulnerabilities in plugins, skills, models and `node` or `python`
   itself
 - check what a server that is not downloaded yet brings along. Until its first
@@ -599,17 +595,17 @@ An SBOM says what is there. It does not say that it is safe.
 ## Layout
 
 How it works inside, and how to extend it, is in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+[SUPPLY_CHAIN_ARCHITECTURE.md](SUPPLY_CHAIN_ARCHITECTURE.md).
 
-- `sbom/`: the library. `Scan` takes a list of servers and a read-only file
+- `internal/sbom/`: the library. `Scan` takes a list of servers and a read-only file
   system with the same methods as Thrianta's `fsview.FS`. `FindAddons` and
   `ScanAddons` do the same for add-ons.
-- `sbom/known/`: names that others imitate. "!" marks those that are protected; the
+- `internal/sbom/known/`: names that others imitate. "!" marks those that are protected; the
   others are only known to be harmless. Add a name to stop a false alarm.
-- `cmd/agentsbom/`: the command that reports. It never starts anything.
-- `cmd/agentguard/`: the command that starts servers and agents, with the
+- `internal/cli/sbom.go`: the command that reports. It never starts anything.
+- `cmd/thrianta-guard/`: the command that starts servers and agents, with the
   sandboxes, and keeps, compares and restores versions of servers. Set
-  `AGENTGUARD_DOCKER=1` to test it with the real Docker as well.
+  `THRIANTA_GUARD_DOCKER=1` to test it with the real Docker as well.
 - `internal/dialog/`: the approvals file and the question in the terminal.
 
-Only the Go standard library is used. Run the tests with `go test ./...`.
+This part uses only the Go standard library.

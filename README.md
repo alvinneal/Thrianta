@@ -125,6 +125,7 @@ Results are grouped, and each group says what it holds:
 | `inventory add --name N [--exec PATH] [--config PATH]... [--tag T]` or `--file agent.yaml` | Register an agent by hand. Its declared configs are parsed on every scan. |
 | `inventory edit \| tag \| disable \| remove <id\|name>` | Manage entries. Tags and disable also work on detected entities. |
 | `inventory export` | The full inventory as schema-versioned JSON. |
+| `sbom [DIR...] [--addons]` | What MCP servers, plugins and skills consist of, with known malware, look-alike names and suspicious code. `--approve` and `--check` notice changes. See [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md). |
 | `graph [--format text\|json\|dot]` | Relationships. `dot` renders with Graphviz: configured edges dashed, observed solid, both bold. |
 | `changes [--since <scan-id>] [--all]` | Differences between scans. `--all` includes process start/stop. |
 | `coverage [--all] [--scan <scan-id>]` | What the scan could not see, most serious first. `--all` also lists the checks that were complete. |
@@ -136,6 +137,7 @@ Results are grouped, and each group says what it holds:
 | `actions [--all]` | What the hook asked about, and what happened then. Also checks that its log was not changed. |
 | `dashboard [--no-open]` | All of this live in your browser: a landing picture of your agents, then what to check and why, what agents did over time, what each of them can reach, what changed, and what could not be checked. Only this computer can open it, with a key that works once. It changes nothing and uploads nothing. Ctrl-C stops it, and it stops by itself 15 minutes after the page is closed. |
 | `thrianta-textcheck [FILE]` | A separate program: warn if a text gives orders to an agent, with a small model on this computer. See [docs/TEXTCHECK.md](docs/TEXTCHECK.md). |
+| `thrianta-guard` | A separate program for Linux and macOS: start MCP servers only as you approved them, in a sandbox, and agents only with approved plugins. It can stop them, and go back to earlier versions. See [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md#start-only-what-you-approved-in-a-sandbox). |
 | `schema [<name>]` | The data contracts: list, field table, or JSON Schema with `--json`. |
 | `audit verify` | Recompute the audit log's hash chain and compare it with the database. |
 

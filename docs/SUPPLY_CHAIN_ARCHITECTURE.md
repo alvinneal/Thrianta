@@ -1,9 +1,8 @@
-# Architecture
+# Architecture of the supply-chain part
 
-This document is for developers who change this code or plug it into
-[Thrianta](https://github.com/alvinneal/Thrianta). It describes the code as it is,
+This document is for developers who change `thrianta sbom` or `thrianta-guard`. It describes the code as it is,
 with the reasons behind it and its known gaps. How to use the programs is in the
-[README](../README.md).
+[guide](SUPPLY_CHAIN.md).
 
 - [The idea](#the-idea)
 - [Code map](#code-map)
@@ -11,7 +10,7 @@ with the reasons behind it and its known gaps. How to use the programs is in the
 - [How a scan works](#how-a-scan-works)
 - [The checks](#the-checks)
 - [Approvals](#approvals)
-- [How agentguard starts a server](#how-agentguard-starts-a-server)
+- [How thrianta-guard starts a server](#how-thrianta-guard-starts-a-server)
 - [The sandboxes](#the-sandboxes)
 - [Starting an agent](#starting-an-agent)
 - [Versions and rollback](#versions-and-rollback)
@@ -19,7 +18,7 @@ with the reasons behind it and its known gaps. How to use the programs is in the
 - [Security model](#security-model)
 - [Tests](#tests)
 - [How to extend it](#how-to-extend-it)
-- [Plugging it into Thrianta](#plugging-it-into-thrianta)
+- [How it fits into Thrianta](#how-it-fits-into-thrianta)
 - [Where ASI04 stands](#where-asi04-stands)
 
 ## The idea
@@ -36,18 +35,18 @@ skills. The code answers three questions about them, in this order:
 No single check is trusted. The code scan can be fooled and malware lists are late,
 so exact approval and the sandbox have to hold without them.
 
-There are two programs, because reporting and blocking need different rights:
+They are two programs, because reporting and blocking need different rights:
 
 | Program | Does | Never does |
 |---|---|---|
-| `agentsbom` | reads files, reports, records approvals | use the network, start a program |
-| `agentguard` | starts servers and agents, blocks, stops, restores, keeps the malware list | start what is not approved, ask anyone but npm and PyPI about a package by name, and them only in `approve` |
+| `thrianta sbom` | reads files, reports, records approvals | use the network, start a program |
+| `thrianta-guard` | starts servers and agents, blocks, stops, restores, keeps the malware list | start what is not approved, ask anyone but npm and PyPI about a package by name, and them only in `approve` |
 
 ```mermaid
 flowchart LR
-    T[thrianta inventory export] --> B[agentsbom]
+    T[inventory of the last scan] --> B[thrianta sbom]
     B --> L[sbom library]
-    G[agentguard] --> L
+    G[thrianta-guard] --> L
     L --> F[(files on disk,<br/>saved images)]
     L --> O[(OSV databases<br/>on disk)]
     B --> C[report or<br/>CycloneDX SBOM]
@@ -62,10 +61,11 @@ flowchart LR
 Go 1.26 or later, standard library only.
 
 ```
-cmd/agentsbom/       the reporting program
-  main.go            options, tables
-  approvals.go       --approve and --check
-cmd/agentguard/      the blocking program
+internal/cli/
+  sbom.go            "thrianta sbom": options, tables
+  sbomapprove.go     --approve and --check
+cmd/thrianta-guard/  the blocking program
+  other.go           Windows: only says that it does not work there
   main.go            commands, approve, run, supervision, kill switch, log
   box_linux.go       sandbox: Landlock and seccomp (numbers of calls: box_linux_*.go)
   box_darwin.go      sandbox: sandbox-exec
@@ -86,7 +86,7 @@ internal/dialog/     reads and writes the approvals file, asks in the terminal
 internal/provenance/ checks signed records of npm and PyPI; no network
   trusted_root.json  the public keys of Sigstore
   provenancetest/    makes such records for tests, also wrong ones
-sbom/                the library; reads files only
+internal/sbom/       the library; reads files only
   sbom.go            types, Scan, ScanAddons
   env.go, fs.go      the user's folders; read-only file system
   inventory.go       reads a Thrianta inventory
@@ -110,9 +110,10 @@ sbom/                the library; reads files only
 
 Keep these when you change something. The first is enforced by a test.
 
-1. **`agentsbom` never links `net` or `os/exec`** (`TestNoNetworkNoExec`).
+1. **`internal/sbom` never links `net` or `os/exec`** (`TestNoNetworkNoExec`). The rest of
+   `thrianta` does, so `thrianta sbom` must not call anything else for its work.
 2. **Nothing found is started to identify it.** It could be malware. This holds for
-   `agentguard` too: before an approval it only starts the user's own `docker`, to
+   `thrianta-guard` too: before an approval it only starts the user's own `docker`, to
    look up and save an image.
 3. **What cannot be checked is said.** Use `Gaps` for blind spots, `Notes` for facts
    and `Reason` for a server that cannot be traced. Never drop one silently.
@@ -181,9 +182,9 @@ The most important types:
 |---|---|---|---|
 | look-alike names | `lookalike` | every scan | warning |
 | download source | `sourceNote`, `indexes` | every scan | warning |
-| known malware | `CheckVulnerabilities` | with `--osv`; in `agentguard` at every approval and start | cannot be approved, does not start |
+| known malware | `CheckVulnerabilities` | with `--osv`; in `thrianta-guard` at every approval and start | cannot be approved, does not start |
 | known vulnerabilities | `CheckVulnerabilities` | with `--osv` | shown |
-| suspicious code | `CheckCode` | with `--code`, and when approving with `agentguard` | warning |
+| suspicious code | `CheckCode` | with `--code`, and when approving with `thrianta-guard` | warning |
 | changed files | `Compare` | `--check` and every start | does not start |
 
 A warning becomes a *finding* of the approval. The user sees it once; a finding that
@@ -225,7 +226,7 @@ are told to use: options on the command line, settings files and environment
 variables (`Env.Indexes`). For npm this is only done if the server is not installed
 yet; otherwise the lockfile is the better source.
 
-**Containers in `agentguard`** need their own call, `ImageNotes`: the image is
+**Containers in `thrianta-guard`** need their own call, `ImageNotes`: the image is
 examined by its ID, and an ID does not say where the image came from.
 
 ### Known malware and vulnerabilities (`osv.go`)
@@ -238,7 +239,7 @@ as malware only, and reported as *possible* if just some versions are affected.
 
 ### The malware list (`malware.go`)
 
-`agentguard update` writes `malware/npm.zip` and `malware/PyPI.zip`: the `MAL-` records
+`thrianta-guard update` writes `malware/npm.zip` and `malware/PyPI.zip`: the `MAL-` records
 of OSV, without what is not needed. They have the form of the OSV databases, so
 `CheckVulnerabilities` reads them too. The time of the file is when it was last
 compared with the source, and the comment of the zip is the time of its newest record.
@@ -297,7 +298,7 @@ An `Approval` holds:
 - `Parts`: `"npm lodash@4.17.21"` to the hashes of its files. The command line is a
   part as well, as a SHA-256 with the file's own random salt.
 - `Findings`: the warnings and gaps the user knew about
-- `Allow`: the rights `agentguard` gives the server
+- `Allow`: the rights `thrianta-guard` gives the server
 
 If the files changed but the version did not, that is reported first, as the clearest
 sign of tampering. A finding that went away needs no new approval.
@@ -307,9 +308,9 @@ in which nothing was approved yet.
 
 ### Signature
 
-`agentguard protect` turns this on. Two things must be out of reach of a program that
+`thrianta-guard protect` turns this on. Two things must be out of reach of a program that
 runs as the user: signing, which needs a passphrase or a touch, and the key to check
-against, `/etc/agentguard/UID.pub`. `OnlyWritableBy` looks at that file and every folder
+against, `/etc/thrianta/guard/UID.pub`. `OnlyWritableBy` looks at that file and every folder
 above it. If the key is there but cannot be read or trusted, nothing starts.
 
 - The signature is in the format of `ssh-keygen -Y sign` and follows the JSON in the
@@ -317,7 +318,7 @@ above it. If the key is there but cannot be read or trusted, nothing starts.
 - `/usr/bin/ssh-keygen` signs, so this code never sees the secret key. It gets no
   `SSH_AUTH_SOCK`: an SSH agent would sign for any program without asking.
 - `dialog.Read` checks the signature itself in Go, so no caller can forget it, and
-  `agentsbom` still starts no program.
+  `thrianta sbom` still starts no program.
 - `Kept` lists the SHA-256 of the notes about kept versions, so the signature covers
   them, and through their hashes the copies too. `signedOnly` leaves out all others.
 - Signing comes before anything is written, and a rollback signs before it changes files.
@@ -325,12 +326,12 @@ above it. If the key is there but cannot be read or trusted, nothing starts.
 Not solved: an older signed file can be put back. That needs a counter that the user
 cannot turn back, such as one in a TPM or the Secure Enclave.
 
-## How agentguard starts a server
+## How thrianta-guard starts a server
 
 ```mermaid
 sequenceDiagram
     participant A as Agent
-    participant G as agentguard run
+    participant G as thrianta-guard run
     participant L as sbom library
     participant S as Server
     A->>G: run NAME -- npx -y some-server
@@ -375,7 +376,7 @@ sequenceDiagram
 | Environment | a short list and `--env` | the same | what the command names |
 
 **Linux.** Landlock locks a thread, not another process. So `startBox` starts
-`agentguard __box`, passes the plan through a pipe, and that process locks itself in
+`thrianta-guard __box`, passes the plan through a pipe, and that process locks itself in
 (`limitFiles`, then `limitCalls`) and becomes the server through `exec`. The seccomp
 filter refuses calls that lead out of the sandbox or away from the kill switch:
 `ptrace`, `mount`, `bpf`, `io_uring`, `setsid` and others. Local sockets are always
@@ -389,7 +390,7 @@ programs; `boxGap` tells the user so.
 known options and refuses the rest. `container.start` builds a new command: the image
 by its ID, `--pull=never`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, no
 network. `checkMounts` refuses folders that are not the user's or lead to Docker's
-socket. Each container has a label, so `stop` finds it even if `agentguard` was killed.
+socket. Each container has a label, so `stop` finds it even if `thrianta-guard` was killed.
 
 ## Starting an agent
 
@@ -399,8 +400,8 @@ project, and only then replaces itself with the agent (`syscall.Exec`). New or c
 add-ons are shown and asked about; without a terminal it refuses. The agent's own
 `MEMORY.md` changes all the time and is only counted.
 
-The agent is not locked in. Since `agentguard` becomes the agent, the terminal works as
-without it. Beside it runs a watcher, `agentguard __watch`.
+The agent is not locked in. Since `thrianta-guard` becomes the agent, the terminal works as
+without it. Beside it runs a watcher, `thrianta-guard __watch`.
 
 ### Ending an agent (`stop.go`)
 
@@ -462,20 +463,20 @@ approval again. The rest is shared with servers. What differs:
 
 | Path | Holds |
 |---|---|
-| `~/.config/agentsbom/approvals.json` | what was approved, and the signature |
-| `~/.config/agentsbom/signing_key` | the key to sign with, encrypted, or a link to it |
-| `/etc/agentguard/UID.pub` | the key that is trusted |
-| `~/.config/agentsbom/stopped/` | the kill switch |
-| `~/.local/state/agentsbom/launch.log` | starts, refusals, stops and rollbacks, one JSON object per line |
-| `~/.local/state/agentsbom/servers/NAME/` | the only folder a server can write to by default |
-| `~/.local/state/agentsbom/store/`, `versions/` | copies of approved versions |
-| `~/.local/state/agentsbom/agents/` | agents that run, and what they started |
-| `~/.local/state/agentsbom/blocked/` | plugins that were stopped |
-| `~/.local/state/agentsbom/malware/` | the list of known malware |
-| `~/.local/state/agentsbom/images/` | the packages in approved images |
-| `~/.local/state/agentsbom/replaced/` | what a rollback moved aside |
-| `~/.local/state/agentsbom/containers/` | which Docker program started a server's containers |
-| `~/.local/state/agentsbom/locks/` | locks |
+| `~/.config/thrianta/guard/approvals.json` | what was approved, and the signature |
+| `~/.config/thrianta/guard/signing_key` | the key to sign with, encrypted, or a link to it |
+| `/etc/thrianta/guard/UID.pub` | the key that is trusted |
+| `~/.config/thrianta/guard/stopped/` | the kill switch |
+| `~/.local/state/thrianta/guard/launch.log` | starts, refusals, stops and rollbacks, one JSON object per line |
+| `~/.local/state/thrianta/guard/servers/NAME/` | the only folder a server can write to by default |
+| `~/.local/state/thrianta/guard/store/`, `versions/` | copies of approved versions |
+| `~/.local/state/thrianta/guard/agents/` | agents that run, and what they started |
+| `~/.local/state/thrianta/guard/blocked/` | plugins that were stopped |
+| `~/.local/state/thrianta/guard/malware/` | the list of known malware |
+| `~/.local/state/thrianta/guard/images/` | the packages in approved images |
+| `~/.local/state/thrianta/guard/replaced/` | what a rollback moved aside |
+| `~/.local/state/thrianta/guard/containers/` | which Docker program started a server's containers |
+| `~/.local/state/thrianta/guard/locks/` | locks |
 
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME` are respected. No server can be given write
 access to these folders.
@@ -491,22 +492,22 @@ access to these folders.
   cannot read the home folder. The agent's keys are not passed on, but on macOS a server
   can read them from the agent's own environment
 - a project that brings its own hooks or plugins, if the agent is started through
-  `agentguard`
+  `thrianta-guard`
 
 **Does not protect against**
 
 - malware that already runs as the user, outside the sandbox. It can edit the
-  log, swap a file between the check and the start, or go around `agentguard`. It
+  log, swap a file between the check and the start, or go around `thrianta-guard`. It
   cannot change signed approvals without being noticed
 - what a server does with rights it was given: `--net` is all or nothing
-- servers and agents that are not started through `agentguard`, and remote servers
+- servers and agents that are not started through `thrianta-guard`, and remote servers
 - flaws in the kernel, Docker, or the agent itself
 
 ## Tests
 
 ```sh
 go test ./...                                            # everything without Docker
-AGENTGUARD_DOCKER=1 go test ./cmd/agentguard             # also with the real Docker
+THRIANTA_GUARD_DOCKER=1 go test ./cmd/thrianta-guard     # also with the real Docker
 ```
 
 | Test | Shows |
@@ -537,9 +538,9 @@ When you test a protection, also switch it off once and see the test fail.
 
 | To add | Change |
 |---|---|
-| a launcher, such as `bunx` | `command` in `trace.go`; return a `target` with `roots`, or `planned` if nothing is installed. Without `start`, `agentguard` refuses it |
-| an agent for `agentguard start` | `agents` in `agent.go`, and where its add-ons are in `addons.go` and `steering.go` |
-| a known name | a line in `sbom/known/`, with `!` if it is worth imitating. Look it up in its registry first |
+| a launcher, such as `bunx` | `command` in `trace.go`; return a `target` with `roots`, or `planned` if nothing is installed. Without `start`, `thrianta-guard` refuses it |
+| an agent for `thrianta-guard start` | `agents` in `agent.go`, and where its add-ons are in `addons.go` and `steering.go` |
+| a known name | a line in `internal/sbom/known/`, with `!` if it is worth imitating. Look it up in its registry first |
 | a trusted registry or code host | `registries` or `codeHosts` in `origin.go` |
 | a code rule | a `fact` in `code.go`, an attack in `TestAttacks` and a harmless look-alike in `TestHarmless` |
 | a Docker option | `parseDocker`, only if it cannot open a way out of the container |
@@ -548,14 +549,16 @@ When you test a protection, also switch it off once and see the test fail.
 A new note or gap is a new finding for servers that are already approved, so they have
 to be approved again. That is intended, but avoid changing the wording of old ones.
 
-## Plugging it into Thrianta
+## How it fits into Thrianta
 
-- `sbom.FS` has the same methods as Thrianta's `fsview.FS`, so Thrianta can pass its own.
-- `ReadInventory` reads `thrianta inventory export`. Inside Thrianta, `Server` values
-  can be made directly from the inventory.
+- `thrianta sbom` takes the MCP servers from the inventory, in which secrets are hidden
+  already. It must not read the settings again to get the real values.
+- `sbom.FS` has the same methods as `fsview.FS`, but they are two types.
 - The library prints nothing and returns a `Report`. It has no dependencies.
-- `agentguard` should stay a program of its own: it needs `os/exec`, which Thrianta's
-  discovery avoids on purpose.
+- `thrianta-guard` stays a program of its own: it starts programs written by strangers and
+  uses the network. `thrianta` does neither with what it finds.
+- The hook asks before an agent changes the files of the guard, or approves, resumes or
+  restores something (`safetyFiles` and `safety-files` in `internal/watch`).
 
 ## Where ASI04 stands
 
@@ -572,4 +575,4 @@ has nine guidelines. This is what the code covers.
 | 6 Checks at run time | all files are hashed and known malware is looked up at every start and while it runs | behaviour is not watched |
 | 7 Pinning, rollback | exact hashes, diff, rollback | no copies of settings; rollback is by hand |
 | 8 Kill switch | local servers, containers, agents, single plugins; malware that becomes known later | remote servers; an agent can get around it, as it is not sandboxed |
-| 9 Zero trust | several layers, refusal when in doubt, signed approvals | the agent is not sandboxed; approvals are signed only after `agentguard protect` |
+| 9 Zero trust | several layers, refusal when in doubt, signed approvals | the agent is not sandboxed; approvals are signed only after `thrianta-guard protect` |
