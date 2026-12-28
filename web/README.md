@@ -10,6 +10,7 @@ npm run build
 ```
 
 - `src/Disturbance.tsx`: the landing picture
+- `src/control.tsx`: the pages “Tools” and “Memory”
 - `src/pages.tsx`, `src/charts.tsx`, `src/ui.tsx`: the pages and what they are made of
 - `src/data.ts`: gets the data every 3 seconds, and keeps what is shown in the address
 - `src/index.css`: the colours, dark and light

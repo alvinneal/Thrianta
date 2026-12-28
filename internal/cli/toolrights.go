@@ -12,7 +12,6 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/alvinneal/Thrianta/internal/contracts"
 	"github.com/alvinneal/Thrianta/internal/watch"
 )
 
@@ -157,6 +156,16 @@ func (a *App) cmdTools(args []string) error {
 		}
 		names = append(names, n)
 	}
+	if err := a.setTools(file, rights, names, right); err != nil {
+		return err
+	}
+	for _, n := range names {
+		fmt.Fprintf(a.Out, "%s: %s\n", n, rightWords(right, n))
+	}
+	return nil
+}
+
+func (a *App) setTools(file string, rights map[string]string, names []string, right string) error {
 	for _, n := range names {
 		if rights[n] = right; right == "reset" {
 			delete(rights, n)
@@ -173,10 +182,7 @@ func (a *App) cmdTools(args []string) error {
 		return err
 	}
 	for _, n := range names {
-		if note := a.record(contracts.Event{Actor: byYou + ":-", Action: actionRan, Resource: "Tool rights: " + right + " " + n, Decision: contracts.DecisionNone}); note != "" {
-			fmt.Fprintln(a.Err, note)
-		}
-		fmt.Fprintf(a.Out, "%s: %s\n", n, rightWords(right, n))
+		a.byPerson("Tool rights: " + right + " " + n)
 	}
 	return nil
 }

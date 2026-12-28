@@ -244,3 +244,8 @@ Claude Code writes its memory itself and believes it later, so one wrong or plan
 
 ## 2026-12-28 Each tool has a right of its own, in the hook
 One yes to a server allowed all of its tools, also those that it got later. Now each tool gets a question at its first use: in about five months of our own work that would have been 41 questions for 579 uses. A person can allow, block or be asked each time, and block a server except for some tools. A whole server cannot be allowed, because that is what this is against. The hook enforces it, as it sees each call of both agents before it runs. Rights in the kernel for each tool are better, but need a design in the sandbox, because a call through the shell does not say which tool it belongs to.
+
+## 2026-12-28 What a person can change on the dashboard
+A list of problems that never gets shorter is soon ignored. So a problem can be marked as checked. It moves to its own list, is written into the log, and comes back if it happens again; one without actions comes back after 30 days. What has to be repaired, such as a changed log or a hook that is switched off, cannot be marked.
+
+The dashboard also shows the tools with their rights, and the notes of Claude Code with their text. It can ask about a tool each time or block it, but not allow more and not confirm a note: that stays in the terminal, so that a page that somebody took over cannot give an agent more rights. An agent could start the dashboard itself and use its address, so the hook asks about that, too.

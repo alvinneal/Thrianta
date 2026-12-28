@@ -36,6 +36,8 @@ type (
 		Do       []string `json:"do"`
 		Actions  []int    `json:"actions"` // their IDs, the newest first
 		Node     string   `json:"node"`    // on the map
+		Key      string   `json:"key"`     // to mark it as checked; empty: that is not possible
+		Checked  bool     `json:"checked"`
 	}
 	pageAction struct {
 		ID       int      `json:"id"` // stays the same while the log grows
@@ -91,6 +93,8 @@ type dashboard struct {
 	Changes  []pageChange `json:"changes"`
 	Blind    []blindSpot  `json:"blind"`
 	Complete int          `json:"complete"`
+	Tools    []pageTool   `json:"tools"`
+	Notes    []pageNote   `json:"notes"`
 }
 
 // dashboard collects what the page shows.
@@ -202,6 +206,7 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		add(n)
 	}
 	if m, err := a.memoryStore(); err == nil {
+		p.notes(m, a.home(), v.tilde)
 		for i, x := range m.versions {
 			if x.By == byFirst {
 				continue
@@ -247,6 +252,12 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 			Do:       []string{"Add the line above to ~/.claude/settings.json.", "If you want your sessions to talk to each other, leave it as it is and know the risk."}})
 	}
 
+	if err := p.tools(a, dir); err != nil {
+		add(problem{Label: "Files of Thrianta", Urgent: true, Title: "The rights of the tools cannot be read", Part: err.Error(),
+			Happened: []string{"Until this is repaired, Thrianta asks about each tool."}, Why: "Somebody may have changed the file so that a blocked tool can run.",
+			Do: []string{"Look at " + rightsFile + " in the data folder of Thrianta. If you cannot repair it, delete it and set the rights again with: thrianta tools"}})
+	}
+
 	rank := func(x problem) int {
 		switch {
 		case x.Label == "Stopped":
@@ -259,6 +270,7 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		return 1
 	}
 	slices.SortStableFunc(p.Problems, func(x, y problem) int { return cmp.Compare(rank(x), rank(y)) })
+	p.markChecked(dir, now)
 	return p, nil
 }
 

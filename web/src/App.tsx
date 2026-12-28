@@ -1,13 +1,14 @@
-import { Activity, Bot, EyeOff, GitCompareArrows, LayoutDashboard, Moon, OctagonX, Play, Search, Sun, TriangleAlert } from "lucide-react";
+import { Activity, Bot, EyeOff, GitCompareArrows, LayoutDashboard, Moon, NotebookText, OctagonX, Play, Search, Sun, TriangleAlert, Wrench } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { type Data, setPaused, time, useAddress, useData } from "./data";
 import { Disturbance } from "./Disturbance";
+import { MemoryPage, ToolsPage } from "./control";
 import { ActivityPage, AgentsPage, ChangesPage, CoveragePage, OverviewPage, ProblemsPage } from "./pages";
 import { Button, Select } from "./ui";
 
 const pages = {
   overview: ["Overview", LayoutDashboard], problems: ["Problems", TriangleAlert], activity: ["Activity", Activity],
-  agents: ["Agents and access", Bot], changes: ["Changes", GitCompareArrows], coverage: ["Not checked", EyeOff],
+  agents: ["Agents and access", Bot], tools: ["Tools", Wrench], memory: ["Memory", NotebookText], changes: ["Changes", GitCompareArrows], coverage: ["Not checked", EyeOff],
 } as const;
 const ranges: [string, string][] = [["1h", "Last hour"], ["24h", "Last 24 hours"], ["", "Last 7 days"], ["all", "All time"]];
 const seconds: Record<string, number> = { "1h": 3600, "24h": 86400, "": 604800 };
@@ -34,7 +35,6 @@ export function App() {
   return <Main data={data} off={problem ? message ?? "Not live: Thrianta was stopped" : ""} theme={theme} flip={flip} />;
 }
 
-// The only thing that the page changes: it stops all agents at once.
 function Stop({ paused }: { paused: boolean }) {
   const [wait, setWait] = useState(false), [error, setError] = useState("");
   useEffect(() => { setWait(false); setError(""); }, [paused]);
@@ -104,6 +104,8 @@ function Main({ data, off, theme, flip }: { data: Data; off: string; theme: stri
           {at === "problems" && <ProblemsPage {...props} />}
           {at === "activity" && <ActivityPage {...props} />}
           {at === "agents" && <AgentsPage {...props} />}
+          {at === "tools" && <ToolsPage {...props} />}
+          {at === "memory" && <MemoryPage {...props} />}
           {at === "changes" && <ChangesPage {...props} />}
           {at === "coverage" && <CoveragePage {...props} />}
         </main>

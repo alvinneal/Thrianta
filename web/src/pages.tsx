@@ -1,10 +1,10 @@
-import { ChevronRight, X } from "lucide-react";
+import { Check, ChevronRight, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Legend, Ranking, Timeline } from "./charts";
-import { type Action, type Data, type Go, type Node, type Params, type Problem, type Status, count, exact, number, statusOf, statuses, time, top } from "./data";
+import { type Action, type Data, type Go, type Node, type Params, type Problem, type Status, count, exact, number, setChecked, statusOf, statuses, time, top } from "./data";
 import { Badge, Button, Code, Empty, Facts, Heading, Panel, Select } from "./ui";
 
-type Props = { data: Data; actions: Action[]; from: number; to: number; params: Params; go: Go; onZoom: (from: number, to: number) => void };
+export type Props = { data: Data; actions: Action[]; from: number; to: number; params: Params; go: Go; onZoom: (from: number, to: number) => void };
 
 function Tile({ value, name, about, onClick, warn }: { value: string; name: string; about: string; onClick: () => void; warn?: boolean }) {
   return (
@@ -16,13 +16,18 @@ function Tile({ value, name, about, onClick, warn }: { value: string; name: stri
   );
 }
 
+function Mark({ p }: { p: Problem }) {
+  if (p.checked) return <Badge status="normal">Checked</Badge>;
+  return <Badge status={p.urgent ? "failed" : "asked"}>{p.urgent ? "Look now" : "Check"}</Badge>;
+}
+
 function ProblemRow({ p, onClick, open }: { p: Problem; onClick: () => void; open?: boolean }) {
   return (
     <button type="button" onClick={onClick} aria-current={open || undefined} className={"flex w-full items-center gap-4 border-t border-line px-5 py-3 text-left hover:bg-raised " + (open ? "bg-raised" : "")}>
       <span className="min-w-0 flex-1">
         <span className="block font-medium break-words">{p.title}</span>
         <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-soft">
-          <Badge status={p.urgent ? "failed" : "asked"}>{p.urgent ? "Look now" : "Check"}</Badge>{p.label}{p.when && <span>{p.when}</span>}{p.actions.length > 1 && p.label !== "Stopped" && <span>{p.actions.length} times</span>}
+          <Mark p={p} />{p.label}{p.when && <span>{p.when}</span>}{p.actions.length > 1 && p.label !== "Stopped" && <span>{p.actions.length} times</span>}
         </span>
       </span>
       <ChevronRight className="size-4 shrink-0 text-soft" aria-hidden />
@@ -64,18 +69,28 @@ export function OverviewPage({ data, actions, from, to, go, onZoom }: Props) {
 }
 
 export function ProblemsPage({ data, params, go }: Props) {
-  const l = data.problems, p = l.find((x) => x.title === params.open) ?? l[0];
+  const [error, setError] = useState("");
+  const l = data.problems, done = data.checked, p = [...l, ...done].find((x) => x.title === params.open) ?? l[0] ?? done[0];
+  useEffect(() => setError(""), [p?.title]);
   if (!p) return <><Heading title="Problems" about="Risky actions, new agents and servers, and changed logs show up here." /><Panel title="Nothing to check"><p className="text-soft">That holds for what Thrianta can see. “Not checked” lists what it cannot.</p></Panel></>;
+  const row = (x: Problem) => <ProblemRow key={x.title} p={x} open={x === p} onClick={() => { go(undefined, { open: x.title }); if (innerWidth < 1280) document.getElementById("problem")?.scrollIntoView(); }} />;
   const actions = p.actions.map((i) => data.actions.find((a) => a.id === i)).filter((a) => !!a);
   return (
     <>
       <Heading title="Problems" about="Choose one to see what happened, why it matters and what to do. Thrianta judges a command by its text, so a harmless one can be here too." />
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <Panel flush title={count(l.length, "problem")} about="The most serious ones are at the top.">
-          {l.map((x) => <ProblemRow key={x.title} p={x} open={x === p} onClick={() => { go(undefined, { open: x.title }); if (innerWidth < 1280) document.getElementById("problem")?.scrollIntoView(); }} />)}
-        </Panel>
+        <div className="grid min-w-0 gap-5">
+          <Panel flush title={l.length ? count(l.length, "problem") : "Nothing left to check"} about={l.length ? "The most serious ones are at the top." : "You checked everything that Thrianta found."}>
+            {l.map(row)}
+          </Panel>
+          {done.length > 0 && <Panel flush title={`Checked by you (${done.length})`} about="One comes back to the top if it happens again.">{done.map(row)}</Panel>}
+        </div>
         <article id="problem" className="min-w-0 scroll-mt-20 rounded-lg border border-line bg-panel px-6 py-6">
-          <div className="flex flex-wrap items-center gap-3 text-sm text-soft"><Badge status={p.urgent ? "failed" : "asked"}>{p.urgent ? "Look now" : "Check"}</Badge>{p.label}{p.when && <span>{p.when}</span>}</div>
+          <div className="flex flex-wrap items-center gap-3 text-sm text-soft"><Mark p={p} />{p.label}{p.when && <span>{p.when}</span>}
+            {p.key && <span className="ml-auto"><Button onClick={async () => { const e = await setChecked(p.key, !p.checked); setError(e); if (!e) go(undefined, { open: "" }); }}><Check className="size-4" aria-hidden />{p.checked ? "Not checked after all" : "Mark as checked"}</Button></span>}
+          </div>
+          {error && <p role="alert" className="mt-3 text-sm font-medium text-failed-text first-letter:uppercase">{error}</p>}
+          {!p.key && <p className="mt-3 text-sm text-soft">This one goes away when it is repaired.</p>}
           <h2 className="mt-3 mb-4 text-xl font-semibold tracking-tight text-balance break-words">{p.title}</h2>
           {p.part && <Code>{p.part}</Code>}
           <div className="mt-6 grid max-w-[70ch] gap-6">
@@ -170,7 +185,7 @@ export function ActivityPage({ data, actions, from, to, params, go, onZoom }: Pr
   );
 }
 
-function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const f = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     addEventListener("keydown", f);

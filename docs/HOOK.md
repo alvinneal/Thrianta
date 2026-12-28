@@ -310,6 +310,8 @@ suddenly send mail:
     thrianta tools ask WebFetch         be asked about a tool of the agent itself
     thrianta tools reset github         back to the normal rules
 
+The page “Tools” of the dashboard shows the same, and can make it stricter, but not allow more.
+
 Only a single tool can be allowed, never a whole server. If an agent runs one of these
 commands, the hook asks you. Tried with Claude Code 2.1.358 and Copilot CLI 1.0.129, on
 macOS and in a Debian container, with a stand-in for the model: a blocked tool did not run. Limits: this holds for calls of the agent.

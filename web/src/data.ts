@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-export type Problem = { label: string; title: string; when: string; part: string; why: string; urgent: boolean; happened: string[]; do: string[]; actions: number[]; node: string };
+export type Problem = { label: string; title: string; when: string; part: string; why: string; urgent: boolean; happened: string[]; do: string[]; actions: number[]; node: string; key: string; checked: boolean };
 export type Action = {
   id: number; t: number; agent: string; session: string; lane: string; did: string; with: string; action: string; folder: string;
   outcome: string; marked: boolean; why: string[]; programs: string[]; sites: string[];
@@ -8,9 +8,11 @@ export type Action = {
 export type Node = { id: string; name: string; column: number; kind: string; status: string; on: boolean; facts: [string, string][] };
 export type Change = { when: string; mark: string; text: string; detail: string };
 export type Blind = { name: string; reason: string; partly: boolean };
+export type Tool = { name: string; server: string; tool: string; right: string; words: string; uses: number; last: number };
+export type Note = { file: string; name: string; project: string; version: number; versions: number; confirmed: boolean; by: string; warn: string; changed: number; ends: number; text: string };
 export type Data = {
   made: number; paused: string; scan: string; older: number; complete: number;
-  problems: Problem[]; actions: Action[]; nodes: Node[]; links: [string, string][]; changes: Change[]; blind: Blind[];
+  problems: Problem[]; checked: Problem[]; tools: Tool[]; notes: Note[]; actions: Action[]; nodes: Node[]; links: [string, string][]; changes: Change[]; blind: Blind[];
 };
 
 // Others wrote the names and commands in the data. React only ever shows them
@@ -20,8 +22,10 @@ const visible = (s: string) => s.replace(unsafe, (c) => "\\u" + c.charCodeAt(0).
 
 function parse(text: string): Data {
   const d = JSON.parse(text, (_, v) => (typeof v === "string" ? visible(v) : v));
-  for (const k of ["problems", "actions", "nodes", "links", "changes", "blind"]) d[k] ??= [];
+  for (const k of ["problems", "actions", "nodes", "links", "changes", "blind", "tools", "notes"]) d[k] ??= [];
   for (const p of d.problems) for (const k of ["happened", "do", "actions"]) p[k] ??= [];
+  d.checked = d.problems.filter((p: Problem) => p.checked);
+  d.problems = d.problems.filter((p: Problem) => !p.checked);
   for (const a of d.actions) for (const k of ["why", "programs", "sites"]) a[k] ??= [];
   for (const n of d.nodes) n.facts ??= [];
   return d;
@@ -39,15 +43,19 @@ async function token(): Promise<string> {
 }
 const ready = token();
 
-// Stops all agents, or lets them go on. The next load shows it.
-export async function setPaused(paused: boolean): Promise<string> {
+// Changes something and loads the data again. It returns what went wrong.
+async function change(what: string, body: object, instead: string): Promise<string> {
   try {
-    const r = await fetch("/api/pause", { method: "POST", headers: { Authorization: "Bearer " + (await ready) }, body: JSON.stringify({ paused }) });
+    const r = await fetch("/api/" + what, { method: "POST", headers: { Authorization: "Bearer " + (await ready) }, body: JSON.stringify(body) });
+    dispatchEvent(new Event("reload"));
     return r.ok ? "" : visible(await r.text());
   } catch {
-    return "Thrianta does not answer. In a terminal, run: thrianta " + (paused ? "pause" : "resume");
+    return "Thrianta does not answer. In a terminal, run: thrianta " + instead;
   }
 }
+export const setPaused = (on: boolean) => change("pause", { on }, on ? "pause" : "resume");
+export const setChecked = (key: string, on: boolean) => change("check", { key, on }, "dashboard");
+export const setTool = (name: string, right: "ask" | "block") => change("tool", { name, right }, `tools ${right} ${name}`);
 
 export type State = { data?: Data; problem?: "locked" | "stopped" | "failed"; message?: string };
 
@@ -55,23 +63,26 @@ export function useData(): State {
   const [state, setState] = useState<State>({});
   const tag = useRef("");
   useEffect(() => {
-    let timer = 0, ended = false;
+    let timer = 0, ended = false, newest = 0;
     const load = async () => {
+      const mine = ++newest;
+      clearTimeout(timer);
       let again = true;
       try {
         const r = await fetch("/api/data", { headers: { Authorization: "Bearer " + (await ready), "If-None-Match": tag.current } });
-        if (ended) return;
+        if (ended || mine !== newest) return;
         if (r.status === 401) { again = false; setState({ problem: "locked" }); }
         else if (r.status === 304) setState((s) => (s.problem ? { data: s.data } : s));
         else if (!r.ok) { const message = visible(await r.text()); setState((s) => ({ data: s.data, problem: "failed", message })); }
-        else { const text = await r.text(); if (ended) return; tag.current = r.headers.get("ETag") ?? ""; setState({ data: parse(text) }); }
+        else { const text = await r.text(); if (ended || mine !== newest) return; tag.current = r.headers.get("ETag") ?? ""; setState({ data: parse(text) }); }
       } catch {
-        if (!ended) setState((s) => ({ data: s.data, problem: "stopped" }));
+        if (!ended && mine === newest) setState((s) => ({ data: s.data, problem: "stopped" }));
       }
-      if (again && !ended) timer = window.setTimeout(load, 3000);
+      if (again && !ended && mine === newest) timer = window.setTimeout(load, 3000);
     };
     load();
-    return () => { ended = true; clearTimeout(timer); };
+    addEventListener("reload", load);
+    return () => { ended = true; clearTimeout(timer); removeEventListener("reload", load); };
   }, []);
   return state;
 }

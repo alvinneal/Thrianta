@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
@@ -167,11 +169,13 @@ func TestDashboard(t *testing.T) {
 func TestDashboardServer(t *testing.T) {
 	const host = "127.0.0.1:4000"
 	s := newDashboardServer(host, func() ([]byte, string, error) { return []byte(`{"secret":1}`), `"1"`, nil })
-	stops := 0
+	stops, checks, tools := 0, "", ""
+	s.check = func(key string, on bool) error { checks += fmt.Sprint(key, on); return nil }
+	s.tool = func(name, right string) error { tools += name + right; return errors.New("not stricter") }
 	s.pause = func(on bool) error { stops++; return nil }
 	defer func() {
-		if stops != 1 {
-			t.Error("stopped", stops, "times")
+		if stops != 1 || checks != "kfalse" || tools != "xblock" {
+			t.Error(stops, checks, tools)
 		}
 	}()
 	logins := 0
@@ -221,11 +225,19 @@ func TestDashboardServer(t *testing.T) {
 		{"right token", "GET", "/api/data", "", good, 200},
 		{"nothing new", "GET", "/api/data", "", append([]string{"If-None-Match", `"1"`}, good...), 304},
 		{"no writing", "POST", "/api/data", "", good, 404},
-		{"stop without a token", "POST", "/api/pause", `{"paused":true}`, nil, 401},
-		{"stop from another website", "POST", "/api/pause", `{"paused":true}`, append([]string{"Sec-Fetch-Site", "cross-site"}, good...), 403},
+		{"stop without a token", "POST", "/api/pause", `{"on":true}`, nil, 401},
+		{"stop from another website", "POST", "/api/pause", `{"on":true}`, append([]string{"Sec-Fetch-Site", "cross-site"}, good...), 403},
 		{"stop with a link", "GET", "/api/pause", "", good, 404},
 		{"stop or not", "POST", "/api/pause", `{}`, good, 400},
-		{"stop", "POST", "/api/pause", `{"paused":true}`, good, 204},
+		{"stop", "POST", "/api/pause", `{"on":true}`, good, 204},
+		{"check without a token", "POST", "/api/check", `{"key":"k","on":true}`, nil, 401},
+		{"check", "POST", "/api/check", `{"key":"k","on":false}`, good, 204},
+		{"check or not", "POST", "/api/check", `{"key":"k"}`, good, 400},
+		{"a tool without a token", "POST", "/api/tool", `{"name":"x","right":"block"}`, nil, 401},
+		{"a tool from another website", "POST", "/api/tool", `{"name":"x","right":"block"}`, append([]string{"Sec-Fetch-Site", "cross-site"}, good...), 403},
+		{"allow a tool", "POST", "/api/tool", `{"name":"x","right":"allow"}`, good, 400},
+		{"reset a tool", "POST", "/api/tool", `{"name":"x","right":"reset"}`, good, 400},
+		{"a refusal", "POST", "/api/tool", `{"name":"x","right":"block"}`, good, 500},
 		{"unknown", "GET", "/api/x", "", good, 404},
 		{"the page", "GET", "/", "", nil, 200},
 		{"the script", "GET", "/assets/app.js", "", nil, 200},
