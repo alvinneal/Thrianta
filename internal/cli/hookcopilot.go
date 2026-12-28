@@ -17,13 +17,14 @@ import (
 const (
 	agentClaude  = "claude"
 	agentCopilot = "copilot"
+	copilotStore = "store_memory"
 )
 
 // Tools of Copilot itself that do nothing outside of the session.
 var copilotOwn = map[string]bool{
 	"Glob": true, "TodoWrite": true, "AskUserQuestion": true, "Agent": true, "Task": true, "WebSearch": true, "report_intent": true,
 	"task": true, "list_agents": true, "read_agent": true, "write_agent": true, "skill": true, "sql": true, "session_store_sql": true,
-	"read_bash": true, "stop_bash": true, "list_bash": true, "fetch_copilot_cli_documentation": true,
+	"read_bash": true, "stop_bash": true, "list_bash": true, "fetch_copilot_cli_documentation": true, copilotStore: true, "vote_memory": true,
 }
 
 // copilotTool gives a tool of an MCP server the name that Claude Code would give

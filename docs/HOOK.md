@@ -171,12 +171,40 @@ helper agents into `agent-memory` folders. A planted line there works in every s
 | a command changes or deletes a note, or Copilot does | asks |
 | something else changed one: you, a script, `git pull` | tells you at the next action, and also the agent if the text looks like orders |
 
+| a session reads or changes the notes of another project | asks |
+| Copilot saves something in its own memory, which is at GitHub | asks each time, and says if it looks like orders or has a key in it |
+
+An agent writes these notes itself, so a wrong or planted line would count as a fact in all
+later sessions. **So a note is unconfirmed until you confirm it, and unconfirmed notes expire:**
+
+- With your first message in a session, the agent is told which notes are unconfirmed, and
+  to check them before it relies on them.
+- After 30 days they are taken out. It is 7 days if the session had read texts from outside,
+  if the text looks like orders, or if something other than the agent wrote it, you included.
+- You hear about it at least 3 days before. Nothing is taken out without that.
+- A file goes back to the text that you confirmed last, or away if there is none. In
+  `MEMORY.md`, the list of the notes, each line expires by itself.
+- `agent-memory` folders inside a project never expire: they belong to everyone who works
+  there, and git shows who changed them.
+
+What was there when Thrianta looked for the first time is unconfirmed too, for 30 days.
+
 Every version is kept, only readable by you, in the folder `memory` of Thrianta's data folder:
 
     thrianta memory              what changed, when and by whom
     thrianta memory --check      look for orders in the files as they are now
     thrianta memory show 3       print version 3
     thrianta memory restore 3    put it back; the text that it replaces is kept too
+    thrianta memory confirm      show all notes that you did not confirm yet
+    thrianta memory confirm all  confirm them, except those that look like orders
+    thrianta memory confirm 3    confirm version 3
+
+`restore` confirms too. If an agent runs one of these two, the hook asks you.
+
+Claude Code creates the folders readable for other users of the computer. The hook closes
+those in your home folder. `thrianta memory` and `thrianta check` also say whether the disk is encrypted
+(FileVault, LUKS). Limits: programs that run as you can read the notes, kept versions are
+never deleted, and a script that reads notes of another project is not noticed.
 
 The files that are there at the start are taken as they are, so run `--check` once. The
 check needs [`thrianta-textcheck`](TEXTCHECK.md); without it, versions are still kept and

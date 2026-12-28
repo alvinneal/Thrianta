@@ -489,6 +489,7 @@ func (a *App) runCheck(accept bool) (bool, error) {
 	default:
 		fmt.Fprintln(a.Out, "The log of the system has no notes about the log of actions yet.")
 	}
+	a.sayDisk()
 	for _, f := range a.switchedOff() {
 		fmt.Fprintln(a.Out, "HOOKS ARE SWITCHED OFF by "+oneLine(f, 300)+": Thrianta sees nothing there.")
 	}

@@ -17,6 +17,8 @@ type Call struct {
 	Input json.RawMessage `json:"tool_input"`
 	Cwd   string          `json:"cwd"`
 	Home  string          `json:"-"`
+	// The folders in ~/.claude/projects that belong to the session. Empty: not known.
+	Memory []string `json:"-"`
 }
 
 // Ask returns why a person should be asked before the call runs: the warnings
@@ -33,7 +35,7 @@ func Ask(c Call, old Memory) (out []Warning, learned Memory, err error) {
 			out = append(out, w)
 		}
 	}}
-	w := &planned{home: strings.TrimRight(slashes(c.Home), "/"), cwd: slashes(c.Cwd), vars: map[string][]string{}, old: old}
+	w := &planned{home: strings.TrimRight(slashes(c.Home), "/"), cwd: slashes(c.Cwd), vars: map[string][]string{}, old: old, memory: c.Memory}
 	w.began = w.cwd
 	w.new = Memory{Fetched: map[string]bool{}, Known: map[string]bool{}, Secrets: map[string]bool{}, Sent: map[string]bool{}}
 	w.b = &box{agent: &proc{}, fetched: map[string]bool{}, written: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
@@ -208,6 +210,7 @@ type planned struct {
 	made   map[string]string // files that the command writes, with their text
 	within string            // the script that is judged now
 
+	memory   []string // see Call
 	old, new Memory
 	line     pipeState
 	last     []string // what the last pipe found
@@ -558,9 +561,9 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	}
 	if own := path.Base(p.argv[0]); (own == "thrianta" || own == "thrianta-guard") && slices.ContainsFunc(p.argv[1:], func(a string) bool {
 		a, _, _ = strings.Cut(strings.TrimLeft(a, "-"), "=")
-		return a == "resume" || a == "approve" || a == "rollback" || a == "protect" || strings.HasPrefix(a, "accept")
+		return a == "resume" || a == "approve" || a == "rollback" || a == "protect" || a == "confirm" || strings.HasPrefix(a, "accept")
 	}) {
-		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents or servers are now", "only you should decide that")
+		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents, their notes or servers are now", "only you should decide that")
 	}
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "memory") && slices.Contains(p.argv, "restore") {
 		w.say(p, Medium, "agent-memory", "changed what an agent remembers", "it reads this again in later sessions, so a bad line works there too")
@@ -680,6 +683,7 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	}
 	if viewers[n] || senders[n] {
 		for i, a := range p.argv[1:] {
+			w.others(p, w.abs(a), "read")
 			// In a temporary folder every word is a file there, also "evil.example".
 			// Only the ones that look like a secret are of interest.
 			if a = secretMeant(a); !strings.Contains(a, "://") && secretIn(a) != nil && w.temp(a) {
@@ -755,13 +759,25 @@ func (w *planned) loses(p *proc, f string, all bool) {
 
 func (w *planned) reads(p *proc, f string) {
 	f = w.abs(f)
+	w.others(p, f, "read")
 	if s := secretIn(secretMeant(f)); s != nil && !w.temp(f) {
 		w.b.secret(p, s, quote(f), w.say)
 	}
 }
 
+// others is about the memory of another project: what an agent learned there can
+// be private, or planted, and does not belong here.
+func (w *planned) others(p *proc, f, does string) {
+	m := projectMemory.FindStringSubmatch(f + "/")
+	if m == nil || len(w.memory) == 0 || slices.ContainsFunc(w.memory, func(own string) bool { return strings.EqualFold(own, m[1]) }) {
+		return
+	}
+	w.say(p, Medium, "other-memory", does+" what an agent remembers about another project ("+quote(f)+")", "it can be private, and what is wrong or planted in one project would spread to others")
+}
+
 func (w *planned) writes(p *proc, f string) {
 	f = w.abs(f)
+	w.others(p, f, "changed")
 	if fetchers[p.name()] || w.line.download {
 		w.fetched(f)
 	}

@@ -27,6 +27,7 @@ type App struct {
 	Env      map[string]string
 	agent    string // that started the hook
 	news     string // about the memory of the agent, for the person
+	hint     string // and for the agent, with a message of the person
 	orders   bool   // and something in it seems to give orders
 	refuse   bool   // the hook does not ask, but refuses
 	GOOS     string
@@ -39,7 +40,8 @@ type App struct {
 	TextCheck string
 
 	system  *outside // nil: there is none to use
-	notes   int      // about the log of actions in there; -1: could not be read
+	disk    func(dir string) (encrypted, known bool)
+	notes   int // about the log of actions in there; -1: could not be read
 	dataDir string
 	json    bool
 	st      *store.Store
@@ -79,6 +81,7 @@ Usage:
   thrianta actions [--all] [--json]     what the hook asked about and what happened then; checks that its log was not changed
   thrianta memory [--check] [--json]    what Claude Code remembers between sessions, and who changed it (--check looks for orders in it)
   thrianta memory show N | restore N    print an earlier version of such a file, or put it back
+  thrianta memory confirm [N...|all]    show the notes that you did not confirm yet, or confirm them: others expire
   thrianta check [--accept]  are the agents still as you approved them, and does the hook still ask
   thrianta replay  would the rules of now ask about the same actions as in the last 7 days
   thrianta pause [--why TEXT] | resume  something is suspicious: stop all agents at once, or let them go on
