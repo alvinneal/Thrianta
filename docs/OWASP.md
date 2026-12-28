@@ -19,8 +19,8 @@ The best case was counted: Linux, with all three parts, although they are not jo
 
 **Agents that count: Claude Code and GitHub Copilot CLI**, the two that the hook supports
 (decided on 2026-12-28). With Codex, Gemini CLI, Cursor and all others the hook does
-nothing, so for them every mark that rests on it falls away. Copilot was tried on a Mac,
-without a login and with a stand-in for the model.
+nothing, so for them every mark that rests on it falls away. Copilot was tried on a Mac
+and in a Linux container, without a login and with a stand-in for the model.
 
 | Mark | Means |
 |---|---|

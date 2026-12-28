@@ -23,7 +23,7 @@ It needs Claude Code 2.1.332 or later. To remove it, take the lines out again. I
 
 ### GitHub Copilot CLI
 
-Tried with version 1.0.129 on macOS, with a stand-in for the model. To set it up:
+Tried with version 1.0.129 on macOS and in a Debian container (ARM64), with a stand-in for the model. To set it up:
 
 ```bash
 mkdir -p ~/.copilot/hooks && thrianta hook --agent copilot --settings > ~/.copilot/hooks/thrianta.json
@@ -311,8 +311,8 @@ suddenly send mail:
     thrianta tools reset github         back to the normal rules
 
 Only a single tool can be allowed, never a whole server. If an agent runs one of these
-commands, the hook asks you. Tried with Claude Code and Copilot CLI 1.0.129 on macOS and a
-stand-in for the model: a blocked tool did not run. Limits: this holds for calls of the agent.
+commands, the hook asks you. Tried with Claude Code 2.1.358 and Copilot CLI 1.0.129, on
+macOS and in a Debian container, with a stand-in for the model: a blocked tool did not run. Limits: this holds for calls of the agent.
 What a server does by itself, and what a program in the shell does, is not limited by it.
 
 With Claude Code it also asks if
