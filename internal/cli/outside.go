@@ -46,6 +46,14 @@ func (a *App) UseSystemLog() {
 	}
 	note := func(line string) error { _, err := run(time.Second, logger, "-t", "thrianta", line); return err }
 	since := time.Now().Add(-outsideSince).Format(time.DateTime)
+	a.disk = func(dir string) (bool, bool) {
+		if a.GOOS == "darwin" {
+			b, err := run(5*time.Second, "/usr/bin/fdesetup", "isactive")
+			var ended *exec.ExitError
+			return strings.TrimSpace(string(b)) == "true", err == nil || errors.As(err, &ended) && strings.TrimSpace(string(b)) == "false"
+		}
+		return encryptedDisk("/", dir)
+	}
 	switch a.GOOS {
 	case "darwin":
 		a.system = &outside{note, func(prefix string) ([]string, error) {

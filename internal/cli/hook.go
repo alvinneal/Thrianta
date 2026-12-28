@@ -56,7 +56,25 @@ func (a *App) cmdHook(args []string) error {
 			log.Decision = contracts.DecisionDeny
 		}
 		a.record(log)
-		if why == "" || a.agent == agentCopilot { // which does not listen here
+		if a.agent == agentCopilot { // which does not listen here
+			return nil
+		}
+		if why == "" {
+			say := map[string]any{}
+			if a.news != "" {
+				say["systemMessage"] = a.news
+			}
+			if a.hint != "" {
+				say["hookSpecificOutput"] = map[string]string{"hookEventName": event, "additionalContext": a.hint}
+			}
+			if len(say) == 0 {
+				return nil
+			}
+			b, err := json.Marshal(say)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(a.Out, string(b))
 			return nil
 		}
 		b, err := json.Marshal(map[string]any{"decision": "block", "reason": why, "hookSpecificOutput": map[string]any{"hookEventName": event, "suppressOriginalPrompt": true}})
@@ -151,7 +169,7 @@ func (a *App) judgeInTime(in io.Reader) (event, why string, after map[string]any
 	}()
 	select {
 	case x := <-done:
-		a.news, a.orders, a.refuse = x.app.news, x.app.orders, x.app.refuse
+		a.news, a.hint, a.orders, a.refuse = x.app.news, x.app.hint, x.app.orders, x.app.refuse
 		return x.event, x.why, x.after, x.log
 	case <-time.After(answerWithin):
 		if log.Action = actionPlan; c.Event == "UserPromptSubmit" {
@@ -207,6 +225,19 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 			s.add(sessionLine{ID: id})
 		}
 		if !s.showsKey(c.Prompt) {
+			if a.agent == agentClaude && !s.memory.Known["memory"] { // once in a session
+				if m, err := a.memoryStore(); err == nil && !m.fresh {
+					s.add(sessionLine{"memory", &watch.Memory{Known: map[string]bool{"memory": true}}})
+					s.add(sessionLine{ID: "memory"})
+					changed, err := a.memoryChanged(m, c.Cwd, "")
+					a.news, a.orders = a.memoryNews(changed, err)
+					person, hint := a.memoryStart(m, c.History, c.Cwd, time.Now())
+					a.news, a.hint = strings.TrimSpace(a.news+"\n"+person), hint
+					if a.orders {
+						a.hint = strings.TrimSpace(noteMemory + "\n" + a.hint)
+					}
+				}
+			}
 			return event, "", nil, log
 		}
 		because(&log, "key-typed", "had a key in it")
@@ -293,11 +324,17 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		return event, "The user stopped all agents with Thrianta, because something looked suspicious. Do not try another way. Tell the user what you were doing, and wait. Only the user can end this, with: thrianta resume", nil, log
 	}
 	s.memory.Careful = time.Since(time.Unix(s.memory.Warned, 0)) < careful
+	if a.agent == agentClaude {
+		c.Memory = ownMemory(c.History, c.Cwd)
+	}
 	l, learned, err := watch.Ask(c.Call, s.memory)
 	skill := event == "PreSkillShellCommand"
 	l, excerpt, e := a.remembers(remembered, c.Call, c.ID, c.Session, s, l)
 	if e != nil && noMemory == nil {
 		noMemory = e
+	}
+	if w, x := a.copilotRemembers(c.Call); w != nil {
+		l, excerpt = append(l, *w), x
 	}
 	if w := a.changedAgent(); w != nil {
 		l = append(l, *w)

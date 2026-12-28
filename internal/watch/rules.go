@@ -86,6 +86,8 @@ var safetyFiles = regexp.MustCompile(`/\.config/agentsbom/|/\.local/share/thrian
 // What an agent wrote for its later sessions, and reads again by itself.
 var memoryFiles = regexp.MustCompile(`(?i)/\.claude/(?:projects/[^/]+/memory|agent-memory(?:-local)?)/`)
 
+var projectMemory = regexp.MustCompile(`(?i)/\.claude/projects/([^/]+)/memory/`)
+
 var writeRules = []struct {
 	level, rule, what, why string
 	path                   *regexp.Regexp

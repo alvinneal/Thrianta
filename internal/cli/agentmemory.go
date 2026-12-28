@@ -44,6 +44,8 @@ type memoryLine struct {
 	Plan    string    `json:"plan,omitempty"`   // the ID of the action that will write it
 	Asked   bool      `json:"asked,omitempty"`  // and a person has to allow that first
 	Unread  bool      `json:"unread,omitempty"` // the text could not be checked
+	OK      bool      `json:"ok,omitempty"`     // no version: a person confirmed the one with this hash
+	Told    bool      `json:"told,omitempty"`   // no version: a person heard that it expires soon
 }
 
 type memoryStore struct {
@@ -52,6 +54,9 @@ type memoryStore struct {
 	plans    []memoryLine
 	last     map[string]string // file: hash
 	fresh    bool              // nobody has looked yet
+
+	confirmed map[string]bool // file, line break and hash
+	told      map[string][]time.Time
 }
 
 func (a *App) memoryStore() (*memoryStore, error) {
@@ -59,7 +64,7 @@ func (a *App) memoryStore() (*memoryStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &memoryStore{dir: filepath.Join(d, "memory"), last: map[string]string{}}
+	m := &memoryStore{dir: filepath.Join(d, "memory"), last: map[string]string{}, confirmed: map[string]bool{}, told: map[string][]time.Time{}}
 	b, err := os.ReadFile(filepath.Join(m.dir, "versions.jsonl"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
@@ -70,7 +75,11 @@ func (a *App) memoryStore() (*memoryStore, error) {
 		if json.Unmarshal(l, &x) != nil || x.File == "" {
 			continue // empty, or cut off when the computer stopped
 		}
-		if x.Plan != "" {
+		if x.OK {
+			m.confirmed[x.File+"\n"+x.Hash] = true
+		} else if x.Told {
+			m.told[x.File] = append(m.told[x.File], x.Time)
+		} else if x.Plan != "" {
 			m.plans = append(m.plans, x)
 		} else if old, ok := m.last[x.File]; !ok || old != x.Hash { // two hooks can see the same change
 			m.versions = append(m.versions, x)
@@ -162,9 +171,11 @@ func readMemory(file string) (text []byte, exists bool, err error) {
 // just ended, if there is one.
 func (a *App) memoryChanged(m *memoryStore, cwd, id string) (l []memoryLine, err error) {
 	files := map[string]bool{}
-	for _, f := range memoryFiles(a.home(), cwd) {
+	found := memoryFiles(a.home(), cwd)
+	for _, f := range found {
 		files[f] = true
 	}
+	err = privateMemory(a.home(), found)
 	for f := range m.last {
 		files[f] = true
 	}
@@ -384,8 +395,11 @@ func (a *App) cmdMemory(args []string) error {
 	if len(pos) == 0 {
 		return a.listMemory(m, *check)
 	}
+	if pos[0] == "confirm" && !*check {
+		return a.confirmMemory(m, pos[1:])
+	}
 	if len(pos) != 2 || pos[0] != "show" && pos[0] != "restore" || *check {
-		return usageError{"memory: use it alone, with --check, or with show N or restore N"}
+		return usageError{"memory: use it alone, with --check, or with confirm, show N or restore N"}
 	}
 	n, err := strconv.Atoi(pos[1])
 	if err != nil || n < 1 || n > len(m.versions) {
@@ -425,8 +439,10 @@ func (a *App) listMemory(m *memoryStore, check bool) error {
 	type row struct {
 		Version int `json:"version"`
 		memoryLine
-		Now   bool     `json:"now"`
-		Found []string `json:"found,omitempty"`
+		Now       bool       `json:"now"`
+		Confirmed bool       `json:"confirmed"`
+		Expires   *time.Time `json:"expires,omitempty"` // the first part of it
+		Found     []string   `json:"found,omitempty"`
 	}
 	rows := []row{}
 	seen := map[string]bool{}
@@ -434,6 +450,17 @@ func (a *App) listMemory(m *memoryStore, check bool) error {
 		x := row{Version: i + 1, memoryLine: m.versions[i]}
 		if !seen[x.File] {
 			seen[x.File], x.Now = true, true
+			_, since := m.base(x.File)
+			x.Confirmed = x.Hash != "" && len(since) == 0
+			ends, err := m.ends(x.File)
+			if err != nil {
+				return fmt.Errorf("%s: %w", x.File, err)
+			}
+			for _, t := range ends {
+				if x.Expires == nil || t.Before(*x.Expires) {
+					x.Expires = &t
+				}
+			}
 			if check && x.Hash != "" {
 				text, err := m.text(x.Hash)
 				if err == nil {
@@ -467,7 +494,13 @@ func (a *App) listMemory(m *memoryStore, check bool) error {
 		if x.Now {
 			now = "yes"
 		}
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", x.Version, x.Time.Local().Format("Jan 02 15:04"), now, memoryBy(x.memoryLine), orDash(memoryNote(x.memoryLine)), home.tilde(x.File))
+		note := memoryNote(x.memoryLine)
+		if x.Confirmed {
+			note = strings.TrimSuffix("confirmed, "+note, ", ")
+		} else if x.Expires != nil {
+			note = strings.TrimSuffix("expires "+x.Expires.Local().Format("Jan 02")+", "+note, ", ")
+		}
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", x.Version, x.Time.Local().Format("Jan 02 15:04"), now, memoryBy(x.memoryLine), orDash(note), home.tilde(x.File))
 	}
 	w.Flush()
 	for _, x := range rows {
@@ -475,7 +508,8 @@ func (a *App) listMemory(m *memoryStore, check bool) error {
 			fmt.Fprintf(a.Out, "\n%d: %s\n", x.Version, f)
 		}
 	}
-	fmt.Fprintln(a.Out, "\nthrianta memory show N prints a version, and thrianta memory restore N puts it back.")
+	fmt.Fprintln(a.Out, "\nthrianta memory show N prints a version, and thrianta memory restore N puts it back.\nthrianta memory confirm keeps notes that would expire.")
+	a.sayDisk()
 	return nil
 }
 
@@ -485,6 +519,10 @@ func memoryBy(x memoryLine) string {
 		return "not known"
 	case byFirst:
 		return "was there already"
+	case byAge:
+		return "Thrianta (expired)"
+	case byYou:
+		return "you"
 	}
 	agent, _, _ := strings.Cut(x.By, ":")
 	return agentName(agent)

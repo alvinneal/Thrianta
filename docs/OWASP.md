@@ -2,7 +2,7 @@
 
 Counted on 2026-12-28 against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
-The goal is 7 of the 10 risks. **Today it is 3 of 10: ASI04, ASI05 and ASI09**, by the
+The goal is 7 of the 10 risks. **Today it is 4 of 10: ASI04, ASI05, ASI06 and ASI09**, by the
 rule proposed below and counted for the best case. ASI01, 08 and 10 are next, each with one "yes" too few,
 then ASI02 with one "yes" too few and one "no".
 
@@ -41,12 +41,12 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | ASI03 Identity and privilege abuse | 1 | 4 | 3 | 6 of 8 |
 | **ASI04 Supply chain** | 6 | 3 | 0 | 6 of 9: **covered** |
 | **ASI05 Unexpected code execution** | 5 | 2 | 0 | 5 of 7: **covered** |
-| ASI06 Memory and context poisoning | 2 | 3 | 3 | 6 of 8 |
+| **ASI06 Memory and context poisoning** | 6 | 2 | 0 | 6 of 8: **covered** |
 | ASI07 Communication between agents | 0 | 1 | 8 | 6 of 9 |
 | ASI08 Cascading failures | 6 | 4 | 0 | 7 of 10 |
 | **ASI09 Misplaced trust in the agent** | 6 | 3 | 0 | 6 of 9: **covered** |
 | ASI10 Rogue agents | 4 | 3 | 0 | 5 of 7 |
-| **Together** | **39** | **28** | **15** | |
+| **Together** | **43** | **27** | **12** | |
 
 On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
 S below falls away.
@@ -122,14 +122,14 @@ S below falls away.
 
 | # | Guideline | Mark | Why |
 |---|---|---|---|
-| 1 | Encryption, few rights | no | |
-| 2 | Scan what is written to memory | partly | the hook checks it for orders and keys, and asks; quiet lies are not found, and nothing without the text check |
-| 3 | Separate sessions | partly, S | the sandbox starts with an empty home |
-| 4 | Only known sources, keep little | partly, S | as 3; nothing for the memory outside of it |
+| 1 | Encryption, few rights | partly | other users are kept out, and `thrianta memory` says whether the disk is encrypted. It does not encrypt by itself, and programs that run as you can read the notes |
+| 2 | Scan what is written to memory | yes | the hook checks each note of Claude Code and Copilot for orders and keys before it is saved, and asks. The model misses some attacks and quiet lies: for those, 6 and 8 are the second layer |
+| 3 | Separate sessions | yes | each project has its own notes, and the hook asks before a session reads or changes those of another one (2 questions in 6,239 past actions, both right). A script that does it is not noticed |
+| 4 | Only known sources, keep little | partly | the writer of each version is known, and unconfirmed notes go after 7 or 30 days, sooner if they are risky. Kept versions are never deleted |
 | 5 | Note the source, notice odd changes | yes | who changed it, in which session, and if that had read texts from outside; changes by others are reported at the next action |
-| 6 | Do not learn from its own output | no | |
+| 6 | Do not learn from its own output | yes | what an agent wrote is unconfirmed until a person confirms it, and Claude Code is told so in each session; for Copilot, a person sees each entry before it is saved |
 | 7 | Snapshots and rollback | yes | every version that a hook saw, `thrianta memory restore` |
-| 8 | Let unchecked memory expire | no | |
+| 8 | Let unchecked memory expire | yes | after 30 days, or 7 if it is risky, with a notice 3 days before. Copilot's memory is at GitHub, where Thrianta cannot delete: there nothing unchecked gets in, if the hook is on. `agent-memory` inside a project does not expire |
 | 9 | Weigh memories by trust | – | for people who build agents |
 
 ## ASI07 Communication between agents
@@ -201,6 +201,6 @@ The first four are described in [SANDBOX_NEEDS.md](SANDBOX_NEEDS.md).
 
 ## Which seven
 
-ASI04, 05 and 09 are covered. With the four pieces of work above, ASI01, 02, 08 and 10 make
-seven. ASI03 needs logins that expire, ASI06 has three "no", and ASI07 needs agents that
-support it, so none of them is a good choice now.
+ASI04, 05, 06 and 09 are covered. Any three of the first four pieces of work above make seven,
+and the fourth is a spare. ASI03 needs logins that expire, and ASI07 needs agents that
+support it, so neither is a good choice now.
