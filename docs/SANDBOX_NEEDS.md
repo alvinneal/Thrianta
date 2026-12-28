@@ -3,7 +3,8 @@
 For Alvin, 2026-12-28. Based on `origin/sandbox` at `c04e7f9`, spec 0.13. Delete this file
 when the work is done or in the spec.
 
-**We are at 3 of 10 risks, and the goal is 7. These four pieces are worth one risk each.**
+**We are at 4 of 10 risks, and the goal is 7. These four pieces are worth one risk each, so any
+three of them are enough.**
 Two of them are in your phase 5 already. The count is our own (see [OWASP.md](OWASP.md)): it
 assumes Linux and all parts together, so the sandbox has to be merged for it to be true.
 
@@ -72,9 +73,10 @@ Honeytokens, gVisor, OCSF, and the correlator. They are good, but no mark depend
    file that only root can read enough to store them, or also `systemd-creds`?
 4. How would you do point 4, and is it realistic for version 1?
 5. Does our count need to include subscription logins?
-6. The supply-chain code, from [MERGE_PLAN.md](MERGE_PLAN.md): do commits to the old repository
-   stop when the move starts? Does Thrianta's Apache 2.0 licence cover it, and whose names go
-   into `LICENSE`? Are `thrianta sbom` and `thrianta-guard` the right names?
+
+Decided on 2026-12-28: no more commits to the old supply-chain repository, its code is under
+Thrianta's Apache 2.0 licence with both names in `LICENSE`, and the programs are called
+`thrianta sbom` and `thrianta-guard`. Say so if you see it differently.
 
 Two small things that only you can do now: run `go test ./...` of `feat/agentic-sbom` on an
 Intel or AMD Linux computer, and look at our change to `internal/runner/trust_unix.go` (a group
