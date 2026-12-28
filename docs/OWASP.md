@@ -72,11 +72,11 @@ S below falls away.
 | 1 | Least privilege for each tool | partly | for each sandbox and each server, not for each tool |
 | 2 | Confirm harmful actions, with a preview | yes | the hook asks before deleting, publishing, sending, paying and `sudo`. A preview exists where it is possible so far: how many files would be lost, which package is published |
 | 3 | Sandbox, and a list of allowed hosts | yes, S | files, programs and hosts are limited by the kernel and a proxy |
-| 4 | A check before every action | yes | the hook checks what an action would do, limits how many there are and logs them. It does not know the task (ASI01, 4), and Copilot goes on without it if it takes longer than 10 seconds |
+| 4 | A check before every action | yes | the hook checks what an action would do, limits how many there are and logs them. It does not know the task (ASI01, 4), and asks by itself if the check takes too long |
 | 5 | Budgets | yes | OWASP wants a limit on cost, rate or tokens: the hook limits the rate, and pauses. The sandbox limits memory, processor, processes and disk. Nothing counts cost |
 | 6 | Logins that expire after use | no | the agent gets the real key |
 | 7 | Exact tool names and versions | partly | the guard pins servers by hash; the hook asks about new, changed and look-alike servers; what a server says about its tools is not checked |
-| 8 | Unchangeable log of all actions | yes, S | the sandbox logs out of reach of the agent, and the hook logs commands, files, web and MCP tools of Claude Code and Copilot CLI, not their other tools; `watch` and the hook notice dangerous sequences. Without the sandbox, a program that runs as you can rewrite the log |
+| 8 | Unchangeable log of all actions | yes, S | the sandbox logs out of reach of the agent, and the hook logs commands, files, web and MCP tools of Claude Code and Copilot CLI, not their other tools; `watch` and the hook notice dangerous sequences. Without the sandbox, a program that runs as you can rewrite the log, but `thrianta check` notices it for some days |
 
 ## ASI03 Identity and privilege abuse
 
@@ -189,15 +189,18 @@ S below falls away.
 
 ## What moves the most
 
-| Work | Helps | Whose |
+| Work | Completes | Whose |
 |---|---|---|
-| Questions, approval of changes and a signed log in the sandbox | ASI02, 05, 08, 09, 10 | Alvin, phases 3 and 5 |
-| Logins that expire, or that the agent never gets to see: the only "no" of ASI02 | ASI02, 03, 08 | both |
-| Pause after too many or too odd actions in the sandbox | ASI02, 08, 10 | Alvin |
-| Merge the guard, and start servers in the sandbox | ASI04 | both |
+| Changes are applied only after a yes | ASI08 | Alvin, phase 5 |
+| Signed log that has the tool calls, too | ASI10 | Alvin, phase 5, and a small part of phase 4 |
+| The agent never gets the real key: the only "no" of ASI02 | ASI02, for API keys | both |
+| Rights for each tool | ASI01 | Alvin, needs a design |
+| Merge the guard and the sandbox | what is marked S or rests on the guard, such as ASI04 and 05 | both |
+
+The first four are described in [SANDBOX_NEEDS.md](SANDBOX_NEEDS.md).
 
 ## Which seven
 
-ASI02, 04, 05, 08, 09 and 10 are within reach with the work above. The seventh is open:
-**ASI01 is closer than ASI06**, which was proposed first. ASI03 needs logins that expire,
-and ASI07 needs agents that support it, so neither is a good choice now.
+ASI04, 05 and 09 are covered. With the four pieces of work above, ASI01, 02, 08 and 10 make
+seven. ASI03 needs logins that expire, ASI06 has three "no", and ASI07 needs agents that
+support it, so none of them is a good choice now.
