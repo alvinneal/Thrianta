@@ -20,6 +20,7 @@ const (
 	actionPlan   = "tool.plan"
 	actionRan    = "tool.ran"
 	actionFailed = "tool.failed"
+	actionPrompt = "user.prompt" // that there was one, not its text
 
 	actionsFile = "actions.jsonl"
 	maxResource = 500 // characters
@@ -84,6 +85,9 @@ func (a *App) record(e contracts.Event) (note string) {
 	}
 	if err == nil {
 		changed, err = audit.AppendShared(filepath.Join(d, actionsFile), "hook", audit.TypeAction, e)
+		if err == nil {
+			a.noteOutside(d) // if that fails, "thrianta check" says how far the notes go
+		}
 	}
 	if changed != "" {
 		note = "Thrianta: somebody changed or damaged the log of the agent's actions (" + changed + "). The old one is kept, and a new one begins. Look at: thrianta actions"
@@ -120,6 +124,9 @@ func readActions(dir string) (l []*actionView, before []string, broken, err erro
 		var e contracts.Event
 		if err := json.Unmarshal(r.Payload, &e); err != nil {
 			return nil, nil, broken, err
+		}
+		if e.Action == actionPrompt {
+			continue
 		}
 		key := e.Actor + " " + e.ID
 		v := open[key]

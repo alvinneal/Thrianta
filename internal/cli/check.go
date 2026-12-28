@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alvinneal/Thrianta/internal/contracts"
 	"github.com/alvinneal/Thrianta/internal/watch"
 )
 
@@ -42,6 +43,7 @@ type checkState struct {
 	Changed  []string          `json:"changed,omitempty"` // at the last check
 	Failed   []string          `json:"failed,omitempty"`  // dangerous actions that the hook let through
 	Asked    bool              `json:"asked,omitempty"`   // about these changes
+	Notes    int               `json:"notes,omitempty"`   // in the log of the system, about the log of actions
 }
 
 func (a *App) readCheck() (c checkState, err error) {
@@ -82,22 +84,45 @@ func (a *App) check(ctx context.Context) (checkState, map[string]string, error) 
 		return c, nil, err
 	}
 	old := c.Changed
+	c.Notes = a.notes
 	c.Last, c.Changed = time.Now().UTC(), nil
 	if c.Failed, err = challenge(); err != nil {
 		return c, nil, err
 	}
 	if c.Parts != nil {
 		c.Changed = compare(c.Parts, parts)
+		if p := a.lastApproval(); p != "" && p != approval(c.Parts) {
+			c.Changed = append(c.Changed, "changed: the list of what you approved")
+		}
 	}
 	c.Asked = c.Asked && slices.Equal(old, c.Changed)
 	return c, parts, a.writeCheck(c)
+}
+
+// approval is what the log says about an approval, so that the list cannot be
+// exchanged without that.
+func approval(parts map[string]string) string {
+	b, _ := json.Marshal(parts) // sorted
+	return fmt.Sprintf("Approve agents: %d parts, %x", len(parts), sha256.Sum256(b))
+}
+
+func (a *App) lastApproval() (s string) {
+	if d, err := a.hookDir(); err == nil {
+		l, _, _, _ := readActions(d)
+		for _, v := range l {
+			if v.Agent == byYou && strings.HasPrefix(v.Action, "Approve agents: ") {
+				s = v.Action
+			}
+		}
+	}
+	return s
 }
 
 func compare(old, now map[string]string) (l []string) {
 	for k, v := range now {
 		if o, ok := old[k]; !ok {
 			l = append(l, "new: "+k)
-		} else if o != v {
+		} else if o != v && (k != "the log of actions" || v != "complete") { // the notes about an accepted change are gone after some days
 			l = append(l, "changed: "+k)
 		}
 	}
@@ -187,8 +212,14 @@ func (a *App) parts(ctx context.Context) (map[string]string, error) {
 		return nil, err
 	}
 	l["the log of actions"] = "complete"
-	if _, before, broken, err := readActions(d); err != nil || broken != nil || len(before) > 0 {
-		l["the log of actions"] = "was changed"
+	_, before, broken, err := readActions(d)
+	notes, missing, unread := a.confirmed(d)
+	if err != nil || broken != nil || len(before) > 0 || missing != "" {
+		// Each change is another one, or who accepted one would not hear of the next.
+		l["the log of actions"] = fmt.Sprint("was changed ", len(before), broken, missing)
+	}
+	if a.notes = notes; unread != nil {
+		a.notes = -1
 	}
 	return l, ctx.Err()
 }
@@ -385,6 +416,7 @@ func few(l []string, n int) string {
 func (a *App) cmdCheck(args []string) error {
 	fs := a.flags("check")
 	accept := fs.Bool("accept", false, "you looked at the changes, and they are right")
+	looser := fs.Bool("accept-looser", false, "the same, and it is right that Thrianta asks less than before")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -392,7 +424,16 @@ func (a *App) cmdCheck(args []string) error {
 	if len(pos) > 0 {
 		return usageError{"check: no arguments expected"}
 	}
-	ok, err := a.runCheck(*accept)
+	if *accept && !*looser { // a new version of Thrianta is a new policy
+		r, err := a.replay(time.Now())
+		if err != nil {
+			return err
+		}
+		if len(r.Looser) > 0 {
+			return fmt.Errorf("nothing is approved, because Thrianta would not ask any more about %d actions of the last 7 days. Look at them with: thrianta replay. If that is right: thrianta check --accept-looser", len(r.Looser))
+		}
+	}
+	ok, err := a.runCheck(*accept || *looser)
 	if err == nil && !ok {
 		err = errors.New("not all is as you approved it")
 	}
@@ -414,6 +455,9 @@ func (a *App) runCheck(accept bool) (bool, error) {
 		if err := a.writeCheck(c); err != nil {
 			return false, err
 		}
+		if note := a.record(contracts.Event{Actor: byYou + ":-", Action: actionRan, Resource: approval(parts), Decision: contracts.DecisionNone}); note != "" {
+			fmt.Fprintln(a.Err, note)
+		}
 	}
 	ok := c.Parts != nil && len(c.Changed)+len(c.Failed) == 0
 	if a.json {
@@ -423,6 +467,15 @@ func (a *App) runCheck(accept bool) (bool, error) {
 		fmt.Fprintln(a.Out, "The hook asked about every dangerous test action.")
 	} else {
 		fmt.Fprintln(a.Out, "THE HOOK DOES NOT WORK AS IT SHOULD. It was wrong about: "+strings.Join(c.Failed, ", "))
+	}
+	switch {
+	case a.system == nil:
+	case c.Notes > 0:
+		fmt.Fprintf(a.Out, "The log of the system has %d notes about the log of actions.\n", c.Notes)
+	case c.Notes < 0:
+		fmt.Fprintln(a.Out, "The log of the system could not be read, so nothing outside confirms the log of actions.")
+	default:
+		fmt.Fprintln(a.Out, "The log of the system has no notes about the log of actions yet.")
 	}
 	for _, f := range a.switchedOff() {
 		fmt.Fprintln(a.Out, "HOOKS ARE SWITCHED OFF by "+oneLine(f, 300)+": Thrianta sees nothing there.")

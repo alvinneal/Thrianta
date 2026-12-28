@@ -38,6 +38,8 @@ type App struct {
 	// The program that checks what an agent read. Empty: the one beside this.
 	TextCheck string
 
+	system  *outside // nil: there is none to use
+	notes   int      // about the log of actions in there; -1: could not be read
 	dataDir string
 	json    bool
 	st      *store.Store
@@ -76,6 +78,7 @@ Usage:
   thrianta memory [--check] [--json]    what Claude Code remembers between sessions, and who changed it (--check looks for orders in it)
   thrianta memory show N | restore N    print an earlier version of such a file, or put it back
   thrianta check [--accept]  are the agents still as you approved them, and does the hook still ask
+  thrianta replay  would the rules of now ask about the same actions as in the last 7 days
   thrianta pause [--why TEXT] | resume  something is suspicious: stop all agents at once, or let them go on
   thrianta dashboard [--no-open]        show all of this live in your browser, for this computer only
   thrianta schema [<name>] [--json]     data contracts: field table, or JSON Schema with --json
@@ -143,6 +146,8 @@ func (a *App) dispatch(args []string) error {
 		return a.cmdHook(rest)
 	case "actions":
 		return a.cmdActions(rest)
+	case "replay":
+		return a.cmdReplay(rest)
 	case "check":
 		return a.cmdCheck(rest)
 	case "pause", "resume":

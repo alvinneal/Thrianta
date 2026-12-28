@@ -185,7 +185,7 @@ func TestHookCopilot(t *testing.T) {
 			Args          []string
 		}
 	}
-	if err := json.Unmarshal(out.Bytes(), &s); err != nil || s.Version != 1 || len(s.Hooks) != 3 || s.Hooks["PreToolUse"][0].Args[2] != "copilot" {
+	if err := json.Unmarshal(out.Bytes(), &s); err != nil || s.Version != 1 || len(s.Hooks) != 4 || s.Hooks["PreToolUse"][0].Args[2] != "copilot" {
 		t.Error(err, out.String())
 	}
 }

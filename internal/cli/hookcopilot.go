@@ -123,5 +123,5 @@ func copilotSettings(exe string) any {
 	hook := func(seconds int) []object {
 		return []object{{"type": "command", "matcher": "*", "exec": exe, "args": []string{"hook", "--agent", agentCopilot}, "timeoutSec": seconds}}
 	}
-	return object{"version": 1, "hooks": object{"PreToolUse": hook(10), "PostToolUse": hook(30), "PostToolUseFailure": hook(30)}}
+	return object{"version": 1, "hooks": object{"PreToolUse": hook(10), "PostToolUse": hook(30), "PostToolUseFailure": hook(30), "UserPromptSubmit": hook(10)}}
 }

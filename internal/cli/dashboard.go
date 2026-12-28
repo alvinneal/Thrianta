@@ -150,7 +150,7 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 			Why:      "A project can bring such a file with it, and then an agent works there without any protection.",
 			Do:       []string{"Remove that line, if you did not add it yourself.", "Look at what agents did in that folder."}})
 	}
-	for _, x := range unusual(l, now) {
+	for _, x := range append(unusual(l, now), drift(l, now)...) {
 		add(x)
 	}
 

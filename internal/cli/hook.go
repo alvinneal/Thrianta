@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -46,13 +48,16 @@ func (a *App) cmdHook(args []string) error {
 	if in == nil {
 		in = os.Stdin
 	}
-	event, why, reply, log := a.judge(in)
-	if event == "UserPromptSubmit" { // what a person types is not logged
-		if why == "" {
+	event, why, reply, log := a.judgeInTime(in)
+	if event == "UserPromptSubmit" {
+		log.Decision = contracts.DecisionNone
+		if why != "" {
+			log.Decision = contracts.DecisionDeny
+		}
+		a.record(log)
+		if why == "" || a.agent == agentCopilot { // which does not listen here
 			return nil
 		}
-		log.Decision = contracts.DecisionDeny
-		a.record(log)
 		b, err := json.Marshal(map[string]any{"decision": "block", "reason": why, "hookSpecificOutput": map[string]any{"hookEventName": event, "suppressOriginalPrompt": true}})
 		if err != nil {
 			return err
@@ -115,10 +120,52 @@ func (a *App) cmdHook(args []string) error {
 	return nil
 }
 
+// Shorter than the time that the agents wait. Changed by a test.
+var answerWithin = 8500 * time.Millisecond
+
+const unsure = "Thrianta could not check this action, so look at it yourself before you allow it."
+
+// judgeInTime answers itself before the agent stops waiting: Copilot would go on
+// then, as if there were no hook.
+func (a *App) judgeInTime(in io.Reader) (event, why string, after map[string]any, log contracts.Event) {
+	b, err := io.ReadAll(io.LimitReader(in, maxCall+1))
+	var c struct {
+		Event string `json:"hook_event_name"`
+	}
+	json.Unmarshal(b, &c)
+	if err != nil || strings.HasPrefix(c.Event, "PostToolUse") {
+		return a.judge(bytes.NewReader(b)) // it ran already, and there is more time
+	}
+	type answer struct {
+		event, why string
+		after      map[string]any
+		log        contracts.Event
+		app        App
+	}
+	done := make(chan answer, 1)
+	x := answer{app: *a} // copied here: this goes on while the other one still works
+	go func() {
+		x.event, x.why, x.after, x.log = x.app.judge(bytes.NewReader(b))
+		done <- x
+	}()
+	select {
+	case x := <-done:
+		a.news, a.orders, a.refuse = x.app.news, x.app.orders, x.app.refuse
+		return x.event, x.why, x.after, x.log
+	case <-time.After(answerWithin):
+		if log.Action = actionPlan; c.Event == "UserPromptSubmit" {
+			log.Action = actionPrompt
+			return c.Event, "", nil, log
+		}
+		a.refuse = a.paused() != nil
+		because(&log, "not-checked", "the check took too long")
+		return c.Event, unsure, nil, log
+	}
+}
+
 // judge returns why a person should be asked before an action, or what to say
 // after it. log is what the log says about it.
 func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log contracts.Event) {
-	const unsure = "Thrianta could not check this action, so look at it yourself before you allow it."
 	defer func() {
 		if recover() != nil && event != "UserPromptSubmit" {
 			why = unsure
@@ -141,11 +188,15 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		return "", unsure, nil, log
 	}
 	if event = c.Event; event == "UserPromptSubmit" {
+		// The log says that there was a message, with a fingerprint that fits to
+		// the text in the history of the agent.
+		describe(&log, a.agentName(), watch.Call{Cwd: c.Cwd}, c.Session, "")
+		log.Action = actionPrompt
+		log.Resource = fmt.Sprintf("%d characters, %x", len([]rune(c.Prompt)), sha256.Sum256([]byte(c.Session+"\n"+c.Prompt)))
 		s, err := a.openSession(c.Session)
 		if err != nil || !s.showsKey(c.Prompt) {
 			return event, "", nil, log
 		}
-		describe(&log, a.agentName(), watch.Call{Tool: "Prompt", Cwd: c.Cwd}, c.Session, "")
 		because(&log, "key-typed", "had a key in it")
 		return event, "Thrianta held this message back, because there seems to be a key in it. It would go to the company that runs the model, and stay in the history of this session. Take the key out, or send the same message again if you want that.", nil, log
 	}

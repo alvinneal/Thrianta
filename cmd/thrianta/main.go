@@ -15,5 +15,7 @@ func main() {
 			env[k] = v
 		}
 	}
-	os.Exit(cli.New(os.Stdout, os.Stderr, env).Run(os.Args[1:]))
+	app := cli.New(os.Stdout, os.Stderr, env)
+	app.UseSystemLog()
+	os.Exit(app.Run(os.Args[1:]))
 }

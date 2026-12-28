@@ -3,7 +3,7 @@
 Counted on 2026-12-28 against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
 The goal is 7 of the 10 risks. **Today it is 2 of 10: ASI04 and ASI05**, by the
-rule proposed below and counted for the best case. ASI09 and ASI10 are next, each with one "yes" too few,
+rule proposed below and counted for the best case. ASI08, 09 and 10 are next, each with one "yes" too few,
 then ASI02 with one "yes" too few and one "no".
 
 This is our own judgement from reading the code and the documents, not an audit. OWASP
@@ -43,10 +43,10 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | **ASI05 Unexpected code execution** | 5 | 2 | 0 | 5 of 7: **covered** |
 | ASI06 Memory and context poisoning | 2 | 3 | 3 | 6 of 8 |
 | ASI07 Communication between agents | 0 | 1 | 8 | 6 of 9 |
-| ASI08 Cascading failures | 4 | 4 | 2 | 7 of 10 |
+| ASI08 Cascading failures | 6 | 4 | 0 | 7 of 10 |
 | ASI09 Misplaced trust in the agent | 5 | 4 | 0 | 6 of 9 |
 | ASI10 Rogue agents | 4 | 3 | 0 | 5 of 7 |
-| **Together** | **32** | **32** | **18** | |
+| **Together** | **34** | **32** | **16** | |
 
 On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
 S below falls away.
@@ -150,23 +150,23 @@ S below falls away.
 
 | # | Guideline | Mark | Why |
 |---|---|---|---|
-| 1 | Assume that parts fail | partly | guard and sandbox refuse when in doubt; the hook depends on the agent, and Copilot goes on if it takes too long |
+| 1 | Assume that parts fail | yes | guard and sandbox refuse when in doubt; the hook asks when it fails, and by itself before the time limit of the agent; if the whole computer hangs, Copilot goes on |
 | 2 | Isolation | yes, S | |
 | 3 | Short-lived rights, check each action | partly | checks yes, short-lived logins no |
 | 4 | Rules enforced outside of the agent | yes, S | in the kernel, from a file the agent cannot change |
 | 5 | A person checks results before they go on | partly | `diff` shows the changes; applying them after approval is not built |
 | 6 | Slow down or pause when something is odd | yes | the hook pauses after too many or the same actions, those of subagents included; the sandbox only when the disk fills up |
 | 7 | Limits on the damage | yes, S | memory, processor, processes and disk |
-| 8 | Notice slow changes in behaviour | no | |
-| 9 | Replay past actions as a test | no | |
-| 10 | Log that shows tampering | partly | chained, but not signed; the hook keeps one, too |
+| 8 | Notice slow changes in behaviour | yes | the dashboard compares the last 7 days with the time before (errors, risky and stopped actions), and says if you answered yes 20 times in a row; the limits are our guess, because our own log is too young to test them |
+| 9 | Replay past actions as a test | partly | `check --accept` judges the last 7 days again and refuses if the rules became looser; nothing runs in a copy of the computer, and more than half of the actions are not complete in the log |
+| 10 | Log that shows tampering | partly | chained; that of the hook is also noted in the log of the system (tried on macOS, not on Linux); agents have no proven identity, and nothing is signed |
 
 ## ASI09 Misplaced trust in the agent
 
 | # | Guideline | Mark | Why |
 |---|---|---|---|
 | 1 | Clear confirmations | yes | as ASI02, 2; also before keys and passwords are read |
-| 2 | Unchangeable log | partly | as ASI08, 10 |
+| 2 | Unchangeable log | partly | as ASI08, 10; has typed messages as fingerprints. **Becomes yes when the notes in the journal are proven on Linux** |
 | 3 | Notice exposed data and risky actions | yes | keys that are read, sent, typed or in a result, and risky actions, all in one log; only keys of known services, no other private data |
 | 4 | Plain words, and a way to report | yes | the words are fixed and not written by a model; `thrianta pause` or a button stops all agents and shows what they did last |
 | 5 | More caution when the risk is higher | yes | more questions for 30 minutes after a suspicious text, and each says that the source is not verified |

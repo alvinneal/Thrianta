@@ -35,8 +35,10 @@ must appear, also with `--allow-all-tools`.
 It asks about the same things, and `thrianta actions` shows both agents. What is different:
 
 - **"Yes" is preselected in the box**, so pressing Enter allows the action.
-- If the hook takes longer than its time limit, Copilot goes on without it. After any other
-  failure it refuses the action. (From its documentation.)
+- If a hook takes longer than its time limit, Copilot goes on without it. So Thrianta asks by
+  itself after 8.5 of the 10 seconds. If it cannot even do that, the action goes on. After any
+  other failure Copilot refuses the action. (From its documentation.)
+- A typed message with a key in it is only noted, not held back: Copilot ignores the answer.
 - With `copilot -p` there is nobody to ask, so a question is a refusal. Its documentation
   says the same of autopilot mode and the cloud.
 - The first use of a tool of Copilot that Thrianta does not know gives a question once, and
@@ -127,8 +129,14 @@ question with a high risk.
   Copilot, and Claude Code on Linux, have to be approved after each update.
 - A project can switch all hooks off with `disableAllHooks`. The check and the dashboard name
   such files in the projects that Claude Code knows. Other files of a project are not checked.
-- The list is a private file and is not signed. A program that runs as you, without the hook,
-  could change it.
+- The list is a private file and is not signed. Its fingerprint is in the log of actions, so a
+  list that somebody exchanged is reported, as long as that log is right (see
+  [below](#what-it-writes-down)).
+- `--accept` first judges the actions of the last 7 days again, with the rules of now. If
+  Thrianta would no longer ask about one of them, nothing is approved, and you decide with
+  `thrianta replay` and `thrianta check --accept-looser`. Nothing runs. Long commands and
+  those with a secret are only in part in the log and cannot be judged again: in our own log
+  that was 232 of 360.
 
 ## How a question looks
 
@@ -309,9 +317,13 @@ if it ran.
 - **Changes are noticed.** Each line has the hash of the one before, and a second file has
   the length and the last hash. If the end was changed, you are told at the next action, the
   old log is kept, and a new one begins. `thrianta actions` checks every line.
-- **It is not a proof against somebody who tries.** A program that runs as you can write
-  both files anew, or delete both. The hook asks before a command does that, but does not
-  see what a script does. Only the log of the sandbox is out of the agent's reach.
+- **Somebody who writes both files anew is noticed, too.** The number and hash of each line
+  also go to the log of the operating system, where only an administrator can change them, and
+  `thrianta check` compares. Tried on macOS. On Linux it needs the journal of systemd and was
+  **not tried yet**. The system keeps its log for some days only (about two on our Mac), and an
+  agent with administrator rights could change that one as well. It is not a signature.
+- **That you typed a message** is noted, with its length and a fingerprint, not its text. Who
+  can read the log and guesses a short message can check the guess.
 - If the log cannot be written, the action goes on, and you are told each time.
 - It stays until you delete it. After 32 MB, about 50,000 actions, a new file begins.
 
