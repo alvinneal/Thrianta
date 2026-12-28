@@ -35,6 +35,7 @@ type (
 		Tool   string `json:"tool"`
 		Right  string `json:"right"` // that a person set: allow, ask, block or nothing
 		Words  string `json:"words"`
+		Asks   bool   `json:"asks"` // the next use gets a question, whatever it is
 		Uses   int    `json:"uses"`
 		Last   int64  `json:"last"`
 	}
@@ -179,6 +180,7 @@ func (p *dashboard) tools(a *App, dir string) error {
 		case t.Right == "" && t.Server != "" && !watch.Risky(t.Name):
 			t.Words = "runs without a question, you allowed it once"
 		}
+		t.Asks = t.Right == rightAsk || t.Right == "" && t.Server != "" && t.Tool != "" && (watch.Risky(t.Name) || !slices.Contains(known, t.Name))
 		p.Tools = append(p.Tools, *t)
 	}
 	slices.SortFunc(p.Tools, func(x, y pageTool) int {
@@ -205,7 +207,10 @@ func (p *dashboard) notes(m *memoryStore, home string, tilde func(string) string
 			r.By = "not known, it is older than Thrianta here"
 		}
 		if strings.HasPrefix(f, filepath.Join(home, ".claude")+string(filepath.Separator)) { // notes in a project do not expire
-			r.Project = strings.TrimPrefix(filepath.Base(filepath.Dir(filepath.Dir(f))), slugRE.ReplaceAllString(home, "-")+"-")
+			name, slug := filepath.Base(filepath.Dir(filepath.Dir(f))), slugRE.ReplaceAllString(home, "-")
+			if r.Project = strings.TrimPrefix(name, slug+"-"); name == slug {
+				r.Project = "Home folder"
+			}
 			ends, err := m.ends(f)
 			if err != nil {
 				r.Warn = "its age could not be checked"

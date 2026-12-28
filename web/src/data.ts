@@ -8,7 +8,7 @@ export type Action = {
 export type Node = { id: string; name: string; column: number; kind: string; status: string; on: boolean; facts: [string, string][] };
 export type Change = { when: string; item: string; kind: string; mark: string; text: string; detail: string; why: string; open: string };
 export type Blind = { name: string; reason: string; partly: boolean };
-export type Tool = { name: string; server: string; tool: string; right: string; words: string; uses: number; last: number };
+export type Tool = { name: string; server: string; tool: string; right: string; words: string; asks: boolean; uses: number; last: number };
 export type Note = { file: string; name: string; project: string; version: number; versions: number; confirmed: boolean; by: string; warn: string; changed: number; ends: number; text: string };
 export type Data = {
   made: number; paused: string; scan: string; older: number; complete: number;

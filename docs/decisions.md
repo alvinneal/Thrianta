@@ -259,3 +259,5 @@ The dashboard gets a new look, page by page, and starts with the frame and the O
 Activity has a second picture: time, kind of work, and how much. A flat chart of the same is one click away, because heights are easier to compare there, and phones start with it.
 
 Agents has a third one: an arc from each program to what it can use. It shows only connections that a scan found. A program that may run commands can reach more than that, such as a login of another program, and the picture does not say so.
+
+Tools and Memory share a fourth one: rows of blocks, or of sheets. The height of a tool is the square root of its uses, because one tool has most of them and all others would look unused. The height of a note is the time that it has left. The board has room for six lines; the page says how many are only in the list. What a person can change there is the same as before.

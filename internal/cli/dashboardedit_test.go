@@ -118,10 +118,10 @@ func TestDashboardEdit(t *testing.T) {
 		}
 		return r
 	}
-	if g := tool("mcp__w__get"); g.Uses != 2 || g.Last == 0 || g.Server != "w" || g.Tool != "get" || g.Words != "a question at its next use" {
+	if g := tool("mcp__w__get"); g.Uses != 2 || g.Last == 0 || g.Server != "w" || g.Tool != "get" || g.Words != "a question at its next use" || !g.Asks {
 		t.Errorf("%+v", g)
 	}
-	if tool("mcp__ccd_x__get").Name != "" || tool("Bash").Words != "the normal rules" || tool("Bash").Uses != 2 {
+	if tool("mcp__ccd_x__get").Name != "" || tool("Bash").Words != "the normal rules" || tool("Bash").Asks || tool("Bash").Uses != 2 {
 		t.Error("tools", page().Tools)
 	}
 	for _, s := range []struct {

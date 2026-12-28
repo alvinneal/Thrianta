@@ -1,23 +1,9 @@
-import { ChevronRight, X } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import { ChevronRight } from "lucide-react";
+import type { ReactNode } from "react";
 import { type Action, type Change, type Data, type Go, type Params, type Status, count } from "./data";
 import { Badge, Button, Heading, Panel } from "./ui";
 
 export type Props = { data: Data; actions: Action[]; from: number; to: number; params: Params; go: Go; onZoom: (from: number, to: number) => void; controls: ReactNode };
-
-export function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  useEffect(() => {
-    const f = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    addEventListener("keydown", f);
-    return () => removeEventListener("keydown", f);
-  });
-  return (
-    <aside aria-label="Details" className="fixed inset-y-0 right-0 z-20 w-full max-w-lg overflow-y-auto border-l border-line bg-panel shadow-2xl">
-      <header className="sticky top-0 flex items-start justify-between gap-4 bg-panel px-6 pt-5 pb-3"><h2 className="text-xl font-semibold tracking-tight break-words">{title}</h2><Button onClick={onClose} label="Close"><X className="size-4" aria-hidden /></Button></header>
-      <div className="grid gap-5 px-6 pb-8 *:min-w-0 *:justify-self-start [&>dl]:w-full [&>pre]:w-full [&>section]:w-full">{children}</div>
-    </aside>
-  );
-}
 
 export function ChangesPage({ data, go }: Props) {
   const title = (c: Change) => (c.kind === "note" ? "Notes of Claude Code, " : "Scan of ") + c.when;

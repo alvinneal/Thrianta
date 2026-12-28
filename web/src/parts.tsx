@@ -66,7 +66,7 @@ export function Dial({ list, onPick }: { list: Action[]; onPick: (s: Status) => 
       <svg viewBox="0 0 132 132" className="size-32 shrink-0" role="img" aria-label={kinds.map((k, i) => `${statuses[k].name}: ${n[i]}`).join(", ")}>
         {Array.from({ length: ticks }, (_, i) => { const w = (i / ticks) * 2 * Math.PI - Math.PI / 2, c = Math.cos(w), s = Math.sin(w); return <line key={i} x1={66 + c * r} y1={66 + s * r} x2={66 + c * (r + 11)} y2={66 + s * (r + 11)} strokeWidth={3.4} strokeLinecap="round" stroke={list.length ? statuses[kindAt((i + 0.5) / ticks)].color : "var(--line)"} />; })}
         <text x={66} y={68} textAnchor="middle" className="fill-text text-[26px] font-semibold tracking-tight">{number(list.length)}</text>
-        <text x={66} y={85} textAnchor="middle" className="fill-soft text-[12px]">actions</text>
+        <text x={66} y={85} textAnchor="middle" className="fill-soft text-[12px]">{list.length === 1 ? "action" : "actions"}</text>
       </svg>
       <ul className="min-w-0 flex-1">{kinds.map((k, i) => (
         <li key={k}><button type="button" onClick={() => onPick(k)} title={statuses[k].about} className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 py-1 text-left text-sm hover:bg-raised"><Swatch status={k} /><span className="min-w-0 flex-1">{statuses[k].name}</span><span className="font-semibold">{number(n[i])}</span></button></li>))}
