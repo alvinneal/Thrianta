@@ -70,8 +70,6 @@ type fact struct {
 
 func re(s string) *regexp.Regexp { return regexp.MustCompile(s) }
 
-const quoted = `["\x60]`
-
 // What was found is compared per language: by index.
 var (
 	network = [...]fact{

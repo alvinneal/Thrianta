@@ -101,7 +101,7 @@ func landlockABI() int {
 func limitFiles(b *box) error {
 	abi := landlockABI()
 	if abi < 3 {
-		return errors.New("Landlock is missing")
+		return errors.New("this kernel has no Landlock, or an old one")
 	}
 	attr := struct{ fs, net, scoped uint64 }{fs: fsAll}
 	size := unsafe.Sizeof(attr.fs)

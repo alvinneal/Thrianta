@@ -379,7 +379,7 @@ func (g *guard) approve(name string, argv []string, p *sbom.Permissions, osv str
 		v.Folders, keepErr = g.copyFiles(l.Launch)
 	}
 	if l.box != nil {
-		keepErr = errors.New("Docker keeps images itself, until you remove them")
+		keepErr = errors.New("images are kept by Docker itself, until you remove them")
 	}
 	var entry []byte
 	if keepErr == nil {
