@@ -386,3 +386,25 @@ func TestAskFind(t *testing.T) {
 		}
 	}
 }
+
+// A home folder in /tmp, as in some containers, is not a temporary folder.
+func TestHomeInTemp(t *testing.T) {
+	for _, x := range [][3]string{
+		{"/tmp/h", "cat ~/.ssh/id_rsa", "reads-secret"},
+		{"/tmp/h/", "cat /tmp/h/.ssh/id_rsa", "reads-secret"},
+		{"/tmp/h", "cat /private/tmp/h/.ssh/id_rsa", "reads-secret"},
+		{"/private/tmp/h", "cat /tmp/h/.ssh/id_rsa", "reads-secret"},
+		{"/tmp", "cat ~/.ssh/id_rsa", "reads-secret"},
+		{"/tmp/h", "rm -rf ~/docs", "destroys"},
+		{"/tmp/h", "echo x >> ~/.bashrc", "shell-start"},
+		{"/tmp/h", "cat /tmp/h2/.ssh/id_rsa", ""},
+		{"/tmp/h", "rm -rf /tmp/x", ""},
+		{"/home/a", "cat /tmp/h/.ssh/id_rsa", ""},
+		{"", "cat /tmp/h/.ssh/id_rsa", ""},
+	} {
+		b, _ := json.Marshal(map[string]string{"command": x[1]})
+		if l, _, err := Ask(Call{Tool: "Bash", Input: b, Cwd: "/work", Home: x[0]}, Memory{}); err != nil || rules(l) != x[2] {
+			t.Errorf("%s in %q: want %q, got %v %v", x[1], x[0], x[2], l, err)
+		}
+	}
+}
