@@ -561,9 +561,10 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	}
 	if own := path.Base(p.argv[0]); (own == "thrianta" || own == "thrianta-guard") && slices.ContainsFunc(p.argv[1:], func(a string) bool {
 		a, _, _ = strings.Cut(strings.TrimLeft(a, "-"), "=")
-		return a == "resume" || a == "approve" || a == "rollback" || a == "protect" || a == "confirm" || strings.HasPrefix(a, "accept")
+		return a == "resume" || a == "approve" || a == "rollback" || a == "protect" || a == "confirm" || strings.HasPrefix(a, "accept") ||
+			slices.Contains(p.argv, "tools") && (a == "allow" || a == "ask" || a == "block" || a == "reset")
 	}) {
-		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents, their notes or servers are now", "only you should decide that")
+		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents, their notes, tools or servers are now", "only you should decide that")
 	}
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "memory") && slices.Contains(p.argv, "restore") {
 		w.say(p, Medium, "agent-memory", "changed what an agent remembers", "it reads this again in later sessions, so a bad line works there too")
@@ -916,20 +917,33 @@ var (
 // tool judges a tool of an MCP server by its name: mcp__shop__send_money. A
 // server can choose a harmless name, so this helps against mistakes, not malice.
 func (w *planned) tool(name string) {
+	switch riskyTool(name) {
+	case "destroys":
+		w.say(w.start("tool"), Medium, "destroys", ToolThat+"deletes something ("+quote(name)+")", "it may not be possible to undo this")
+	case "publishes":
+		w.say(w.start("tool"), Medium, "publishes", ToolThat+"sends, publishes or pays ("+quote(name)+")", "other people get it at once, and it can hardly be taken back")
+	}
+}
+
+// ToolThat begins what is said about a tool only because of its name.
+const ToolThat = "uses a tool that "
+
+// Risky reports whether the name of a tool says that it deletes, sends or pays.
+func Risky(name string) bool { return riskyTool(name) != "" }
+
+func riskyTool(name string) (rule string) {
 	_, tool, _ := strings.Cut(strings.TrimPrefix(name, "mcp__"), "__")
-	p := w.start("tool")
 	for _, x := range toolWord.FindAllString(tool, -1) {
 		switch x = strings.ToLower(x); {
 		case x == "get" || x == "list" || x == "search" || x == "read": // get_deploy_status
-			return
+			return ""
 		case deletes[x]:
-			w.say(p, Medium, "destroys", "uses a tool that deletes something ("+quote(name)+")", "it may not be possible to undo this")
-			return
+			return "destroys"
 		case reaches[x]:
-			w.say(p, Medium, "publishes", "uses a tool that sends, publishes or pays ("+quote(name)+")", "other people get it at once, and it can hardly be taken back")
-			return
+			return "publishes"
 		}
 	}
+	return ""
 }
 
 // anyInput looks at the input of a tool that is not known.

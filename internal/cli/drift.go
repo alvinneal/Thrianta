@@ -87,7 +87,7 @@ func drift(l []*actionView, now time.Time) (out []problem) {
 }
 
 // Rules that need more than the action itself, such as earlier steps.
-var needMore = []string{"over-limit", "new-server", "changed-server", "changed-tool", "tool-orders", "agent-changed", "after-orders", "memory-", "agent-memory", "key-", "gives-orders", "not-checked", "sends-secret", "runs-download", "stopped"}
+var needMore = []string{"over-limit", "new-server", "changed-server", "changed-tool", "tool-orders", "new-tool", "tool-ask", "tool-blocked", "agent-changed", "after-orders", "memory-", "agent-memory", "key-", "gives-orders", "not-checked", "sends-secret", "runs-download", "stopped"}
 
 type replayed struct {
 	Judged  int      `json:"judged"`

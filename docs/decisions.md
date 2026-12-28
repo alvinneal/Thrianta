@@ -244,3 +244,6 @@ The history of the old repository is part of this one, so each line still has it
 
 ## 2026-12-28 Notes of an agent expire unless a person confirms them
 Claude Code writes its memory itself and believes it later, so one wrong or planted line would last forever. Checking the text finds orders, but no quiet lies. So a note counts as a hint until the person confirms it, and goes after 30 days, or 7 if the session had read texts from outside. Alternatives: only a notice (nobody reads the hundredth), or a question for each note (Claude Code writes them too often). Nothing goes without a notice 3 days before, and every version can be put back. The periods are our guess.
+
+## 2026-12-28 Each tool has a right of its own, in the hook
+One yes to a server allowed all of its tools, also those that it got later. Now each tool gets a question at its first use: in about five months of our own work that would have been 41 questions for 579 uses. A person can allow, block or be asked each time, and block a server except for some tools. A whole server cannot be allowed, because that is what this is against. The hook enforces it, as it sees each call of both agents before it runs. Rights in the kernel for each tool are better, but need a design in the sandbox, because a call through the shell does not say which tool it belongs to.
