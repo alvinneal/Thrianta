@@ -118,7 +118,7 @@ below. If something changed, or you never approved them, they stay stopped.
 
 It takes a fingerprint of everything that steers Claude Code and Copilot in all projects:
 their programs, settings, hooks, instructions, skills, plugins and servers, and Thrianta
-itself. It also gives the hook four dangerous test actions and a harmless one; none of them
+itself. It also gives the hook five dangerous test actions and a harmless one; none of them
 runs. After the first `--accept` the hook does this once a day, and if something changed,
 asks once before the next action. An agent that runs `check --accept` or `resume` gives a
 question with a high risk.
@@ -221,7 +221,20 @@ Before a script starts, the hook reads it and judges what is in it like a comman
   that the same command has just written
 - scripts of `package.json`: `npm test`, `npm run x`, `yarn x`, also `pre…`, `post…` and what
   `npm install` starts in your own project
-- programs for Python, Node, Ruby and Perl: only searched for the names of secrets
+- programs for Python, Node (also Deno and Bun), Ruby, Perl and PHP: files, `-c` or `-e`, a
+  text given to them, and the modules beside them that they import
+
+In a program it looks for what a command would be asked about: what the program gives to a
+shell, deletes, writes, and which keys it reads. It also asks if the program
+
+- runs a text that is hidden in it (`exec(b64decode(…))`) or comes from the internet
+  (`eval(await r.text())`, `pickle.loads(requests.get(…).content)`)
+- connects a shell to another computer, or sends all environment variables away
+
+It follows simple variables, but no functions and no objects, so somebody who wants to hide
+something from it can. Against that only the sandbox helps. Nothing is looked at in Go, Rust,
+Java, a `Makefile`, the tests that `pytest` or `node --test` finds, installed packages, and
+programs started with `uv run` or `npx`.
 
 The question says where it is: `publishes a package, with a command in "package.json, deploy"`.
 A script that is longer than 256 KB or cannot be understood gives no question of its own,
@@ -316,7 +329,7 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 
 - **What a program does inside is not seen.** `make`, a compiled program, or a tool that
   `npm test` starts can do anything. Shell scripts are read, those for Python or Node are
-  only searched for the names of secrets.
+  only read as described in “Inside scripts”.
 - **The memory has holes.** It does not follow files that are unpacked from a downloaded
   archive, downloads by other programs (`git clone`, Python), changed copies written by a
   script, secrets that a script reads, or anything from another session.

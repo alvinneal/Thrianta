@@ -75,6 +75,7 @@ func (w *planned) inside(p *proc, file, by string, args []string, depth int) {
 	if !shells[by] {
 		if interpreter[by] {
 			w.names(p, text)
+			w.code(p, text, languages[by], path.Dir(file), depth)
 		}
 		return
 	}

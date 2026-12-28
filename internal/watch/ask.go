@@ -191,6 +191,7 @@ type planned struct {
 	// Work done so far. A command could be built to take longer than the agent
 	// waits for an answer.
 	programs, size int
+	coded, worked  int // the same for the text of programs
 
 	gone []string // files and folders that it deletes, or patterns for them
 	more bool     // and others that are not known
@@ -484,6 +485,7 @@ func (w *planned) program(c *command, argv []string, up *proc, depth int) ([]*pr
 			}
 		}
 		w.names(p, code)
+		w.code(p, code, languages[base], w.cwd, depth)
 		if file, ok := p.script(); ok && file != "" {
 			w.inside(p, file, base, nil, depth)
 		}

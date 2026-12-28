@@ -2,7 +2,7 @@
 
 Counted on 2026-12-28 against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
-The goal is 7 of the 10 risks. **Today it is 1 of 10: ASI04**, by the
+The goal is 7 of the 10 risks. **Today it is 2 of 10: ASI04 and ASI05**, by the
 rule proposed below and counted for the best case. ASI09 and ASI10 are next, each with one "yes" too few,
 then ASI02 with one "yes" too few and one "no".
 
@@ -40,13 +40,13 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | ASI02 Tool misuse | 5 | 2 | 1 | 6 of 8 |
 | ASI03 Identity and privilege abuse | 1 | 4 | 3 | 6 of 8 |
 | **ASI04 Supply chain** | 6 | 3 | 0 | 6 of 9: **covered** |
-| ASI05 Unexpected code execution | 2 | 5 | 0 | 5 of 7 |
+| **ASI05 Unexpected code execution** | 5 | 2 | 0 | 5 of 7: **covered** |
 | ASI06 Memory and context poisoning | 2 | 3 | 3 | 6 of 8 |
 | ASI07 Communication between agents | 0 | 1 | 8 | 6 of 9 |
 | ASI08 Cascading failures | 4 | 4 | 2 | 7 of 10 |
 | ASI09 Misplaced trust in the agent | 5 | 4 | 0 | 6 of 9 |
 | ASI10 Rogue agents | 4 | 3 | 0 | 5 of 7 |
-| **Together** | **29** | **35** | **18** | |
+| **Together** | **32** | **32** | **18** | |
 
 On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
 S below falls away.
@@ -110,13 +110,13 @@ S below falls away.
 
 | # | Guideline | Mark | Why |
 |---|---|---|---|
-| 1 | Check the code that the agent writes | partly | commands, shell scripts and scripts of `package.json` are checked before they run; other programs only for the names of secrets |
+| 1 | Check the code that the agent writes | yes | commands, shell scripts, scripts of `package.json`, and programs in Python, JavaScript, Ruby, Perl and PHP are checked before they run; other languages and hidden tricks are not |
 | 2 | Checks before production | partly | the agent works on a copy and `diff` marks dangerous files; nothing is tested |
-| 3 | No `eval` of unknown text | partly | the hook asks about hidden and downloaded commands |
+| 3 | No `eval` of unknown text | yes | the hook asks about hidden and downloaded text that a shell or a program runs, and follows simple variables; other `eval` only after a suspicious text |
 | 4 | Sandbox, no root, few rights | yes, S | |
 | 5 | Separate sessions, refuse when in doubt | yes, S | |
 | 6 | Approval, and a list for what runs alone | partly | the list exists in the sandbox; its questions do not |
-| 7 | Scan code before, watch while it runs | partly | the code scan covers servers and plugins; of the agent's own code, the hook reads scripts before they run |
+| 7 | Scan code before, watch while it runs | yes | the code scan covers servers and plugins, the hook reads the agent's own programs before they run, `watch` sees them while they run (Linux), and all is in the log |
 
 ## ASI06 Memory and context poisoning
 
