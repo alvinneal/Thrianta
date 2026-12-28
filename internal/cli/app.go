@@ -77,6 +77,7 @@ Usage:
   thrianta watch [FILE] [--json]        warn about risky actions in a sandbox's event log (default: standard input)
   thrianta hook [--settings]            for Claude Code: ask before a risky action (--settings prints how to set it up)
   thrianta actions [--all] [--json]     what the hook asked about and what happened then; checks that its log was not changed
+  thrianta tools [allow|ask|block|reset NAME...]    what each connected tool may do without a question, or change that
   thrianta memory [--check] [--json]    what Claude Code remembers between sessions, and who changed it (--check looks for orders in it)
   thrianta memory show N | restore N    print an earlier version of such a file, or put it back
   thrianta memory confirm [N...|all]    show the notes that you did not confirm yet, or confirm them: others expire
@@ -155,6 +156,8 @@ func (a *App) dispatch(args []string) error {
 		return a.cmdCheck(rest)
 	case "pause", "resume":
 		return a.cmdPause(cmd, rest)
+	case "tools":
+		return a.cmdTools(rest)
 	case "memory":
 		return a.cmdMemory(rest)
 	case "dashboard":

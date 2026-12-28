@@ -62,6 +62,7 @@ func TestHookServers(t *testing.T) {
 	// Not in the settings: a connector of claude.ai.
 	asks("mcp__github__get", false, `"github" for the first time`)
 	asks("mcp__github__get", true, first)
+	asks("mcp__github__list", true, `"mcp__github__list" for the first time`)
 	asks("mcp__github__list", false)
 	asks("mcp__Git-Hub__get", false, first, `looks like "github"`)
 	asks("mcp__githud__get", false, first, `looks like "github"`)

@@ -132,6 +132,7 @@ Results are grouped, and each group says what it holds:
 | `hook` | For Claude Code, and for Copilot CLI: pause and ask you before a risky action, and warn if a web page gives orders to the agent. `hook --settings` prints how to set it up. See [docs/HOOK.md](docs/HOOK.md). |
 | `check` | Are the agents still as you approved them, and does the hook still ask? `--accept` approves them. |
 | `pause`, `resume` | Something looks suspicious: stop all agents that use the hook at once, or let them go on. |
+| `tools [allow\|ask\|block\|reset NAME...]` | What each tool of a connected server may do without a question. See [docs/HOOK.md](docs/HOOK.md#connected-servers-mcp). |
 | `memory` | What Claude Code remembers between sessions, who changed it, and earlier versions to put back. Notes that you do not confirm with `memory confirm` expire. See [docs/HOOK.md](docs/HOOK.md#what-the-agent-remembers). |
 | `actions [--all]` | What the hook asked about, and what happened then. Also checks that its log was not changed. |
 | `dashboard [--no-open]` | All of this live in your browser: a landing picture of your agents, then what to check and why, what agents did over time, what each of them can reach, what changed, and what could not be checked. Only this computer can open it, with a key that works once. It changes nothing and uploads nothing. Ctrl-C stops it, and it stops by itself 15 minutes after the page is closed. |

@@ -3,8 +3,8 @@
 For Alvin, 2026-12-28. Based on `origin/sandbox` at `c04e7f9`, spec 0.13. Delete this file
 when the work is done or in the spec.
 
-**We are at 4 of 10 risks, and the goal is 7. These four pieces are worth one risk each, so any
-three of them are enough.**
+**We are at 5 of 10 risks, and the goal is 7. The first three pieces are worth one risk each, so
+any two of them are enough.**
 Two of them are in your phase 5 already. The count is our own (see [OWASP.md](OWASP.md)): it
 assumes Linux and all parts together, so the sandbox has to be merged for it to be true.
 
@@ -13,9 +13,10 @@ assumes Linux and all parts together, so the sandbox has to be merged for it to 
 | 1 | Changes are applied only after a yes | CMT-01 to 11, phase 5 | ASI08 Cascading failures | 6, **7 of 10** |
 | 2 | Signed log that has the tool calls, too | AUD-03 to 05, phase 5; ADP-01 and 02, phase 4 | ASI10 Rogue agents | 4, **5 of 7** |
 | 3 | The agent never gets the real key | phase 6, but it can come earlier | ASI02 Tool misuse | 5, **6 of 8** |
-| 4 | Rights for each tool | **not there**: tool calls inherit the policy (DMN-12) | ASI01 Agent goal hijack | 4, **5 of 7** |
+| 4 | Rights for each tool | **not there**: tool calls inherit the policy (DMN-12) | nothing more: the hook covers ASI01 now, but only for connected servers | – |
 
-If it is too much, 1 and 2 are the best value: they need no new design.
+1 and 2 are the best value: they need no new design, and with both we are at 7. Point 4 is
+still good to have, because the hook cannot limit what a program does by itself.
 
 ## 1. Changes are applied only after a yes
 

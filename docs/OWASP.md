@@ -2,9 +2,9 @@
 
 Counted on 2026-12-28 against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
-The goal is 7 of the 10 risks. **Today it is 4 of 10: ASI04, ASI05, ASI06 and ASI09**, by the
-rule proposed below and counted for the best case. ASI01, 08 and 10 are next, each with one "yes" too few,
-then ASI02 with one "yes" too few and one "no".
+The goal is 7 of the 10 risks. **Today it is 5 of 10: ASI01, ASI04, ASI05, ASI06 and
+ASI09**, by the rule proposed below and counted for the best case. ASI08 and 10 are next,
+each with one "yes" too few, then ASI02 with one "yes" too few and one "no".
 
 This is our own judgement from reading the code and the documents, not an audit. OWASP
 gives no pass mark and certifies nobody.
@@ -36,7 +36,7 @@ and none is "no".** A guideline may be left out only by a written decision with 
 
 | Risk | Yes | Partly | No | "Yes" needed |
 |---|---|---|---|---|
-| ASI01 Agent goal hijack | 4 | 3 | 0 | 5 of 7 |
+| **ASI01 Agent goal hijack** | 5 | 2 | 0 | 5 of 7: **covered** |
 | ASI02 Tool misuse | 5 | 2 | 1 | 6 of 8 |
 | ASI03 Identity and privilege abuse | 1 | 4 | 3 | 6 of 8 |
 | **ASI04 Supply chain** | 6 | 3 | 0 | 6 of 9: **covered** |
@@ -46,7 +46,7 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | ASI08 Cascading failures | 6 | 4 | 0 | 7 of 10 |
 | **ASI09 Misplaced trust in the agent** | 6 | 3 | 0 | 6 of 9: **covered** |
 | ASI10 Rogue agents | 4 | 3 | 0 | 5 of 7 |
-| **Together** | **43** | **27** | **12** | |
+| **Together** | **44** | **26** | **12** | |
 
 On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
 S below falls away.
@@ -56,7 +56,7 @@ S below falls away.
 | # | Guideline | Mark | Why |
 |---|---|---|---|
 | 1 | Treat all text as untrusted | yes | texts from outside and documents are checked; a finding warns you and the agent, and leads to more questions for 30 minutes. Not checked: code and what programs print, because 7 of 70 such texts gave a false alarm |
-| 2 | Least privilege, approval for high impact | partly | the hook asks (see ASI02, 2), but rights are not set for each tool (see ASI02, 1) |
+| 2 | Least privilege, approval for high impact | yes | each tool of a connected server is allowed by itself, can be blocked, and one that sends or deletes gets a question each time (tried with both agents). Programs in the shell have no rights of their own: the hook asks about risky ones, and the sandbox limits all of them together |
 | 3 | Lock the agent's instructions | yes | the hook asks before the agent changes them, also those of a project; what others change is found once a day, and a person has to approve it |
 | 4 | Compare actions with the task | partly | each question shows your last message; after a suspicious text, packages that it does not name are asked about. The comparison is left to you: in our own work, a rule for all actions would have asked at more than a third of the installs |
 | 5 | Signed "intent capsule" | – | for people who build agents |
@@ -69,7 +69,7 @@ S below falls away.
 
 | # | Guideline | Mark | Why |
 |---|---|---|---|
-| 1 | Least privilege for each tool | partly | for each sandbox and each server, not for each tool |
+| 1 | Least privilege for each tool | partly | the hook allows, asks about or blocks each tool, but files, hosts and rates are limited for each sandbox and server, not for each tool |
 | 2 | Confirm harmful actions, with a preview | yes | the hook asks before deleting, publishing, sending, paying and `sudo`. A preview exists where it is possible so far: how many files would be lost, which package is published |
 | 3 | Sandbox, and a list of allowed hosts | yes, S | files, programs and hosts are limited by the kernel and a proxy |
 | 4 | A check before every action | yes | the hook checks what an action would do, limits how many there are and logs them. It does not know the task (ASI01, 4), and asks by itself if the check takes too long |
@@ -194,13 +194,13 @@ S below falls away.
 | Changes are applied only after a yes | ASI08 | Alvin, phase 5 |
 | Signed log that has the tool calls, too | ASI10 | Alvin, phase 5, and a small part of phase 4 |
 | The agent never gets the real key: the only "no" of ASI02 | ASI02, for API keys | both |
-| Rights for each tool | ASI01 | Alvin, needs a design |
+| Rights for each tool, in the kernel | nothing more for the count; ASI02, 1 | Alvin, needs a design |
 | Merge the guard and the sandbox | what is marked S or rests on the guard, such as ASI04 and 05 | both |
 
 The first four are described in [SANDBOX_NEEDS.md](SANDBOX_NEEDS.md).
 
 ## Which seven
 
-ASI04, 05, 06 and 09 are covered. Any three of the first four pieces of work above make seven,
-and the fourth is a spare. ASI03 needs logins that expire, and ASI07 needs agents that
+ASI01, 04, 05, 06 and 09 are covered. Any two of the first three pieces of work above make
+seven, and the third is a spare. ASI03 needs logins that expire, and ASI07 needs agents that
 support it, so neither is a good choice now.

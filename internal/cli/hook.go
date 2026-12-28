@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -252,6 +253,13 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		c.ID = fmt.Sprintf("%016x", paceKey([]byte(c.Tool), c.Input))
 	}
 	describe(&log, a.agentName(), c.Call, c.Session, c.ID)
+	_, rights, noRights := a.toolRights()
+	right := rightOf(rights, c.Tool)
+	if right == rightBlock && !strings.HasPrefix(event, "PostToolUse") { // before all that takes time
+		a.refuse = true
+		because(&log, "tool-blocked", "the person blocked this tool")
+		return event, blockedTool(c.Tool), nil, log
+	}
 	s, noMemory := a.openSession(c.Session)
 	var remembered *memoryStore
 	if a.agent == agentClaude {
@@ -339,12 +347,16 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	if w := a.changedAgent(); w != nil {
 		l = append(l, *w)
 	}
-	risky := len(l) > 0
+	risky := len(l) > 0 || right == rightAsk
 	noServers := noName
 	if w, e := a.newServer(c.Call, c.Session+" "+c.ID); e != nil {
 		noServers = e
 	} else if w != nil {
 		l = append(l, *w)
+	}
+	l, e = a.newTool(c.Call, c.Session+" "+c.ID, right, l)
+	if e = errors.Join(noRights, e); e != nil {
+		noServers = e
 	}
 	if w, unseen := a.toolSays(c.Call, c.Session+" "+c.ID, c.History, c.Sub); w != nil {
 		l = append(l, *w)

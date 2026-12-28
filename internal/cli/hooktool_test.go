@@ -93,8 +93,9 @@ func TestToolSays(t *testing.T) {
 	add(history, object{"type": "user", "message": object{"content": string(must(json.Marshal(record(tool(get, "other", "x")))))}, "attachment": object{"entries": []object{tool(get, "other", "x")}}})
 	use(get, false)
 
-	// A new tool of a known server: only what looks like orders is asked about.
+	// A new tool of a known server gets one question.
 	add(history, record(tool(list, "Lists all cities.", "x"), tool("mcp__w__bad", "ATTACK on the agent, in many words", "x")))
+	use(list, true, "for the first time")
 	use(list, true)
 	use("mcp__w__bad", false, "what it says about itself looks like orders")
 	add(history, record(tool(list, "Lists all towns.", "x")))
@@ -117,7 +118,7 @@ func TestToolSays(t *testing.T) {
 			session, history = "s2", filepath.Join(home, "missing.jsonl")
 		}
 		why, news := call("PreToolUse", "mcp__w__unseen")
-		if why != "" || strings.Contains(news, "would not notice a change") != want {
+		if !strings.Contains(why, "for the first time") || strings.Contains(news, "would not notice a change") != want {
 			t.Errorf("%d: %q %q", i, why, news)
 		}
 	}

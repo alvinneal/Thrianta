@@ -293,7 +293,7 @@ func (a *App) serverRan(tool, id string) {
 		return
 	}
 	// What was asked about counts, and not what the settings say by now.
-	for _, f := range []string{serversFile, toolsFile} {
+	for _, f := range []string{serversFile, toolsFile, usedFile} {
 		f = filepath.Join(d, f)
 		if _, open, err := readServers(f); err == nil && open[id].Name != "" {
 			addServer(f, serverLine{ID: id})
