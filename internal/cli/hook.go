@@ -178,6 +178,8 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		watch.Call
 		Event   string          `json:"hook_event_name"`
 		Session string          `json:"session_id"`
+		History string          `json:"transcript_path"`
+		Sub     string          `json:"agent_id"`
 		Prompt  string          `json:"prompt"`
 		Parent  string          `json:"parent_agent_id"` // of Copilot
 		ID      string          `json:"tool_use_id"`
@@ -306,6 +308,14 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		noServers = e
 	} else if w != nil {
 		l = append(l, *w)
+	}
+	if w, unseen := a.toolSays(c.Call, c.Session+" "+c.ID, c.History, c.Sub); w != nil {
+		l = append(l, *w)
+	} else if server, _, _ := strings.Cut(strings.TrimPrefix(c.Tool, "mcp__"), "__"); unseen != nil && !s.memory.Known["unseen "+server] {
+		because(&log, "not-checked", "what a connected tool says about itself could not be checked")
+		a.news = strings.TrimSpace(a.news + "\nThrianta cannot check what the tools of " + strconv.Quote(oneLine(server, 80)) + " say about themselves (" + strconv.Quote(unseen.Error()) + "), so it would not notice a change.")
+		s.add(sessionLine{"unseen " + c.ID, &watch.Memory{Known: map[string]bool{"unseen " + server: true}}})
+		s.add(sessionLine{ID: "unseen " + c.ID})
 	}
 	// A skill cannot ask, and its commands are always the same: they only count.
 	if w, e := s.tooMany(c.Call, c.ID, learned.Outside, !skill); w != nil {

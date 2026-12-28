@@ -75,7 +75,7 @@ S below falls away.
 | 4 | A check before every action | yes | the hook checks what an action would do, limits how many there are and logs them. It does not know the task (ASI01, 4), and asks by itself if the check takes too long |
 | 5 | Budgets | yes | OWASP wants a limit on cost, rate or tokens: the hook limits the rate, and pauses. The sandbox limits memory, processor, processes and disk. Nothing counts cost |
 | 6 | Logins that expire after use | no | the agent gets the real key |
-| 7 | Exact tool names and versions | partly | the guard pins servers by hash; the hook asks about new, changed and look-alike servers; what a server says about its tools is not checked |
+| 7 | Exact tool names and versions | partly | the guard pins servers by hash; the hook asks about new, changed and look-alike servers; with Claude Code also about tools that describe themselves differently than when they were allowed. Not with Copilot, and not before the agent has read the text |
 | 8 | Unchangeable log of all actions | yes, S | the sandbox logs out of reach of the agent, and the hook logs commands, files, web and MCP tools of Claude Code and Copilot CLI, not their other tools; `watch` and the hook notice dangerous sequences. Without the sandbox, a program that runs as you can rewrite the log, but `thrianta check` notices it for some days |
 
 ## ASI03 Identity and privilege abuse

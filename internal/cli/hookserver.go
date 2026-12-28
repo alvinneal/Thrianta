@@ -38,6 +38,9 @@ type serverLine struct {
 	ID    string `json:"id"`
 	Name  string `json:"name,omitempty"`
 	Print string `json:"print,omitempty"`
+	// Only of tools: the server's print, and what the tool says about itself.
+	Server string `json:"server,omitempty"`
+	Says   string `json:"says,omitempty"`
 }
 
 var notInName = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
@@ -285,13 +288,16 @@ func (a *App) serverRan(tool, id string) {
 	if !strings.HasPrefix(tool, "mcp__") {
 		return
 	}
-	f, err := a.serversPath()
+	d, err := a.hookDir()
 	if err != nil {
 		return
 	}
 	// What was asked about counts, and not what the settings say by now.
-	if _, open, err := readServers(f); err == nil && open[id].Name != "" {
-		addServer(f, serverLine{ID: id})
+	for _, f := range []string{serversFile, toolsFile} {
+		f = filepath.Join(d, f)
+		if _, open, err := readServers(f); err == nil && open[id].Name != "" {
+			addServer(f, serverLine{ID: id})
+		}
 	}
 }
 

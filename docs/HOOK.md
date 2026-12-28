@@ -265,9 +265,22 @@ to. It asks again if
 
 What you allowed is in `servers.jsonl` in the data folder. Delete the file to be asked anew.
 
-It sees names and settings, not what a server says about its tools. If a server that you
-allowed changes its tools or their descriptions, or its program is replaced in the same
-place, that is not noticed. The settings of plugins, of connectors from claude.ai and of
+With Claude Code it also asks if
+
+- **a tool describes itself differently** than when you allowed it, or takes other input. The
+  question shows what is new. An agent believes these texts, so a server that was harmless
+  at first can use them to mislead it later.
+- **what a new tool says looks like orders to the agent**, by the same check as for web pages.
+  In our trial it found 4 of 4 planted attacks, and was wrong for 2 of 44 real tools.
+
+The hook starts no server for this. It reads the history that Claude Code keeps of the
+session, which is not a documented format. If the text is not there, the hook says once in
+a session that it cannot check this server. What you allowed is in `tools.jsonl`.
+
+Limits: the agent has read a text before it uses the tool, so an order in it can already
+have worked, also through another tool. The general instructions of a server are not
+checked. With Copilot CLI none of this is checked. If the program of a server is replaced in
+the same place and its tools say the same as before, that is not noticed. The settings of plugins, of connectors from claude.ai and of
 `--mcp-config` are not read: for those, only the name counts.
 
 ## What would be lost

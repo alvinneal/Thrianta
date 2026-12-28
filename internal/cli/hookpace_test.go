@@ -14,9 +14,11 @@ import (
 
 func TestHookLimits(t *testing.T) {
 	data := t.TempDir()
+	history := filepath.Join(data, "history")
+	appendLine(history, map[string]any{"type": "api-request-shape", "shape": map[string]any{"tools": []any{map[string]string{"name": "mcp__x__get"}}}})
 	call := func(session, event, id, tool string, input any) string {
 		t.Helper()
-		b, _ := json.Marshal(map[string]any{"session_id": session, "tool_use_id": id, "hook_event_name": event, "tool_name": tool, "cwd": "/nohome/a/p", "tool_input": input})
+		b, _ := json.Marshal(map[string]any{"session_id": session, "transcript_path": history, "tool_use_id": id, "hook_event_name": event, "tool_name": tool, "cwd": "/nohome/a/p", "tool_input": input})
 		_, why := runHook(t, data, bytes.NewReader(b))
 		return why
 	}
