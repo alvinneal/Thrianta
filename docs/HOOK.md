@@ -319,8 +319,9 @@ if it ran.
   old log is kept, and a new one begins. `thrianta actions` checks every line.
 - **Somebody who writes both files anew is noticed, too.** The number and hash of each line
   also go to the log of the operating system, where only an administrator can change them, and
-  `thrianta check` compares. Tried on macOS. On Linux it needs the journal of systemd and was
-  **not tried yet**. The system keeps its log for some days only (about two on our Mac), and an
+  `thrianta check` compares. Tried on macOS, and on Debian 13 in a container with the journal
+  of systemd. If that journal is only kept in memory, a user cannot read it, a new log is
+  **not noticed**, and the check says that nothing outside confirms the log. The system keeps its log for some days only (about two on our Mac), and an
   agent with administrator rights could change that one as well. It is not a signature.
 - **That you typed a message** is noted, with its length and a fingerprint, not its text. Who
   can read the log and guesses a short message can check the guess.
