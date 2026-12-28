@@ -262,7 +262,15 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 			s.add(sessionLine{c.ID, &watch.Memory{Known: map[string]bool{k: true}}})
 			s.add(sessionLine{ID: c.ID})
 		}
-		if p.Unreadable && after == nil {
+		unread := p.Unreadable
+		if b := pdfFile(c.Call); unread && b != nil {
+			if k := fmt.Sprintf("text %x", sha256.Sum256(b)); !s.memory.Known[k] {
+				after = a.checkText(event, c.Tool, string(b))
+				s.add(sessionLine{c.ID, &watch.Memory{Known: map[string]bool{k: true}}})
+				s.add(sessionLine{ID: c.ID})
+			}
+		}
+		if unread && after == nil { // also a PDF file without a finding: it can have pictures
 			return event, "", map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": event, "additionalContext": noteUnread}}, log
 		}
 		if after["hookSpecificOutput"] != nil {

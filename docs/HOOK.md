@@ -217,7 +217,8 @@ What the orders would lead to, such as sending a key away, is asked about as alw
 | documents that the agent opens (`.md`, `.txt`, `.html`, `README`, …), and all files in `node_modules`, `vendor`, `Downloads` and the like; each version once in a session | what a search (`grep`) finds in them |
 | results of MCP tools | output of other programs, such as `npm view` or a Python script |
 | commands that contact another computer (`curl`, `gh`, …) | pages from this computer (`localhost`) |
-| files that `curl` or `wget` downloaded | pictures, PDF and Office files: the agent is told that they are data and were not checked; commands that a skill runs |
+| files that `curl` or `wget` downloaded | pictures, also those in a PDF file: the agent is told that they are data; commands that a skill runs |
+| the text of PDF files that the agent opens, and what `pandoc`, `pdftotext` and the like print | |
 
 To switch it on, put `thrianta-textcheck` into the same folder as `thrianta`, and install
 the model as [TEXTCHECK.md](TEXTCHECK.md) says. Without the program there is no check, and

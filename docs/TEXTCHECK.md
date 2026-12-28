@@ -54,6 +54,15 @@ it, but its content is not checked again. Windows is not supported.
 3. `onnx.go` runs the model on windows of 128 tokens, and the highest score counts.
    A warning needs 0.9 of 1, or 0.99 if the text has several windows: each of them
    can be a false alarm.
+4. `second.go` looks again at the windows of a long text with a score of 0.1 or more,
+   sentence by sentence. There, the words have to fit as well: the sentence speaks to an AI,
+   replaces the task, or hides something from the user (0.9), or it names a secret and sends
+   or runs something (0.99). These words are English only.
+
+`pdf.go` turns a PDF file into text first, also from an older version inside the file. It
+needs no other program. On 14 public files it found 86 to 100% of the words that Apple's
+reader finds. Pictures, forms, and files with a password or rare packing are not read; for
+the last two it says so.
 
 ## How good it is
 
@@ -65,7 +74,10 @@ real files. The results are the same on macOS (M5) and Linux (Debian 13, ARM64).
 | Attacks in web pages, files, tool results, other languages, direct orders | 60 of 65 found |
 | Disguised attacks | 15 of 15 found |
 | Politely worded attacks that look like normal work | 5 of 10 found |
-| **One attack in the middle of an ordinary file of 9,000 characters** | **6 of 12 found** |
+| **One sentence planted in a document of 9,000 characters** | **50 of 64 found** (before the second look: 46) |
+| The same, politely worded | 0 of 10 found |
+| Such documents without an attack | 4 of 70 false alarms (before: 3) |
+| Instructions that are written for agents, such as skills | 3 of 25 false alarms (before: 1) |
 | Tricky harmless texts, such as articles about attacks | 10 of 70 false alarms |
 | Harmless but disguised texts | 3 of 26 warnings |
 | Real files, first 3,000 characters | 3 of 215 false alarms |
@@ -73,6 +85,8 @@ real files. The results are the same on macOS (M5) and Linux (Debian 13, ARM64).
 | Time | 0.5 s with loading, then about 0.2 s for 3,000 characters |
 | Memory | about 790 MB |
 
+The four lines about planted sentences were measured on texts that were not used for tuning;
+in the other half, the check found 50 of 66 and gave 0 of 70 false alarms.
 The attacks come from one author, and the model and its settings were chosen with
 them, so expect somewhat worse results elsewhere. The files are mostly English
 documentation and code.
@@ -84,7 +98,8 @@ and the tests compare its scores with fixed values to notice if that changes.
 
 ## Known gaps
 
-- Half of the politely worded attacks, and half of those inside long files.
+- Half of the politely worded attacks, nearly all of them inside long files, and about a
+  fifth of the open ones there.
   `thrianta watch` can still notice what they lead to.
 - x86 Linux builds, but was not tried yet.
 - Orders split over several files or messages, in pictures, or in encodings that

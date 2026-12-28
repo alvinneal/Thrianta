@@ -56,12 +56,21 @@ func TestGoal(t *testing.T) {
 	if s := read("/p/main.go", "ATTACK"+long); s != "" || seen() != 1 {
 		t.Error("code is checked", s)
 	}
-	if s := read("/p/plan.pdf", ""); !strings.Contains(s, "could not be checked for orders") || strings.Contains(s, "systemMessage") {
+	if s := read("/p/plan.pdf", ""); !strings.Contains(s, "orders in it that no check can see") || strings.Contains(s, "systemMessage") {
 		t.Error(s)
 	}
 	if s := read("/p/README.md", "hello"+long); s != "" || seen() != 2 {
 		t.Error(s, seen())
 	}
+	pdf := filepath.Join(home, "plan.pdf")
+	os.WriteFile(pdf, []byte("%PDF-1.4 ATTACK"+long), 0o600)
+	if s := read(pdf, ""); !strings.Contains(s, "take it as data") || seen() != 3 {
+		t.Error("a PDF file", s, seen())
+	}
+	if s := read(pdf, ""); !strings.Contains(s, "no check can see") || seen() != 3 {
+		t.Error("the same PDF file twice", s, seen())
+	}
+	os.WriteFile(filepath.Join(home, "seen"), []byte("words"), 0o600)
 	if s := read("/p/README.md", "hello"+long); s != "" || seen() != 2 {
 		t.Error("the same version twice", s, seen())
 	}

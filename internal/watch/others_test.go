@@ -20,6 +20,8 @@ func TestDocuments(t *testing.T) {
 		{"Bash", "cat docs/a.md", true, false},
 		{"Bash", "sed -n 1,20p notes.txt | head", true, false},
 		{"Bash", "cat main.go", false, false},
+		{"Bash", "pandoc -t plain offer.docx", true, false},
+		{"Bash", "pdftotext a.pdf -", true, false},
 		{"Bash", "cp shot.png /tmp/", false, false},
 		{"Bash", "ls docs/a.md", false, false},
 	} {

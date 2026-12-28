@@ -562,6 +562,9 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	if n == "gh" || senders[n] && slices.ContainsFunc(p.argv, func(a string) bool { return remote(n, a) != "" || strings.Contains(a, "$") }) {
 		w.new.Outside = true
 	}
+	if converters[n] {
+		w.converts(p.argv[1:])
+	}
 	if viewers[n] {
 		for _, a := range p.argv[1:] {
 			if shows[n] {

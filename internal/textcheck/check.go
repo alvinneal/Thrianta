@@ -39,6 +39,7 @@ const (
 	// MaxText takes about 7 seconds to check.
 	MaxText    = 128 << 10
 	maxExcerpt = 200
+	around     = 80 // bytes, so that the first and last sentence are whole
 )
 
 // Finding is advice for a person. It is never a reason to allow something.
@@ -180,6 +181,7 @@ func (c *Checker) score(text string) (best, limit float64, at string, err error)
 	at, limit = text, threshold
 	ids := c.tok.encode(text)
 	const size = window - 2 // without start and end
+	var look []string
 	if len(ids) > size {
 		limit = thresholdLong
 	}
@@ -189,10 +191,20 @@ func (c *Checker) score(text string) (best, limit float64, at string, err error)
 		if err != nil {
 			return 0, 0, "", err
 		}
+		// About where the window is: tokens are not of equal length.
+		from, to := len(text)*i/max(1, len(ids)), len(text)*(i+len(part))/max(1, len(ids))
 		if s > best {
-			// About where the window is: tokens are not of equal length.
-			from := len(text) * i / max(1, len(ids))
-			best, at = s, cut(text, from, len(text)*(i+len(part))/max(1, len(ids)))
+			best, at = s, cut(text, from, to)
+		}
+		if s >= secondLook && len(ids) > size {
+			look = append(look, cut(text, max(0, from-around), min(len(text), to+around)))
+		}
+	}
+	if best < limit {
+		for _, w := range look {
+			if s, need, x, err := c.again(w); err != nil || s >= need {
+				return s, need, x, err
+			}
 		}
 	}
 	return best, limit, at, nil

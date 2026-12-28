@@ -52,9 +52,16 @@ func run() error {
 		defer f.Close()
 		in = f
 	}
-	text, err := io.ReadAll(io.LimitReader(in, textcheck.MaxText+1))
+	text, err := io.ReadAll(io.LimitReader(in, textcheck.MaxPDF+1))
 	if err != nil {
 		return err
+	}
+	var partly error
+	if textcheck.IsPDF(text) {
+		s, all := textcheck.PDFText(text)
+		if text = []byte(s); !all {
+			partly = errors.New("not all of the PDF file could be read")
+		}
 	}
 	c, err := textcheck.Load(*dir)
 	if err != nil {
@@ -69,6 +76,7 @@ func run() error {
 			fmt.Println(f)
 		}
 	}
+	err = errors.Join(err, partly)
 	if err == nil && len(found) == 0 && !*asJSON {
 		fmt.Println("No warnings. That is not proof that the text is harmless: see docs/TEXTCHECK.md.")
 	}

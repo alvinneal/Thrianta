@@ -60,7 +60,7 @@ S below falls away.
 | 3 | Lock the agent's instructions | yes | the hook asks before the agent changes them, also those of a project; what others change is found once a day, and a person has to approve it |
 | 4 | Compare actions with the task | partly | each question shows your last message; after a suspicious text, packages that it does not name are asked about. The comparison is left to you: in our own work, a rule for all actions would have asked at more than a third of the installs |
 | 5 | Signed "intent capsule" | – | for people who build agents |
-| 6 | Clean connected data sources | partly | as 1; pictures, PDF and Office files are only marked as unchecked, and half of the attacks inside long texts are missed |
+| 6 | Clean connected data sources | partly | as 1, and PDF files are read. Still missed: about a fifth of the attacks inside long texts, nearly all politely worded ones there, and pictures. Findings are marked, not cut out |
 | 7 | Log, and notice deviations | yes | each message is in the log before its actions, as a fingerprint; the dashboard shows what is new in a folder and slow changes (ASI08, 8). The order of actions is not compared |
 | 8 | Regular attack tests | yes | once a day for the text check (3 attacks) and the hook (5 actions), on the computer of the user; the 90 attacks only by hand. Going back afterwards is not part of the test |
 | 9 | Insider threat programme | – | for companies |

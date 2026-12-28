@@ -232,3 +232,6 @@ Nothing on the computer can tell for sure whether an action fits to a task. We t
 
 ## 2026-12-28 Check documents, but not code
 Of what the agent read before, the text check warned about 2 of 37 files and 7 of 70 outputs of programs, all harmless and mostly code. So it looks at documents, and at all files in folders that others fill, once for each version in a session. Orders in a comment of the project's own code are missed.
+
+## 2026-12-28 A second look at long texts, and PDF files without a library
+A planted sentence is thinned out by its neighbours. Scoring each sentence alone found every attack of the tuning half, but also warned about 45 of 60 harmless documents. So the sentence also has to have words that fit: a list of our own, which an attacker can read and avoid. On texts that were not used for tuning, this found 50 of 64 instead of 46, with 4 instead of 3 false alarms in 70. That is a small gain, and more rules would only fit our own attacks better. For PDF files, a small reader with the standard library is enough, because it only has to find sentences, not draw pages; it runs in the separate program, under one budget, and is tested with random files.

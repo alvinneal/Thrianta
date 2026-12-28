@@ -12,6 +12,7 @@ import (
 
 var (
 	shows      = set("cat tac less more head tail sed awk bat strings")
+	converters = set("pdftotext pandoc textutil docx2txt antiword catdoc markitdown mutool")
 	documents  = regexp.MustCompile(`(?i)\.(?:md|mdx|markdown|txt|rst|adoc|html?|eml|ics|vtt|srt|csv|ipynb)$|/(?:readme|changelog|contributing|license|todo)$`)
 	othersDirs = regexp.MustCompile(`/(?:node_modules|site-packages|vendor|third_party|Downloads|pkg/mod|\.cargo/registry)/`)
 	// The text check cannot look into these.
@@ -27,6 +28,13 @@ func (w *planned) opens(f string) {
 		w.new.Unreadable = true
 	} else if documents.MatchString(f) || othersDirs.MatchString(f) {
 		w.new.Document = true
+	}
+}
+
+// converts is about a program that prints a PDF or Office file as text.
+func (w *planned) converts(argv []string) {
+	for _, f := range argv {
+		w.new.Document = w.new.Document || unreadable.MatchString(f) || documents.MatchString(f)
 	}
 }
 
