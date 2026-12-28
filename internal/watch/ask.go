@@ -791,15 +791,19 @@ func (w *planned) writes(p *proc, f string) {
 var TempDirs = []string{"/tmp/", "/private/tmp/", "/var/tmp/", "/var/folders/", "/private/var/folders/"}
 
 // temp reports whether a file is in a folder for temporary files. Secrets and
-// settings there belong to tests.
+// settings there belong to tests, unless the home folder is there, too, as in
+// some containers.
 func (w *planned) temp(f string) bool {
-	f = w.abs(f)
-	for _, d := range TempDirs {
-		if strings.HasPrefix(f, d) {
-			return true
-		}
-	}
-	return false
+	return inTemp(w.abs(f)) && !(w.home != "" && inTemp(path.Clean(w.home)+"/") && within(w.abs(f), path.Clean(w.home)))
+}
+
+func inTemp(f string) bool {
+	return slices.ContainsFunc(TempDirs, func(d string) bool { return strings.HasPrefix(f, d) })
+}
+
+// within ignores that macOS has two names for its temporary folders.
+func within(f, dir string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(f, "/private")+"/", strings.TrimPrefix(dir, "/private")+"/")
 }
 
 func (w *planned) abs(f string) string {

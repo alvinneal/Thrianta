@@ -152,7 +152,7 @@ func TestOutside(t *testing.T) {
 	run(0, string(in), "hook")
 	run(0, string(in), "hook", "--agent", "copilot")
 	b, _ = os.ReadFile(log)
-	if bytes.Contains(b, []byte("private")) || bytes.Count(b, []byte("22 characters, ")) != 2 {
+	if bytes.Contains(b, []byte("very private")) || bytes.Count(b, []byte("22 characters, ")) != 2 {
 		t.Errorf("%s", b)
 	}
 	if l, _, _, _ := readActions(data); len(l) != 4 {
