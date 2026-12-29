@@ -7,9 +7,9 @@ use std::{
         Mutex, MutexGuard, PoisonError,
         mpsc::{Receiver, SyncSender, sync_channel},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use thrianta_audit::{AuditError, Writer};
+use thrianta_audit::{AuditError, Signer, Writer};
 use thrianta_common::{
     bytes::RawBytes,
     event::{
@@ -21,6 +21,9 @@ use thrianta_common::{
 /// A subscriber further behind than this is cut off (SEC-19).
 const SUBSCRIBER_QUEUE: usize = 4096;
 const MAX_SUBSCRIBERS: usize = 64;
+/// How often the journal of the system gets a note of what is signed. Whoever
+/// has the key can sign another log, but would have to change that too.
+const NOTE: Duration = Duration::from_secs(60);
 
 struct Subscriber {
     sandbox: SandboxId,
@@ -34,6 +37,7 @@ pub struct Log(Mutex<Inner>);
 struct Inner {
     writer: Writer,
     subscribers: Vec<Subscriber>,
+    noted: (Instant, u64),
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -54,11 +58,16 @@ fn fatal(e: &AuditError) -> ! {
 }
 
 impl Log {
-    pub fn open(dir: &Path) -> Result<Self, AuditError> {
-        let (writer, opened) = Writer::open(dir, now().as_secs())?;
+    pub fn open(dir: &Path, signer: Signer) -> Result<Self, AuditError> {
+        eprintln!(
+            "thriantad: the audit log is signed with {}",
+            signer.public()
+        );
+        let (writer, opened) = Writer::open(dir, signer, now().as_secs())?;
         let log = Self(Mutex::new(Inner {
             writer,
             subscribers: Vec::new(),
+            noted: (Instant::now(), 0),
         }));
         if opened.torn_bytes > 0 {
             let what = format!(
@@ -124,8 +133,27 @@ impl Log {
         lock(&self.0).writer.flush().unwrap_or_else(|e| fatal(&e));
     }
 
+    /// To be called about once a second, as it also signs (AUD-03).
     pub fn sync(&self) {
-        lock(&self.0).writer.sync().unwrap_or_else(|e| fatal(&e));
+        let inner = &mut *lock(&self.0);
+        let writer = &mut inner.writer;
+        let signed = if writer.checkpoint_due() {
+            writer.checkpoint(now_ns(), thrianta_sys::monotonic_ns())
+        } else {
+            Ok(())
+        };
+        signed
+            .and_then(|()| writer.sync())
+            .unwrap_or_else(|e| fatal(&e));
+        let (at, last) = inner.noted;
+        if let Some(head) = writer.signed()
+            && head.seq != last
+            && at.elapsed() >= NOTE
+        {
+            let (seq, hash) = (head.seq, &head.line_hash);
+            eprintln!("thriantad: the audit log is signed up to record {seq}, {hash}");
+            inner.noted = (Instant::now(), seq);
+        }
     }
 
     /// `None` when there are too many. The channel closes when the sandbox

@@ -31,7 +31,7 @@ run = subprocess.run(
 deadline = time.monotonic() + 20
 while True:
     raw = b"".join(open(f, "rb").read() for f in sorted(glob.glob("/var/lib/thrianta/audit/audit-*.jsonl")))
-    events = [json.loads(l)["event"] for l in raw.splitlines(keepends=True) if l.endswith(b"\n")]
+    events = [json.loads(l)["event"] for l in raw.splitlines(keepends=True) if l.endswith(b"\n") and b'"audit.checkpoint"' not in l]
     if any(e["class"] == "sandbox.killed" for e in events) or time.monotonic() > deadline:
         break
     time.sleep(0.1)

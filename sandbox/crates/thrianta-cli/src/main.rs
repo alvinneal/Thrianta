@@ -3,6 +3,7 @@
 
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
+mod audit;
 mod doctor;
 mod sandbox;
 
@@ -20,6 +21,7 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox diff [ID]
        thrianta-sandbox commit ID
        thrianta-sandbox discard [--yes] ID
+       thrianta-sandbox audit verify [--key KEY] [PATH]
 
   doctor        Check whether this machine can run the sandbox. Run it as your
                 normal user. It needs no privileges and changes no settings; it
@@ -56,6 +58,11 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
                 Needs the running daemon, which writes it into its log.
   discard       Remove a sandbox that has ended, with all its changes. Asks
                 first, unless --yes is given.
+  audit verify  Root only. Check that nobody changed the log of the daemon, or
+                removed or added something, and name the first record that is
+                wrong. PATH is a copy of the log, or one file of it.
+  --key         The public key to check with (default: the one of this machine).
+                The daemon writes it into the journal when it starts.
 
 The roles daemon, proxy and init are started by systemd and by `run`.
 
@@ -103,6 +110,10 @@ fn main() -> ExitCode {
         ["commit", id] => sandbox::commit(id),
         ["discard", id] => sandbox::discard(id, false),
         ["discard", "--yes", id] => sandbox::discard(id, true),
+        ["audit", "verify", ..] => match audit::args(args.get(2..).unwrap_or_default()) {
+            Some(args) => audit::run(args),
+            None => return usage(),
+        },
         ["--help" | "-h" | "help"] => {
             print(USAGE);
             return ExitCode::SUCCESS;

@@ -46,6 +46,7 @@ pub const TESTS: &[(&str, fn())] = &[
     ("e22_daemon_restart", e22_daemon_restart),
     ("e23_lost_events_are_counted", e23_lost_events_are_counted),
     ("doc05_unload_is_noticed", unload_is_noticed),
+    ("aud03_to_05_the_log_is_signed", the_log_is_signed),
     ("e34_no_secret_in_the_log", no_secret_in_the_log),
 ];
 
@@ -130,8 +131,9 @@ pub fn finish(mut d: Daemon) {
     d.crash();
     let o = as_root(&["doctor", "--unload"]);
     assert!(o.status.success(), "{}", text(&o));
-    // AUD-02: whatever a test did, the chain holds.
-    thrianta_audit::verify(Path::new(AUDIT)).unwrap();
+    // AUD-02, AUD-05: whatever a test did, the chain holds.
+    let o = as_root(&["audit", "verify"]);
+    assert!(o.status.success(), "{}", text(&o));
     fs::remove_dir_all("/var/lib/thrianta").unwrap();
     assert_eq!(
         fs::read_dir(SLICE)
@@ -186,6 +188,7 @@ fn assert_killed(agent: &mut Child) {
     assert_eq!(agent.wait().unwrap().code(), Some(137));
 }
 
+/// Everything in the log but its signatures.
 pub fn audit() -> Vec<Event> {
     let mut files: Vec<_> = fs::read_dir(AUDIT)
         .unwrap()
@@ -201,6 +204,7 @@ pub fn audit() -> Vec<Event> {
             let mut v: serde_json::Value = serde_json::from_str(l).unwrap();
             serde_json::from_value(v["event"].take()).unwrap()
         })
+        .filter(|e: &Event| e.class != C::AuditCheckpoint)
         .collect()
 }
 
@@ -763,6 +767,66 @@ fn malformed_input() {
 }
 
 /// DMN-03: what runs keeps running and stays observed.
+fn the_log_is_signed() {
+    let d = Daemon::start();
+    let mut agent = start_agent("import signal; signal.pause()");
+    let id = sandboxes().remove(0);
+    assert!(as_root(&["kill", &id]).status.success());
+    assert_killed(&mut agent);
+    wait_for(|| sandboxes().is_empty());
+    // AUD-04
+    let set = |by: &str| crate::run("date", &["-s", by]);
+    set("+1 hour");
+    wait_for(|| audit().iter().any(|e| path_of(e).contains("went ahead by")));
+    set("-1 hour");
+    wait_for(|| audit().iter().any(|e| path_of(e).contains("set back by")));
+
+    let verify = |args: &[&str]| as_root(&[&["audit", "verify"], args].concat());
+    let good = text(&verify(&[]));
+    assert!(good.contains("No change was found"), "{good}");
+    // The key in the journal is the one that signs, and nobody else reads it.
+    let log = d.log();
+    let line = log.lines().rfind(|l| l.contains("is signed with")).unwrap();
+    let key = line.rsplit(' ').next().unwrap();
+    assert!(verify(&["--key", key]).status.success());
+    let o = cli(USER, &["audit", "verify"]).output().unwrap();
+    assert!(!o.status.success() && text(&o).contains("only for root"));
+    let secret = "/var/lib/thrianta/keys/audit.ed25519";
+    let mode = fs::metadata(secret).unwrap().permissions();
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
+        0o400
+    );
+
+    // One word in a copy, and then in the log itself.
+    d.crash();
+    let mut files: Vec<_> = fs::read_dir(AUDIT)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    let file = files.pop().unwrap();
+    let before = fs::read_to_string(&file).unwrap();
+    let changed = before.replacen("sandbox.killed", "sandbox.thawed", 1);
+    assert_ne!(before, changed);
+    let copy = "/run/t/copy.jsonl";
+    fs::write(copy, &changed).unwrap();
+    let o = verify(&[copy]);
+    assert!(
+        !o.status.success() && text(&o).contains("the record was changed"),
+        "{}",
+        text(&o)
+    );
+    fs::remove_file(copy).unwrap();
+    fs::write(&file, &changed).unwrap();
+    assert!(!verify(&[]).status.success());
+    // The daemon does not go on with it.
+    let mut child = spawn_daemon();
+    assert!(!child.wait().unwrap().success());
+    fs::write(&file, before).unwrap();
+    finish(Daemon::start());
+}
+
 fn e22_daemon_restart() {
     let d = Daemon::start();
     let script = "import itertools, time\nfor i in itertools.count(): open('tick', 'w').close(); time.sleep(0.01)";

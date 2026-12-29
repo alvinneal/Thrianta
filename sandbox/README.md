@@ -152,9 +152,21 @@ starts one without a sandbox and with all of your permissions, and only records
 what it does.
 
 The log is in `/var/lib/thrianta/audit`, readable only by root. Each record
-names the hash of the one before it. When events were lost, the log says how
-many. Secrets in command lines are replaced by `***`. That is pattern matching:
+names the hash of the one before it, and every minute, or after 1,000 records,
+the daemon signs what is there. When events were lost, it was restarted or the
+clock was changed, the log says so. Secrets in command lines are replaced by `***`. That is pattern matching:
 common forms are caught, an unusual one can be missed.
+
+    sudo thrianta-sandbox audit verify                  # was it changed?
+    thrianta-sandbox audit verify --key KEY PATH        # a copy, on any machine
+
+This finds the first record that was changed, removed or added. Two things it cannot
+see: records cut off at the very end, and a log that somebody signed anew after
+reading the key in `/var/lib/thrianta/keys`, which only root can. For both, the daemon
+writes its public key and, once a minute, the last signed record into the journal
+(`journalctl -u thriantad`). Whoever is root can change the journal as well, so send it
+to another machine if that matters to you. A daemon that finds its log changed, or
+its key missing, does not start until you have moved the log away.
 
 To see it work, in a test VM and with nothing installed:
 
@@ -261,10 +273,10 @@ because the daemon runs it as root. `packaging/install.sh` does that, and
 | `crates/thrianta-common` | events, TaskGrant, IPC messages, display escaping | in use |
 | `crates/thrianta-sys` | system calls; the only crate that may use `unsafe` | grows per phase |
 | `crates/thrianta-bpf` | BPF programs and loader | decide about files, programs, connections and mounts, and record |
-| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `diff`, `commit`, `discard` |
+| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `diff`, `commit`, `discard`, `audit verify` |
 | `crates/thriantad` | the privileged daemon | puts the rules in force, records |
 | `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal, project copy |
-| `crates/thrianta-audit` | hash-chained log | unsigned (signatures: phase 5) |
+| `crates/thrianta-audit` | hash-chained and signed log | in use |
 | `crates/thrianta-init` | first process in the sandbox: gives up privileges, filters system calls | in use |
 | `crates/thrianta-proxy` | the only way to the network, one process per sandbox | in use |
 | `crates/thrianta-policy` | what a grant allows, in Cedar and as rules for the kernel | in force |

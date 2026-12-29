@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+thrianta-audit.workspace = true
 thrianta-bpf.workspace = true
 thrianta-commit.workspace = true
 thrianta-common.workspace = true
