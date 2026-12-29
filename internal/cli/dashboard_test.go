@@ -119,7 +119,7 @@ func TestDashboard(t *testing.T) {
 	s = page()
 	has(s, `"title":"Claude Code read an SSH private key"`, `"part":"~/.ssh/id_rsa"`, "replace the secret: make a new one", "Thrianta stopped this and asked first. It was allowed and ran.",
 		"seemed to give orders to Claude Code", "downloads its newest version at every start", "A new server is connected", "Used by: Agent X.",
-		"has another version", "1 → 2", "Tools inside each MCP server", `"partly":true`, `"complete":1`, `"outcome":"Did not run"`, `"outcome":"Ran after a question"`)
+		"has another version", "1 → 2", "Tools inside each MCP server", `"partly":true`, `"seen":[{"name":"Program search (PATH)"`, `"outcome":"Did not run"`, `"outcome":"Ran after a question"`)
 	if strings.Contains(s, "Claude Code deleted") || strings.Contains(s, "running: true") || strings.Contains(s, "The last scan is") || strings.Contains(s, "A new AI program") {
 		t.Error("the page has something that does not belong there")
 	}

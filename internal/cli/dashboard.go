@@ -96,7 +96,7 @@ type dashboard struct {
 	Links    [][2]string  `json:"links"`
 	Changes  []pageChange `json:"changes"`
 	Blind    []blindSpot  `json:"blind"`
-	Complete int          `json:"complete"`
+	Seen     []blindSpot  `json:"seen"` // looked at in full
 	Tools    []pageTool   `json:"tools"`
 	Notes    []pageNote   `json:"notes"`
 }
@@ -236,7 +236,7 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		if err != nil {
 			return nil, err
 		}
-		p.blind(cov)
+		p.blind(cov, v.tilde)
 	}
 	if len(l) == 0 && broken == nil {
 		add(problem{Label: "Set up", Title: "Agents are not being watched yet", Happened: []string{"The hook has not recorded any action."},
@@ -544,14 +544,20 @@ func kindWord(k contracts.Kind) string {
 var edgeWords = strings.NewReplacer(" --uses--> ", " now uses ", " --launches--> ", " now starts ", " --exposes--> ", " now offers ", " --connects_to--> ", " now connects to ",
 	" --configures--> ", " now sets up ", " (configured)", "", " (observed)", "", " (both)", "")
 
-func (p *dashboard) blind(cov []contracts.CoverageEntry) {
+func (p *dashboard) blind(cov []contracts.CoverageEntry, tilde func(string) string) {
 	reg, _ := registry.Load()
 	for _, c := range cov {
+		spot := blindSpot{scopeLabel(c.Scope, reg), orDash(c.Reason), c.Status == contracts.CoveragePartial}
+		if dir, ok := strings.CutPrefix(spot.Name, "Extensions in "); ok {
+			spot.Name = "Extensions in " + tilde(dir)
+		}
 		if c.Status == contracts.CoverageUnavailable || c.Status == contracts.CoveragePartial {
-			p.Blind = append(p.Blind, blindSpot{scopeLabel(c.Scope, reg), orDash(c.Reason), c.Status == contracts.CoveragePartial})
+			p.Blind = append(p.Blind, spot)
 		} else {
-			p.Complete++
+			p.Seen = append(p.Seen, spot)
 		}
 	}
-	slices.SortStableFunc(p.Blind, func(x, y blindSpot) int { return cmp.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)) })
+	for _, l := range [][]blindSpot{p.Blind, p.Seen} {
+		slices.SortStableFunc(l, func(x, y blindSpot) int { return cmp.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)) })
+	}
 }

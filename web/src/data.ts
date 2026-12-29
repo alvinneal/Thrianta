@@ -11,8 +11,8 @@ export type Blind = { name: string; reason: string; partly: boolean };
 export type Tool = { name: string; server: string; tool: string; right: string; words: string; asks: boolean; uses: number; last: number };
 export type Note = { file: string; name: string; project: string; version: number; versions: number; confirmed: boolean; by: string; warn: string; changed: number; ends: number; text: string };
 export type Data = {
-  made: number; paused: string; scan: string; older: number; complete: number;
-  problems: Problem[]; checked: Problem[]; tools: Tool[]; notes: Note[]; actions: Action[]; nodes: Node[]; links: [string, string][]; changes: Change[]; blind: Blind[];
+  made: number; paused: string; scan: string; older: number;
+  problems: Problem[]; checked: Problem[]; tools: Tool[]; notes: Note[]; actions: Action[]; nodes: Node[]; links: [string, string][]; changes: Change[]; blind: Blind[]; seen: Blind[];
 };
 
 // Others wrote the names and commands in the data. React only ever shows them
@@ -22,7 +22,7 @@ const visible = (s: string) => s.replace(unsafe, (c) => "\\u" + c.charCodeAt(0).
 
 function parse(text: string): Data {
   const d = JSON.parse(text, (_, v) => (typeof v === "string" ? visible(v) : v));
-  for (const k of ["problems", "actions", "nodes", "links", "changes", "blind", "tools", "notes"]) d[k] ??= [];
+  for (const k of ["problems", "actions", "nodes", "links", "changes", "blind", "seen", "tools", "notes"]) d[k] ??= [];
   for (const p of d.problems) for (const k of ["happened", "do", "actions"]) p[k] ??= [];
   d.checked = d.problems.filter((p: Problem) => p.checked);
   d.problems = d.problems.filter((p: Problem) => !p.checked);
