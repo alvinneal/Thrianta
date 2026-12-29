@@ -1436,6 +1436,7 @@ on Ubuntu 26.04 with 7.0):
 | `git grep -P` 2.53 and 2.56 | The same | no |
 | `rg -P` 15 | The same | no |
 | Python 3.14 and 3.15, callback of `ctypes` | Works. libffi 3.5 has its code in its own file | no |
+| Python 3.14 of Arch, `import ctypes` | Fails with `MemoryError`. Seen in `make system-test`, 2026-12-27 and 29 | yes |
 | Python, callback of `cffi` 2.0 and 2.1 (`ffi.callback`) | Fails with an error | yes |
 
 With it, all of them work, and nothing is refused. Python in `exec.jit` can be given any native code
