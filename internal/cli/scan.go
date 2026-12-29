@@ -160,6 +160,7 @@ func summarize(sc contracts.Scan, inv contracts.Inventory, changes []contracts.C
 }
 
 func (a *App) printScanSummary(s scanSummary, inv contracts.Inventory) {
+	singleLines(&inv)
 	w := a.Out
 	fmt.Fprintf(w, "Scan %s finished in %s\n\n", s.Scan.ID, s.Scan.Finished.Sub(s.Scan.Started).Round(time.Millisecond))
 	newView(inv).renderSummary(w, inv.Entities)

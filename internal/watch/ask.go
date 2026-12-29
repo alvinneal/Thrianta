@@ -566,6 +566,9 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	}) {
 		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents, their notes, tools or servers are now", "only you should decide that")
 	}
+	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "dashboard") && (!slices.Contains(p.argv, "--json") || slices.ContainsFunc(p.argv, func(a string) bool { return strings.HasPrefix(strings.TrimLeft(a, "-"), "json=") })) {
+		w.say(p, Medium, "safety-files", "opens the dashboard of Thrianta", "whoever has its address can let stopped agents go on, and mark problems as checked")
+	}
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "memory") && slices.Contains(p.argv, "restore") {
 		w.say(p, Medium, "agent-memory", "changed what an agent remembers", "it reads this again in later sessions, so a bad line works there too")
 	}

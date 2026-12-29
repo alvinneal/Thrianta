@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -32,7 +33,8 @@ import (
 //   - another program or user here: it needs the token. The token is given out
 //     once, for a key that is only in a file that the user alone can read.
 //
-// Nothing can be changed through the server, it only answers questions.
+// A person can change three things here: stop all agents, mark a problem as
+// checked, and make the right of a tool stricter.
 
 // The page, built from the folder web: see web/README.md.
 //
@@ -52,6 +54,10 @@ type dashboardServer struct {
 	data  func() (body []byte, tag string, err error)
 	login func()              // is called once
 	pause func(on bool) error // stops all agents, or lets them go on
+	check func(key string, on bool) error
+	tool  func(name, right string) error
+
+	change sync.Mutex
 
 	mu   sync.Mutex
 	key  string // empty after it was used
@@ -63,7 +69,7 @@ func newDashboardServer(host string, data func() ([]byte, string, error)) *dashb
 	if err != nil {
 		panic(err) // the folder is in the program
 	}
-	return &dashboardServer{host: host, token: rand.Text() + rand.Text(), key: rand.Text() + rand.Text(), files: http.FileServerFS(sub), data: data, login: func() {}, pause: func(bool) error { return errors.New("not possible") }, last: time.Now()}
+	return &dashboardServer{host: host, token: rand.Text() + rand.Text(), key: rand.Text() + rand.Text(), files: http.FileServerFS(sub), data: data, login: func() {}, last: time.Now()}
 }
 
 func (s *dashboardServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -86,8 +92,8 @@ func (s *dashboardServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/api/login" && r.Method == http.MethodPost:
 		s.serveLogin(w, r)
-	case r.URL.Path == "/api/pause" && r.Method == http.MethodPost:
-		s.servePause(w, r)
+	case slices.Contains([]string{"/api/pause", "/api/check", "/api/tool"}, r.URL.Path) && r.Method == http.MethodPost:
+		s.serveChange(w, r)
 	case r.URL.Path == "/api/data" && r.Method == http.MethodGet:
 		s.serveData(w, r)
 	case !api && (r.Method == http.MethodGet || r.Method == http.MethodHead):
@@ -129,18 +135,31 @@ func (s *dashboardServer) allowed(w http.ResponseWriter, r *http.Request) bool {
 	return ok
 }
 
-// servePause stops all agents, or lets them go on. It is the only thing that the
-// page can change.
-func (s *dashboardServer) servePause(w http.ResponseWriter, r *http.Request) {
+func (s *dashboardServer) serveChange(w http.ResponseWriter, r *http.Request) {
 	if !s.allowed(w, r) {
 		return
 	}
-	var in struct{ Paused *bool }
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in); err != nil || in.Paused == nil {
-		http.Error(w, "paused is true or false", http.StatusBadRequest)
+	var in struct {
+		On               *bool
+		Key, Name, Right string
+	}
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in)
+	tool := r.URL.Path == "/api/tool"
+	if err != nil || !tool && in.On == nil || tool && in.Right != rightAsk && in.Right != rightBlock {
+		http.Error(w, "on is true or false, and right is ask or block", http.StatusBadRequest)
 		return
 	}
-	if err := s.pause(*in.Paused); err != nil {
+	s.change.Lock() // each one reads a file and writes it again
+	switch r.URL.Path {
+	case "/api/pause":
+		err = s.pause(*in.On)
+	case "/api/check":
+		err = s.check(in.Key, *in.On)
+	default:
+		err = s.tool(in.Name, in.Right)
+	}
+	s.change.Unlock()
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -183,7 +202,7 @@ func (a *App) dashboardData(dir string) func() ([]byte, string, error) {
 		defer mu.Unlock()
 		now := time.Now()
 		t := fmt.Sprintf(`"%d`, now.Unix()/3600)
-		for _, f := range []string{actionsFile, pausedFile, checkFile, "audit.jsonl", "thrianta.db", "thrianta.db-wal"} {
+		for _, f := range []string{actionsFile, pausedFile, checkFile, checkedFile, rightsFile, usedFile, toolsFile, filepath.Join("memory", "versions.jsonl"), "audit.jsonl", "thrianta.db", "thrianta.db-wal"} {
 			if st, err := os.Stat(filepath.Join(dir, f)); err == nil {
 				t += fmt.Sprintf("-%x-%x", st.Size(), st.ModTime().UnixNano())
 			}
@@ -234,6 +253,28 @@ func (a *App) cmdDashboard(args []string) error {
 	defer ln.Close()
 	s := newDashboardServer(ln.Addr().String(), data)
 	s.pause = func(on bool) error { return a.setPaused(on, "") }
+	now := func() (*dashboard, error) {
+		b, _, err := data()
+		if err != nil {
+			return nil, err
+		}
+		p := &dashboard{}
+		return p, json.Unmarshal(b, p)
+	}
+	s.check = func(key string, on bool) error {
+		p, err := now()
+		if err != nil {
+			return err
+		}
+		return a.setChecked(dir, p, key, on)
+	}
+	s.tool = func(name, right string) error {
+		p, err := now()
+		if err != nil {
+			return err
+		}
+		return a.tighten(p, name, right)
+	}
 	// The key is after the "#", which browsers do not send. It goes through a
 	// file, because every user can see the arguments of a program.
 	address := "http://" + s.host + "/#key=" + s.key

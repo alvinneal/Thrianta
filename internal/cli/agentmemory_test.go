@@ -186,7 +186,7 @@ func TestAgentMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(p)
-	says("dashboard", string(b), "Something put orders into what Claude Code remembers", "was changed by something else", "The agent's memory was changed", "A file of the agent's memory was deleted")
+	says("dashboard", string(b), "Something put orders into what Claude Code remembers", "was changed by something else", "looks like orders, and the agent would follow them", `"text":"was deleted"`)
 	// Messages from other programs.
 	const open = "Other programs can send messages to Claude Code"
 	says("open", string(b), open)

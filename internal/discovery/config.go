@@ -176,17 +176,18 @@ func (ConfigScanner) Scan(ctx context.Context, in *Input, _ *Result) (*Result, e
 			run.b.entity(ent)
 		}
 		switch {
+		case st.checked == 0 && !e.Manual: // no known location, so nothing was inspected
 		case len(st.problems) > 0:
 			run.b.cover(scannerConfig, scope, contracts.CoveragePartial, strings.Join(st.problems, "; "))
 		case st.unverified > 0 && !e.Manual:
 			state := "config found and read"
 			if !st.found {
-				state = "not found"
+				state = "no config found at any known location"
 			}
 			run.b.cover(scannerConfig, scope, contracts.CoveragePartial,
 				fmt.Sprintf("%s; %d of %d config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed", state, st.unverified, st.checked))
 		case !st.found:
-			run.b.cover(scannerConfig, scope, contracts.CoverageComplete, "not found at any known config location")
+			run.b.cover(scannerConfig, scope, contracts.CoverageComplete, "no config found at any known location")
 		default:
 			run.b.cover(scannerConfig, scope, contracts.CoverageComplete, "config found and read")
 		}

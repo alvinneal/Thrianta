@@ -36,6 +36,8 @@ type (
 		Do       []string `json:"do"`
 		Actions  []int    `json:"actions"` // their IDs, the newest first
 		Node     string   `json:"node"`    // on the map
+		Key      string   `json:"key"`     // to mark it as checked; empty: that is not possible
+		Checked  bool     `json:"checked"`
 	}
 	pageAction struct {
 		ID       int      `json:"id"` // stays the same while the log grows
@@ -65,10 +67,14 @@ type (
 		Facts  [][2]string `json:"facts"`
 	}
 	pageChange struct {
-		When   string `json:"when"`
+		When   string `json:"when"` // the scan, or the day for a note
+		Item   string `json:"item"` // what changed
+		Kind   string `json:"kind"`
 		Mark   string `json:"mark"`
 		Text   string `json:"text"`
 		Detail string `json:"detail"`
+		Why    string `json:"why"`  // to look at it; empty: an ordinary change
+		Open   string `json:"open"` // on the page with the agents, or the notes
 		at     time.Time
 	}
 	blindSpot struct {
@@ -90,7 +96,9 @@ type dashboard struct {
 	Links    [][2]string  `json:"links"`
 	Changes  []pageChange `json:"changes"`
 	Blind    []blindSpot  `json:"blind"`
-	Complete int          `json:"complete"`
+	Seen     []blindSpot  `json:"seen"` // looked at in full
+	Tools    []pageTool   `json:"tools"`
+	Notes    []pageNote   `json:"notes"`
 }
 
 // dashboard collects what the page shows.
@@ -179,13 +187,14 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		return nil, err
 	}
 	slices.Reverse(changes)
+	cs := newChangeSet(v, inv, changes)
 	seen := map[string]int{} // several agents can have the same server
 	for _, c := range changes {
 		if inventory.IsRuntime(c) || len(p.Changes) == maxRows {
 			continue
 		}
 		day := times[c.ScanID].Local().Format(onPage)
-		x := changeOf(c)
+		x := cs.of(c)
 		x.When, x.at = day, times[c.ScanID]
 		p.Changes = append(p.Changes, x)
 
@@ -202,17 +211,12 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		add(n)
 	}
 	if m, err := a.memoryStore(); err == nil {
-		for i, x := range m.versions {
+		p.notes(m, a.home(), v.tilde)
+		for _, x := range m.versions {
 			if x.By == byFirst {
 				continue
 			}
-			c := pageChange{When: x.Time.Local().Format(onPage), Mark: "changed", Text: "The agent's memory was changed", Detail: fmt.Sprintf("Version %d of %s, by: %s", i+1, v.tilde(x.File), memoryBy(x)), at: x.Time}
-			if x.Hash == "" {
-				c.Mark, c.Text = "gone", "A file of the agent's memory was deleted"
-			}
-			if n := memoryNote(x); n != "" {
-				c.Detail += " (" + n + ")"
-			}
+			c := noteChange(x, v.tilde(x.File))
 			p.Changes = append(p.Changes, c)
 		}
 		slices.SortStableFunc(p.Changes, func(x, y pageChange) int { return y.at.Compare(x.at) })
@@ -232,7 +236,7 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		if err != nil {
 			return nil, err
 		}
-		p.blind(cov)
+		p.blind(cov, v.tilde)
 	}
 	if len(l) == 0 && broken == nil {
 		add(problem{Label: "Set up", Title: "Agents are not being watched yet", Happened: []string{"The hook has not recorded any action."},
@@ -247,6 +251,12 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 			Do:       []string{"Add the line above to ~/.claude/settings.json.", "If you want your sessions to talk to each other, leave it as it is and know the risk."}})
 	}
 
+	if err := p.tools(a, dir); err != nil {
+		add(problem{Label: "Files of Thrianta", Urgent: true, Title: "The rights of the tools cannot be read", Part: err.Error(),
+			Happened: []string{"Until this is repaired, Thrianta asks about each tool."}, Why: "Somebody may have changed the file so that a blocked tool can run.",
+			Do: []string{"Look at " + rightsFile + " in the data folder of Thrianta. If you cannot repair it, delete it and set the rights again with: thrianta tools"}})
+	}
+
 	rank := func(x problem) int {
 		switch {
 		case x.Label == "Stopped":
@@ -259,6 +269,7 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		return 1
 	}
 	slices.SortStableFunc(p.Problems, func(x, y problem) int { return cmp.Compare(rank(x), rank(y)) })
+	p.markChecked(dir, now)
 	return p, nil
 }
 
@@ -533,37 +544,20 @@ func kindWord(k contracts.Kind) string {
 var edgeWords = strings.NewReplacer(" --uses--> ", " now uses ", " --launches--> ", " now starts ", " --exposes--> ", " now offers ", " --connects_to--> ", " now connects to ",
 	" --configures--> ", " now sets up ", " (configured)", "", " (observed)", "", " (both)", "")
 
-func changeOf(c contracts.ChangeEvent) pageChange {
-	name := c.Name + " (" + kindWord(c.Kind) + ")"
-	switch {
-	case c.Field == "edge" && c.Type == contracts.ChangeRemoved:
-		return pageChange{Mark: "gone", Text: strings.Replace(edgeWords.Replace(c.Before), " now ", " no longer ", 1)}
-	case c.Field == "edge":
-		return pageChange{Mark: "new", Text: edgeWords.Replace(c.After)}
-	case c.Type == contracts.ChangeAdded:
-		return pageChange{Mark: "new", Text: name + " was added"}
-	case c.Type == contracts.ChangeRemoved:
-		return pageChange{Mark: "gone", Text: name + " is gone"}
-	case c.Field == "config":
-		return pageChange{Mark: "changed", Text: name + " has other settings", Detail: configDelta(c.Before, c.After)}
-	case c.Field == "unpinned":
-		return pageChange{Mark: "changed", Text: name + " now downloads its newest version at every start", Detail: c.After}
-	case c.Field == "sha256":
-		return pageChange{Mark: "changed", Text: name + " was changed"}
-	case c.Before == "":
-		return pageChange{Mark: "changed", Text: name + ": the " + strings.ReplaceAll(c.Field, "_", " ") + " is now known", Detail: c.After}
-	}
-	return pageChange{Mark: "changed", Text: name + " has another " + strings.ReplaceAll(c.Field, "_", " "), Detail: c.Before + " → " + orDash(c.After)}
-}
-
-func (p *dashboard) blind(cov []contracts.CoverageEntry) {
+func (p *dashboard) blind(cov []contracts.CoverageEntry, tilde func(string) string) {
 	reg, _ := registry.Load()
 	for _, c := range cov {
+		spot := blindSpot{scopeLabel(c.Scope, reg), orDash(c.Reason), c.Status == contracts.CoveragePartial}
+		if dir, ok := strings.CutPrefix(spot.Name, "Extensions in "); ok {
+			spot.Name = "Extensions in " + tilde(dir)
+		}
 		if c.Status == contracts.CoverageUnavailable || c.Status == contracts.CoveragePartial {
-			p.Blind = append(p.Blind, blindSpot{scopeLabel(c.Scope, reg), orDash(c.Reason), c.Status == contracts.CoveragePartial})
+			p.Blind = append(p.Blind, spot)
 		} else {
-			p.Complete++
+			p.Seen = append(p.Seen, spot)
 		}
 	}
-	slices.SortStableFunc(p.Blind, func(x, y blindSpot) int { return cmp.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)) })
+	for _, l := range [][]blindSpot{p.Blind, p.Seen} {
+		slices.SortStableFunc(l, func(x, y blindSpot) int { return cmp.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)) })
+	}
 }

@@ -1,0 +1,17 @@
+id: dia
+name: Dia
+kind: agent
+binaries: []
+mac_apps: ["Dia.app"]
+mac_bundle_ids: [company.thebrowser.dia]
+mac_apps_source: "Info.plist of Dia 1.62.2 installed on a Mac, checked 2026-12-22"
+supports_hooks: unknown
+hook_mechanism: "not checked"
+verified: false
+source: "observed on a Mac 2026-12-22: the browser starts its own agent-server program (Contents/Resources/agent-server-resources/dist), which has a copy of Claude Code beside it. Vendor docs were not checked, so no config location is listed"
+configs: []
+coverage_notes:
+  - scope: "dia:config"
+    status: unavailable
+    reason: "where Dia keeps its agent settings and MCP servers is not known; they are not read"
+    os: [darwin]

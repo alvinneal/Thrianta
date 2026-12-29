@@ -142,6 +142,14 @@ Registry and name matching cannot find custom agents (scripts, framework apps). 
 - VS Code gets `role: editor`: it is shown as an editor hosting AI extensions, the extensions are the agents.
 - Text output groups results with a one-line description per group and uses installed / configured / not found for the stored present / missing.
 
+## 2026-12-22 macOS: sockets through libproc, applications by folder
+- TCP sockets are read with `proc_pidinfo`/`proc_pidfdinfo`, the interface `lsof` uses, so nothing is executed. This replaces the coverage gap from 2026-12-19. `github.com/ebitengine/purego` becomes a direct dependency for it; gopsutil already needed it on macOS, so nothing new is downloaded. The `socket_fdinfo` decoder has no build tag and is tested on every OS; a live test reads the test's own sockets on each CI runner.
+- Desktop applications are matched by exact folder name (`mac_apps`). Program names are compared without case, so Claude Desktop (`Claude`) used to count as Claude Code (`claude`).
+- `/usr/bin/git` and `/usr/bin/python3` are not probed when the Xcode command line tools are missing: they are placeholders that open an install dialog.
+- Applications are identified by bundle identifier first. Cursor 3.35.11 is downloaded as `Grok Build.app`, with the program, name and identifier unchanged, so matching the folder name alone missed it.
+- Installer layouts were checked with the vendors' macOS builds (npm, curl installers, zip downloads) on 2026-12-22. `amp` moved to the npm package `@ampcode/cli`; `jules` installs a Go program with main module `jules-cli`; the curl installer of `droid` leaves nothing that identifies it, so it is confirmed by `~/.factory`, which exists after its first run.
+- Versions of pipx, uv and Homebrew programs are read from the name of the package's metadata or version folder, so `--probe-versions` is not needed for them.
+
 ## 2026-12-24 The sandbox is a Rust workspace with its own specification
 Managed workspaces are built in `sandbox/` following `sandbox/docs/SANDBOX_SPEC.md`: Rust and BPF LSM instead of Go and gVisor (gVisor moves to that spec's last phase). The root daemon parses untrusted input and BPF tooling is best supported there. The Go module is unaffected, and the sandbox command is named `thrianta-sandbox` to avoid a clash with this CLI. Sandbox decisions are recorded in `sandbox/docs/DECISIONS.md`.
 
@@ -247,3 +255,20 @@ Claude Code writes its memory itself and believes it later, so one wrong or plan
 
 ## 2026-12-28 Each tool has a right of its own, in the hook
 One yes to a server allowed all of its tools, also those that it got later. Now each tool gets a question at its first use: in about five months of our own work that would have been 41 questions for 579 uses. A person can allow, block or be asked each time, and block a server except for some tools. A whole server cannot be allowed, because that is what this is against. The hook enforces it, as it sees each call of both agents before it runs. Rights in the kernel for each tool are better, but need a design in the sandbox, because a call through the shell does not say which tool it belongs to.
+
+## 2026-12-28 What a person can change on the dashboard
+A list of problems that never gets shorter is soon ignored. So a problem can be marked as checked. It moves to its own list, is written into the log, and comes back if it happens again; one without actions comes back after 30 days. What has to be repaired, such as a changed log or a hook that is switched off, cannot be marked.
+
+The dashboard also shows the tools with their rights, and the notes of Claude Code with their text. It can ask about a tool each time or block it, but not allow more and not confirm a note: that stays in the terminal, so that a page that somebody took over cannot give an agent more rights. An agent could start the dashboard itself and use its address, so the hook asks about that, too.
+
+## 2026-12-28 Changes are sorted by what they mean
+On our own computer 44 changes were in one list, and a new server looked like an update. Now each change that can give an agent more power, or that hides who made a program, comes first and says why. The rest is folded and grouped by thing. A program whose content changed without its version is in the first group: an update normally changes both. The sorting is a guess from the kind of change, so nothing is left out.
+
+## 2026-12-28 The Overview is a 3D picture of the computer
+The dashboard gets a new look, page by page, and starts with the frame and the Overview. The picture shows only what is in the data: agents as blocks, bars for the work they did, and lines between them. three.js draws it (MIT, one package, pinned). It is in a file of its own that is loaded after the page, and the security policy of the page did not have to change. The gate in the middle stands for the hook, which looked at each action that is shown. It draws only when something moves. Each block and bar is also a button, and the panel beside it says the same in words, so that the page also works without 3D.
+
+Activity has a second picture: time, kind of work, and how much. A flat chart of the same is one click away, because heights are easier to compare there, and phones start with it.
+
+Agents has a third one: an arc from each program to what it can use. It shows only connections that a scan found. A program that may run commands can reach more than that, such as a login of another program, and the picture does not say so.
+
+Tools, Memory, Changes and Not checked share a fourth one: rows of blocks, sheets or boxes. The height of a tool is the square root of its uses, because one tool has most of them and all others would look unused. The height of a note is the time that it has left. In Changes, a block is one thing in one scan, and its height is how much changed about it. In Not checked, a box is one place, and it is open if Thrianta looked at all of it. A full board shows only the name of the chosen thing. It has room for seven lines; the page says how many are only in the list. What a person can change there is the same as before.
