@@ -155,8 +155,6 @@ export function createStage(canvas: HTMLCanvasElement, labels: Map<string, HTMLE
   canvas.addEventListener("webglcontextlost", lost); document.addEventListener("visibilitychange", next);
   const sizes = new ResizeObserver(() => { renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); renderer.setSize(canvas.clientWidth, canvas.clientHeight, false); camera.aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight); camera.updateProjectionMatrix(); draw(); });
   sizes.observe(canvas);
-  const themes = new MutationObserver(() => colours());
-  themes.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
   return {
     world, parts, m, mesh, places, solid, now, calm, next,
@@ -165,7 +163,7 @@ export function createStage(canvas: HTMLCanvasElement, labels: Map<string, HTMLE
     clear() { parts.traverse((o) => { if (o instanceof Mesh) o.geometry.dispose(); }); parts.clear(); places.clear(); solid.length = 0; },
     turn, zoom(z: number) { toZoom = z; next(); },
     end() {
-      cancelAnimationFrame(frame); sizes.disconnect(); themes.disconnect(); document.removeEventListener("visibilitychange", next);
+      cancelAnimationFrame(frame); sizes.disconnect(); document.removeEventListener("visibilitychange", next);
       canvas.removeEventListener("pointerdown", start); canvas.removeEventListener("pointermove", move); canvas.removeEventListener("pointerup", stop); canvas.removeEventListener("pointerleave", leave); canvas.removeEventListener("webglcontextlost", lost);
       world.traverse((o) => { if (o instanceof Mesh) o.geometry.dispose(); });
       Object.values(m).forEach((x) => x.dispose()); scene.environment?.dispose(); renderer.dispose();

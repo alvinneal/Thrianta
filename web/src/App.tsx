@@ -1,4 +1,4 @@
-import { Activity, Bot, EyeOff, GitCompareArrows, LayoutDashboard, Moon, NotebookText, OctagonX, Play, Search, Sun, TriangleAlert, Wrench } from "lucide-react";
+import { Activity, Bot, EyeOff, GitCompareArrows, LayoutDashboard, NotebookText, OctagonX, Play, Search, TriangleAlert, Wrench } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { type Data, number, setPaused, time, useAddress, useData } from "./data";
 import { Disturbance } from "./Disturbance";
@@ -25,18 +25,11 @@ function Notice({ title, children }: { title: string; children: ReactNode }) {
   return <main className="mx-auto max-w-xl px-6 py-28"><Rabbit /><h1 className="mt-5 text-2xl font-semibold tracking-tight">{title}</h1><div className="mt-2 text-soft">{children}</div></main>;
 }
 
-function useTheme() {
-  const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "dark");
-  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
-  return [theme, () => { const t = theme === "dark" ? "light" : "dark"; localStorage.setItem("theme", t); setTheme(t); }] as const;
-}
-
 export function App() {
   const { data, problem, message } = useData();
-  const [theme, flip] = useTheme();
   if (problem === "locked") return <Notice title="Open the dashboard from your terminal"><p>For your safety, each address works in one tab only. Run this again to get a new one:</p><p className="mt-3 font-mono text-text">thrianta dashboard</p></Notice>;
   if (!data) return problem ? <Notice title="Thrianta does not answer"><p>{message ?? "The program was stopped. Start it again with “thrianta dashboard”."}</p></Notice> : <Notice title="Loading"><p>Reading what is on this computer.</p></Notice>;
-  return <Main data={data} off={problem ? message ?? "Not live: Thrianta was stopped" : ""} theme={theme} flip={flip} />;
+  return <Main data={data} off={problem ? message ?? "Not live: Thrianta was stopped" : ""} />;
 }
 
 function Stop({ paused }: { paused: boolean }) {
@@ -55,7 +48,7 @@ function Stop({ paused }: { paused: boolean }) {
   );
 }
 
-function Main({ data, off, theme, flip }: { data: Data; off: string; theme: string; flip: () => void }) {
+function Main({ data, off }: { data: Data; off: string }) {
   const { page, params, go } = useAddress();
   const newest = data.actions[0]?.t ?? data.made, oldest = data.actions[data.actions.length - 1]?.t ?? data.made - 3600;
   const range = params.range ?? "", agent = params.agent ?? "";
@@ -93,9 +86,6 @@ function Main({ data, off, theme, flip }: { data: Data; off: string; theme: stri
             {name}
           </button>
         ))}
-        <button type="button" onClick={flip} className="group flex shrink-0 flex-col items-center gap-1 rounded-2xl px-1 py-1.5 text-xs font-medium text-soft hover:text-text max-lg:min-w-16 lg:mt-auto">
-          <span className="grid size-10 place-items-center rounded-full bg-raised group-hover:bg-line">{theme === "dark" ? <Sun className="size-[18px]" aria-hidden /> : <Moon className="size-[18px]" aria-hidden />}</span>{theme === "dark" ? "Light" : "Dark"}
-        </button>
       </nav>
       <div className="min-w-0">
         <header className="mx-auto flex max-w-[100rem] flex-wrap items-center gap-2.5 px-4 pt-4 lg:pt-5 lg:pr-8">

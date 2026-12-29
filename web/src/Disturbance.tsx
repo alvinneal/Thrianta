@@ -155,12 +155,11 @@ export function Disturbance({ data, onOpen, onProblem }: { data: Data; onOpen: (
     };
     const move = (e: PointerEvent) => { const b = cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; point = tall ? [y, x] : [x, y]; moved = performance.now(); look(); };
     const leave = () => { point = null; moved = performance.now(); look(); };
-    const watch = new MutationObserver(colours), sizes = new ResizeObserver(size);
-    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    const sizes = new ResizeObserver(size);
     sizes.observe(cv);
     cv.addEventListener("pointermove", move); cv.addEventListener("pointerdown", move); cv.addEventListener("pointerleave", leave);
     size(); colours(); frame = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(frame); watch.disconnect(); sizes.disconnect(); cv.removeEventListener("pointermove", move); cv.removeEventListener("pointerdown", move); cv.removeEventListener("pointerleave", leave); };
+    return () => { cancelAnimationFrame(frame); sizes.disconnect(); cv.removeEventListener("pointermove", move); cv.removeEventListener("pointerdown", move); cv.removeEventListener("pointerleave", leave); };
   }, [m]);
 
   useEffect(() => {

@@ -2,19 +2,7 @@
 @import "@fontsource-variable/inter/wght.css";
 @import "@fontsource-variable/jetbrains-mono/wght.css";
 
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
-
 :root {
-  color-scheme: light;
-  --page: #e9e9e7; --panel: #fbfbfa; --panel-2: #f4f4f2; --raised: #ebebe8; --line: #dcdcd8;
-  --text: #17181a; --soft: #55585e; --link: #2456b8; --accent: #d9480f;
-  --normal: #6c7a92; --asked: #d98e04; --asked-text: #865000; --asked-wash: #fbeccb;
-  --failed: #c92a3a; --failed-text: #a51d29; --failed-wash: #fbe3e4; --stopped: #b3b8c1; --good: #1a7f4e; --good-wash: #dcf1e5;
-  --art: #f1f1ee; --art-ink: #1a1a1a; --art-red: #e5341d;
-  --m-body: #c9cac8; --m-top: #dededb; --m-block: #a9abad; --m-dark: #8f9294; --m-bar: #8593ab; --m-trace: #a2a5a8; --m-light: 0.75; --m-shadow: 0.16; --m-glass: #3a3d42;
-  --shade: 0 1px 2px rgb(0 0 0 / .05), 0 14px 34px -18px rgb(0 0 0 / .22);
-}
-:root[data-theme="dark"] {
   color-scheme: dark;
   --page: #0a0a0b; --panel: #1c1d1f; --panel-2: #151617; --raised: #2a2b2e; --line: #303135;
   --text: #f5f5f3; --soft: #a9abb0; --link: #a9c4ff; --accent: #ff7038;
