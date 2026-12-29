@@ -28,6 +28,11 @@ and a sensitive path (CMT-06) is asked about even if the grant allows writing it
 
 ## 2. Signed log that has the tool calls, too
 
+**Built, and not finished testing**: the signature in `feat/signed-log` (pull request #3), the
+socket in `feat/tool-calls`, and the sending side in `thrianta hook`. It counts once the tests
+in real sandboxes have passed. The socket is made in the sandbox and handed to the daemon, like
+the proxy's listener, so BPF-10 needs no exception.
+
 The signature is as you wrote it. OWASP also names the tool calls, and those are in our hook's
 log, which the agent's user can write. So one small part of phase 4 would have to come along:
 the intent socket with `tool_call_start` and `tool_call_end`, **without** tool-call cgroups

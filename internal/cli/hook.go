@@ -106,7 +106,7 @@ func (a *App) cmdHook(args []string) error {
 		}
 		reply["hookSpecificOutput"] = h
 	}
-	if note := strings.TrimSpace(a.news + "\n" + a.record(log)); note != "" {
+	if note := strings.TrimSpace(a.news + "\n" + a.record(log) + "\n" + tellSandbox(log)); note != "" {
 		if reply == nil {
 			reply = map[string]any{}
 		}
