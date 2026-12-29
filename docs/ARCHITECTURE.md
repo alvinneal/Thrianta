@@ -19,7 +19,7 @@ Details: [how discovery works](DISCOVERY.md), [the sandbox](../sandbox/docs/SAND
 | Daemon (root) | Loads the rules, asks the user, keeps the log | Built |
 | Decision engine (IBAC) | Makes a decision stricter because of what the agent did before | Built; runs inside the daemon in v0 |
 | Commit gate | Shows the changes; nothing reaches the project without a yes | Built |
-| Signed log | Signatures over the log, so that changes to it show | In v0, not merged yet |
+| Signed log | Signatures over the log: changes by users who are not root, and offline ones without the key, show | Built. The key is on the same machine, so root can forge the log unless the signatures are also kept elsewhere (v0.1) |
 | Local model | A second opinion that can only make things stricter | v0.1, not in v0 |
 | macOS, desktop UI | | After v0 |
 
@@ -41,7 +41,7 @@ The scores are a judgement, not a measurement. 5: without it, the product fails 
 | One systemd scope per sandbox | Limits hold, and agents survive a restart of the daemon | Needs systemd; one small process more for each | **3** |
 | No container runtime and no gVisor | Decides per file and program, at low cost | Shares the kernel with the machine | **3** |
 | Rust, one static program | Fewer memory faults; one file for all distributions | Slower to develop | **3** |
-| Log with a hash chain | Shows what happened, and damage by accident | Without signatures, root could rewrite all of it unnoticed | **3** |
+| Log with a hash chain and signatures | Shows what happened, and damage by accident | Signed every minute, which shows changes by anybody without the key. Root has the key and can forge it, until signatures are sent off the machine (v0.1) | **3** |
 | Cedar as policy language | Proven, can be analysed, no parser of our own | One large dependency | **2** |
 
 ## ext4
@@ -77,4 +77,4 @@ The price: if the user edits the project meanwhile, the agent sees that at once,
 ## Assessment
 
 The first three decisions carry most of the value. The weakest points today: the engine runs as root, `npm ci` is
-slow, the log is not signed yet, and all of this has only run in test VMs, never on the machine of a user.
+slow, root can forge the log, and all of this has only run in test VMs, never on the machine of a user.

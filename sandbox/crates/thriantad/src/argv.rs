@@ -1,17 +1,11 @@
 //! EVT-05: what the daemon records of a command line. The original never
 //! leaves this module.
 
+use crate::keys;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
-use std::{
-    fmt::Write as _,
-    fs::{self, File, OpenOptions},
-    io::{self, Read as _, Write as _},
-    os::unix::fs::OpenOptionsExt as _,
-    path::Path,
-};
+use std::{fmt::Write as _, io, path::Path};
 use thrianta_common::{bytes::RawBytes, event::Flags, kernel::KernelEvent, redact::mask_argv};
-use zeroize::Zeroizing;
 
 const KEY: &str = "argv.key";
 
@@ -28,35 +22,7 @@ pub struct Recorded {
 impl ArgvKey {
     /// Reads the key from `dir`, a private directory of root, or creates it.
     pub fn open(dir: &Path) -> io::Result<Self> {
-        let path = dir.join(KEY);
-        let mut key = Zeroizing::new([0u8; 32]);
-        match File::open(&path) {
-            Ok(mut f) => {
-                let mut rest = [0u8; 1];
-                f.read_exact(key.as_mut_slice())?;
-                if f.read(&mut rest)? != 0 {
-                    return Err(io::Error::other(format!("{KEY} is not a valid key")));
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                getrandom::fill(key.as_mut_slice()).map_err(io::Error::other)?;
-                // Complete before it has its name, so a crash leaves no half
-                // of a key.
-                let tmp = dir.join("new.tmp");
-                let _ = fs::remove_file(&tmp);
-                let mut f = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o400)
-                    .open(&tmp)?;
-                f.write_all(key.as_slice())?;
-                f.sync_all()?;
-                fs::rename(&tmp, &path)?;
-                File::open(dir)?.sync_all()?;
-            }
-            Err(e) => return Err(e),
-        }
-        Self::new(key.as_slice())
+        Self::new(keys::open(dir, KEY)?.as_slice())
     }
 
     fn new(key: &[u8]) -> io::Result<Self> {
@@ -99,7 +65,7 @@ impl ArgvKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::MetadataExt as _;
+    use std::{fs, os::unix::fs::MetadataExt as _};
 
     #[test]
     fn evt05_hash_is_hmac_sha256() {

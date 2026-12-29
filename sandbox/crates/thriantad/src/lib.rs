@@ -8,12 +8,14 @@
 
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
+pub mod archive;
 mod argv;
 mod asks;
 mod cgroup;
 mod commit;
 mod create;
 mod disk;
+mod keys;
 mod log;
 mod monitor;
 mod place;
@@ -53,6 +55,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use thrianta_audit::{AuditError, PublicKey, Signer};
 use thrianta_bpf::observe::{Observer, Start};
 use thrianta_common::{
     event::{EventClass, Severity},
@@ -62,6 +65,10 @@ use thrianta_policy::Engine;
 use thrianta_sys::stub::{Stub, fork_patient_stub};
 
 const STATE: &str = "/var/lib/thrianta";
+/// AUD-01, DMN-02.
+pub const AUDIT: &str = "/var/lib/thrianta/audit";
+const KEYS: &str = "/var/lib/thrianta/keys";
+const AUDIT_KEY: &str = "audit.ed25519";
 const RUN: &str = "/run/thrianta";
 const SOCKET: &str = "/run/thrianta/thriantad.sock";
 
@@ -121,6 +128,23 @@ pub fn main(args: &[OsString]) -> ExitCode {
     }
 }
 
+/// The public half of the key that signs the audit log here. Only for root.
+pub fn audit_key() -> io::Result<PublicKey> {
+    let secret = keys::read(&Path::new(KEYS).join(AUDIT_KEY))?;
+    Ok(Signer::new(&secret).public())
+}
+
+fn explain(e: AuditError) -> Box<dyn Error> {
+    match e {
+        AuditError::Unsigned => "the audit log has no signatures. It is from a version before \
+            there were any, or somebody has removed them. The daemon does not go on with it. \
+            To set it aside and start a new log that says so: \
+            sudo thrianta-sandbox audit archive"
+            .into(),
+        e => e.into(),
+    }
+}
+
 fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     let mut proxies = store::restored();
     // Until the threads start, only one may do something: umask is shared by all of them,
@@ -133,17 +157,10 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
         u8::from(File::open("/proc/self/status").is_err())
     })?;
     private_dir(Path::new(STATE), 0o700)?;
-    let lock = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(Path::new(STATE).join("lock"))?;
-    if !thrianta_sys::try_lock(&lock)? {
-        return Err("another thriantad is running".into());
-    }
-    let [audit, state, keys] = ["audit", "sandboxes", "keys"].map(|d| Path::new(STATE).join(d));
-    for dir in [&audit, &state, &keys] {
+    let _lock = only_one()?;
+    let state = Path::new(STATE).join("sandboxes");
+    let (audit, keys) = (Path::new(AUDIT), Path::new(KEYS));
+    for dir in [audit, &state, keys] {
         private_dir(dir, 0o700)?;
     }
 
@@ -163,15 +180,20 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
         // IBAC-52: without its rules, no sandbox starts.
         Ok((policy, saved, thrianta_engine::Local::new()?))
     })?;
+    let engine: Arc<dyn thrianta_engine::Engine> = Arc::new(engine);
+    let log = Log::open(
+        audit,
+        Signer::new(&*keys::open(keys, AUDIT_KEY)?),
+        engine.clone(),
+    )
+    .map_err(explain)?;
     let self_test_cgroup = Cell::new(0);
     let probe = Cell::new(Some(probe));
     let (observer, start) = Observer::start(&slice.file, !live.is_empty(), |observer| {
         let probe = probe.take().ok_or("the programs were tried already")?;
         prove_programs_run(&slice, observer, probe).map(|id| self_test_cgroup.set(id))
     })?;
-    let engine: Arc<dyn thrianta_engine::Engine> = Arc::new(engine);
-    let log = Log::open(&audit, engine.clone())?;
-    let argv_key = ArgvKey::open(&keys)?;
+    let argv_key = ArgvKey::open(keys)?;
     let shared = Arc::new(Shared {
         slice,
         observer,
@@ -232,6 +254,20 @@ fn with_enough_stack<T: Send>(
         Ok(done) => done.map_err(|e| e as Box<dyn Error>),
         Err(_) => Err("reading the state of the sandboxes failed".into()),
     }
+}
+
+/// Held as long as a daemon runs, or something that must not happen next to one.
+fn only_one() -> Result<File, Box<dyn Error>> {
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(Path::new(STATE).join("lock"))?;
+    if !thrianta_sys::try_lock(&lock)? {
+        return Err("another thriantad is running".into());
+    }
+    Ok(lock)
 }
 
 /// A directory of root that nobody else can write to.

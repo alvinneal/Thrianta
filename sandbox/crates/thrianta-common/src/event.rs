@@ -252,7 +252,7 @@ classes! {
     AskResolved = "ask.resolved", PolicyChanged = "policy.changed", CommitApproved = "commit.approved",
     CommitApplied = "commit.applied",
     CommitRejected = "commit.rejected", CommitDiscarded = "commit.discarded",
-    HoneytokenAccess = "honeytoken.access", AuditGap = "audit.gap",
+    HoneytokenAccess = "honeytoken.access", AuditGap = "audit.gap", AuditCheckpoint = "audit.checkpoint",
     AgentToolCallStart = "agent.tool_call_start", AgentToolCallEnd = "agent.tool_call_end",
     AgentIntent = "agent.intent", IbacContext = "ibac.context", IbacDecision = "ibac.decision",
     IbacResolution = "ibac.resolution", IbacAlarm = "ibac.alarm",
@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn evt04_class_names_match_serialization() {
-        assert_eq!(EventClass::ALL.len(), 40);
+        assert_eq!(EventClass::ALL.len(), 41);
         for c in EventClass::ALL {
             assert_eq!(serde_json::to_value(c).unwrap(), c.name());
         }

@@ -8,9 +8,9 @@ use std::{
         Mutex, MutexGuard, PoisonError,
         mpsc::{Receiver, SyncSender, sync_channel},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use thrianta_audit::{AuditError, Writer};
+use thrianta_audit::{AuditError, Signer, Writer};
 use thrianta_common::{
     bytes::RawBytes,
     event::{
@@ -24,6 +24,9 @@ use thrianta_engine::Engine;
 /// A subscriber further behind than this is cut off (SEC-19).
 const SUBSCRIBER_QUEUE: usize = 4096;
 const MAX_SUBSCRIBERS: usize = 64;
+/// How often the journal of the system gets a note of what is signed. Whoever
+/// has the key can sign another log, but would have to change that too.
+const NOTE: Duration = Duration::from_secs(60);
 
 struct Subscriber {
     sandbox: SandboxId,
@@ -37,6 +40,7 @@ pub struct Log(Mutex<Inner>, Arc<dyn Engine>, Mutex<()>);
 struct Inner {
     writer: Writer,
     subscribers: Vec<Subscriber>,
+    noted: (Instant, u64),
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -57,12 +61,17 @@ fn fatal(e: &AuditError) -> ! {
 }
 
 impl Log {
-    pub fn open(dir: &Path, engine: Arc<dyn Engine>) -> Result<Self, AuditError> {
-        let (writer, opened) = Writer::open(dir, now().as_secs())?;
+    pub fn open(dir: &Path, signer: Signer, engine: Arc<dyn Engine>) -> Result<Self, AuditError> {
+        eprintln!(
+            "thriantad: the audit log is signed with {}",
+            signer.public()
+        );
+        let (writer, opened) = Writer::open(dir, signer, now().as_secs())?;
         let log = Self(
             Mutex::new(Inner {
                 writer,
                 subscribers: Vec::new(),
+                noted: (Instant::now(), 0),
             }),
             engine,
             Mutex::default(),
@@ -138,7 +147,7 @@ impl Log {
 
     fn own(
         &self,
-        (sandbox_id, task_id): (SandboxId, TaskId),
+        of: (SandboxId, TaskId),
         class: EventClass,
         severity: Severity,
         decision: Decision,
@@ -146,25 +155,10 @@ impl Log {
         ibac: Option<IbacRecord>,
     ) {
         self.record(Event {
-            v: EVENT_VERSION,
-            seq: 0,
-            ts_ns: now_ns(),
-            ts_mono_ns: thrianta_sys::monotonic_ns(),
-            sandbox_id,
-            task_id,
-            tool_call_id: None,
-            attribution: Attribution::None,
-            source: Source::Daemon,
-            class,
-            proc: None,
-            target: detail.map(|d| Target::Other {
-                detail: RawBytes(d.as_bytes().to_vec()),
-            }),
             decision,
-            rule_id: None,
-            severity,
-            flags: Flags::default(),
+            target: detail.map(target),
             ibac,
+            ..own_event(of, class, severity, "")
         });
         self.sync();
     }
@@ -179,8 +173,27 @@ impl Log {
         lock(&self.0).writer.flush().unwrap_or_else(|e| fatal(&e));
     }
 
+    /// To be called about once a second, as it also signs (AUD-03).
     pub fn sync(&self) {
-        lock(&self.0).writer.sync().unwrap_or_else(|e| fatal(&e));
+        let inner = &mut *lock(&self.0);
+        let writer = &mut inner.writer;
+        let signed = if writer.checkpoint_due() {
+            writer.checkpoint(now_ns(), thrianta_sys::monotonic_ns())
+        } else {
+            Ok(())
+        };
+        signed
+            .and_then(|()| writer.sync())
+            .unwrap_or_else(|e| fatal(&e));
+        let (at, last) = inner.noted;
+        if let Some(head) = writer.signed()
+            && head.seq != last
+            && at.elapsed() >= NOTE
+        {
+            let (seq, hash) = (head.seq, &head.line_hash);
+            eprintln!("thriantad: the audit log is signed up to record {seq}, {hash}");
+            inner.noted = (Instant::now(), seq);
+        }
     }
 
     /// `None` when there are too many. The channel closes when the sandbox
@@ -205,6 +218,40 @@ impl Log {
 
     pub fn end_subscriptions(&self, sandbox: SandboxId) {
         lock(&self.0).subscribers.retain(|s| s.sandbox != sandbox);
+    }
+}
+
+fn target(detail: &str) -> Target {
+    Target::Other {
+        detail: RawBytes(detail.as_bytes().to_vec()),
+    }
+}
+
+/// An event that the daemon itself reports.
+pub fn own_event(
+    (sandbox_id, task_id): (SandboxId, TaskId),
+    class: EventClass,
+    severity: Severity,
+    detail: &str,
+) -> Event {
+    Event {
+        v: EVENT_VERSION,
+        seq: 0,
+        ts_ns: now_ns(),
+        ts_mono_ns: thrianta_sys::monotonic_ns(),
+        sandbox_id,
+        task_id,
+        tool_call_id: None,
+        attribution: Attribution::None,
+        source: Source::Daemon,
+        class,
+        proc: None,
+        target: Some(target(detail)),
+        decision: Decision::Observed,
+        rule_id: None,
+        severity,
+        flags: Flags::default(),
+        ibac: None,
     }
 }
 

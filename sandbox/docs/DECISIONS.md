@@ -1949,3 +1949,44 @@ CI run 52967277665, step `after`: 15 s after a `kill` that had succeeded, someth
 Also none in 100 rounds with `daemon-reload` and changes of the slice all the time, and in 100 with two other sandboxes that start and end all the time, on 6.12.
 
 **What follows from the code.** `kill` succeeds only when the daemon has taken the sandbox off its list, and it does that only after it has removed the cgroup. The kernel does not remove a cgroup with a process in it. In CI, `kill` had succeeded. So no process of that sandbox can have survived in it, and what was there must have been made again, without a process. Only systemd does that. This is a conclusion, not an observation: **the cause is not proven.** If it happens again, the test shows it. `vm/scopes debian=100` repeats the rounds.
+
+## 2026-12-30 The log is signed (AUD-03 to AUD-05), by anorak1709, merged 2026-12-31
+- **A checkpoint is an ordinary record** with the class `audit.checkpoint`. Its signature covers the number and the
+  line hash of the record before it, and so everything before.
+- **A log without its signatures is broken, not old.** Each file starts with a checkpoint, and at most 1,000
+  records follow without one. Otherwise anyone could remove all of them, compute the hashes anew, and it would
+  look like a log from before this step. The price: **a log from before this step has to be moved away**, or the
+  daemon does not start.
+- The first record of a file used to be believed about the file before. Now a signature says it, so one file can
+  be checked by itself.
+- The key is made by the daemon, `keys/audit.ed25519`, root, 0400, like `argv.key`. If it is lost, the daemon
+  does not go on with the old log. `audit verify` needs only the public key.
+- **What a signature cannot show**: records missing at the end, and a new log signed by somebody who is root and
+  read the key. So the public key and once a minute the last signed record go to stderr, which is the journal.
+  Better would be a key that the machine cannot read (a TPM), or a second machine. **v0.1: send the
+  signatures off the machine.**
+- When the daemon ends, up to a minute of records has no signature until it runs again.
+- **Clock jumps** (AUD-04): recorded from one second on, compared with the last jump, so that many small steps add
+  up. A machine that slept looks the same as a clock that was set ahead, and the record says so.
+- Found on the way: if the clock was set back before a restart, the daemon opened a file with an older date, and
+  the chain broke with the next record. It stays with the newest file now.
+- **New dependency: `ed25519-dalek` 3.0** (SEC-04), confirmed on 2026-12-24, without its default features. It brings
+  `curve25519-dalek`, `subtle`, `ed25519`, `signature` and `fiat-crypto`, and `rustc_version` for building. The first
+  two and it itself are BSD-3-Clause, which `deny.toml` now allows for these three only. BSD-3-Clause wants its text
+  and copyright notice to come with the program, so they belong into the package (phase 6).
+
+Tested: every kind of change, a chain computed anew without the key, another key, a removed checkpoint, one file,
+half a line. The test after a real sandbox (`aud03_to_05_the_log_is_signed`) and the one on complete systems need
+`make vm-test` and `make system-test`.
+
+### What the merge changed
+- **An old log without signatures** (decided by Neal): the daemon does not start, and its message names one
+  command, `thrianta-sandbox audit archive`. Nothing is archived by itself. The command works only as root,
+  while no daemon runs, and only for a log in which no file starts with a signature. It writes a new log, whose
+  first records say where the old one is, how many files and records it has, and the SHA-256 of all its files.
+  Then the two directories change places in one step, so a crash leaves either the old state or the new one.
+- The message also says that somebody may have removed the signatures, as the two look the same.
+- **The log is opened before the kernel programs are touched.** If the daemon refuses its log, everything in the
+  kernel stays as it was.
+- **`ed25519-dalek` is pinned to 3.0.0 exactly.** An update is a decision, not something that `cargo update` does.
+- `aud03_the_clock_can_go_back_while_the_daemon_is_down` stays as the regression test for the clock.

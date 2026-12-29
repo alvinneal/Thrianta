@@ -15,6 +15,8 @@ publish = false
 [workspace.dependencies]
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
 cedar-policy = { version = "4.16", default-features = false }
+# Exactly this one: it signs the audit log, in the daemon.
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
 getrandom = "0.4"
 httparse = "1.10"
 hmac = { version = "0.13", features = ["zeroize"] }

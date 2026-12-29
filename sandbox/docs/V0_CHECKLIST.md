@@ -6,7 +6,7 @@ itself are in [RELEASING.md](RELEASING.md).
 | | Item | State |
 |---|---|---|
 | 1 | Commit gate, with interrupted commits and masked secrets | done |
-| 2 | **Signed log** (AUD-03 to AUD-05, pull request 3) | **open, not merged.** It is built on the gate of pull request 2, and has to be moved onto the one of item 1 |
+| 2 | **Signed log** (AUD-03 to AUD-05, pull request 3) | done, with `audit archive` for logs from before |
 | 3 | The commit question: changes outside of the task, packages, content checks (IR-10, IR-17) | open |
 | 4 | Content checks on hosts that a grant allows (IR-13) | prepared |
 | 5 | Once-only answers (IR-15) | open |
@@ -18,3 +18,10 @@ itself are in [RELEASING.md](RELEASING.md).
 | 11 | Ubuntu 24.04: once no output for 600 s in CI | cause not known |
 | 12 | Complete systems green with the scopes; then the warning in the README goes (Q10) | open |
 | 13 | Full run on Fedora, then the last CI run | open |
+
+## For v0.1
+
+Not a complete list. What was moved there earlier stands in [DECISIONS.md](DECISIONS.md).
+
+- Send the signatures of the log off the machine. Until then, root can forge it.
+- Tool calls of the agent as events of the log (pull request 4 by anorak1709).

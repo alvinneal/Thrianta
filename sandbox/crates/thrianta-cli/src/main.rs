@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
 mod asks;
+mod audit;
 mod commit;
 mod doctor;
 mod kind;
@@ -34,6 +35,8 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox diff [ID [PATH]]
        thrianta-sandbox commit ID [PATH...] [--yes]
        thrianta-sandbox discard ID [--yes]
+       thrianta-sandbox audit verify [--key KEY] [PATH]
+       thrianta-sandbox audit archive
 
   doctor        Check whether this machine can run the sandbox. Run it as your
                 normal user. It needs no privileges and changes no settings; it
@@ -91,6 +94,14 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
   --yes         Do not ask. If one of the changes needs your answer, such as a git
                 hook or a line that looks like a key, nothing is applied.
   discard       Remove a sandbox that has ended, with all its changes.
+  audit verify  Root only. Check that nobody changed the log of the daemon, or
+                removed or added something, and name the first record that is
+                wrong. PATH is a copy of the log, or one file of it.
+  --key         The public key to check with (default: the one of this machine).
+                The daemon writes it into the journal when it starts.
+  audit archive  Root only, and only while the daemon does not run. Set a log aside
+                that has no signatures, from a version before there were any, and
+                start a new one that says so.
 
 The roles daemon, proxy and init are started by systemd and by `run`.
 
@@ -168,6 +179,11 @@ fn main() -> ExitCode {
             ));
             return ExitCode::SUCCESS;
         }
+        ["audit", "verify", ..] => match audit::args(args.get(2..).unwrap_or_default()) {
+            Some(args) => audit::run(args),
+            None => return usage(),
+        },
+        ["audit", "archive"] => audit::archive(),
         ["--help" | "-h" | "help"] => {
             print(USAGE);
             return ExitCode::SUCCESS;
