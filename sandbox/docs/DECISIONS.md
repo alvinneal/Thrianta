@@ -1505,3 +1505,19 @@ own, or refuses all of it. Still nothing is applied, and no command uses it.
 
 Known gap: names are compared exactly. On a directory that ignores case (`casefold`), `.GIT/hooks` would
 not be recognized.
+
+## 2026-12-29 Phase 5, step 3: `thrianta-sandbox commit ID` asks (CMT-10, DMN-14)
+It shows the changes and asks. All of them are applied or none. **So far it only asks**: CMT-09 comes next,
+and the record in the audit log (CMT-11) after that, as it needs a new request to the daemon.
+
+- **The answer comes from `/dev/tty` only**, and only `yes` is one. There is no option to say yes in
+  advance. DMN-14 forbids what the sandbox can reach, and it never has the user's terminal (LCH-10).
+  What was typed before a question is thrown away. This does not stop a program that runs outside of the
+  sandbox as the user: it can make a terminal of its own, and it can write to the project anyway.
+- **One question for each reason**, with all files that it is about, and one at the end for everything. A
+  question for each file would be answered without reading, for example after `git commit` in the sandbox.
+- The sandbox must have ended, and its lock is held from before the check until the end.
+- What is shown can come from the agent's git config too, so the names of hook directories are escaped.
+
+Tried with the real command at a terminal, in a container and with a sandbox directory made by hand. Not
+yet tried after a real sandbox: that belongs into `tests/vm/src/copies.rs`, together with CMT-09.

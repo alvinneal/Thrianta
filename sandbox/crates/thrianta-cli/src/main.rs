@@ -18,6 +18,7 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox kill ID
        thrianta-sandbox resume ID [--upper-mb N]
        thrianta-sandbox diff [ID]
+       thrianta-sandbox commit ID
        thrianta-sandbox discard ID
 
   doctor        Check whether this machine can run the sandbox. Run it as your
@@ -47,6 +48,11 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
   diff          List what the agent added, changed and deleted. Without an ID,
                 list the sandboxes that left changes. Changes nothing. A !
                 marks what can make your machine run something.
+  commit        Show what the agent changed, and ask whether to apply it to the
+                project. Asks separately about what can make your machine run
+                something, about possible secrets, and about the grant. Needs a
+                terminal, as only a person can say yes. So far it only asks:
+                nothing is applied yet.
   discard       Remove a sandbox that has ended, with all its changes.
 
 The roles daemon, proxy and init are started by systemd and by `run`.
@@ -92,6 +98,7 @@ fn main() -> ExitCode {
         ["resume", id, "--upper-mb", mb] => sandbox::resume(id, Some(mb)),
         ["diff"] => sandbox::diff(None),
         ["diff", id] => sandbox::diff(Some(id)),
+        ["commit", id] => sandbox::commit(id),
         ["discard", id] => sandbox::discard(id),
         ["--help" | "-h" | "help"] => {
             print(USAGE);

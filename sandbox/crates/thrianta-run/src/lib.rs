@@ -19,7 +19,7 @@ mod view;
 
 pub use client::{Client, SOCKET};
 pub use diff::{Change, What};
-pub use state::{Meta, Snapshot};
+pub use state::{Ended, Meta, Snapshot};
 
 use advice::Advice;
 use gauge::Gauge;
@@ -419,6 +419,13 @@ pub fn changes(
 /// All sandboxes of this user that left changes.
 pub fn kept() -> Result<Vec<Meta>, RunError> {
     Ok(state::all_kept(&state::base(&home()?)?)?)
+}
+
+/// Opens what an ended sandbox left, to apply it (CMT-10).
+pub fn ended(id: SandboxId) -> Result<Ended, RunError> {
+    let home = home()?;
+    let base = state::base(&home)?;
+    Ended::open(&base, home, id).map_err(|e| RunError::File(id.to_string(), e))
 }
 
 /// Removes what a sandbox left, with all changes.

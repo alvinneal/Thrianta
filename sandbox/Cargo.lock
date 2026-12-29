@@ -1672,6 +1672,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thrianta-bpf",
+ "thrianta-commit",
  "thrianta-common",
  "thrianta-init",
  "thrianta-proxy",

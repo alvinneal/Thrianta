@@ -1,4 +1,5 @@
 use super::*;
+use crate::Reason;
 use std::{
     fs as std_fs,
     os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink},
@@ -60,7 +61,10 @@ impl Temp {
     /// `path: why` of each warning.
     fn warnings(&self) -> Vec<String> {
         let all = self.with(&format!("{GRANT}{WRITE}"), None).unwrap();
-        all.warnings.into_iter().map(show).collect()
+        all.warnings
+            .into_iter()
+            .map(|w| format!("{}: {}", String::from_utf8(w.path).unwrap(), w.why))
+            .collect()
     }
 
     fn refused(&self) -> Vec<String> {
@@ -286,4 +290,18 @@ fn a_file_that_changes_after_the_check_is_refused() {
     assert!(find_secrets(&s, &all[0], 100).is_ok());
     t.put("upper/f", "swapped");
     assert!(find_secrets(&s, &all[0], 100).is_err());
+}
+
+/// The name of a hook directory can come from the agent's git config (SEC-14).
+#[test]
+fn warnings_are_escaped() {
+    let t = Temp::new();
+    t.put("upper/.git/config", "[core]\nhooksPath = a\u{1b}[2J\n");
+    t.put("upper/a\u{1b}[2J/x", "x");
+    let all = t.with(&format!("{GRANT}{WRITE}"), None).unwrap().warnings;
+    let hook = all.iter().find(|w| w.path.starts_with(b"a")).unwrap();
+    assert!(
+        hook.why.contains("\\x1b[2J") && !hook.why.contains('\u{1b}'),
+        "{hook:?}"
+    );
 }

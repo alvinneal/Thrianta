@@ -1,7 +1,8 @@
-//! `run`, `ls`, `events`, `kill`, `resume`, `diff` and `discard`.
+//! `run`, `ls`, `events`, `kill`, `resume`, `diff`, `commit` and `discard`.
 
 use crate::print;
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, process::ExitCode};
+use thrianta_commit::{Terminal, confirm, review};
 use thrianta_common::{
     escape::{ascii_json, escape, escape_str},
     grant::MAX_UPPER_MB,
@@ -207,6 +208,37 @@ pub fn diff(id: Option<&str>) -> Result<ExitCode, String> {
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// CMT-10. All of it or nothing.
+pub fn commit(id: &str) -> Result<ExitCode, String> {
+    let id = id.parse().map_err(|_| "that is not a sandbox id")?;
+    let mut terminal = Terminal::open()
+        .map_err(|e| format!("only a person at a terminal can say yes to this: {e}"))?;
+    let ended = thrianta_run::ended(id).map_err(|e| e.to_string())?;
+    let review = match review(&(&ended).into()) {
+        Ok(r) => r,
+        Err(refused) => {
+            // Its paths are escaped, and it has a line for each.
+            eprintln!(
+                "thrianta-sandbox: nothing can be applied:\n{refused}\n\
+                 The changes are still in {}",
+                ended.upper.display()
+            );
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+    if review.changes.is_empty() {
+        eprintln!("thrianta-sandbox: no changes");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let yes = confirm(&review, &ended.path, &ended.upper, &mut terminal);
+    if !yes.map_err(|e| e.to_string())? {
+        eprintln!("thrianta-sandbox: nothing was applied");
+        return Ok(ExitCode::FAILURE);
+    }
+    // Next: CMT-09.
+    Err("nothing was applied: this version only asks".into())
 }
 
 pub fn discard(id: &str) -> Result<ExitCode, String> {

@@ -3,9 +3,7 @@
 
 use crate::{
     git,
-    read::{
-        Change, Kind, Limits, Reason, Refused, digest, directory, kind_of, read, reason, status,
-    },
+    read::{Change, Kind, Limits, Refused, digest, directory, kind_of, read, reason, status},
     secrets,
 };
 use rustix::fs::{self, FileType};
@@ -18,11 +16,12 @@ use std::{
     path::{Path, PathBuf},
 };
 use thrianta_common::{
+    escape::escape_str,
     grant::{PROJECT, TaskGrant},
     sensitive,
 };
 use thrianta_policy::{ChangeKind, Engine, Request, Verdict};
-use thrianta_run::tree;
+use thrianta_run::{Ended, Snapshot, tree};
 
 /// Lines with a secret that are named in one file.
 const MAX_LINES: usize = 10;
@@ -47,8 +46,42 @@ pub struct Sandbox<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Review {
     pub changes: Vec<Change>,
-    /// Each needs a yes of its own. A path can have several.
-    pub warnings: Vec<Reason>,
+    /// What needs a yes of its own. A path can have several.
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Topic {
+    /// Can make the user's machine run something (CMT-06).
+    Runs,
+    Grant,
+    /// The grant says to ask.
+    Rule,
+    Secret,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Warning {
+    pub topic: Topic,
+    /// Bytes of the agent's.
+    pub path: Vec<u8>,
+    /// Safe to print, and the same for all that are asked about together.
+    pub why: String,
+}
+
+impl<'a> From<&'a Ended> for Sandbox<'a> {
+    fn from(e: &'a Ended) -> Self {
+        let meta = &e.kept.meta;
+        Self {
+            upper: &e.kept.upper,
+            lower: &e.kept.lower,
+            project: &e.project,
+            path: &e.path,
+            home: &e.home,
+            grant: &e.kept.grant,
+            live_since: (meta.snapshot == Snapshot::Live).then_some(meta.started),
+        }
+    }
 }
 
 /// Refuses what the grant does not allow, and everything if one file was
@@ -79,6 +112,10 @@ pub fn review(s: &Sandbox<'_>) -> Result<Review, Refused> {
 
     let (mut refused, mut warnings) = (Vec::new(), Vec::new());
     for c in &changes {
+        let mut warn = |topic, why| {
+            let path = c.path.clone();
+            warnings.push(Warning { topic, path, why });
+        };
         let path = [PROJECT.as_bytes(), b"/", &c.path].concat();
         let ruling = engine.decide(&policy, &request(&path, &c.kind));
         let extra = &grant.commit.extra_sensitive;
@@ -87,27 +124,31 @@ pub fn review(s: &Sandbox<'_>) -> Result<Review, Refused> {
             let why = format!("the grant does not allow it: {}", ruling.rule);
             refused.push(reason(&c.path, why));
         } else if let Some(entry) = sensitive::kind(&c.path, directory, extra) {
-            let why = format!("can make your computer run something ({entry})");
-            warnings.push(reason(&c.path, why));
+            // It can come from the agent's git config.
+            let entry = escape_str(entry);
+            warn(
+                Topic::Runs,
+                format!("can make your computer run something ({entry})"),
+            );
         } else if everything {
             let why = "can be a git hook: the project's own directory is where git looks for them";
-            warnings.push(reason(&c.path, why.into()));
+            warn(Topic::Runs, why.into());
         } else if ruling.verdict == Verdict::Ask {
             let why = format!("the grant asks about it: {}", ruling.rule);
-            warnings.push(reason(&c.path, why));
+            warn(Topic::Rule, why);
         }
         match conflict(s, c) {
             Ok((None, old)) => {
                 if matches!(old, State::File { sha256, .. } if sha256 == grant_hash) {
                     let why = "is the grant, which says what the agent may do";
-                    warnings.push(reason(&c.path, why.into()));
+                    warn(Topic::Grant, why.into());
                 }
             }
             Ok((Some(why), _)) => refused.push(reason(&c.path, why.into())),
             Err(e) => refused.push(reason(&c.path, format!("cannot be compared: {e}"))),
         }
         match find_secrets(s, c, limits.max_bytes) {
-            Ok(found) => warnings.extend(found),
+            Ok(found) => found.into_iter().for_each(|why| warn(Topic::Secret, why)),
             Err(e) => refused.push(reason(&c.path, format!("cannot be read: {e}"))),
         }
     }
@@ -269,7 +310,7 @@ fn conflict(s: &Sandbox<'_>, c: &Change) -> io::Result<(Option<&'static str>, St
 }
 
 /// CMT-07: in lines that were not there before.
-fn find_secrets(s: &Sandbox<'_>, c: &Change, max: u64) -> io::Result<Vec<Reason>> {
+fn find_secrets(s: &Sandbox<'_>, c: &Change, max: u64) -> io::Result<Vec<String>> {
     let Kind::File { sha256, .. } = c.kind else {
         return Ok(Vec::new());
     };
@@ -304,11 +345,10 @@ fn find_secrets(s: &Sandbox<'_>, c: &Change, max: u64) -> io::Result<Vec<Reason>
             continue;
         };
         if found.len() >= MAX_LINES {
-            found.push(reason(&c.path, "more lines that look like secrets".into()));
+            found.push("more lines look like secrets".into());
             break;
         }
-        let why = format!("line {} looks like {what}", n.saturating_add(1));
-        found.push(reason(&c.path, why));
+        found.push(format!("line {} looks like {what}", n.saturating_add(1)));
     }
     Ok(found)
 }

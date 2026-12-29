@@ -12,6 +12,7 @@ use std::{
     io::{self, Read as _, Write as _},
     os::{
         fd::{AsFd as _, OwnedFd},
+        unix::ffi::OsStringExt as _,
         unix::fs::{
             DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
         },
@@ -282,8 +283,44 @@ pub struct Kept {
     pub upper: OwnedFd,
     /// The project as it was, or for a live one as it is now.
     pub lower: OwnedFd,
-    /// `commit.extra_sensitive` of its grant.
+    /// The copy of its grant, and `commit.extra_sensitive` of that.
+    pub grant: Vec<u8>,
     pub extra_sensitive: Vec<String>,
+}
+
+/// An earlier sandbox that has ended, held so that nobody else removes or
+/// applies it at the same time.
+#[derive(Debug)]
+pub struct Ended {
+    pub kept: Kept,
+    /// The project as it is now, and its path.
+    pub project: OwnedFd,
+    pub path: PathBuf,
+    pub home: PathBuf,
+    /// Where the agent's changes are.
+    pub upper: PathBuf,
+    _lock: File,
+}
+
+impl Ended {
+    pub fn open(base: &Path, home: PathBuf, id: SandboxId) -> io::Result<Self> {
+        let dir = base.join(id.to_string());
+        let Some(lock) = unused(&dir)? else {
+            return Err(io::Error::other(
+                "it is still running; end it with `kill` first",
+            ));
+        };
+        let kept = Kept::open(base, id)?;
+        let path = PathBuf::from(std::ffi::OsString::from_vec(kept.meta.project.0.clone()));
+        Ok(Self {
+            project: sys::open_trusted_dir(&path)?,
+            path,
+            home,
+            upper: dir.join("upper"),
+            kept,
+            _lock: lock,
+        })
+    }
 }
 
 impl Kept {
@@ -307,16 +344,17 @@ impl Kept {
             }
             _ => sys::open_dir_beneath(&top, Path::new(LOWER))?,
         };
-        let mut grant = Vec::new();
+        let mut text = Vec::new();
         tree::open_file(&top, GRANT)?
             .take(MAX_GRANT)
-            .read_to_end(&mut grant)?;
-        let grant = TaskGrant::parse(&grant)
+            .read_to_end(&mut text)?;
+        let grant = TaskGrant::parse(&text)
             .map_err(|e| io::Error::other(format!("the copy of its grant: {e}")))?;
         Ok(Self {
             meta,
             upper,
             lower,
+            grant: text,
             extra_sensitive: grant.commit.extra_sensitive,
         })
     }
