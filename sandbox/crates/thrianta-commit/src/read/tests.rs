@@ -198,7 +198,13 @@ fn cmt02_whiteouts() {
     }
     assert_eq!(t.list(), ["-d", "-d/g", "-f"]);
     let null = fs::makedev(1, 3);
-    fs::mknodat(&upper, "null", FileType::CharacterDevice, Mode::RUSR, null).unwrap();
+    let made = fs::mknodat(&upper, "null", FileType::CharacterDevice, Mode::RUSR, null);
+    if made == Err(Errno::PERM) {
+        // Any user may make whiteouts, but no other device.
+        eprintln!("not tested: no right to make devices");
+        return;
+    }
+    made.unwrap();
     assert!(t.refused().starts_with("null: a device"));
 }
 
@@ -431,6 +437,7 @@ fn cmt02_the_list_is_what_a_real_overlay_shows() {
         (seed >> 16) % n
     };
     let mut kinds = HashSet::new();
+    let mut undone = 0;
     for round in 0..300 {
         let t = Temp::new();
         for d in ["work/", "merged/"] {
@@ -513,8 +520,43 @@ fn cmt02_the_list_is_what_a_real_overlay_shows() {
             .collect();
         list.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(list, expected, "round {round}");
+
+        // CMT-09: the project becomes what the agent saw. Before that, the same
+        // with a last step that is impossible, which leaves it as it was.
+        let project = t.0.join("project");
+        let lower = t.0.join("lower");
+        let mut copied = std::process::Command::new("cp");
+        copied.arg("-a").args([&lower, &project]);
+        assert!(copied.status().unwrap().success());
+        let open = |d| sys::open_trusted_dir(&t.0.join(d)).unwrap();
+        let sandbox = crate::Sandbox {
+            upper: &open("upper"),
+            lower: &open("lower"),
+            project: &open("project"),
+            path: &project,
+            home: &t.0,
+            grant: b"",
+            live_since: None,
+        };
+        let changes = t.read().unwrap();
+        let untouched = before.keys().find(|p| after.get(*p) == before.get(*p));
+        if let Some(there) = untouched.filter(|_| !changes.is_empty()) {
+            let mut wrong = changes.clone();
+            wrong.push(Change {
+                path: there.clone().into_bytes(),
+                kind: Kind::Directory { mode: 0o755 },
+                was: None,
+            });
+            let failed = crate::apply(&sandbox, &wrong).unwrap_err();
+            assert!(failed.left.is_empty() && failed.old.is_none(), "{failed:?}");
+            assert_eq!(all_of(&project), before, "round {round}");
+            undone += 1;
+        }
+        assert!(crate::apply(&sandbox, &changes).unwrap().is_none());
+        assert_eq!(all_of(&project), after, "round {round}");
     }
     assert_eq!(kinds.len(), 3, "new, changed and deleted: {kinds:?}");
+    assert!(undone > 100, "{undone}");
 }
 
 #[test]

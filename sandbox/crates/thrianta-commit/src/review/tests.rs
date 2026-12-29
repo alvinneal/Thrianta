@@ -6,14 +6,14 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
-const GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"a\"\n";
-const WRITE: &str = "[fs]\nwrite = [\"/workspace/\"]\n";
+pub(crate) const GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"a\"\n";
+pub(crate) const WRITE: &str = "[fs]\nwrite = [\"/workspace/\"]\n";
 
 /// `upper`, `lower`, `project` and `home`.
-struct Temp(PathBuf);
+pub(crate) struct Temp(pub(crate) PathBuf);
 
 impl Temp {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let top = std::env::temp_dir().join(format!("thr-review-{}-{n}", std::process::id()));
@@ -23,24 +23,24 @@ impl Temp {
         Self(top.canonicalize().unwrap())
     }
 
-    fn put(&self, path: &str, content: &str) {
+    pub(crate) fn put(&self, path: &str, content: &str) {
         let full = self.0.join(path);
         std_fs::create_dir_all(full.parent().unwrap()).unwrap();
         std_fs::write(full, content).unwrap();
     }
 
     /// In the project, before the agent started.
-    fn had(&self, path: &str, content: &str) {
+    pub(crate) fn had(&self, path: &str, content: &str) {
         self.put(&format!("lower/{path}"), content);
         self.put(&format!("project/{path}"), content);
     }
 
-    fn link(&self, path: &str, target: &str) {
+    pub(crate) fn link(&self, path: &str, target: &str) {
         std_fs::create_dir_all(self.0.join(path).parent().unwrap()).unwrap();
         symlink(target, self.0.join(path)).unwrap();
     }
 
-    fn with(&self, grant: &str, live_since: Option<u64>) -> Result<Review, Refused> {
+    pub(crate) fn with(&self, grant: &str, live_since: Option<u64>) -> Result<Review, Refused> {
         let open = |d| thrianta_sys::open_trusted_dir(&self.0.join(d)).unwrap();
         let lower = if live_since.is_some() {
             "project"
@@ -59,7 +59,7 @@ impl Temp {
     }
 
     /// `path: why` of each warning.
-    fn warnings(&self) -> Vec<String> {
+    pub(crate) fn warnings(&self) -> Vec<String> {
         let all = self.with(&format!("{GRANT}{WRITE}"), None).unwrap();
         all.warnings
             .into_iter()
@@ -67,7 +67,7 @@ impl Temp {
             .collect()
     }
 
-    fn refused(&self) -> Vec<String> {
+    pub(crate) fn refused(&self) -> Vec<String> {
         let all = self.with(&format!("{GRANT}{WRITE}"), None).unwrap_err();
         all.0.into_iter().map(show).collect()
     }

@@ -1521,3 +1521,27 @@ and the record in the audit log (CMT-11) after that, as it needs a new request t
 
 Tried with the real command at a terminal, in a container and with a sandbox directory made by hand. Not
 yet tried after a real sandbox: that belongs into `tests/vm/src/copies.rs`, together with CMT-09.
+
+## 2026-12-29 Phase 5, step 4: applying is all or nothing (CMT-09)
+Two things differ from the text of CMT-09, both to be stricter:
+
+- **An error undoes what was done**, instead of leaving half and listing it. Only what cannot be put back
+  is listed, and then the old files are kept and their place is shown.
+- **The new files are written into one directory in the project** (`.thrianta-apply-…`, only for the user),
+  not next to each file. They are complete, compared with the hash of what was approved, and on the disk
+  before the first file of the project changes. Then each goes to its place with `renameat2`.
+
+A file that exists is swapped (`RENAME_EXCHANGE`), and one to delete is moved out. So the old one is looked at
+**after** nobody can save over it by its name any longer. If it is not what was compared, everything goes
+back, and the user's last edit stays. While undoing, a file that somebody changed meanwhile is kept too.
+
+- The signals of the launcher are held back while it applies. After `kill -9` or a power cut, the project can
+  be half done; the old files are then in `.thrianta-apply-…`. Nothing cleans that up by itself yet.
+- An editor that holds the old file open and writes in place, after it was compared, writes into the old one.
+- A replaced file is a new one: hard links to the old one, its extended attributes and a group that is not
+  the default one are lost. An existing file keeps its permission bits; no set-user-ID bit is ever applied.
+- An empty mount or another file system inside of the project makes it fail, and undo.
+
+Tested with 300 random rounds in a real overlay: the project becomes what the agent saw, and is as before if
+the last step is impossible. Not yet tried after a real sandbox (`tests/vm`), and not yet in the audit log
+(CMT-11).

@@ -2,7 +2,7 @@
 
 use crate::print;
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, process::ExitCode};
-use thrianta_commit::{Terminal, confirm, review};
+use thrianta_commit::{Refused, Sandbox, Terminal, apply, confirm, review};
 use thrianta_common::{
     escape::{ascii_json, escape, escape_str},
     grant::MAX_UPPER_MB,
@@ -216,7 +216,8 @@ pub fn commit(id: &str) -> Result<ExitCode, String> {
     let mut terminal = Terminal::open()
         .map_err(|e| format!("only a person at a terminal can say yes to this: {e}"))?;
     let ended = thrianta_run::ended(id).map_err(|e| e.to_string())?;
-    let review = match review(&(&ended).into()) {
+    let sandbox = Sandbox::from(&ended);
+    let review = match review(&sandbox) {
         Ok(r) => r,
         Err(refused) => {
             // Its paths are escaped, and it has a line for each.
@@ -237,8 +238,36 @@ pub fn commit(id: &str) -> Result<ExitCode, String> {
         eprintln!("thrianta-sandbox: nothing was applied");
         return Ok(ExitCode::FAILURE);
     }
-    // Next: CMT-09.
-    Err("nothing was applied: this version only asks".into())
+    // Ctrl-C does nothing from here on, or half of it could be applied.
+    let _held = thrianta_run::signals().map_err(|e| e.to_string())?;
+    match apply(&sandbox, &review.changes) {
+        Ok(stage) => {
+            print(&format!("applied {} changes\n", review.changes.len()));
+            if let Some(stage) = stage {
+                eprintln!("thrianta-sandbox: this can be deleted: {}", stage.display());
+            }
+            eprintln!(
+                "thrianta-sandbox: the agent's copy is still there. To remove it: \
+                 thrianta-sandbox discard {id}"
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(failed) => {
+            eprintln!("thrianta-sandbox: failed:\n{}", failed.why);
+            if failed.left.is_empty() {
+                eprintln!("Nothing was applied. The project is as it was.");
+            } else {
+                eprintln!(
+                    "NOT everything could be put back:\n{}",
+                    Refused(failed.left)
+                );
+            }
+            if let Some(old) = failed.old {
+                eprintln!("The old files are in {}", old.display());
+            }
+            Ok(ExitCode::FAILURE)
+        }
+    }
 }
 
 pub fn discard(id: &str) -> Result<ExitCode, String> {

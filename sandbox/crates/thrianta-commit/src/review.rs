@@ -220,7 +220,7 @@ fn all_of(file: File) -> Option<Vec<u8>> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum State {
+pub(crate) enum State {
     Absent,
     Directory,
     File { mode: u32, sha256: [u8; 32] },
@@ -229,7 +229,7 @@ enum State {
 }
 
 /// What is at `path`, and when it was last changed in any way.
-fn state(top: &OwnedFd, path: &Path) -> io::Result<(State, i64)> {
+pub(crate) fn state(top: &OwnedFd, path: &Path) -> io::Result<(State, i64)> {
     let (parent, name) = split(path);
     let Some(dir) = directory(top, parent)? else {
         return Ok((State::Absent, 0));
@@ -257,16 +257,20 @@ fn state(top: &OwnedFd, path: &Path) -> io::Result<(State, i64)> {
     Ok((state, stat.st_ctime as i64))
 }
 
-fn split(path: &Path) -> (&Path, &std::ffi::OsStr) {
+pub(crate) fn path_of(bytes: &[u8]) -> &Path {
+    Path::new(std::ffi::OsStr::from_bytes(bytes))
+}
+
+pub(crate) fn split(path: &Path) -> (&Path, &std::ffi::OsStr) {
     let parent = path.parent().unwrap_or(Path::new(""));
     (parent, path.file_name().unwrap_or_default())
 }
 
 /// CMT-08: why the change cannot be applied over what is in the project now, and
 /// what was there before the agent.
-fn conflict(s: &Sandbox<'_>, c: &Change) -> io::Result<(Option<&'static str>, State)> {
+pub(crate) fn conflict(s: &Sandbox<'_>, c: &Change) -> io::Result<(Option<&'static str>, State)> {
     const CHANGED: &str = "was changed in the project since the agent started";
-    let path = Path::new(std::ffi::OsStr::from_bytes(&c.path));
+    let path = path_of(&c.path);
     let (parent, _) = split(path);
     let (old, _) = state(s.lower, path)?;
     let (now, changed) = state(s.project, path)?;
@@ -314,7 +318,7 @@ fn find_secrets(s: &Sandbox<'_>, c: &Change, max: u64) -> io::Result<Vec<String>
     let Kind::File { sha256, .. } = c.kind else {
         return Ok(Vec::new());
     };
-    let (parent, name) = split(Path::new(std::ffi::OsStr::from_bytes(&c.path)));
+    let (parent, name) = split(path_of(&c.path));
     let content = |top| -> io::Result<Vec<u8>> {
         let mut text = Vec::new();
         if let Some(dir) = directory(top, parent)?
@@ -354,4 +358,4 @@ fn find_secrets(s: &Sandbox<'_>, c: &Change, max: u64) -> io::Result<Vec<String>
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

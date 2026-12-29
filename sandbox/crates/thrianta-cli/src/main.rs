@@ -51,8 +51,8 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
   commit        Show what the agent changed, and ask whether to apply it to the
                 project. Asks separately about what can make your machine run
                 something, about possible secrets, and about the grant. Needs a
-                terminal, as only a person can say yes. So far it only asks:
-                nothing is applied yet.
+                terminal, as only a person can say yes. Applies everything or
+                nothing, and refuses if you changed one of the files meanwhile.
   discard       Remove a sandbox that has ended, with all its changes.
 
 The roles daemon, proxy and init are started by systemd and by `run`.

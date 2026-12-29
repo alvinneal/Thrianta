@@ -24,6 +24,7 @@ pub use state::{Ended, Meta, Snapshot};
 use advice::Advice;
 use gauge::Gauge;
 use paths::Secrets;
+pub use relay::signals;
 use relay::{Ends, Stopped};
 use rustix::{
     event::{PollFd, PollFlags, poll},
