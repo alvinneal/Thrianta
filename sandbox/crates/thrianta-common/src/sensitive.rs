@@ -3,14 +3,16 @@
 
 /// Each applies in every directory, not only at the top, and to everything
 /// below it. The first that matches gives the name.
-const PATHS: [&str; 18] = [
+const PATHS: [&str; 19] = [
     ".git/hooks",
     ".git/config",
     ".git",
-    // Hooks outside of .git. Phase 5 adds the directory that `core.hooksPath` names.
+    // Hooks outside of .git, with `hook_tool`. The directory that `core.hooksPath`
+    // names is found by `thrianta-commit`.
     ".husky",
     ".pre-commit-config.yaml",
     "lefthook.yml",
+    ".config/lefthook.yml",
     ".github/workflows",
     ".gitlab-ci.yml",
     ".circleci",
@@ -22,10 +24,27 @@ const PATHS: [&str; 18] = [
     "GNUmakefile",
     "makefile",
     "Makefile",
-    // For any change. Phase 5 looks at `scripts` and `[build-system]` only.
+    // For any change: a new dependency can also run something when it is installed.
     "package.json",
     "pyproject.toml",
 ];
+
+/// The other names of files in which tools for git hooks say what to run.
+fn hook_tool(name: &[u8]) -> Option<&'static str> {
+    let name = name.strip_prefix(b".").unwrap_or(name);
+    let mut parts = name.splitn(2, |b| *b == b'.');
+    let (stem, end) = (parts.next()?, parts.next());
+    match (stem, end) {
+        (
+            b"lefthook" | b"lefthook-local",
+            Some(b"yml" | b"yaml" | b"toml" | b"json" | b"jsonc"),
+        ) => Some("lefthook"),
+        (b"simple-git-hooks", Some(b"js" | b"cjs" | b"mjs" | b"json")) => Some("simple-git-hooks"),
+        (b"huskyrc", _) => Some("husky"),
+        (b"husky", Some(b"config.js" | b"config.cjs")) => Some("husky"),
+        _ => None,
+    }
+}
 
 /// Which entry makes `path` sensitive. `path` is below the project; its bytes
 /// are the agent's. `extra` is `commit.extra_sensitive` of the grant.
@@ -55,7 +74,9 @@ pub fn kind<'a>(path: &[u8], directory: bool, extra: &'a [String]) -> Option<&'a
             extra.find(|e| starts(&path, e, whole))
         })
     };
-    find(true).or_else(|| if directory { None } else { find(false) })
+    find(true)
+        .or_else(|| path.iter().find_map(|name| hook_tool(name)))
+        .or_else(|| if directory { None } else { find(false) })
 }
 
 #[cfg(test)]
@@ -92,6 +113,16 @@ mod tests {
             (".vscode", ".vscode/tasks.json"),
             ("a/.github", ".github/workflows"),
             ("deploy", "deploy/run.sh"),
+            (".config", ".config/lefthook.yml"),
+            // Other names of the same files.
+            (".lefthook.yml", "lefthook"),
+            ("lefthook-local.toml", "lefthook"),
+            (".config/lefthook.jsonc", "lefthook"),
+            ("web/.simple-git-hooks.cjs", "simple-git-hooks"),
+            ("simple-git-hooks.json", "simple-git-hooks"),
+            (".huskyrc", "husky"),
+            (".huskyrc.json", "husky"),
+            ("husky.config.js", "husky"),
         ] {
             assert_eq!(kind(path, false), Some(name), "{path}");
         }
@@ -102,6 +133,9 @@ mod tests {
             ".git2/config",
             ".huskyx/pre-commit",
             "lefthook.yml.md",
+            "lefthook.md",
+            "src/husky.js",
+            "simple-git-hooks",
             "x.git/config",
             ".github/CODEOWNERS",
             ".vscode/launch.json",

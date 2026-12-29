@@ -1687,6 +1687,7 @@ dependencies = [
  "rustix",
  "sha2",
  "thrianta-common",
+ "thrianta-policy",
  "thrianta-run",
  "thrianta-sys",
 ]

@@ -12,6 +12,7 @@ publish.workspace = true
 rustix.workspace = true
 sha2.workspace = true
 thrianta-common.workspace = true
+thrianta-policy.workspace = true
 thrianta-run.workspace = true
 thrianta-sys.workspace = true
 

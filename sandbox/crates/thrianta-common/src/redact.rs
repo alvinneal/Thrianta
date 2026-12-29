@@ -38,7 +38,7 @@ const AUTH_FLAG: [&str; 3] = ["redis-cli", "valkey-cli", "keydb-cli"];
 
 /// Token formats: what they start with, how much must follow, and whether `-`
 /// and `_` count towards that.
-const PREFIXES: [(&str, usize, bool); 27] = [
+pub const PREFIXES: [(&str, usize, bool); 27] = [
     ("sk-", 8, true),
     ("sk_live_", 4, true),
     ("sk_test_", 4, true),
@@ -169,7 +169,9 @@ fn is_flag(text: &[u8]) -> bool {
     text.starts_with(b"--") || (text.len() == 2 && text.starts_with(b"-"))
 }
 
-fn names_secret(name: &[u8]) -> bool {
+/// Whether something with this name is a secret, going by the name alone.
+#[must_use]
+pub fn names_secret(name: &[u8]) -> bool {
     if matches!(name, b"PWD" | b"OLDPWD") {
         return false; // directories, and in every environment
     }

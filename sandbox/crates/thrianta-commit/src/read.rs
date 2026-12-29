@@ -142,7 +142,7 @@ pub fn read(upper: &OwnedFd, lower: &OwnedFd, limits: Limits) -> Result<Vec<Chan
     }
 }
 
-fn reason(path: &[u8], why: String) -> Reason {
+pub(crate) fn reason(path: &[u8], why: String) -> Reason {
     Reason {
         path: path.to_vec(),
         why,
@@ -398,13 +398,13 @@ impl Reader<'_> {
     }
 }
 
-fn kind_of(s: &Stat) -> FileType {
+pub(crate) fn kind_of(s: &Stat) -> FileType {
     FileType::from_raw_mode(s.st_mode)
 }
 
 /// `None` only if there is none. Anything else that goes wrong is an error, as
 /// a change must not look like something new.
-fn directory(top: &OwnedFd, path: &Path) -> Result<Option<OwnedFd>, Stop> {
+pub(crate) fn directory(top: &OwnedFd, path: &Path) -> io::Result<Option<OwnedFd>> {
     let path = if path.as_os_str().is_empty() {
         Path::new(".")
     } else {
@@ -418,7 +418,7 @@ fn directory(top: &OwnedFd, path: &Path) -> Result<Option<OwnedFd>, Stop> {
     }
 }
 
-fn status(dir: &OwnedFd, name: &OsStr) -> Result<Option<Stat>, Stop> {
+pub(crate) fn status(dir: &OwnedFd, name: &OsStr) -> io::Result<Option<Stat>> {
     match fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(s) => Ok(Some(s)),
         Err(Errno::NOENT) => Ok(None),
@@ -451,7 +451,7 @@ fn stays_inside(link: &Path, target: &[u8]) -> bool {
 }
 
 /// Reads exactly `size` bytes.
-fn digest(file: &mut File, size: u64) -> io::Result<[u8; 32]> {
+pub(crate) fn digest(file: &mut File, size: u64) -> io::Result<[u8; 32]> {
     let mut hash = Sha256::new();
     let mut part = vec![0u8; 64 * 1024];
     let mut done: u64 = 0;

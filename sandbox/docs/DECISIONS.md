@@ -1479,3 +1479,29 @@ is higher, or directories like `node_modules` are left out of the changes and na
 
 Seen on the way, not looked into: `lch08_what_killed_launchers_leave_is_removed` sometimes fails, without
 these changes too.
+
+## 2026-12-29 Phase 5, step 2: what the user has to look at (CMT-06 to CMT-08, E07, E25)
+`review` in `thrianta-commit` gives the changes with a list of warnings, each of which needs a yes of its
+own, or refuses all of it. Still nothing is applied, and no command uses it.
+
+- **`core.hooksPath` is read without git**, from the project's config with its includes (also those whose
+  condition does not hold), `config.worktree`, and the config that a worktree or submodule belongs to. Not
+  in the spec, but the same in effect: also from the user's own and the system's config. The config as the
+  agent left it is read only inside of the project.
+- **`package.json` and `pyproject.toml` stay sensitive for any change**, not only for `scripts` and
+  `[build-system]` as in CMT-06. A new dependency can also run something when it is installed.
+- **The grant** is recognized by its content, as `meta.json` does not say where it was.
+- **What the grant refuses, and conflicts, refuse everything.** All of them are listed. A file that the
+  user changed in the same way as the agent is a conflict, too.
+- **A live project (ext4) has no copy to compare with**, so there the time of the last change decides. A new
+  file is a conflict if anything was added to or removed from its directory meanwhile, as the user may have
+  deleted it. This is sometimes wrong, on the safe side.
+- **The secret scanner** warns about private keys, tokens with a known beginning, passwords in addresses,
+  and random values with the name of a secret. It says the line and the kind, never the secret, and only
+  for lines that were not there before. Files with a NUL byte are not text and not scanned. It is not a
+  reason to refuse, as it misses some and is wrong about others.
+- The names of files for lefthook, simple-git-hooks and husky (answer of 25 December) are in the list now,
+  so `diff` marks them as well.
+
+Known gap: names are compared exactly. On a directory that ignores case (`casefold`), `.GIT/hooks` would
+not be recognized.
