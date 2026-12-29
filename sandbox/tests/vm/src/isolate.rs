@@ -18,7 +18,7 @@ use std::{
     },
     time::Duration,
 };
-use thrianta_common::event::EventClass;
+use thrianta_common::event::{Decision, EventClass, Source};
 
 const INSIDE: &str = include_str!("isolate.py");
 const TERMINAL: &str = include_str!("terminal.py");
@@ -48,6 +48,10 @@ pub const TESTS: &[(&str, fn())] = &[
     ("ini03_lch17_a_crash_stays_inside", a_crash_stays_inside),
     ("lch04_tools_of_the_user", tools_of_the_user),
     ("lch02_ends_with_the_launcher", ends_with_the_launcher),
+    (
+        "adp01_adp05_e19_tool_calls_are_recorded",
+        tool_calls_are_recorded,
+    ),
 ];
 
 /// A project, and a home full of things that are nobody's business.
@@ -202,7 +206,7 @@ fn the_view() {
         assert_eq!(answer, none, "{socket}");
     }
     assert_eq!(r["marker"], json!([]));
-    assert_eq!(r["special"], json!([]));
+    assert_eq!(r["special"], json!(["/run/thrianta/intent.sock"]));
     assert_eq!(
         r["writable"],
         json!(["/dev/shm", "/home/agent", "/tmp", "/workspace"])
@@ -807,5 +811,70 @@ fn ends_with_the_launcher() {
             .iter()
             .any(|e| e.class == EventClass::FileCreate && path_of(e).ends_with("/changed"))
     );
+    finish(d);
+}
+
+/// What the agent says about its tool calls is in the log, as its own word. It can
+/// neither pass it off as something else nor stop the daemon with it.
+fn tool_calls_are_recorded() {
+    const SAY: &str = r#"
+import json, socket, time
+def say(data):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(10)
+    s.connect("/run/thrianta/intent.sock")
+    try:
+        s.sendall(data)
+        s.shutdown(socket.SHUT_WR)
+        return s.makefile("rb").read()
+    except OSError:
+        return b"closed"
+def start(id, **more):
+    return json.dumps(dict(type="tool_call_start", tool_call_id=id, tool="Bash", args_summary="ls \x1b[2J", **more)).encode() + b"\n"
+def end(id):
+    return json.dumps(dict(type="tool_call_end", tool_call_id=id, status="ok")).encode() + b"\n"
+assert say(start("one")) == b"ok\n"
+assert say(end("one")) == b"ok\n"
+assert say(start("lie", source="kernel")) != b"ok\n"
+assert say(b"{" * 100000 + b"\n") != b"ok\n"
+assert say(b"\xff\x00\n") != b"ok\n"
+idle = socket.socket(socket.AF_UNIX)
+idle.connect("/run/thrianta/intent.sock")
+begun = time.monotonic()
+assert say(b"".join(start(f"flood{n}") for n in range(20)) ) == b"ok\n" * 20
+for n in range(12):
+    say(b"".join(end(f"flood{n}") for _ in range(20)))
+assert time.monotonic() - begun > 1, "no limit"
+assert say(start("last")) == b"ok\n"
+"#;
+    let d = Daemon::start();
+    plant();
+    let o = sandboxed(&["python3", "-I", "-c", SAY]);
+    assert!(o.status.success(), "{}", text(&o));
+    let all = audit();
+    let said: Vec<_> = all
+        .iter()
+        .filter(|e| e.source == Source::AgentReported)
+        .collect();
+    let of = |id: &str| -> Vec<EventClass> {
+        said.iter()
+            .filter(|e| e.tool_call_id.as_deref() == Some(id))
+            .map(|e| e.class)
+            .collect()
+    };
+    assert_eq!(
+        of("one"),
+        [EventClass::AgentToolCallStart, EventClass::AgentToolCallEnd]
+    );
+    assert_eq!(of("last"), [EventClass::AgentToolCallStart]);
+    assert_eq!(of("lie"), []);
+    assert!(said.iter().all(|e| e.decision == Decision::Observed));
+    assert!(
+        all.iter()
+            .any(|e| e.class == EventClass::AuditGap && path_of(e).contains("could not be used"))
+    );
+    // A socket of another sandbox, or of the host, is not this one: it is only
+    // there while its sandbox runs, and nothing of it is left on the host.
+    assert!(!Path::new("/run/thrianta/intent.sock").exists());
     finish(d);
 }

@@ -31,6 +31,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "intent"
+path = "fuzz_targets/intent.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "escape"
 path = "fuzz_targets/escape.rs"
 test = false

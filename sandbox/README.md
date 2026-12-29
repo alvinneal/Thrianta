@@ -168,6 +168,10 @@ writes its public key and, once a minute, the last signed record into the journa
 to another machine if that matters to you. A daemon that finds its log changed, or
 its key missing, does not start until you have moved the log away.
 
+A sandbox has a socket, `/run/thrianta/intent.sock`, where the hook of an agent can
+report each tool call. These records are marked `agent_reported`: they are what the
+agent says, and it can lie. What the kernel saw is recorded in any case.
+
 To see it work, in a test VM and with nothing installed:
 
     vm/demo                      # a short example

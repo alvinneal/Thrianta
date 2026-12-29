@@ -79,10 +79,10 @@ pub fn start(
         return Err(io::Error::other("the proxy did not start"));
     }
     let id = sandbox.meta.sandbox_id;
-    if let Err(e) = store::save(id, &socket) {
+    if let Err(e) = store::save(store::Kind::Proxy, id, &socket) {
         eprintln!("thriantad: a restart of the daemon will end the network of {id}: {e}");
     }
-    follow(shared, sandbox, socket).inspect_err(|_| store::forget(id))
+    follow(shared, sandbox, socket).inspect_err(|_| store::forget(store::Kind::Proxy, id))
 }
 
 /// Reads the reports of a proxy in a thread, until the proxy ends.
@@ -204,7 +204,7 @@ pub fn end(sandbox: &Sandbox, since: Instant) -> bool {
     }
     let done = link.done.load(Ordering::Acquire) || late;
     if done {
-        store::forget(sandbox.meta.sandbox_id);
+        store::forget(store::Kind::Proxy, sandbox.meta.sandbox_id);
     }
     done
 }

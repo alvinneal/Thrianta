@@ -111,6 +111,13 @@ pub fn sandbox_listener(fd: OwnedFd, own: impl AsFd) -> io::Result<TcpListener> 
     }
 }
 
+/// Whether this is a Unix socket that waits for connections.
+pub fn is_unix_listener(fd: impl AsFd) -> bool {
+    matches!(sockopt::socket_domain(&fd), Ok(AddressFamily::UNIX))
+        && matches!(sockopt::socket_type(&fd), Ok(SocketType::STREAM))
+        && matches!(sockopt::socket_acceptconn(&fd), Ok(true))
+}
+
 /// Whether this is a Unix socket that keeps packets apart.
 pub fn is_packet_socket(fd: impl AsFd) -> bool {
     matches!(sockopt::socket_domain(&fd), Ok(AddressFamily::UNIX))

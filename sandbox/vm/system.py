@@ -449,6 +449,20 @@ allow_hosts = ["good.example:443", "good.example:80", "rebind.example:8443", "ow
         new = lambda: [e for e in events()[count:] if e["class"] == "net.egress"]
         check("and is still recorded", wait(new), log())
         wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
+    say = """import json, socket, sys
+for id in sys.stdin:
+    s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect("/run/thrianta/intent.sock")
+    s.sendall(json.dumps(dict(type="tool_call_start", tool_call_id=id.strip(), tool="Bash", args_summary="ls")).encode() + b"\\n")
+    print(s.recv(10), flush=True)
+"""
+    q = subprocess.Popen(["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-c", say], cwd=PROJECT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    for id in ("before", "after"):
+        q.stdin.write(id + "\n"); q.stdin.flush()
+        line = q.stdout.readline()
+        check(f"a tool call is recorded {id} a restart of the daemon", "ok" in line and any(e.get("tool_call_id") == id and e["source"] == "agent_reported" for e in events()), [line, log()])
+        root("systemctl", "restart", "thriantad")
+        wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
+    q.stdin.close(); q.wait(20)
     root("systemctl", "stop", "thriantad")
     out = again()
     check("without a daemon, nothing gets out", "200" not in out, out)

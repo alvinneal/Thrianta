@@ -12,6 +12,7 @@ mod argv;
 mod cgroup;
 mod create;
 mod disk;
+mod intent;
 mod keys;
 mod log;
 mod monitor;
@@ -31,12 +32,9 @@ use std::{
     ffi::OsString,
     fs::{self, DirBuilder, File, OpenOptions},
     io,
-    os::{
-        fd::OwnedFd,
-        unix::{
-            fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _},
-            net::UnixListener,
-        },
+    os::unix::{
+        fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _},
+        net::UnixListener,
     },
     path::Path,
     process::ExitCode,
@@ -45,10 +43,7 @@ use std::{
 };
 use thrianta_audit::{PublicKey, Signer};
 use thrianta_bpf::observe::{Observer, Start};
-use thrianta_common::{
-    event::{EventClass, Severity},
-    id::SandboxId,
-};
+use thrianta_common::event::{EventClass, Severity};
 use thrianta_policy::Engine;
 use thrianta_sys::stub::fork_stub;
 
@@ -98,7 +93,7 @@ pub fn audit_key() -> io::Result<PublicKey> {
 
 fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     let policy = Engine::new()?;
-    let mut proxies = store::restored();
+    let mut kept = store::restored();
     // Until the threads start, this process must stay single-threaded: umask
     // is shared by all threads, and the self test forks.
     thrianta_sys::umask(0o077); // DMN-02
@@ -146,10 +141,13 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     // Before `reconcile`, which starts threads: this changes the umask. Who
     // connects already now waits until `serve`.
     let listener = listen()?;
-    reconcile(&shared, &mut proxies)?;
+    reconcile(&shared, &mut kept)?;
     // Of sandboxes that are gone. Closing them ends their proxies.
-    for id in proxies.into_keys() {
-        store::forget(id);
+    for id in kept.proxies.into_keys() {
+        store::forget(store::Kind::Proxy, id);
+    }
+    for id in kept.intents.into_keys() {
+        store::forget(store::Kind::Intent, id);
     }
 
     let monitored = shared.clone();
@@ -222,10 +220,7 @@ fn prove_programs_run(slice: &Slice, observer: &Observer) -> Result<u64, Box<dyn
 
 /// DMN-03: takes over the sandboxes that are still running, and ends those it
 /// cannot vouch for.
-fn reconcile(
-    shared: &Arc<Shared>,
-    proxies: &mut HashMap<SandboxId, OwnedFd>,
-) -> Result<(), Box<dyn Error>> {
+fn reconcile(shared: &Arc<Shared>, restored: &mut store::Restored) -> Result<(), Box<dyn Error>> {
     let mut saved: HashMap<_, _> = shared
         .sandboxes
         .saved()?
@@ -253,11 +248,22 @@ fn reconcile(
                     kill: false.into(),
                     ending: false.into(),
                     proxy: Mutex::default(),
+                    intent: Mutex::default(),
                     disk: Mutex::new(disk),
                 });
                 shared.sandboxes.resume(sandbox.clone());
-                if let Some(socket) = proxies.remove(&id) {
+                if let Some(socket) = restored.proxies.remove(&id) {
                     proxy::follow(shared, &sandbox, socket)?;
+                }
+                let isolated = sandbox.meta.upper_mb.is_some();
+                if let Some(listener) = restored.intents.remove(&id) {
+                    intent::follow(shared, &sandbox, listener)?;
+                } else if isolated {
+                    let what =
+                        "daemon restarted; tool calls of the agent are not recorded any more";
+                    shared
+                        .log
+                        .daemon(Some(ids), EventClass::AuditGap, Severity::Low, what);
                 }
                 let what = "daemon restarted; events from before the restart may be missing";
                 shared

@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{self, Read as _, Write as _},
-    os::unix::fs::OpenOptionsExt as _,
+    os::unix::{fs::OpenOptionsExt as _, net::UnixListener},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -57,6 +57,8 @@ pub struct Sandbox {
     pub ending: AtomicBool,
     /// Set once it has a network (DMN-17).
     pub proxy: Mutex<Option<Arc<Link>>>,
+    /// Set once its hook can report tool calls (ADP-01).
+    pub intent: Mutex<Option<Arc<UnixListener>>>,
     /// Its limit and state now. Those in `meta` are from the start.
     pub disk: Mutex<Disk>,
 }
@@ -255,6 +257,7 @@ mod tests {
             kill: false.into(),
             ending: false.into(),
             proxy: Mutex::default(),
+            intent: Mutex::default(),
             disk: Mutex::new(Disk::new(Some(5))),
         })
     }

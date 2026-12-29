@@ -15,11 +15,14 @@ use std::{
     io::Write as _,
     os::{
         fd::{AsFd, AsRawFd as _, OwnedFd},
-        unix::ffi::OsStrExt as _,
+        unix::{ffi::OsStrExt as _, net::UnixListener},
     },
     path::{Component, Path, PathBuf},
 };
-use thrianta_common::grant::{AGENT_HOME, HostPath};
+use thrianta_common::{
+    grant::{AGENT_HOME, HostPath},
+    intent,
+};
 use thrianta_sys::mnt::{self, Attr, PLAIN, READ_ONLY};
 
 /// The program itself, for its role `init` (PKG-03).
@@ -103,8 +106,9 @@ pub struct View<'a> {
 }
 
 impl View<'_> {
-    /// Replaces the root of this mount namespace, for good.
-    pub fn enter(&self) -> Result<(), ViewError> {
+    /// Replaces the root of this mount namespace, for good. Returns the intent
+    /// socket (ADP-01), which is for the daemon.
+    pub fn enter(&self) -> Result<UnixListener, ViewError> {
         mnt::detach_from_others().during("leaving the host's mounts")?;
         // Opened first: later the host's paths are gone, or hidden.
         let secrets = Secrets::of(self.home, &[self.state]).during("looking for secrets")?;
@@ -139,13 +143,16 @@ impl View<'_> {
         root.file(Path::new(PROGRAM), b"")?;
         mnt::attach(program, root.at(Path::new(PROGRAM))?).during(PROGRAM)?;
 
+        let intent = root.listener(Path::new(intent::SOCKET))?;
+
         let copy = overlay(&project, Some((&upper, &work)), &empty, PLAIN);
         root.put(copy.during("/workspace")?, "workspace")?;
         self.binds(&root, &secrets, &empty)?;
 
         mnt::restrict(&root.0, READ_ONLY, false).during("the root")?;
         mnt::change_root(&root.0).during("changing the root")?;
-        rustix::process::chdir(c"/workspace").during("/workspace")
+        rustix::process::chdir(c"/workspace").during("/workspace")?;
+        Ok(intent)
     }
 
     fn system(&self, root: &Root) -> Result<(), ViewError> {
@@ -399,6 +406,15 @@ impl Root {
         std::fs::File::from(fd)
             .write_all(content)
             .during(path.display())
+    }
+
+    /// A Unix socket for the user of the sandbox.
+    fn listener(&self, path: &Path) -> Result<UnixListener, ViewError> {
+        let (dir, name) = self.parent(path)?;
+        let at = Path::new(&format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name);
+        let listener = UnixListener::bind(&at).during(path.display())?;
+        fs::chmod(&at, Mode::from_bits_truncate(0o600)).during(path.display())?;
+        Ok(listener)
     }
 
     fn symlink(&self, target: &str, path: &Path) -> Result<(), ViewError> {

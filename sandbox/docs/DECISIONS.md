@@ -1249,7 +1249,7 @@ reason in the log, so that the next time explains itself.
   the agent ever get one, reaches nothing.
 - `lsm/unix_stream_connect` is new: only there is it known whose socket it is. A Unix socket has to
   be made in the same sandbox. This does not depend on its name or on how it can be seen. When
-  phase 4 adds the daemon's intent socket, that needs an exception.
+  phase 4 adds the daemon's intent socket, that needs an exception. (It did not, see 2026-12-30.)
 - Sockets of the machine were out of reach before, too: directories are shown as overlays, where
   sockets lead nowhere, and the launcher shows no socket files.
 - `0.0.0.0` and `::` are refused as addresses to connect to, and allowed to bind to (D8).
@@ -1601,3 +1601,18 @@ threads. So the check has its own thread now.
 Tested: every kind of change, a chain computed anew without the key, another key, a removed checkpoint, one file,
 half a line. The test after a real sandbox (`aud03_to_05_the_log_is_signed`) and the one on complete systems need
 `make vm-test` and `make system-test`.
+
+## 2026-12-30 Tool calls in the log (ADP-01, ADP-02, ADP-05)
+- **The socket is made in the sandbox**, and its listener goes to the daemon, as with the proxy (LCH-15). So
+  BPF-10 needs no exception: the kernel still refuses every Unix socket that the sandbox did not make. A bind
+  mount of a socket of the daemon, as the specification had it, would have needed one.
+- **It is what the agent says**, `source = agent_reported`. Every program in the sandbox can write there, leave a
+  call out, or make one up. What it really did is what the kernel saw, and nothing said here changes that.
+- One thread and one connection at a time for each sandbox, 500 ms for each connection, 100 messages a second.
+  An agent that floods it delays its own reports only.
+- The hook gets an answer once the message is on its way to the disk. It must not wait long for it, or stop the
+  agent if none comes.
+- Names of tools may have 128 bytes instead of 64: those of MCP servers are often longer than 64.
+- systemd keeps the listener while the daemon restarts, as `intent-<sandbox_id>`. Without it (a daemon started by
+  hand) the log says that tool calls are not recorded any more.
+- Not built: cgroups for tool calls, the shim, and matching kernel events to calls (ADP-03, ADP-04).
