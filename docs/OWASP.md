@@ -1,10 +1,10 @@
 # How far are we with the OWASP list?
 
-Counted on 2026-12-28 against the guidelines of the
+Counted on 2026-12-30 against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
-The goal is 7 of the 10 risks. **Today it is 5 of 10: ASI01, ASI04, ASI05, ASI06 and
-ASI09**, by the rule proposed below and counted for the best case. ASI08 and 10 are next,
-each with one "yes" too few, then ASI02 with one "yes" too few and one "no".
+The goal is 7 of the 10 risks. **Today it is 6 of 10: ASI01, ASI04, ASI05, ASI06, ASI08
+and ASI09**, by the rule below and counted for the best case. ASI10 is next, with one "yes"
+too few, then ASI02 with one "yes" too few and one "no".
 
 This is our own judgement from reading the code and the documents, not an audit. OWASP
 gives no pass mark and certifies nobody.
@@ -15,7 +15,8 @@ The best case was counted: Linux, with all three parts, although they are not jo
 
 - **Hook**: `thrianta hook`, `watch` and `thrianta-textcheck` (this branch)
 - **Guard**: `agentsbom` and `agentguard` (the other repository, see `MERGE_PLAN.md`)
-- **Sandbox**: `origin/sandbox` at `b402769`. So far it has only run in test VMs
+- **Sandbox**: `origin/sandbox` at `c04e7f9`, and the commit gate from `feat/commit-gate` at
+  `97ea1d9`, which is still a draft pull request (#2). So far it has only run in test VMs
 
 **Agents that count: Claude Code and GitHub Copilot CLI**, the two that the hook supports
 (decided on 2026-12-28). With Codex, Gemini CLI, Cursor and all others the hook does
@@ -29,7 +30,7 @@ and in a Linux container, without a login and with a stand-in for the model.
 | no | nothing, or only planned |
 | – | meant for companies or for people who build agents; not counted |
 
-**Proposed rule: a risk is covered when at least two thirds of its guidelines are "yes"
+**Our rule: a risk is covered when at least two thirds of its guidelines are "yes"
 and none is "no".** A guideline may be left out only by a written decision with a reason.
 
 ## Result
@@ -43,10 +44,10 @@ and none is "no".** A guideline may be left out only by a written decision with 
 | **ASI05 Unexpected code execution** | 5 | 2 | 0 | 5 of 7: **covered** |
 | **ASI06 Memory and context poisoning** | 6 | 2 | 0 | 6 of 8: **covered** |
 | ASI07 Communication between agents | 0 | 1 | 8 | 6 of 9 |
-| ASI08 Cascading failures | 6 | 4 | 0 | 7 of 10 |
+| **ASI08 Cascading failures** | 7 | 3 | 0 | 7 of 10: **covered** |
 | **ASI09 Misplaced trust in the agent** | 6 | 3 | 0 | 6 of 9: **covered** |
 | ASI10 Rogue agents | 4 | 3 | 0 | 5 of 7 |
-| **Together** | **44** | **26** | **12** | |
+| **Together** | **45** | **25** | **12** | |
 
 On a Mac it is less: there is no sandbox for the agent there, so every "yes" marked with
 S below falls away.
@@ -154,7 +155,7 @@ S below falls away.
 | 2 | Isolation | yes, S | |
 | 3 | Short-lived rights, check each action | partly | checks yes, short-lived logins no |
 | 4 | Rules enforced outside of the agent | yes, S | in the kernel, from a file the agent cannot change |
-| 5 | A person checks results before they go on | partly | `diff` shows the changes; applying them after approval is not built |
+| 5 | A person checks results before they go on | yes, S | `commit` shows the changes and applies all or none, only after a yes at the terminal; git hooks, build files and possible secrets are asked about separately, and it is in the log (tested after real sandboxes on Fedora, Ubuntu and kernel 6.1). `run --no-isolate` works on the project itself |
 | 6 | Slow down or pause when something is odd | yes | the hook pauses after too many or the same actions, those of subagents included; the sandbox only when the disk fills up |
 | 7 | Limits on the damage | yes, S | memory, processor, processes and disk |
 | 8 | Notice slow changes in behaviour | yes | the dashboard compares the last 7 days with the time before (errors, risky and stopped actions), and says if you answered yes 20 times in a row; the limits are our guess, because our own log is too young to test them |
@@ -191,7 +192,7 @@ S below falls away.
 
 | Work | Completes | Whose |
 |---|---|---|
-| Changes are applied only after a yes | ASI08 | Alvin, phase 5 |
+| Changes are applied only after a yes: **done**, to be reviewed and merged | ASI08 | Alvin |
 | Signed log that has the tool calls, too | ASI10 | Alvin, phase 5, and a small part of phase 4 |
 | The agent never gets the real key: the only "no" of ASI02 | ASI02, for API keys | both |
 | Rights for each tool, in the kernel | nothing more for the count; ASI02, 1 | Alvin, needs a design |
@@ -201,6 +202,6 @@ The first four are described in [SANDBOX_NEEDS.md](SANDBOX_NEEDS.md).
 
 ## Which seven
 
-ASI01, 04, 05, 06 and 09 are covered. Any two of the first three pieces of work above make
-seven, and the third is a spare. ASI03 needs logins that expire, and ASI07 needs agents that
+ASI01, 04, 05, 06, 08 and 09 are covered. The signed log or the keys make seven, and the
+other one is a spare. ASI03 needs logins that expire, and ASI07 needs agents that
 support it, so neither is a good choice now.

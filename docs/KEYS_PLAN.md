@@ -122,7 +122,7 @@ Until the sandbox runs on a Mac:
 
 ASI02, 6 (logins that expire after use) goes from "no" to "partly" after step 4, and to
 "yes, S" after step 6 for people who use API keys. Only then does ASI02 have 6 of 8 "yes"
-and no "no", which is the proposed pass mark. For subscriptions it stays "partly", so we
+and no "no", which is the pass mark. For subscriptions it stays "partly", so we
 have to decide which case the count is about. ASI03, 1 and 3 also improve.
 
 ## Questions for Alvin
