@@ -14,7 +14,7 @@ pub mod gauge;
 mod paths;
 mod relay;
 mod state;
-mod tree;
+pub mod tree;
 mod view;
 
 pub use client::{Client, SOCKET};

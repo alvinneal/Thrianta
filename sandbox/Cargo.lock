@@ -1683,6 +1683,13 @@ dependencies = [
 [[package]]
 name = "thrianta-commit"
 version = "0.1.0"
+dependencies = [
+ "rustix",
+ "sha2",
+ "thrianta-common",
+ "thrianta-run",
+ "thrianta-sys",
+]
 
 [[package]]
 name = "thrianta-common"

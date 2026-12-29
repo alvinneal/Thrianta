@@ -1454,3 +1454,28 @@ A quarter of `MemTotal` in `/proc/meminfo`, which is what the kernel has of the 
 limit of a container or VM, and not what is free now. A machine with 16 GB installed has about 15 GiB
 there, as firmware and graphics keep the rest, so the test VMs get about 3.8 GiB together.
 What is free (`MemAvailable`) only makes the limit lower, if less than 3 GB would be left.
+
+## 2026-12-29 Phase 5, step 1: reading the changes (CMT-01 to CMT-05, E05)
+`thrianta-commit` reads what the agent left and refuses all of it if one part must not reach the
+project. It applies nothing yet, and no command uses it. It walks with the launcher's `tree`, which is
+public for that. Unlike `diff`, which lists as much as it can, it refuses what it cannot read.
+
+- **CMT-05 is stricter than the spec.** Resolving a target as text is not enough: with `d -> .`, the
+  target `d/../x` looks as if it were inside, and the kernel goes to `x` next to the project. So `..` is
+  allowed only at the beginning of a target, where the way has no symlinks.
+- **A deleted directory counts with everything in it**, also one that a file or an opaque directory
+  replaces. Otherwise one line could hide that a whole project is deleted, and CMT-06 to CMT-08 would
+  not see those files.
+- **Marks of overlayfs** other than the known ones refuse everything, such as `redirect` and `metacopy`,
+  after which a file is not what it seems.
+- **New permissions of an existing directory** are not a change. `diff` does not show them either.
+- Each file has the SHA-256 of what was checked. Applying (CMT-09) has to compare it.
+- One test does random work in a real overlay and compares the list with what differs. It needs the
+  right to mount and does nothing elsewhere, so it has to be run in the VMs as well.
+
+**Open, for the owner:** `max_files` is 500 by default, and everything counts, also what git ignores. One
+`npm install` in the project is far more, so nothing of that sandbox could be applied. Either the limit
+is higher, or directories like `node_modules` are left out of the changes and named in the summary.
+
+Seen on the way, not looked into: `lch08_what_killed_launchers_leave_is_removed` sometimes fails, without
+these changes too.
