@@ -84,6 +84,9 @@ impl<'a> From<&'a Ended> for Sandbox<'a> {
     }
 }
 
+/// Of the thread that checks. The usual size.
+const STACK: usize = 8 << 20;
+
 /// All changes, unless one of them must not reach any project (CMT-01 to CMT-05).
 pub fn list(s: &Sandbox<'_>) -> Result<Vec<Change>, Refused> {
     let grant = parse(s)?;
@@ -100,7 +103,21 @@ fn parse(s: &Sandbox<'_>) -> Result<TaskGrant, Refused> {
 
 /// Refuses what the grant does not allow, and everything if one file was
 /// changed in the project meanwhile.
+///
+/// Cedar refuses everything if it finds little room on the stack. The main thread
+/// of a static program seems to have next to none, so this needs its own.
 pub fn review(s: &Sandbox<'_>) -> Result<Review, Refused> {
+    let failed = |why: &str| Refused(vec![reason(b"", why.into())]);
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(STACK);
+        match thread.spawn_scoped(scope, || check(s)) {
+            Ok(t) => t.join().unwrap_or_else(|_| Err(failed("the check failed"))),
+            Err(e) => Err(failed(&format!("the check cannot start: {e}"))),
+        }
+    })
+}
+
+fn check(s: &Sandbox<'_>) -> Result<Review, Refused> {
     let failed = |why: String| Refused(vec![reason(b"", why)]);
     let mut grant = parse(s)?;
     let changes = list(s)?;

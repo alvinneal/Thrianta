@@ -1568,3 +1568,8 @@ new request, `ReportChanges`. What was reported, how many changes, and their SHA
 
 `tests/vm/src/copies.rs` has tests for all of it after real sandboxes (E05, E07, E25). **They have not run yet**:
 they need `make vm-test`. The daemon was compiled and unit-tested with a stand-in for `thrianta-bpf`.
+
+**The first run after real sandboxes failed**, on every system: "kernel and Cedar disagree about Read /". Cedar
+refuses everything if it finds less than about 100 KB of stack, and the main thread of the program as it ships
+(static, musl) seems to have that little. `commit` was the first to ask Cedar there; the daemon does it in
+threads. So the check has its own thread now.

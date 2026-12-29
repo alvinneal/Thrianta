@@ -305,3 +305,16 @@ fn warnings_are_escaped() {
         "{hook:?}"
     );
 }
+
+/// The main thread of the program as it ships looks like this to Cedar.
+#[test]
+fn the_check_does_not_need_the_stack_of_its_caller() {
+    let t = Temp::new();
+    t.put("upper/a", "x");
+    let small = std::thread::Builder::new().stack_size(90 << 10);
+    let result = std::thread::scope(|scope| {
+        let thread = small.spawn_scoped(scope, || t.with(&format!("{GRANT}{WRITE}"), None).is_ok());
+        thread.unwrap().join().unwrap()
+    });
+    assert!(result);
+}
