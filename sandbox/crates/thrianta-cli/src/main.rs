@@ -19,7 +19,7 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox resume ID [--upper-mb N]
        thrianta-sandbox diff [ID]
        thrianta-sandbox commit ID
-       thrianta-sandbox discard ID
+       thrianta-sandbox discard [--yes] ID
 
   doctor        Check whether this machine can run the sandbox. Run it as your
                 normal user. It needs no privileges and changes no settings; it
@@ -53,7 +53,9 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
                 something, about possible secrets, and about the grant. Needs a
                 terminal, as only a person can say yes. Applies everything or
                 nothing, and refuses if you changed one of the files meanwhile.
-  discard       Remove a sandbox that has ended, with all its changes.
+                Needs the running daemon, which writes it into its log.
+  discard       Remove a sandbox that has ended, with all its changes. Asks
+                first, unless --yes is given.
 
 The roles daemon, proxy and init are started by systemd and by `run`.
 
@@ -91,7 +93,7 @@ fn main() -> ExitCode {
             Some(args) => return sandbox::run(&args),
             None => return usage(),
         },
-        ["ls"] => sandbox::list(),
+        ["ls"] => sandbox::running(),
         ["events", id] => sandbox::events(id),
         ["kill", id] => sandbox::kill(id),
         ["resume", id] => sandbox::resume(id, None),
@@ -99,7 +101,8 @@ fn main() -> ExitCode {
         ["diff"] => sandbox::diff(None),
         ["diff", id] => sandbox::diff(Some(id)),
         ["commit", id] => sandbox::commit(id),
-        ["discard", id] => sandbox::discard(id),
+        ["discard", id] => sandbox::discard(id, false),
+        ["discard", "--yes", id] => sandbox::discard(id, true),
         ["--help" | "-h" | "help"] => {
             print(USAGE);
             return ExitCode::SUCCESS;

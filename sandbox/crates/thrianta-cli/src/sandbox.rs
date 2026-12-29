@@ -2,10 +2,14 @@
 
 use crate::print;
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, process::ExitCode};
-use thrianta_commit::{Refused, Sandbox, Terminal, apply, confirm, review};
+use thrianta_commit::{
+    Ask as _, Change, Refused, Sandbox, Terminal, apply, changeset, confirm, list, review,
+};
 use thrianta_common::{
+    changes::Outcome,
     escape::{ascii_json, escape, escape_str},
     grant::MAX_UPPER_MB,
+    id::SandboxId,
     ipc::{Request, Response},
 };
 use thrianta_run::{Client, Snapshot, Task, What, read_grant, run_observed};
@@ -78,7 +82,7 @@ fn ask(r: &Request) -> Result<Response, String> {
         .map_err(|e| e.to_string())
 }
 
-pub fn list() -> Result<ExitCode, String> {
+pub fn running() -> Result<ExitCode, String> {
     let Response::Sandboxes { sandboxes } = ask(&Request::ListSandboxes {})? else {
         return Err("unexpected answer from the daemon".into());
     };
@@ -210,12 +214,39 @@ pub fn diff(id: Option<&str>) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// CMT-11: tells the daemon for its log.
+fn report(
+    sandbox_id: SandboxId,
+    outcome: Outcome,
+    changes: Option<&[Change]>,
+) -> Result<(), String> {
+    let request = Request::ReportChanges {
+        sandbox_id,
+        outcome,
+        count: changes.map_or(0, |c| u32::try_from(c.len()).unwrap_or(u32::MAX)),
+        changeset: changes.map(changeset),
+    };
+    match ask(&request)? {
+        Response::Done {} => Ok(()),
+        _ => Err("unexpected answer from the daemon".into()),
+    }
+}
+
+/// For what has happened already, so that it can only be said.
+fn report_after(id: SandboxId, outcome: Outcome, changes: Option<&[Change]>) {
+    if let Err(e) = report(id, outcome, changes) {
+        eprintln!("thrianta-sandbox: NOT in the audit log: {}", escape_str(&e));
+    }
+}
+
 /// CMT-10. All of it or nothing.
 pub fn commit(id: &str) -> Result<ExitCode, String> {
     let id = id.parse().map_err(|_| "that is not a sandbox id")?;
     let mut terminal = Terminal::open()
         .map_err(|e| format!("only a person at a terminal can say yes to this: {e}"))?;
     let ended = thrianta_run::ended(id).map_err(|e| e.to_string())?;
+    // Before the user reads and answers for nothing.
+    ask(&Request::Health {}).map_err(|e| format!("nothing is applied without a log: {e}"))?;
     let sandbox = Sandbox::from(&ended);
     let review = match review(&sandbox) {
         Ok(r) => r,
@@ -226,23 +257,34 @@ pub fn commit(id: &str) -> Result<ExitCode, String> {
                  The changes are still in {}",
                 ended.upper.display()
             );
+            report_after(id, Outcome::Refused, list(&sandbox).ok().as_deref());
             return Ok(ExitCode::FAILURE);
         }
     };
-    if review.changes.is_empty() {
+    let changes = &review.changes;
+    if changes.is_empty() {
         eprintln!("thrianta-sandbox: no changes");
         return Ok(ExitCode::SUCCESS);
     }
     let yes = confirm(&review, &ended.path, &ended.upper, &mut terminal);
     if !yes.map_err(|e| e.to_string())? {
         eprintln!("thrianta-sandbox: nothing was applied");
+        report_after(id, Outcome::Declined, Some(changes));
         return Ok(ExitCode::FAILURE);
     }
+    report(id, Outcome::Approved, Some(changes))
+        .map_err(|e| format!("nothing was applied, as it cannot be logged: {e}"))?;
     // Ctrl-C does nothing from here on, or half of it could be applied.
-    let _held = thrianta_run::signals().map_err(|e| e.to_string())?;
-    match apply(&sandbox, &review.changes) {
+    let held = thrianta_run::signals();
+    let _held = held.map_err(|e| format!("nothing was applied: {e}"))?;
+    match apply(&sandbox, changes) {
         Ok(stage) => {
-            print(&format!("applied {} changes\n", review.changes.len()));
+            print(&format!(
+                "applied {} changes, sha256 {}\n",
+                changes.len(),
+                changeset(changes)
+            ));
+            report_after(id, Outcome::Applied, Some(changes));
             if let Some(stage) = stage {
                 eprintln!("thrianta-sandbox: this can be deleted: {}", stage.display());
             }
@@ -254,25 +296,52 @@ pub fn commit(id: &str) -> Result<ExitCode, String> {
         }
         Err(failed) => {
             eprintln!("thrianta-sandbox: failed:\n{}", failed.why);
-            if failed.left.is_empty() {
+            let outcome = if failed.left.is_empty() {
                 eprintln!("Nothing was applied. The project is as it was.");
+                Outcome::Undone
             } else {
                 eprintln!(
                     "NOT everything could be put back:\n{}",
                     Refused(failed.left)
                 );
-            }
+                Outcome::Broken
+            };
             if let Some(old) = failed.old {
                 eprintln!("The old files are in {}", old.display());
             }
+            report_after(id, outcome, Some(changes));
             Ok(ExitCode::FAILURE)
         }
     }
 }
 
-pub fn discard(id: &str) -> Result<ExitCode, String> {
+/// CMT-11. `sure` is for scripts: unlike with `commit`, nothing reaches the
+/// project.
+pub fn discard(id: &str, sure: bool) -> Result<ExitCode, String> {
     let id = id.parse().map_err(|_| "that is not a sandbox id")?;
+    // Its lock is free again after this, for the removal. What cannot be listed
+    // can be removed as well.
+    let changes = match thrianta_run::ended(id) {
+        Ok(ended) => list(&Sandbox::from(&ended)).ok(),
+        Err(_) => None,
+    };
+    if !sure {
+        let mut terminal =
+            Terminal::open().map_err(|e| format!("no terminal to ask at, see --yes: {e}"))?;
+        let what = changes
+            .as_ref()
+            .map_or("all changes".into(), |c| format!("{} changes", c.len()));
+        let question = format!(
+            "Delete {what} of this sandbox? They are in no other place unless you applied \
+             them. Type yes, or press Enter to keep them: "
+        );
+        if !terminal.yes(&question).map_err(|e| e.to_string())? {
+            eprintln!("thrianta-sandbox: nothing was deleted");
+            return Ok(ExitCode::FAILURE);
+        }
+    }
     thrianta_run::discard(id).map_err(|e| e.to_string())?;
+    report_after(id, Outcome::Discarded, changes.as_deref());
     Ok(ExitCode::SUCCESS)
 }
 

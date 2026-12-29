@@ -18,7 +18,10 @@ use std::{
     os::{fd::OwnedFd, unix::ffi::OsStrExt as _},
     path::{Path, PathBuf},
 };
-use thrianta_common::escape::{DEFAULT_MAX, escape};
+use thrianta_common::{
+    changes::Changeset,
+    escape::{DEFAULT_MAX, escape},
+};
 use thrianta_run::tree::{self, Entry};
 use thrianta_sys as sys;
 
@@ -508,6 +511,42 @@ fn overlay_marks(file: impl std::os::fd::AsFd) -> Result<bool, Stop> {
         }
     }
     Ok(opaque)
+}
+
+/// CMT-11: the same for the same changes, in whatever order they were found.
+#[must_use]
+pub fn changeset(changes: &[Change]) -> Changeset {
+    let mut all: Vec<_> = changes.iter().collect();
+    all.sort_unstable_by_key(|c| &c.path);
+    let mut hash = Sha256::new();
+    // Each part has a fixed length or says how long it is, so that no two lists
+    // look the same.
+    let mut bytes = |b: &[u8]| {
+        hash.update(u64::try_from(b.len()).unwrap_or(u64::MAX).to_le_bytes());
+        hash.update(b);
+    };
+    for c in all {
+        bytes(&c.path);
+        bytes(&[u8::from(c.was.is_some())]);
+        match &c.kind {
+            Kind::File { size, mode, sha256 } => {
+                bytes(b"file");
+                bytes(&size.to_le_bytes());
+                bytes(&mode.to_le_bytes());
+                bytes(sha256);
+            }
+            Kind::Directory { mode } => {
+                bytes(b"directory");
+                bytes(&mode.to_le_bytes());
+            }
+            Kind::Symlink { target } => {
+                bytes(b"link");
+                bytes(target);
+            }
+            Kind::Deleted => bytes(b"deleted"),
+        }
+    }
+    Changeset(hash.finalize().into())
 }
 
 #[cfg(test)]

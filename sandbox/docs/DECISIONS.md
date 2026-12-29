@@ -1545,3 +1545,26 @@ back, and the user's last edit stays. While undoing, a file that somebody change
 Tested with 300 random rounds in a real overlay: the project becomes what the agent saw, and is as before if
 the last step is impossible. Not yet tried after a real sandbox (`tests/vm`), and not yet in the audit log
 (CMT-11).
+
+## 2026-12-29 Phase 5, step 5: commits and discards in the audit log (CMT-11)
+The daemon forgets a sandbox when it ends, and changes are applied after that. So the launcher reports with a
+new request, `ReportChanges`. What was reported, how many changes, and their SHA-256 go into the log.
+
+- **No commit without a record of it**: the yes is written to the disk (`ask.resolved`) before the first file
+  changes. If that fails, nothing is applied. What came of it follows as `commit.applied` or
+  `commit.rejected`. An approval without a result after it means that the launcher was killed.
+- **It is the word of the user's launcher.** The log says "reported by uid N", with the uid from the kernel.
+  A program that runs as the user, outside of any sandbox, can report something wrong, as it can change the
+  project itself. An agent in a sandbox cannot (DMN-07).
+- The daemon cannot check that a sandbox that has ended was this user's. Ids are random and only shown to
+  their user. For one that still runs, it does check. The task id of these records is zero.
+- `discard` asks first, or takes `--yes`, for scripts. It works without the daemon and then says that it is
+  not in the log: the user can delete the directory anyway.
+- The hash is over path, kind, content, permission bits and whether something was there before, sorted by
+  path. `commit` prints it.
+
+- On ext4 there is no copy of the project, so times tell what the user changed. An attempt that failed and
+  was undone changes those too, and the next `commit` of that sandbox can be refused because of it.
+
+`tests/vm/src/copies.rs` has tests for all of it after real sandboxes (E05, E07, E25). **They have not run yet**:
+they need `make vm-test`. The daemon was compiled and unit-tested with a stand-in for `thrianta-bpf`.

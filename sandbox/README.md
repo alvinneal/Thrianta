@@ -35,13 +35,14 @@ of the group `thrianta`.
     thrianta-sandbox resume ID           # after a pause because of disk space
     thrianta-sandbox diff                # sandboxes that left changes
     thrianta-sandbox diff ID             # what the agent changed
-    thrianta-sandbox discard ID          # delete that
+    thrianta-sandbox commit ID           # apply that to the project, after asking
+    thrianta-sandbox discard ID          # delete that, after asking
 
 The agent sees a copy of the project as `/workspace`, and the project itself
 stays as it is. Its changes are in `~/.local/state/thrianta/sandboxes/ID/upper`.
-Applying them for you comes in a later phase; until then, copy what you want from
-there. `diff` marks with a `!` what can make your machine run something: git hooks
-and settings, CI, build files. Read those before you copy them. The copy is instant and takes no space on btrfs and xfs. ext4 cannot do
+`commit` shows them and applies all of them or none. It asks separately about what
+can make your machine run something (git hooks and settings, CI, build files; `diff`
+marks them with a `!`) and about possible secrets. The copy is instant and takes no space on btrfs and xfs. ext4 cannot do
 that, so there the agent sees the project itself, read-only, and you should not
 change it in the meantime.
 
@@ -260,7 +261,7 @@ because the daemon runs it as root. `packaging/install.sh` does that, and
 | `crates/thrianta-common` | events, TaskGrant, IPC messages, display escaping | in use |
 | `crates/thrianta-sys` | system calls; the only crate that may use `unsafe` | grows per phase |
 | `crates/thrianta-bpf` | BPF programs and loader | decide about files, programs, connections and mounts, and record |
-| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `diff`, `discard` |
+| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `diff`, `commit`, `discard` |
 | `crates/thriantad` | the privileged daemon | puts the rules in force, records |
 | `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal, project copy |
 | `crates/thrianta-audit` | hash-chained log | unsigned (signatures: phase 5) |

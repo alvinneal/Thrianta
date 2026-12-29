@@ -15,5 +15,5 @@ mod secrets;
 
 pub use apply::{Failed, apply};
 pub use ask::{Ask, Terminal, confirm};
-pub use read::{Change, Kind, Limits, Reason, Refused, read};
-pub use review::{Review, Sandbox, Topic, Warning, review};
+pub use read::{Change, Kind, Limits, Reason, Refused, changeset, read};
+pub use review::{Review, Sandbox, Topic, Warning, list, review};

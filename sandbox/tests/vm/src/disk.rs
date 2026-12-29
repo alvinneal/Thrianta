@@ -163,7 +163,7 @@ fn df(what: &str) -> u64 {
 /// The user's way to remove it, whatever the agent built.
 fn discard() {
     let id = Path::new(&states()[0]).file_name().unwrap().to_owned();
-    let o = command(&["discard"]).arg(id).output().unwrap();
+    let o = command(&["discard", "--yes"]).arg(id).output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
 }
 

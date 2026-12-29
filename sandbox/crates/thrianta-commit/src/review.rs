@@ -84,16 +84,26 @@ impl<'a> From<&'a Ended> for Sandbox<'a> {
     }
 }
 
-/// Refuses what the grant does not allow, and everything if one file was
-/// changed in the project meanwhile.
-pub fn review(s: &Sandbox<'_>) -> Result<Review, Refused> {
-    let failed = |why: String| Refused(vec![reason(b"", why)]);
-    let mut grant = TaskGrant::parse(s.grant).map_err(|e| failed(format!("the grant: {e}")))?;
+/// All changes, unless one of them must not reach any project (CMT-01 to CMT-05).
+pub fn list(s: &Sandbox<'_>) -> Result<Vec<Change>, Refused> {
+    let grant = parse(s)?;
     let limits = Limits {
         max_files: grant.commit.max_files,
         max_bytes: grant.commit.max_bytes,
     };
-    let changes = read(s.upper, s.lower, limits)?;
+    read(s.upper, s.lower, limits)
+}
+
+fn parse(s: &Sandbox<'_>) -> Result<TaskGrant, Refused> {
+    TaskGrant::parse(s.grant).map_err(|e| Refused(vec![reason(b"", format!("the grant: {e}"))]))
+}
+
+/// Refuses what the grant does not allow, and everything if one file was
+/// changed in the project meanwhile.
+pub fn review(s: &Sandbox<'_>) -> Result<Review, Refused> {
+    let failed = |why: String| Refused(vec![reason(b"", why)]);
+    let mut grant = parse(s)?;
+    let changes = list(s)?;
 
     let mut everything = false;
     for dir in hook_directories(s) {
@@ -147,7 +157,7 @@ pub fn review(s: &Sandbox<'_>) -> Result<Review, Refused> {
             Ok((Some(why), _)) => refused.push(reason(&c.path, why.into())),
             Err(e) => refused.push(reason(&c.path, format!("cannot be compared: {e}"))),
         }
-        match find_secrets(s, c, limits.max_bytes) {
+        match find_secrets(s, c, grant.commit.max_bytes) {
             Ok(found) => found.into_iter().for_each(|why| warn(Topic::Secret, why)),
             Err(e) => refused.push(reason(&c.path, format!("cannot be read: {e}"))),
         }

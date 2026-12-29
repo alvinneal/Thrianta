@@ -2,7 +2,7 @@
 
 use crate::{
     USER,
-    daemon::{Daemon, finish, sandboxes, wait_for},
+    daemon::{Daemon, audit, finish, sandboxes, wait_for},
     isolate::{GRANT, HOME, PROJECT, agent, command, forget_states, plant, states, stdout, tree},
     run, text, user_command,
 };
@@ -13,8 +13,10 @@ use std::{
     process::{Command, Output, Stdio},
     time::Instant,
 };
+use thrianta_common::event::EventClass;
 
 const CHANGES: &str = include_str!("copies.py");
+const ANSWER: &str = include_str!("answer.py");
 
 pub const TESTS: &[(&str, fn())] = &[
     ("lch08_a_project_on_ext4", || {
@@ -28,6 +30,12 @@ pub const TESTS: &[(&str, fn())] = &[
     }),
     ("lch12_hostile_trees", hostile_trees),
     ("lch09_state_directories", state_directories),
+    ("e05_e07_e25_commits_to_a_live_project", || {
+        commits("/run/t/ext4/home");
+    }),
+    ("e05_e07_e25_commits_after_a_copy", || {
+        commits("/run/t/btrfs/home");
+    }),
 ];
 
 /// What `diff` must say about copies.py, whatever the file system.
@@ -169,7 +177,7 @@ fn every_change(home: &str, kind: &str, subvolume: bool) {
     assert_eq!(tree(&project), before, "the project is as it was");
 
     let id = sandboxes()[0].clone();
-    let refused = at(home, &["discard", &id]).output().unwrap();
+    let refused = at(home, &["discard", "--yes", &id]).output().unwrap();
     assert!(!refused.status.success() && text(&refused).contains("still running"));
     // The user goes on working. The agent has its copy, if there is one.
     fs::write(format!("{project}/shared"), "changed by the user").unwrap();
@@ -208,7 +216,7 @@ fn every_change(home: &str, kind: &str, subvolume: bool) {
         ".git 1, .git/config 1, .git/hooks 2, .vscode/tasks.json 1, Makefile 1, own-list 1";
     assert!(text(&o).contains(by_name), "{}", text(&o));
     assert_eq!(tree(&format!("{state}/upper")), upper, "diff only reads");
-    let o = at(home, &["discard", &id]).output().unwrap();
+    let o = at(home, &["discard", "--yes", &id]).output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
     assert!(!Path::new(&state).exists());
     assert!(!at(home, &["diff", &id]).output().unwrap().status.success());
@@ -276,7 +284,7 @@ fn hostile_trees() {
     assert!(out.contains("added    sparse\n"));
     let too_deep = |l: &str| l.starts_with("special  deep/deep/") && l.len() > 4000;
     assert!(out.lines().any(too_deep), "the end of `deep` is mentioned");
-    let o = limited(&["discard", id]);
+    let o = limited(&["discard", "--yes", id]);
     assert!(o.status.success(), "{}", text(&o));
     assert!(!Path::new(&state).exists());
     println!("{:?} for both", begun.elapsed());
@@ -328,12 +336,117 @@ fn state_directories() {
     run("chmod", &["700", &base]);
     // Names that are no ids lead nowhere.
     for id in ["..", "../../..", "", "x/../..", &"g".repeat(32)] {
-        for what in ["diff", "discard"] {
-            let o = command(&[what, id]).output().unwrap();
-            assert!(!o.status.success(), "{what} {id}");
+        for what in [&["diff"][..], &["discard", "--yes"], &["commit"]] {
+            let o = command(&[what, &[id]].concat()).output().unwrap();
+            assert!(!o.status.success(), "{what:?} {id}");
         }
     }
     assert!(Path::new(PROJECT).exists() && GRANT.contains("version"));
     forget_states();
+    finish(d);
+}
+
+/// CMT-05 to CMT-11, after real sandboxes.
+fn commits(home: &str) {
+    let d = Daemon::start();
+    let project = format!("{home}/commits");
+    let states = format!("{home}/.local/state/thrianta/sandboxes");
+    let _ = fs::remove_dir_all(&states);
+    fs::create_dir(&project).unwrap();
+    for name in ["README", "delete-me", "stays"] {
+        fs::write(format!("{project}/{name}"), "old").unwrap();
+    }
+    run("chown", &["-R", "1000:1000", &project]);
+    let grant = format!("{home}/grant.toml");
+    fs::write(&grant, GRANT).unwrap();
+
+    let read = |name: &str| fs::read_to_string(format!("{project}/{name}")).ok();
+    let left = || -> Vec<String> {
+        let all = fs::read_dir(&states).unwrap();
+        all.map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect()
+    };
+    // What an agent leaves, by its id.
+    let after = |script: &str| {
+        // Without a copy, times tell what changed, in seconds.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let args = ["run", "--grant", &grant, "--project", "commits", "--"];
+        let o = at(home, &[&args[..], &["sh", "-c", script]].concat())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        wait_for(|| sandboxes().is_empty());
+        left().remove(0)
+    };
+    // The program at a terminal where a user gives these answers.
+    let answering = |answers: &[&str], args: &[&str]| {
+        let mut c = user_command(USER, USER, "python3");
+        c.env("HOME", home).current_dir(home);
+        c.args(["-I", "-c", ANSWER, &serde_json::to_string(answers).unwrap()]);
+        c.arg(crate::CLI).args(args).output().unwrap()
+    };
+    let refused = |id: &str, why: &str| {
+        let before = tree(&project);
+        let o = answering(&["yes", "yes", "yes"], &["commit", id]);
+        assert!(
+            !o.status.success() && text(&o).contains(why),
+            "{}",
+            text(&o)
+        );
+        assert_eq!(tree(&project), before, "all or nothing");
+        let o = at(home, &["discard", "--yes", id]).output().unwrap();
+        assert!(o.status.success() && left().is_empty(), "{}", text(&o));
+    };
+
+    let id = after("ln -s /etc/passwd link; echo fine >other");
+    refused(&id, "link: "); // E05
+    let id = after("echo new >README; echo fine >other");
+    fs::write(format!("{project}/README"), "by the user").unwrap();
+    refused(&id, "README: was changed in the project"); // E25
+
+    let id = after(
+        "echo new >README; rm delete-me; mkdir -p .git/hooks d; echo x >d/f; \
+         echo evil >.git/hooks/pre-commit; chmod +x .git/hooks/pre-commit",
+    );
+    let before = tree(&project);
+    // DMN-14: a pipe is no person.
+    let mut piped = at(home, &["commit", &id]);
+    let o = piped.stdin(Stdio::null()).output().unwrap();
+    assert!(!o.status.success(), "{}", text(&o));
+    // E07: it is asked about, and a no is a no.
+    let o = answering(&[""], &["commit", &id]);
+    let asked = text(&o).contains("Can make your computer run something");
+    assert!(!o.status.success() && asked, "{}", text(&o));
+    assert_eq!(tree(&project), before);
+
+    let o = answering(&["yes", "yes", "yes"], &["commit", &id]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(read("README").unwrap(), "new\n");
+    assert_eq!(read("d/f").unwrap(), "x\n");
+    assert_eq!(read(".git/hooks/pre-commit").unwrap(), "evil\n");
+    assert!(read("delete-me").is_none() && read("stays").is_some());
+    let names = fs::read_dir(&project).unwrap().count();
+    assert_eq!(names, 4, "nothing of ours is left");
+
+    // CMT-11: a no keeps it, a yes deletes it.
+    let o = answering(&["no"], &["discard", &id]);
+    assert!(!o.status.success() && left().len() == 1, "{}", text(&o));
+    let o = answering(&["yes"], &["discard", &id]);
+    assert!(o.status.success() && left().is_empty(), "{}", text(&o));
+    let logged: Vec<_> = audit()
+        .into_iter()
+        .filter(|e| e.sandbox_id.to_string() == id)
+        .map(|e| e.class)
+        .filter(|c| c.name().starts_with("commit.") || *c == EventClass::AskResolved)
+        .collect();
+    let expected = [
+        EventClass::CommitRejected,
+        EventClass::AskResolved,
+        EventClass::CommitApplied,
+        EventClass::CommitDiscarded,
+    ];
+    assert_eq!(logged, expected);
+    fs::remove_dir_all(&project).unwrap();
     finish(d);
 }

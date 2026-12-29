@@ -2,6 +2,7 @@
 //! peer checks and per-connection limits (IPC-04) belong to the daemon.
 
 use crate::{
+    changes::{Changeset, Outcome},
     event::{Event, EventClass},
     grant::SandboxPath,
     id::{AskId, SandboxId},
@@ -115,6 +116,16 @@ pub enum Request {
         sandbox_id: SandboxId,
         /// A new limit.
         upper_mb: Option<u32>,
+    },
+    /// CMT-11, from the launcher, after the sandbox has ended. The daemon does
+    /// not know the sandbox any more; its id is only known to its user.
+    ReportChanges {
+        sandbox_id: SandboxId,
+        outcome: Outcome,
+        /// How many there are.
+        count: u32,
+        /// Nothing if they could not be listed.
+        changeset: Option<Changeset>,
     },
     ListAsks {},
     ResolveAsk {
@@ -351,6 +362,12 @@ mod tests {
             Request::Subscribe {
                 sandbox_id: id,
                 classes: vec![EventClass::ProcExec],
+            },
+            Request::ReportChanges {
+                sandbox_id: id,
+                outcome: Outcome::Approved,
+                count: 3,
+                changeset: Some(Changeset([0xab; 32])),
             },
         ] {
             assert_eq!(decode::<Request>(&encode(9, &m).unwrap()).unwrap(), (9, m));

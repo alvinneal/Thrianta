@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
 pub mod bytes;
+pub mod changes;
 pub mod escape;
 pub mod event;
 pub mod grant;

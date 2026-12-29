@@ -19,8 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 use thrianta_common::{
+    changes,
     escape::escape_str,
-    id::SandboxId,
+    id::{SandboxId, TaskId},
     ipc::{self, IpcError, PeerError, Request, Response, SandboxInfo},
 };
 use thrianta_sys::{fdstream::FdStream, pidfd::PidFd};
@@ -372,6 +373,25 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
             Some(s) => disk::resume(shared, &s, *upper_mb),
             None => error(PeerError::NotFound),
         },
+        Request::ReportChanges {
+            sandbox_id,
+            outcome,
+            count,
+            changeset,
+        } => {
+            // If it still runs, only its user may say something about it.
+            let live = shared.sandboxes.get(*sandbox_id, 0);
+            if live.is_some_and(|s| peer.uid != 0 && s.meta.uid != peer.uid) {
+                return error(PeerError::NotFound);
+            }
+            let (class, severity) = outcome.event();
+            let task = TaskId::from_random_bytes([0; 16]);
+            let detail = changes::detail(peer.uid, *outcome, *count, *changeset);
+            // It is on the disk when this returns.
+            let of = Some((*sandbox_id, task));
+            shared.log.daemon(of, class, severity, &detail);
+            Response::Done {}
+        }
         Request::ListAsks {} => Response::Asks { asks: vec![] },
         Request::ResolveAsk { .. } => error(PeerError::NotFound),
         // Phase 3. Must not look as if it had been applied.

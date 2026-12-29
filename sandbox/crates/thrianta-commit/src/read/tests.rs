@@ -568,3 +568,41 @@ fn a_file_of_another_size_than_stated_is_refused() {
     assert!(read(5).is_err());
     assert_eq!(read(4).unwrap(), <[u8; 32]>::from(Sha256::digest(b"1234")));
 }
+
+#[test]
+fn cmt11_the_hash_is_about_the_changes_and_not_their_order() {
+    let change = |path: &str, kind: Kind, was| Change {
+        path: path.into(),
+        kind,
+        was,
+    };
+    let file = |size, mode, first| {
+        let mut sha256 = [0; 32];
+        sha256[0] = first;
+        Kind::File { size, mode, sha256 }
+    };
+    let link = |to: &str| Kind::Symlink { target: to.into() };
+    let old = Some(FileType::RegularFile);
+    let a = change("a", file(1, 0o644, 1), None);
+    let b = change("b", Kind::Deleted, old);
+    let both = changeset(&[a.clone(), b.clone()]);
+    assert_eq!(both, changeset(&[b.clone(), a.clone()]));
+    let mut seen = vec![both, changeset(&[]), changeset(&[b])];
+    for other in [
+        a,
+        change("a2", file(1, 0o644, 1), None),
+        change("a", file(2, 0o644, 1), None),
+        change("a", file(1, 0o755, 1), None),
+        change("a", file(1, 0o644, 2), None),
+        change("a", file(1, 0o644, 1), old),
+        change("a", Kind::Directory { mode: 0o755 }, None),
+        change("a", Kind::Directory { mode: 0o700 }, None),
+        change("a", link("x"), None),
+        change("a", link("y"), None),
+        change("ax", link(""), None),
+    ] {
+        let hash = changeset(std::slice::from_ref(&other));
+        assert!(!seen.contains(&hash), "{other:?}");
+        seen.push(hash);
+    }
+}
