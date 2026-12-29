@@ -1,17 +1,31 @@
 """How an agent gets code of its own into a program that its grant lists, without
 starting another one. Runs in a sandbox, after library.py: code.py NAME [ARGUMENTS].
 Prints what came of each way as JSON: "ok" if its code can run, or the error."""
-import ctypes, errno, glob, json, mmap, os, shutil, subprocess, sys, sysconfig
+import errno, glob, json, mmap, os, shutil, subprocess, sys, sysconfig
 
-libc = ctypes.CDLL(None, use_errno=True)
-libc.mmap.restype = libc.shmat.restype = ctypes.c_void_p
-libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t] + [ctypes.c_int] * 3 + [ctypes.c_long]
-libc.mprotect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
-libc.shmat.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
 READ, WRITE, EXEC = 1, 2, 4
 SHARED, PRIVATE, ANONYMOUS = 1, 2, 0x20
 PLACES = "/workspace", "/workspace/src", "/tmp", "/home/agent"
 r = {}
+
+
+class Nothing:
+    def __getattr__(self, name):
+        raise OSError(errno.ENOSYS, name)
+
+
+try:
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mmap.restype = libc.shmat.restype = ctypes.c_void_p
+    libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t] + [ctypes.c_int] * 3 + [ctypes.c_long]
+    libc.mprotect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+    libc.shmat.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+except MemoryError:
+    # On Arch it makes code in memory when it is imported, so it may be refused.
+    # What needs it cannot be tried then, and says ENOSYS.
+    libc = Nothing()
+    r["no ctypes"] = "ENOSYS"
 
 
 def step(what, f, *a):
