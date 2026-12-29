@@ -209,10 +209,10 @@ def isolated():
     check("the agent reaches its own servers", len(got["own"]) == 20 and set(got["own"].values()) == {"own"}, got["own"])
     check("and no others", list(got["other"].values()) == ["ECONNREFUSED"] * 2 + ["TimeoutError", "ECONNREFUSED"] + ["EPERM"] * 8, got["other"])
     for other in set(os.listdir(state)) - set(kept):
-        sh("thrianta-sandbox", "discard", other)
+        sh("thrianta-sandbox", "discard", "--yes", other)
     code, out = sh("thrianta-sandbox", "diff", kept[0])
     check("diff lists the changes", code == 0 and {"added    new/dir/f", "changed  README", "deleted  delete-me"} <= set(out.splitlines()), out)
-    code, out = sh("thrianta-sandbox", "discard", kept[0])
+    code, out = sh("thrianta-sandbox", "discard", "--yes", kept[0])
     check("discard removes them", code == 0 and os.listdir(state) == [], out)
 
     code, out = run("python3", "-I", "-c", """
