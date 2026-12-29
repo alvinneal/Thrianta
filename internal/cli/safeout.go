@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 	"io"
+	"reflect"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -19,6 +21,34 @@ import (
 type safeWriter struct {
 	w       io.Writer
 	pending []byte
+}
+
+var lineBreaks = strings.NewReplacer("\n", `\n`, "\t", `\t`, "\r", `\r`)
+
+// singleLines makes line breaks and tabs visible in every string v points to.
+// Text output is made of lines and columns, and safeWriter cannot tell the
+// CLI's own from those in a server or file name, which could forge entries.
+func singleLines(v any) { singleLinesValue(reflect.ValueOf(v).Elem()) }
+
+func singleLinesValue(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.String:
+		if v.CanSet() {
+			v.SetString(lineBreaks.Replace(v.String()))
+		}
+	case reflect.Pointer:
+		if !v.IsNil() {
+			singleLinesValue(v.Elem())
+		}
+	case reflect.Slice:
+		for i := 0; i < v.Len(); i++ {
+			singleLinesValue(v.Index(i))
+		}
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			singleLinesValue(v.Field(i))
+		}
+	}
 }
 
 func newSafeWriter(w io.Writer) io.Writer {

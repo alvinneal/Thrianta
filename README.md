@@ -142,6 +142,8 @@ Results are grouped, and each group says what it holds:
 
 Every command accepts `--json` (machine-readable output) and `--data-dir DIR`.
 
+**On a Mac:** [docs/MACOS.md](docs/MACOS.md) covers setup, what is searched, permissions and troubleshooting.
+
 **Data location:** `~/.local/share/thrianta` (Linux), `~/Library/Application Support/Thrianta` (macOS), `%LOCALAPPDATA%\Thrianta` (Windows), or `$THRIANTA_HOME`. It must be outside any project directory. It contains `thrianta.db` (SQLite), `audit.jsonl` (hash-chained log) and, with the hook, `actions.jsonl` (the log of the agent's actions) and `sessions/`. All are readable by you only.
 
 ## Tech stack
@@ -156,7 +158,7 @@ Every command accepts `--json` (machine-readable output) and `--data-dir DIR`.
 | Schemas | JSON Schema 2020-12 generated from the Go types |
 | CI | GitHub Actions on Linux, macOS, Windows: build, vet, tests, race detector, gofmt, staticcheck, govulncheck, fuzzing, cross-compilation |
 
-Four direct dependencies, each justified in [docs/decisions.md](docs/decisions.md).
+Five direct dependencies, each justified in [docs/decisions.md](docs/decisions.md).
 
 ## What it recognizes
 
