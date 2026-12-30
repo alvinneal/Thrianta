@@ -9,9 +9,8 @@ BOX   := vm/box fedora
 check: fmt clippy test deny audit vm-test system-test fuzz-smoke
 
 # Some of them: make images IMAGES="static fedora"
-IMAGES := static fedora ubuntu k61 el10 system
 images:
-	. vm/limits && for i in $(IMAGES); do \
+	. vm/limits && for i in $(or $(IMAGES),static fedora ubuntu k61 el10 system); do \
 	  podman build $$limits -t thrianta-sbx-dev:$$i -f vm/Containerfile.$$i vm || exit 1; done
 
 fetch:
