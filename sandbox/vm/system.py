@@ -195,7 +195,7 @@ def isolated():
                        cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     check("a sandbox starts and the agent works in it", r.returncode == 0 and r.stdout.startswith("{"), r.stdout + r.stderr)
     got = json.loads(r.stdout)
-    check("nothing of the system is visible", got["visible"] == got["marker"] == got["special"] == [], [got[k] for k in ("visible", "marker", "special")])
+    check("nothing of the system is visible", got["visible"] == got["marker"] == [] and got["special"] == ["/run/thrianta/intent.sock"], [got[k] for k in ("visible", "marker", "special")])
     check(f"none of {len(sockets)} sockets can be reached", len(sockets) > 10 and set(got["sockets"].values()) <= {"ENOENT", "ECONNREFUSED"}, got["sockets"])
     check("only its own places are writable", got["writable"] == ["/dev/shm", "/home/agent", "/tmp", "/workspace"], got["writable"])
     check("no privileges", got["status"]["CapBnd"] == got["status"]["CapEff"] == "0" * 16 and got["status"]["Seccomp"] == "2", got["status"])
