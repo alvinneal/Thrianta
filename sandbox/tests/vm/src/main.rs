@@ -180,7 +180,15 @@ fn file_system(kind: &str, size_mb: u64) {
         .unwrap()
         .set_len(size_mb << 20)
         .unwrap();
-    run(&format!("mkfs.{kind}"), &["-q", &img]);
+    let mut options = vec!["-q"];
+    // That machine has newer tools than any system with such a kernel, and what they make
+    // by default, it cannot mount.
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    if kind == "xfs" && kernel.starts_with("6.1.") {
+        options.extend(["-c", "options=/usr/share/xfsprogs/mkfs/lts_6.1.conf"]);
+    }
+    options.push(&img);
+    run(&format!("mkfs.{kind}"), &options);
     fs::create_dir(&dir).unwrap();
     run("mount", &["-o", "loop", &img, &dir]);
     fs::create_dir(format!("{dir}/home")).unwrap();
