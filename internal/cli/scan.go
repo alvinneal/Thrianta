@@ -205,10 +205,3 @@ func absPath(cwd, p string) (string, error) {
 	}
 	return fsview.Join(fsview.Clean(cwd), p), nil
 }
-
-func plural(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
-}
