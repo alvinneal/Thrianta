@@ -11,7 +11,9 @@ publish.workspace = true
 [features]
 default = ["host"]
 # What the launcher does as the user: read the project and the ceiling (IBAC-01).
-host = ["policy", "dep:rustix"]
+host = ["policy", "socket"]
+# The connection to a judge, for both sides.
+socket = ["dep:rustix"]
 # What decides, with Cedar. A judge's process and the fuzzer of its answers need only
 # the types and the parser.
 policy = ["dep:thrianta-policy"]
@@ -36,6 +38,10 @@ required-features = ["policy"]
 
 [[test]]
 name = "eval"
+required-features = ["host"]
+
+[[test]]
+name = "judge"
 required-features = ["host"]
 
 [[test]]

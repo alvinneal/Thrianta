@@ -265,21 +265,8 @@ impl Rule {
         match want {
             load::About::Unknown => changed.unclear,
             load::About::Changed => {
-                let all = changed.packages.iter().map(|p| {
-                    let versions = |v: &[String]| v.join(" and ");
-                    let line = match (p.from.is_empty(), p.to.is_empty()) {
-                        (true, _) => format!("new {} {}", p.name, versions(&p.to)),
-                        (_, true) => format!("without {}", p.name),
-                        _ => format!(
-                            "{} {} instead of {}",
-                            p.name,
-                            versions(&p.to),
-                            versions(&p.from)
-                        ),
-                    };
-                    escape(line.as_bytes(), 80)
-                });
-                details.extend(all.take(6));
+                let all = changed.packages.iter().map(|p| p.to_string());
+                details.extend(all.take(6).map(|line| escape(line.as_bytes(), 80)));
                 let listed = changed.packages.len().saturating_sub(6);
                 let more = u32::try_from(listed)
                     .unwrap_or(u32::MAX)
@@ -391,7 +378,9 @@ fn covered(rules: &[HostRule], host: &HostRule) -> bool {
 }
 
 impl Task {
-    fn expects(&self, path: &[u8]) -> bool {
+    /// Whether the grant that was made for the task has it.
+    #[must_use]
+    pub fn expects(&self, path: &[u8]) -> bool {
         self.expected.iter().any(|p| p.covers(path))
     }
 }

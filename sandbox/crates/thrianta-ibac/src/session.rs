@@ -11,6 +11,7 @@ use crate::{
     digest::Digest,
     evidence::{Answer, Evidence, Resolution, Standing},
     facts,
+    request::Request,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -18,6 +19,7 @@ use std::{
 };
 use thrianta_common::{
     bytes::RawBytes,
+    escape::escape,
     event::{Decision, Event, EventClass, Flags, Source, Target},
     grant::{HostPattern, HostRule, PROJECT},
     ipc::Scope,
@@ -41,6 +43,12 @@ pub(crate) const MAX_REASONS: usize = 4096;
 /// IBAC-72
 pub const MAX_ESCALATIONS: usize = 5;
 const ESCALATION_NS: u64 = 600 * SECOND;
+/// IBAC-69, in the same time.
+const MAX_TIGHTENED: usize = 5;
+/// Of a commit, in each list.
+const MAX_CHANGES: usize = 16;
+/// In characters.
+const MAX_CHANGE: usize = 160;
 pub const SECOND: u64 = 1_000_000_000;
 
 /// IBAC-40: at most 4 MiB, with generous amounts for what a map adds to an entry.
@@ -74,6 +82,10 @@ impl<K: Ord + Clone, V> Recent<K, V> {
 
     fn get(&self, key: &K) -> Option<&V> {
         self.entries.get(key).map(|(_, v)| v)
+    }
+
+    fn newest(&self) -> impl Iterator<Item = &K> {
+        self.order.values().rev()
     }
 
     fn insert(&mut self, key: K, value: V) {
@@ -217,6 +229,37 @@ pub struct Session {
     approved: Recent<Digest, Approved>,
     asked: u32,
     escalations: VecDeque<u64>,
+    /// When a rule was added that a judge suggested.
+    tightened: VecDeque<u64>,
+    /// The changes of the commit that is being decided.
+    commit: Commit,
+}
+
+/// For a judge, which is asked about a commit as a whole.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Commit {
+    /// Where the task is not expected to change anything, or where a rule asked.
+    pub unusual: Changes,
+    pub others: Changes,
+    /// What they do to dependencies.
+    pub packages: Changes,
+}
+
+/// Escaped and cut. The first ones, and how many more there were.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Changes {
+    pub list: Vec<String>,
+    pub more: u32,
+}
+
+impl Changes {
+    fn add(&mut self, text: String) {
+        if self.list.len() < MAX_CHANGES {
+            self.list.push(text);
+        } else {
+            self.more = self.more.saturating_add(1);
+        }
+    }
 }
 
 impl Default for Session {
@@ -239,6 +282,8 @@ impl Default for Session {
             approved: Recent::new(MAX_ANSWERS),
             asked: 0,
             escalations: VecDeque::new(),
+            tightened: VecDeque::new(),
+            commit: Commit::default(),
         }
     }
 }
@@ -448,8 +493,10 @@ impl Session {
     }
 
     /// Counts a decision. If the user has to be asked, it waits for the answer.
-    pub fn decided(&mut self, evidence: &Evidence) {
+    /// `expected`: whether the task is expected to change this file.
+    pub fn decided(&mut self, evidence: &Evidence, expected: bool) {
         self.decisions = evidence.number;
+        self.changed(evidence, expected);
         if evidence.result().influence == Influence::Escalated(Tightening::Ask) {
             self.escalated(evidence.at_ns);
         }
@@ -460,6 +507,42 @@ impl Session {
             };
             self.asking.insert(evidence.number, asked);
         }
+    }
+
+    fn changed(&mut self, evidence: &Evidence, expected: bool) {
+        match evidence.request() {
+            Request::Commit { packages, .. } => {
+                let usual = expected && evidence.d0().outcome() == Outcome::Allow;
+                let list = if usual {
+                    &mut self.commit.others
+                } else {
+                    &mut self.commit.unusual
+                };
+                list.add(evidence.request().words(MAX_CHANGE));
+                for text in packages.words() {
+                    self.commit
+                        .packages
+                        .add(escape(text.as_bytes(), MAX_CHANGE));
+                }
+            }
+            Request::Whole { .. } => self.commit = Commit::default(),
+            Request::File { .. } | Request::Exec { .. } | Request::Egress { .. } => {}
+        }
+    }
+
+    #[must_use]
+    pub fn commit(&self) -> &Commit {
+        &self.commit
+    }
+
+    /// IBAC-69: a rule that a judge suggested was added. `false` if there were too many.
+    pub fn tighten(&mut self, now_ns: u64) -> bool {
+        let recent = |at: &&u64| now_ns.saturating_sub(**at) < ESCALATION_NS;
+        let left = self.tightened.iter().filter(recent).count() < MAX_TIGHTENED;
+        if left {
+            push(&mut self.tightened, MAX_TIGHTENED, now_ns);
+        }
+        left
     }
 
     /// How a question ended. Only a yes for the whole task counts for later, and only
@@ -546,6 +629,11 @@ impl Session {
     #[must_use]
     pub fn first_contact(&self, host: &HostRule) -> Option<u64> {
         self.hosts.get(&spelled(host)).map(|h| h.first_ns)
+    }
+
+    /// The last one that was contacted comes first.
+    pub fn hosts(&self) -> impl Iterator<Item = &str> {
+        self.hosts.newest().map(String::as_str)
     }
 
     /// Bytes sent since the first secret was read, to all hosts but these.

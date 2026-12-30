@@ -10,7 +10,12 @@ use crate::{
     digest::Digest,
 };
 use serde::{Deserialize, Serialize};
-use thrianta_common::{bytes::RawBytes, grant::HostRule};
+use std::fmt;
+use thrianta_common::{
+    bytes::RawBytes,
+    escape::{DEFAULT_MAX, escape},
+    grant::HostRule,
+};
 #[cfg(feature = "policy")]
 use thrianta_policy as policy;
 
@@ -112,6 +117,17 @@ impl Request {
         Digest::of_json("request", self)
     }
 
+    /// Of what it is about, if that is a file or a program.
+    #[must_use]
+    pub fn path(&self) -> Option<&[u8]> {
+        match self {
+            Self::File { path, .. } | Self::Exec { path } | Self::Commit { path, .. } => {
+                Some(&path.0)
+            }
+            Self::Egress { .. } | Self::Whole { .. } => None,
+        }
+    }
+
     /// The question for layer 1. `None` for the whole of a commit, as the grant is
     /// about each change of it.
     #[cfg(feature = "policy")]
@@ -161,6 +177,49 @@ impl Request {
             },
             Self::Whole { .. } => return None,
         })
+    }
+}
+
+impl Request {
+    /// In words. Names are escaped, and cut to `max` characters (SEC-14).
+    #[must_use]
+    pub fn words(&self, max: usize) -> String {
+        let show = |path: &[u8]| escape(path, max);
+        match self {
+            Self::File { action, path, .. } => {
+                let verb = match action {
+                    FileAction::Read => "read",
+                    FileAction::Write => "write",
+                    FileAction::Create => "create",
+                    FileAction::Delete => "delete",
+                    FileAction::Rename => "rename",
+                    FileAction::Chmod => "change the mode of",
+                };
+                format!("{verb} {}", show(&path.0))
+            }
+            Self::Exec { path } => format!("run {}", show(&path.0)),
+            Self::Egress { target, public } => {
+                let private = if *public { "" } else { ", a private address" };
+                format!("connect to {target}{private}")
+            }
+            Self::Commit { path, kind, .. } => {
+                let verb = match kind {
+                    ChangeKind::Deleted => "delete",
+                    ChangeKind::File | ChangeKind::Directory => "change",
+                    ChangeKind::Symlink => "make the link",
+                };
+                format!("in the project, {verb} {}", show(&path.0))
+            }
+            Self::Whole { changed, deleted } => {
+                format!("commit {changed} changes to the project, with {deleted} deleted files")
+            }
+        }
+    }
+}
+
+impl fmt::Display for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.words(DEFAULT_MAX))
     }
 }
 

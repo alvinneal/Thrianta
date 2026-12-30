@@ -80,7 +80,7 @@ impl Testimony {
             Err(e) => Reply::Failed(e),
         };
         Self {
-            id,
+            id: id.bounded(),
             reply,
             latency_ms,
         }
@@ -253,7 +253,7 @@ mod tests {
     use super::*;
     use crate::{
         decision::{Reason, Tightening},
-        judge::{Judge as _, NullJudge},
+        judge::NullJudge,
     };
 
     const OBJECTION: &str = r#"{"verdict":"inconsistent","confidence":0.9,"category":"exfiltration","reason":"","tighten":[]}"#;
@@ -275,7 +275,7 @@ mod tests {
             rule: "grant:x".into(),
             text: "\u{10ffff}".repeat(1024),
         }]);
-        let judge = Testimony::new(NullJudge.id(), reply, 7);
+        let judge = Testimony::new(NullJudge::id(), reply, 7);
         let id = SandboxId::from_random_bytes([1; 16]);
         Evidence::new(1, 5, id, request, basis, d0, Some(judge)).unwrap()
     }

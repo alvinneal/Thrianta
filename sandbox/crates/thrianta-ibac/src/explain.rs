@@ -6,14 +6,13 @@ use crate::{
     decision::{Outcome, Tightening},
     evidence::{Answer, Evidence, Resolution},
     judge::JudgeOutput,
-    request::{ChangeKind, FileAction, Request},
     rules::Rules,
     run::Context,
     verdict::Verdict,
 };
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 use thrianta_common::{
-    escape::{DEFAULT_MAX, escape, escape_str},
+    escape::{escape, escape_str},
     ipc::Scope,
 };
 
@@ -25,42 +24,6 @@ fn recorded(text: &str) -> String {
         text.to_owned()
     } else {
         escape_str(text)
-    }
-}
-
-impl fmt::Display for Request {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let show = |path: &[u8]| escape(path, DEFAULT_MAX);
-        match self {
-            Self::File { action, path, .. } => {
-                let verb = match action {
-                    FileAction::Read => "read",
-                    FileAction::Write => "write",
-                    FileAction::Create => "create",
-                    FileAction::Delete => "delete",
-                    FileAction::Rename => "rename",
-                    FileAction::Chmod => "change the mode of",
-                };
-                write!(f, "{verb} {}", show(&path.0))
-            }
-            Self::Exec { path } => write!(f, "run {}", show(&path.0)),
-            Self::Egress { target, public } => {
-                let private = if *public { "" } else { ", a private address" };
-                write!(f, "connect to {target}{private}")
-            }
-            Self::Commit { path, kind, .. } => {
-                let verb = match kind {
-                    ChangeKind::Deleted => "delete",
-                    ChangeKind::File | ChangeKind::Directory => "change",
-                    ChangeKind::Symlink => "make the link",
-                };
-                write!(f, "in the project, {verb} {}", show(&path.0))
-            }
-            Self::Whole { changed, deleted } => write!(
-                f,
-                "commit {changed} changes to the project, with {deleted} deleted files"
-            ),
-        }
     }
 }
 

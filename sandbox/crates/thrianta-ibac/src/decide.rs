@@ -5,6 +5,7 @@
 
 use crate::{
     decision::{Decision, Outcome, Reason},
+    judge::tighten::{self, Limit},
     request::Request,
     rules::{Finding, Rules, Task},
     session::Session,
@@ -20,6 +21,8 @@ pub struct Decider {
 pub struct InForce {
     pub policy: Policy,
     pub task: Task,
+    /// IBAC-69
+    pub suggested: Vec<Limit>,
 }
 
 impl Decider {
@@ -44,7 +47,8 @@ impl Decider {
         rules: &Rules,
         now_ns: u64,
     ) -> Decision {
-        let findings = rules.check(request, session, &force.task, now_ns);
+        let mut findings = rules.check(request, session, &force.task, now_ns);
+        findings.extend(tighten::check(&force.suggested, request, &force.task));
         self.with(request, &force.policy, findings)
     }
 

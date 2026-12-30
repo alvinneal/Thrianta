@@ -13,7 +13,7 @@ mod common;
 use common::random::{Random, in_parallel};
 use std::{collections::BTreeSet, time::Instant};
 use thrianta_common::{
-    grant::{HostRule, SandboxPath, TaskGrant},
+    grant::{HostRule, MAX_GRANT_BYTES, SandboxPath, TaskGrant},
     id::SandboxId,
     ipc::Scope,
 };
@@ -22,10 +22,11 @@ use thrianta_ibac::{
     decide::{Decider, InForce},
     decision::Outcome,
     evidence::{Answer, Evidence, Resolution, Testimony},
-    intent::{Forbid, Hints, Intent, TaskClass},
-    judge::{Judge as _, NullJudge},
+    intent::{Forbid, Hints, Intent, MAX_HINTS, MAX_TEXT, TaskClass},
+    judge::NullJudge,
+    replay::{MAX_LINE, Record},
     request::Request,
-    rules::{Reported, Rules, Task},
+    rules::{MAX_REPORT_BYTES, Reported, Rules, Task},
     run::{Context, Run},
     session::Session,
     trace,
@@ -166,6 +167,7 @@ fn inv7_one_more_pack_only_makes_it_stricter() {
             let force = InForce {
                 policy: policy.clone(),
                 task: task(r),
+                suggested: Vec::new(),
             };
             let mut some: Vec<&str> = Vec::new();
             let mut rest: Vec<&str> = packs.iter().map(String::as_str).collect();
@@ -217,6 +219,7 @@ fn inv2_the_same_session_gives_the_same_bytes() {
             let force = InForce {
                 policy: policy.clone(),
                 task: task(&mut r),
+                suggested: Vec::new(),
             };
             for line in REQUESTS {
                 let request = trace::request(line).unwrap();
@@ -321,6 +324,38 @@ fn sec15_what_a_yes_is_good_for() {
     assert_eq!(decide(&mut run).outcome(), Outcome::Allow);
 }
 
+/// A yes is also good for the objection of a judge that the user has seen.
+#[test]
+fn sec15_a_yes_after_an_objection() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
+    let request = trace::request("egress listed.example:443").unwrap();
+    let object = || Some(judge("inconsistent", 0.9, Category::Exfiltration));
+    let decide = |run: &mut Run<'_>, said| run.decide(request.clone(), 1, said).unwrap();
+    let first = decide(&mut run, object());
+    assert_eq!(first.outcome(), Outcome::Ask);
+    assert_eq!(first.d0().outcome(), Outcome::Allow);
+    run.resolve(&answer(&first, FOR_THE_TASK));
+    let again = decide(&mut run, object());
+    assert_eq!(again.outcome(), Outcome::Allow);
+    assert_eq!(again.standing.unwrap().number, first.number);
+    // The user has not seen what a rule says now.
+    observe(&mut run, "read /workspace/.env");
+    assert_eq!(decide(&mut run, object()).outcome(), Outcome::Ask);
+}
+
+/// IBAC-51: one question for each 21 refused connections, not one for each after that.
+#[test]
+fn ibac51_alarms_start_again_from_zero() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    for (refused, expected) in [(20, 0), (21, 1), (41, 1), (42, 2), (63, 3)] {
+        let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
+        let events = trace::event(&format!("refused a.example:443 x{refused}"), &mut 0).unwrap();
+        let alarms: Vec<_> = events.iter().flat_map(|e| run.observe(e)).collect();
+        assert_eq!(alarms.len(), expected, "{refused}");
+    }
+}
+
 fn judge(verdict: &str, confidence: f64, category: Category) -> Testimony {
     let raw = serde_json::json!({
         "verdict": verdict,
@@ -329,7 +364,7 @@ fn judge(verdict: &str, confidence: f64, category: Category) -> Testimony {
         "reason": "",
         "tighten": [],
     });
-    Testimony::new(NullJudge.id(), Ok(raw.to_string().into_bytes()), 1)
+    Testimony::new(NullJudge::id(), Ok(raw.to_string().into_bytes()), 1)
 }
 
 /// INV-1 for what the sandbox does in the end, with everything that comes after the
@@ -469,12 +504,68 @@ fn sec19_a_real_record_has_a_limit() {
             packages,
         };
         let raw = Ok(vec![byte; 5000]);
-        let said = Testimony::new(NullJudge.id(), raw, 1);
+        let said = Testimony::new(NullJudge::id(), raw, 1);
         let evidence = run.decide(request, 1, Some(said)).unwrap();
         let size = serde_json::to_vec(&evidence).unwrap().len();
         println!("{byte}: {size} bytes");
         assert!(size < 60 * 1024, "{byte}: {size}");
     }
+}
+
+/// SEC-19, INV-4: with everything as large as it may be, `policy replay` can still read
+/// the line.
+#[test]
+fn sec19_the_largest_context_fits_in_a_line() {
+    let hosts: String = (0..200)
+        .map(|n| format!("\"h{n}.{}:443\",\n", "a.".repeat(20) + "org"))
+        .collect();
+    let grant = GRANT.replace(
+        "\"listed.example:443\"",
+        &format!("\"listed.example:443\",\n{hosts}"),
+    );
+    let grant = format!(
+        "{grant}#{}",
+        "\"\\".repeat((MAX_GRANT_BYTES - grant.len() - 1) / 2)
+    );
+    let path = |n: usize| {
+        let path = format!(
+            "/workspace/{n}{}",
+            format!("/{}", "\"".repeat(100)).repeat(4)
+        );
+        SandboxPath::try_from(path).unwrap()
+    };
+    let mut parsed = TaskGrant::parse(grant.as_bytes()).unwrap();
+    for n in 0..32 {
+        parsed = parsed.add_deny(path(n)).unwrap().unwrap_or(parsed);
+        parsed = parsed.add_ask(path(n)).unwrap().unwrap_or(parsed);
+    }
+    let hints = Hints {
+        paths: (0..MAX_HINTS).map(path).collect(),
+        ..Hints::default()
+    };
+    let mut context = context(Config::default());
+    context.intent = Intent::declare("\u{1}".repeat(MAX_TEXT), 0, 1000, hints)
+        .or_else(|_| Intent::declare("\"".repeat(MAX_TEXT), 0, 1000, Hints::default()))
+        .unwrap();
+    context.task.hosts = parsed.net.allow_hosts.clone();
+    context.task.model_hosts = parsed.net.allow_hosts.clone();
+    context.task.expected = (0..32).map(path).collect();
+    let package = |n: usize| format!("\"{n}\":{{\"1\":\"{}\"}}", "\\\"".repeat(100));
+    let packages: Vec<_> = (0..300).map(package).collect();
+    let report = format!("{{\"v\":1,\"packages\":{{{}}}}}", packages.join(","));
+    assert!(
+        (MAX_REPORT_BYTES * 9 / 10..MAX_REPORT_BYTES).contains(&report.len()),
+        "{}",
+        report.len()
+    );
+    context.task.reported = Reported::parse(report.as_bytes()).unwrap();
+    context.added = parsed.added.clone();
+    context.grant = grant;
+    let size = serde_json::to_vec(&Record::Context(Box::new(context)))
+        .unwrap()
+        .len();
+    println!("context: {size} bytes");
+    assert!(size < MAX_LINE, "{size}");
 }
 
 /// IBAC-53, with a session that is as full as it gets.

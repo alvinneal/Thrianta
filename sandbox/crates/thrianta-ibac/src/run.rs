@@ -4,12 +4,16 @@
 //! is tested is what runs. It reads no clock and no file.
 
 use crate::{
-    combine::Config,
+    combine::{Config, Influence},
     decide::{Decider, InForce},
-    decision::Decision,
+    decision::{Decision, Outcome, Tightening},
     digest::Digest,
     evidence::{Basis, Evidence, Resolution, Testimony},
     intent::Intent,
+    judge::{
+        Granted, JudgeInput,
+        tighten::{Limit, MAX_LIMITS, What},
+    },
     request::Request,
     rules::{Finding, Rules, Task},
     session::Session,
@@ -63,6 +67,8 @@ pub struct Context {
     pub grant: String,
     /// POL-08
     pub added: Added,
+    /// IBAC-69: rules that a judge suggested. Those about paths are in `added`.
+    pub suggested: Vec<Limit>,
     pub task: Task,
     pub combine: Config,
 }
@@ -85,18 +91,43 @@ impl Context {
             intent,
             grant,
             added: Added::default(),
+            suggested: Vec::new(),
             task,
             combine,
         }
     }
 
-    fn force(&self, decider: &Decider) -> Result<InForce, RunError> {
-        let grant = TaskGrant::parse_with(self.grant.as_bytes(), self.added.clone())?;
-        Ok(InForce {
-            policy: decider.engine().compile(&grant)?,
-            task: self.task.clone(),
-        })
+    fn grant(&self) -> Result<TaskGrant, GrantError> {
+        TaskGrant::parse_with(self.grant.as_bytes(), self.added.clone())
     }
+
+    /// Adds a rule. `None` if it is there already, or there is no room for it.
+    fn with(&self, limit: &Limit) -> Option<Self> {
+        let mut new = self.clone();
+        if let What::Path(path) = &limit.what {
+            let grant = self.grant().ok()?;
+            let grant = match limit.outcome {
+                Tightening::Ask => grant.add_ask(path.clone()),
+                Tightening::Deny => grant.add_deny(path.clone()),
+            };
+            new.added = grant.ok()??.added;
+        } else {
+            if self.suggested.contains(limit) || self.suggested.len() >= MAX_LIMITS {
+                return None;
+            }
+            new.suggested.push(limit.clone());
+        }
+        Some(new)
+    }
+}
+
+/// IBAC-69: what a judge suggested, after all checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tightened {
+    /// For `TightenPolicy`, and to show to the user.
+    pub limits: Vec<Limit>,
+    /// For [`Run::amend`], with the next generation.
+    pub context: Context,
 }
 
 /// An event alone gave reason to freeze the sandbox and to ask the user.
@@ -117,18 +148,29 @@ pub struct Run<'a> {
     intent: Digest,
     grant: Digest,
     task: Digest,
+    /// For a judge.
+    granted: Granted,
     session: Session,
 }
 
 impl<'a> Run<'a> {
     /// Slow, as the grant is compiled and checked (POL-05).
     pub fn new(decider: &'a Decider, rules: &'a Rules, context: Context) -> Result<Self, RunError> {
+        let grant = context.grant()?;
         Ok(Self {
             decider,
             rules,
-            force: context.force(decider)?,
+            force: InForce {
+                policy: decider.engine().compile(&grant)?,
+                task: context.task.clone(),
+                suggested: context.suggested.clone(),
+            },
+            granted: Granted::of(&grant),
             intent: Digest::of_json("intent", &context.intent)?,
-            grant: Digest::of_json("grant", &(&context.grant, &context.added))?,
+            grant: Digest::of_json(
+                "grant",
+                &(&context.grant, &context.added, &context.suggested),
+            )?,
             task: Digest::of_json("task", &context.task)?,
             context,
             session: Session::default(),
@@ -188,6 +230,59 @@ impl<'a> Run<'a> {
             .decide(request, &self.session, &self.force, self.rules, now_ns)
     }
 
+    /// What to ask a judge, if that makes sense. `d0` is from [`Run::look`].
+    ///
+    /// Nothing is stricter than a refusal. And a commit is one question: a judge that
+    /// takes a second for each of a hundred files would be of no use to anyone.
+    #[must_use]
+    pub fn question(&self, request: &Request, d0: &Decision) -> Option<JudgeInput> {
+        if d0.outcome() == Outcome::Deny || matches!(request, Request::Commit { .. }) {
+            return None;
+        }
+        let (granted, task) = (self.granted.clone(), &self.context.task);
+        let intent = &self.context.intent;
+        Some(JudgeInput::new(
+            request,
+            intent,
+            granted,
+            task,
+            &self.session,
+        ))
+    }
+
+    /// IBAC-69: what follows from the suggestions in an answer. They count only with an
+    /// objection that counts: a judge that is sure enough, and was not stopped because
+    /// it objects to everything.
+    pub fn suggestions(&mut self, evidence: &Evidence) -> Option<Tightened> {
+        let influence = evidence.result().influence;
+        if !matches!(influence, Influence::Escalated(_) | Influence::Advice) {
+            return None;
+        }
+        let output = evidence.judge()?.output().ok()?;
+        let mut limits = Vec::new();
+        let mut context = self.context.clone();
+        for suggestion in output.tighten() {
+            let task = &self.context.task;
+            let Some(limit) = Limit::check(suggestion, task, &self.context.combine) else {
+                continue;
+            };
+            let Some(new) = context.with(&limit) else {
+                continue;
+            };
+            if !self.session.tighten(evidence.at_ns) {
+                break;
+            }
+            context = new;
+            limits.push(limit);
+        }
+        if limits.is_empty() {
+            return None;
+        }
+        context.at_ns = evidence.at_ns;
+        context.generation = context.generation.saturating_add(1);
+        Some(Tightened { limits, context })
+    }
+
     /// D0 is made here, also if [`Run::look`] was called before a judge answered: what
     /// happened in the meantime counts.
     pub fn decide(
@@ -219,7 +314,9 @@ impl<'a> Run<'a> {
             judge,
         )?;
         evidence.standing = self.session.standing(&evidence);
-        self.session.decided(&evidence);
+        let path = evidence.request().path();
+        let expected = path.is_some_and(|p| self.context.task.expects(p));
+        self.session.decided(&evidence, expected);
         Ok(evidence)
     }
 

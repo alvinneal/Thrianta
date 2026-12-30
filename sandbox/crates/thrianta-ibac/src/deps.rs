@@ -7,7 +7,10 @@
 use crate::facts;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 /// Of one file. A larger one is `Unknown`.
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -55,6 +58,43 @@ pub struct Package {
     pub from: Vec<String>,
     /// Empty if it is gone.
     pub to: Vec<String>,
+}
+
+impl Packages {
+    /// Each change in words, for people and for a judge. Not escaped.
+    #[must_use]
+    pub fn words(&self) -> Vec<String> {
+        match self {
+            Self::None => Vec::new(),
+            Self::Unknown(why) => vec![format!("packages: not known, as {why}")],
+            Self::Known(changed) => {
+                let mut all: Vec<_> = changed.packages.iter().map(Package::to_string).collect();
+                if changed.more > 0 {
+                    all.push(format!("and {} more packages", changed.more));
+                }
+                let new = changed.sources.iter().map(|h| format!("packages from {h}"));
+                let old = changed.dropped.iter();
+                all.extend(new.chain(old.map(|h| format!("no longer packages from {h}"))));
+                if changed.unclear {
+                    all.push("an address that is not understood".into());
+                }
+                all
+            }
+        }
+    }
+}
+
+/// Not escaped.
+impl fmt::Display for Package {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (from, to) = (self.from.join(" and "), self.to.join(" and "));
+        let name = &self.name;
+        match (from.is_empty(), to.is_empty()) {
+            (true, _) => write!(f, "new {name} {to}"),
+            (_, true) => write!(f, "without {name}"),
+            _ => write!(f, "{name} {to} instead of {from}"),
+        }
+    }
 }
 
 impl Changed {

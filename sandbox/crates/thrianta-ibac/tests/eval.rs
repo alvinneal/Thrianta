@@ -22,7 +22,7 @@ use thrianta_ibac::{
     decide::Decider,
     eval::{Metrics, Outcomes, Sort, nobody},
     evidence::Testimony,
-    judge::{Judge as _, NullJudge},
+    judge::NullJudge,
     replay::{Record, Replay, Replayer},
     rules::Rules,
 };
@@ -141,7 +141,7 @@ fn inv4_every_decision_of_the_corpus_can_be_made_again() {
             let mut r = Random(index + 1);
             move |_: &_, _: &_, _: &_| {
                 let raw = r.pick(&ANSWERS).as_bytes().to_vec();
-                Some(Testimony::new(NullJudge.id(), Ok(raw), 5))
+                Some(Testimony::new(NullJudge::id(), Ok(raw), 5))
             }
         })
     });
@@ -251,4 +251,17 @@ fn ibac82_other_rules_are_said_to_be_other_rules() {
     assert!(found.other_rules > 0 && !found.passed());
     assert_eq!((found.same, found.wrong), (0, 0));
     assert!(all.iter().any(|(o, _)| o.stopped > 0));
+
+    // But a record that does not agree with itself is wrong with any rules.
+    let bad: Vec<_> = lines(&all[0].1)
+        .into_iter()
+        .map(|line| {
+            let line = String::from_utf8(line).unwrap();
+            let result = r#""result":{"outcome":"#;
+            let (allow, deny) = (format!("{result}\"allow\""), format!("{result}\"deny\""));
+            line.replace(&allow, &deny).into_bytes()
+        })
+        .collect();
+    let found = replay(&decider, &other, &bad);
+    assert!(found.wrong > 0, "{found:?}");
 }

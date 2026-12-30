@@ -202,3 +202,30 @@ With a session at its limits, on this laptop, optimized as the tests are and wit
 - `explain` escapes also what a record says is escaped already, as the file can come from anywhere.
 - The exit code is 0 only if everything is as it should be, for CI. An attack that is missed is no failure of `eval`, as long as the scenario says so.
 - `eval --log` writes to a new file and never over an old one.
+
+## 2026-12-30 — Phase I3, the engine's side
+
+### The interface to a judge — `decided-alone` (IBAC-60, IBAC-70, INV-5)
+- `Judge::judge` waits, instead of being `async`. The daemon has threads and no asynchronous runtime, and a question needs a thread of its own anyway (IR-3).
+- The answer says who gave it. A server can change its model while it runs, so a name that was asked for once can be wrong later.
+- The engine only has a Unix socket to `thrianta-judge` (IBAC-98). Each question has a number, so an answer that comes too late is never taken for the next one. After an error the connection is not used again, as it may have stopped in the middle of a message.
+- The time limit is for everything together: a judge that sends one byte at a time is as late as one that sends none.
+
+### What a judge is told — `decided-alone` (IBAC-62, IBAC-63, INV-4)
+- It is made by a pure function of what is in the log. So `replay` could show for every decision what the model had seen.
+- What the agent claims is in a field of its own, apart from what the kernel saw.
+- The judge is not told what D0 said. It is to have an opinion of its own.
+- It is not asked if D0 is a refusal, as nothing is stricter.
+
+### One question for a commit — `decided-alone` (IBAC-70)
+The spec asks a judge about "commit changes". With 1.5 s for each file, a commit of a hundred files would take minutes. So it is asked once, about the whole, with up to 16 unusual and 16 other changes and what happens to dependencies. If it objects, the user is asked about the whole commit, which is also the question that they can answer (IR-10).
+
+### What a suggestion of a judge can do — `decided-alone` (IBAC-69, IBAC-67, INV-1)
+- It counts only together with an objection that counts: sure enough, and within the budget of IBAC-72. A judge that is suspected of being manipulated adds nothing.
+- `deny` becomes `ask` unless the user has set `may_deny`. Otherwise a model could refuse by a rule what it may not refuse by an answer.
+- Refused are rules about the whole project, wildcards for hosts, the agent's own model, and events such as "write". A bad model must not be able to end a task. Events that can be named: delete, rename, chmod, egress. The last one leaves out the agent's model, which a test found.
+- Paths go into the grant, so the kernel enforces them (POL-08). The engine keeps the others itself. All of them are part of `ibac.context`.
+
+### Left for I4 or later (IBAC-64, IBAC-71)
+- The continuous review of events needs the daemon, and is not in the list of I3.
+- `include_diff_hunks` is not there. It is optional, needs a scanner for secrets, and the diff would be the first content of files that leaves the engine.

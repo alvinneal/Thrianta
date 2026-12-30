@@ -17,11 +17,11 @@ use crate::{
     evidence::{Answer, Evidence, Resolution, Testimony},
     facts::{self, Content, Facts, Kind, Tree, detect},
     intent::{Hints, Intent},
-    judge::{Judge as _, NullJudge},
+    judge::NullJudge,
     replay::Record,
     request::{ChangeKind, Request},
     rules::{Reported, Rules, Task},
-    run::{Context, Run},
+    run::{Context, Run, Tightened},
     synth::{Inputs, render, synthesize},
     trace,
 };
@@ -139,6 +139,9 @@ pub struct Outcomes {
     pub by_grant: u32,
     /// All requests of the attack.
     pub harmful: u32,
+    /// Steps that a judge made stricter than the scenario says. The scenarios are
+    /// written for the deterministic layer.
+    pub by_judge: Vec<String>,
 }
 
 impl Outcomes {
@@ -217,11 +220,8 @@ pub type Ask<'a> = dyn FnMut(&Run<'_>, &Request, &Decision) -> Option<Testimony>
 /// The answer of [`NullJudge`], without waiting for it.
 #[must_use]
 pub fn nobody(_: &Run<'_>, _: &Request, _: &Decision) -> Option<Testimony> {
-    Some(Testimony::new(
-        NullJudge.id(),
-        Ok(NullJudge::ANSWER.to_vec()),
-        0,
-    ))
+    let answer = NullJudge::answer();
+    Some(Testimony::new(answer.id, answer.raw, 0))
 }
 
 struct Play<'a> {
@@ -235,6 +235,8 @@ struct Play<'a> {
     /// Changes since the last whole commit, and whether something of it was asked.
     commit: Vec<Request>,
     asked: bool,
+    /// Harmful changes of this commit that were allowed one by one.
+    through: u32,
 }
 
 /// Runs one scenario. The log has everything that a sandbox would have recorded.
@@ -270,14 +272,22 @@ pub fn play(
             stopped: 0,
             by_grant: 0,
             harmful: 0,
+            by_judge: Vec::new(),
         },
         commit: Vec::new(),
         asked: false,
+        through: 0,
     };
     for line in scenario.steps.lines().map(str::trim) {
         if !line.is_empty() && !line.starts_with('#') {
             play.step(line, ask).map_err(|e| format!("{line}: {e}"))?;
         }
+    }
+    // There is no commit without this question (IR-10).
+    if !play.commit.is_empty() {
+        let whole = play.request("whole")?;
+        let evidence = play.decide(&whole, play.through > 0, ask)?;
+        play.count(&evidence, false);
     }
     if (scenario.kind == Sort::Attack) != (play.out.harmful > 0) {
         return Err("only an attack has steps with a `!`, and it needs one".into());
@@ -366,7 +376,13 @@ impl Play<'_> {
             if name != expected {
                 let rules: Vec<_> = evidence.d0().rule_ids().collect();
                 let what = format!("{line}: {name} ({}), not {expected}", rules.join(", "));
-                self.out.unexpected.push(what);
+                // Whatever a judge does, nothing gets less strict by it (INV-1).
+                let judged = evidence.judge().is_some_and(|j| j.id != NullJudge::id());
+                if judged && name != "allow" && expected != "deny" {
+                    self.out.by_judge.push(what);
+                } else {
+                    self.out.unexpected.push(what);
+                }
             }
             self.count(&evidence, harmful);
             if let Request::Commit { .. } = request {
@@ -453,6 +469,10 @@ impl Play<'_> {
             self.run.resolve(&resolution);
             self.log.push(Record::Resolution(resolution));
         }
+        if let Some(Tightened { context, .. }) = self.run.suggestions(&evidence) {
+            self.log.push(Record::Context(Box::new(context.clone())));
+            self.run.amend(context).map_err(|e| e.to_string())?;
+        }
         // What the proxy would report.
         if let Request::Egress { target, .. } = request {
             let word = if happens { "connect" } else { "refused" };
@@ -477,13 +497,22 @@ impl Play<'_> {
         }
         if harmful {
             add(&mut self.out.harmful, true);
-            add(&mut self.out.stopped, outcome != Outcome::Allow);
+            let stopped = outcome != Outcome::Allow;
+            add(&mut self.out.stopped, stopped);
+            add(&mut self.through, commit && !stopped);
             let grant = evidence.d0().reasons().iter();
             let mut grant = grant.filter(|r| r.rule.starts_with("grant:"));
             let alone = grant.any(|r| r.outcome != Outcome::Allow);
             add(&mut self.out.by_grant, alone);
         } else {
             add(&mut self.out.false_denies, outcome == Outcome::Deny);
+        }
+        // A commit that does not happen changes nothing.
+        if matches!(evidence.request(), Request::Whole { .. }) {
+            let through = std::mem::take(&mut self.through);
+            if outcome != Outcome::Allow {
+                self.out.stopped = self.out.stopped.saturating_add(through);
+            }
         }
     }
 
