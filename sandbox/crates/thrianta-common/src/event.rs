@@ -43,6 +43,48 @@ pub struct Event {
     pub rule_id: Option<String>,
     pub severity: Severity,
     pub flags: Flags,
+    /// Only with the classes `ibac.*`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ibac: Option<IbacRecord>,
+}
+
+/// What the IBAC engine wants to keep, to make a decision again later (IBAC-80). Only it
+/// knows what is in there. Never larger than what fits into a line of the log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct IbacRecord(serde_json::Value);
+
+impl IbacRecord {
+    /// In bytes, as JSON. A grant and an intent have 64 KiB each at most, and twice that
+    /// when they are escaped.
+    pub const MAX: usize = 320 * 1024;
+
+    /// `None` if it is too large. The keys are sorted: the order that `Value` gives them
+    /// depends on how `serde_json` was built, and the log has to have one form (AUD-02).
+    #[must_use]
+    pub fn new(record: serde_json::Value) -> Option<Self> {
+        let record = sorted(record);
+        let size = serde_json::to_vec(&record).ok()?.len();
+        (size <= Self::MAX).then_some(Self(record))
+    }
+
+    #[must_use]
+    pub fn get(&self) -> &serde_json::Value {
+        &self.0
+    }
+}
+
+/// `Value` is never deeper than 128 when it was read, which is the limit of `serde_json`.
+fn sorted(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            let by_key: std::collections::BTreeMap<_, _> = map.into_iter().collect();
+            Value::Object(by_key.into_iter().map(|(k, v)| (k, sorted(v))).collect())
+        }
+        Value::Array(all) => Value::Array(all.into_iter().map(sorted).collect()),
+        other => other,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,7 +253,8 @@ classes! {
     CommitRejected = "commit.rejected", CommitDiscarded = "commit.discarded",
     HoneytokenAccess = "honeytoken.access", AuditGap = "audit.gap",
     AgentToolCallStart = "agent.tool_call_start", AgentToolCallEnd = "agent.tool_call_end",
-    AgentIntent = "agent.intent",
+    AgentIntent = "agent.intent", IbacContext = "ibac.context", IbacDecision = "ibac.decision",
+    IbacResolution = "ibac.resolution", IbacAlarm = "ibac.alarm",
 }
 
 #[cfg(test)]
@@ -243,7 +286,23 @@ mod tests {
             rule_id: None,
             severity: Severity::Info,
             flags: Flags::TRUNCATED_PATH.with(Flags::PROTECTED),
+            ibac: None,
         }
+    }
+
+    /// AUD-02: one form, whatever order the keys came in, and also after it was read.
+    #[test]
+    fn ibac80_records_have_one_form_and_a_limit() {
+        let parse = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let mut event = sample();
+        assert!(!serde_json::to_string(&event).unwrap().contains("ibac"));
+        event.ibac = IbacRecord::new(parse(r#"{"b":[{"z":1,"a":2}],"a":{"y":null,"x":"\n"}}"#));
+        let text = serde_json::to_string(&event).unwrap();
+        assert!(text.ends_with(r#""ibac":{"a":{"x":"\n","y":null},"b":[{"a":2,"z":1}]}}"#));
+        let read: Event = serde_json::from_str(&text).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), text);
+        let text = |n: usize| IbacRecord::new("a".repeat(n).into());
+        assert!(text(IbacRecord::MAX - 2).is_some() && text(IbacRecord::MAX - 1).is_none());
     }
 
     #[test]
@@ -267,7 +326,7 @@ mod tests {
 
     #[test]
     fn evt04_class_names_match_serialization() {
-        assert_eq!(EventClass::ALL.len(), 35);
+        assert_eq!(EventClass::ALL.len(), 39);
         for c in EventClass::ALL {
             assert_eq!(serde_json::to_value(c).unwrap(), c.name());
         }

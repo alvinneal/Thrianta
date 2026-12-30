@@ -10,11 +10,12 @@ publish.workspace = true
 
 [dependencies]
 cedar-policy.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 thrianta-common.workspace = true
 
 [dev-dependencies]
-serde.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 
 [lints]

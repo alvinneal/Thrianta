@@ -4,6 +4,7 @@ Version 0.16 · 30 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
 
 **Changes in 0.16** (reasons: `docs/DECISIONS.md`)
 - POL-08 to POL-10: what an added rule can and cannot do. EVT-02: event class `policy.changed`.
+- POL-06, §6: the interface for the IBAC engine, `SlowPathDecider`, and event classes for its records.
 - TST-02: Red Hat's kernel is tested as well. TST-05: how images are pinned that change every few days.
 - DMN-03: the sources of the rules are kept, and read before the kernel is touched. E22 is about upgrades too. E51.
 
@@ -537,7 +538,7 @@ pub struct Event {
 }
 ```
 
-`EventClass` values: `file.open_read`, `file.open_write`, `file.create`, `file.mkdir`, `file.link`, `file.symlink`, `file.unlink`, `file.rmdir`, `file.rename`, `file.setattr`, `proc.exec`, `proc.exit`, `proc.ptrace`, `mem.wx`, `mem.map_exec`, `net.connect`, `net.egress`, `sys.mount`, `sys.bpf`, `sys.module`, `sandbox.created`, `sandbox.frozen`, `sandbox.thawed`, `sandbox.killed`, `ask.raised`, `ask.resolved`, `policy.changed`, `commit.applied`, `commit.rejected`, `commit.discarded`, `honeytoken.access`, `audit.gap`, `agent.tool_call_start`, `agent.tool_call_end`, `agent.intent`.
+`EventClass` values: `file.open_read`, `file.open_write`, `file.create`, `file.mkdir`, `file.link`, `file.symlink`, `file.unlink`, `file.rmdir`, `file.rename`, `file.setattr`, `proc.exec`, `proc.exit`, `proc.ptrace`, `mem.wx`, `mem.map_exec`, `net.connect`, `net.egress`, `sys.mount`, `sys.bpf`, `sys.module`, `sandbox.created`, `sandbox.frozen`, `sandbox.thawed`, `sandbox.killed`, `ask.raised`, `ask.resolved`, `policy.changed`, `commit.applied`, `commit.rejected`, `commit.discarded`, `honeytoken.access`, `audit.gap`, `agent.tool_call_start`, `agent.tool_call_end`, `agent.intent`, `ibac.context`, `ibac.decision`, `ibac.resolution`, `ibac.alarm`. Events of the last four can have `ibac`, a JSON value of up to 320 KiB that only the IBAC engine knows (IBAC-80).
 
 - **EVT-01** Kernel structs use fixed-size arrays. `path` is 512 bytes, with the truncated flag set when cut.
 - **EVT-02** Paths and argv are stored as raw bytes, base64-encoded when not valid UTF-8, and escaped only at display time.
@@ -619,7 +620,7 @@ else                           → DENY       also on any error
 
 - **POL-04** Cedar schema entity types: `Agent`, `Sandbox`, `Task`, `File` (attrs: `path`, `in_workspace`, `temporary`, `leads`, `sensitive_class`), `Host` (attrs: `name`, `port`, `ip_class`), `Binary`, `Change` (attrs: `path`, `kind`, `size`, `mode`, `sensitive`). Actions: `file_read`, `file_write`, `file_create`, `file_delete`, `file_rename`, `file_chmod`, `exec`, `net_connect`, `commit_change`.
 - **POL-05** The same compiler emits kernel map entries (write prefixes, ask prefixes, deny prefixes, protected (dev, ino), exec allowlist (dev, ino), honeytoken (dev, ino)). A compile-time check MUST assert that every kernel allow entry has a matching Cedar ALLOW decision for a representative request. A mismatch fails sandbox creation. Refusals are compared as well.
-- **POL-06** Cedar is evaluated in userspace only for slow-path decisions: proxy egress, ask resolution, commit changes, and policy analysis. The kernel never waits on Cedar.
+- **POL-06** Cedar is evaluated in userspace only for slow-path decisions: proxy egress, ask resolution, commit changes, and policy analysis. The kernel never waits on Cedar. Who decides can be replaced (`SlowPathDecider`, IBAC spec §13); without that, it is Cedar alone. Whoever it is, the answer is never less strict than that of the grant.
 - **POL-07** Ship a policy test-vector file (`crates/thrianta-policy/tests/vectors.toml`): request → expected decision. CI runs it.
 
 ### 7.3 Commit policy set

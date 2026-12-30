@@ -1621,3 +1621,17 @@ Seven systems, for everything from now on and for what is already built. The lis
   between two runs, as it does for its users.
 - **CI runs two jobs at once,** the complete systems and everything else. With seven systems, one job would take more than an
   hour: with four, it took 33 minutes. It also runs for the branch `ibac` (its request IR-5).
+
+## 2026-12-30 The interface for the IBAC engine (POL-06, IBAC spec §13, IR-3, IR-4, IR-10, IR-11) `decided-alone`
+- **`SlowPathDecider` has one method, `decide`.** The default is `CedarOnly`: what the grant says, as before.
+- **The daemon does not rely on a decider being right.** `slow::decide` asks the grant as well, and the stricter answer
+  counts. So a mistake in the engine or in a model can refuse too much, and never allow what the grant refuses.
+- **An error is a refusal. A panic ends the daemon,** as everywhere in it (SEC-03): then nobody gets an answer, and what waits
+  stays refused. IR-3 asked for a refusal after a panic. A release build has nothing that could catch one.
+- **The decider gets the time and the last event number, and reads no clock.** So a decision can be made again from the log.
+- **The records of the engine are a JSON value in an event,** which nothing else looks into. Keys are sorted when it is
+  made, because the log needs one form. The limit is 320 KiB: a grant and an intent of 64 KiB each, escaped. A
+  line of the log can have 512 KiB for that, instead of 64. Whatever is larger is refused where it is made.
+- **Left for later:** the calls that need asks (`observe` with its alarm, the change of a policy, the user's answer) come with
+  the asks, where something can call and test them. The changed packages of a commit come with phase 5.
+- `serde` is now named in `thrianta-policy`. It is no new code for the daemon, which has it from `thrianta-common`.

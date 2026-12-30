@@ -253,6 +253,7 @@ impl Monitor<'_> {
             rule_id: e.rule.map(str::to_owned),
             severity: severity(e.class, e.decision),
             flags: recorded.flags,
+            ibac: None,
         });
     }
 
