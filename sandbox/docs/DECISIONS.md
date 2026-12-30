@@ -1540,3 +1540,25 @@ could run the wrong program. A linked worktree now has its name in the names of 
      broken file system to read.
    - c) No hard limit. What there is now stays: paused at most about half a second after the limit.
    - Leaning towards b). Nothing is built before the answer. Needed when phase 5 is reached.
+
+## 2026-12-30 The disk limit in v1: no hard quota, but a limit for the speed (DMN-20, owner)
+Answers the open question 1.
+- No image file and no new code that runs as root. The limit of now stays, which pauses a sandbox
+  after it has passed `upper_mb`. What it can pass it by is bounded by how fast it can write:
+  `io.max` of its cgroup, set by the daemon, `limits.write_mbps` in the grant, 200 by default.
+- To measure when it is built: btrfs, ext4 and xfs, each with and without LUKS, and the worst case seen.
+- **To look at then:** `fallocate` takes space at once and writes nothing, so `io.max` does not see it.
+  What is still in memory counts for `limits.memory_mb`, not for the disk. Metadata is written by the
+  kernel itself, and is perhaps not counted for the sandbox.
+- **A possible later option:** an image file with a fixed size, mounted by the daemon itself, which belongs
+  to root and lies in `/var/lib/thrianta`.
+
+## 2026-12-30 Distributions of v1 (DST-01 to DST-07, TST-05, PKG-04, owner)
+Seven systems, for everything from now on and for what is already built. The list is in spec §0.4.
+- Today CI has four of them, and none has LUKS or xfs: Fedora 45 (btrfs), Ubuntu 26.04 (ext4), Debian 13
+  (ext4) and Arch (btrfs). Missing: LUKS on Fedora, the Ubuntu LTS before with its HWE kernel, Rocky Linux
+  or AlmaLinux, and openSUSE Tumbleweed.
+- The missing ones come right after step 4 of phase 3, and not at the end, as each can show a mistake
+  in what the later steps build on. `decided-alone`
+- The time of a CI run with all of them is reported. Above about 45 minutes, a split is proposed.
+- The IBAC engine follows the same list, with its packages and the user `thrianta-judge`.
