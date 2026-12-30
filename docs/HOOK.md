@@ -21,6 +21,22 @@ It needs Claude Code 2.1.332 or later. To remove it, take the lines out again. I
 `thrianta` is moved or deleted, Claude Code blocks the actions it would check
 (`onFailure`), so take the lines out first.
 
+### Questions in the desktop app
+
+With `thrianta hook --app --settings`, the desktop app asks you instead of the terminal, in
+the island or its window. The app is in `web/src-tauri`, and this is new and only for Claude Code.
+
+- **Allow** only takes the question of Thrianta away. Claude Code then decides as if Thrianta
+  had said nothing, so it may ask you itself. So a program that pretends to be the app cannot
+  give an agent more than your settings for Claude Code do. It could take questions away.
+- **Allow for this task** is about the same command, address or file, for the same reasons,
+  until the session or the app ends. Anything else gives a new question.
+- **Deny** refuses the action. So does no answer in two minutes.
+- If the app does not run, or you quit it while it asks, the question is in the terminal.
+- `thrianta actions` says what you answered.
+
+The app listens in the data folder of Thrianta, which only your user can open. Not on Windows yet.
+
 ### In the sandbox
 
 In `thrianta-sandbox`, the hook also reports each action it sees to the signed log of the

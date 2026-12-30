@@ -11,6 +11,7 @@ tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 # macos-private-api: the only way to a window without a background there.
 tauri = { version = "2.13", features = ["custom-protocol", "image-png", "macos-private-api", "tray-icon"] }
 

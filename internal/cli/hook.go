@@ -33,6 +33,7 @@ func (a *App) cmdHook(args []string) error {
 	fs := a.flags("hook")
 	settings := fs.Bool("settings", false, "print the settings for Claude Code")
 	fs.StringVar(&a.agent, "agent", agentClaude, "the agent that starts it: claude or copilot")
+	app := fs.Bool("app", false, "ask in the desktop app if it runs")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -43,8 +44,11 @@ func (a *App) cmdHook(args []string) error {
 	if a.agent != agentClaude && a.agent != agentCopilot {
 		return usageError{"hook: the agent is claude or copilot"}
 	}
+	if *app && a.agent != agentClaude { // Copilot goes on if a hook takes long
+		return usageError{"hook: --app works with Claude Code only"}
+	}
 	if *settings {
-		return a.hookSettings()
+		return a.hookSettings(*app)
 	}
 	in := a.In
 	if in == nil {
@@ -91,9 +95,28 @@ func (a *App) cmdHook(args []string) error {
 		if a.refuse || event == "PreSkillShellCommand" { // nobody can be asked there
 			decision = "deny"
 		}
-		log.Decision = contracts.Decision(decision)
-		reply = map[string]any{"hookSpecificOutput": map[string]string{
-			"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why}}
+		if decision == "ask" && *app && event == "PreToolUse" {
+			answer := a.askApp(why, &log)
+			if answer != "" && a.paused() != nil { // meanwhile
+				answer = "deny"
+			}
+			switch answer {
+			case "once", "task":
+				because(&log, "app", "the person allowed it in the app")
+				log.Decision, why = contracts.DecisionAsk, ""
+			case "deny":
+				because(&log, "app", "the person denied it in the app")
+				decision, why = "deny", "The user denied this action in the Thrianta app. Do not try another way. Ask the user how to go on."
+			case "late":
+				because(&log, "app", "nobody answered in the app")
+				decision, why = "deny", "Thrianta asked the user about this action, and nobody answered in time, so it is denied. Do not try another way. Tell the user about it."
+			}
+		}
+		if why != "" {
+			log.Decision = contracts.Decision(decision)
+			reply = map[string]any{"hookSpecificOutput": map[string]string{
+				"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why}}
+		}
 	}
 	if a.orders && event != "PreSkillShellCommand" {
 		h, _ := reply["hookSpecificOutput"].(map[string]string)
@@ -170,7 +193,7 @@ func (a *App) judgeInTime(in io.Reader) (event, why string, after map[string]any
 	}()
 	select {
 	case x := <-done:
-		a.news, a.hint, a.orders, a.refuse = x.app.news, x.app.hint, x.app.orders, x.app.refuse
+		a.news, a.hint, a.orders, a.refuse, a.call, a.session = x.app.news, x.app.hint, x.app.orders, x.app.refuse, x.app.call, x.app.session
 		return x.event, x.why, x.after, x.log
 	case <-time.After(answerWithin):
 		if log.Action = actionPlan; c.Event == "UserPromptSubmit" {
@@ -252,6 +275,7 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	if c.ID == "" && event != "PreSkillShellCommand" { // older versions of Copilot give none
 		c.ID = fmt.Sprintf("%016x", paceKey([]byte(c.Tool), c.Input))
 	}
+	a.call, a.session = c.Call, c.Session
 	describe(&log, a.agentName(), c.Call, c.Session, c.ID)
 	_, rights, noRights := a.toolRights()
 	right := rightOf(rights, c.Tool)
@@ -450,7 +474,7 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	return event, text.String(), nil, log
 }
 
-func (a *App) hookSettings() error {
+func (a *App) hookSettings(app bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -469,9 +493,14 @@ func (a *App) hookSettings() error {
 	if a.agent == agentCopilot {
 		return e.Encode(copilotSettings(exe))
 	}
+	before := hook(tools, 10)
+	if app {
+		before[0]["hooks"].([]object)[0]["args"] = []string{"hook", "--app"}
+		before[0]["hooks"].([]object)[0]["timeout"] = appWait
+	}
 	// Without this, any program of the user can write to a running session.
 	return e.Encode(object{inbound: "refuse", "hooks": object{
-		"PreToolUse":           hook(tools, 10),
+		"PreToolUse":           before,
 		"PostToolUse":          hook(tools, 30), // remembers that it ran, and checks what it returned
 		"PostToolUseFailure":   hook(tools, 30),
 		"PreSkillShellCommand": hook("Bash", 10),

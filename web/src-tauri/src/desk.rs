@@ -1,25 +1,27 @@
 //! What waits for the person, and what they answered. The windows only show
-//! this. Whatever goes wrong is a denial: a question that nobody answers, and
-//! one whose sender is gone, because the app ends.
+//! this. A question that nobody answers is denied. If the app cannot ask, or
+//! ends, whoever asked is told nothing, and has to ask in another way.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 pub const WAIT: u64 = 120_000; // milliseconds, as `waitFor` in link.ts
 const NOTE: u64 = 4_000;
 const MOST: usize = 32; // questions at once
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Answer {
     Deny,
     Once,
     Task,
+    /// Nobody answered. No window can say this.
+    #[serde(skip_deserializing)]
+    Late,
 }
 
-// Not everything is used before the hook is connected.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     File,
@@ -35,8 +37,9 @@ pub struct Before {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Question {
-    pub id: String,
+    pub id: String, // set here
     pub agent: String,
+    pub project: String,
     pub title: String,
     pub what: String,
     pub kind: Kind,
@@ -47,8 +50,12 @@ pub struct Question {
     pub task: String,
     pub before: Vec<Before>,
     pub ends: u64, // milliseconds since 1970. Set here.
+    /// What "for this task" is about. Empty: nothing is remembered.
+    #[serde(skip)]
+    pub key: String,
 }
 
+// Only the samples have these until the app knows what an agent works on.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -100,20 +107,27 @@ pub struct View {
 pub struct Desk {
     pub view: View,
     answers: Vec<Sender<Answer>>, // one for each question, in the same order
+    asked: u64,
     notes: u64,
+    allowed: HashSet<String>, // the keys, until the app ends
 }
 
 impl Desk {
-    /// The answer comes through the receiver. An error there is a denial.
-    pub fn ask(&mut self, mut q: Question, now: u64) -> Receiver<Answer> {
+    /// Gives the id. The answer comes through the receiver, and an error there
+    /// means that nobody can be asked here.
+    pub fn ask(&mut self, mut q: Question, now: u64) -> (String, Receiver<Answer>) {
         let (send, receive) = channel();
-        // Two with the same id could be confused, so the second is denied.
-        if self.answers.len() < MOST && self.view.questions.iter().all(|x| x.id != q.id) {
+        self.asked += 1;
+        q.id = self.asked.to_string();
+        let id = q.id.clone();
+        if self.allowed.contains(&q.key) {
+            let _ = send.send(Answer::Task); // the receiver is here
+        } else if self.answers.len() < MOST {
             q.ends = now + WAIT;
             self.view.questions.push(q);
             self.answers.push(send);
         }
-        receive
+        (id, receive)
     }
 
     /// Only the first question is on the screen, so only that one can be
@@ -127,16 +141,29 @@ impl Desk {
         {
             return false;
         }
-        self.close(how, now);
+        let q = self.close(0, Some(how), now);
+        if how == Answer::Task && !q.key.is_empty() {
+            self.allowed.insert(q.key);
+        }
         true
     }
 
-    fn close(&mut self, how: Answer, now: u64) -> Question {
-        let q = self.view.questions.remove(0);
-        // Whoever asked may be gone.
-        let _ = self.answers.remove(0).send(how);
+    /// Nobody waits for the answer any longer.
+    pub fn withdraw(&mut self, id: &str, now: u64) {
+        if let Some(i) = self.view.questions.iter().position(|q| q.id == id) {
+            self.close(i, None, now);
+        }
+    }
+
+    fn close(&mut self, i: usize, how: Option<Answer>, now: u64) -> Question {
+        let (q, send) = (self.view.questions.remove(i), self.answers.remove(i));
+        if let Some(how) = how {
+            let _ = send.send(how); // whoever asked may be gone
+        }
         // The next one was not seen until now.
-        if let Some(next) = self.view.questions.first_mut() {
+        if i == 0
+            && let Some(next) = self.view.questions.first_mut()
+        {
             next.ends = now + WAIT;
         }
         q
@@ -161,7 +188,7 @@ impl Desk {
             new = true;
         }
         if self.view.questions.first().is_some_and(|q| q.ends <= now) {
-            let q = self.close(Answer::Deny, now);
+            let q = self.close(0, Some(Answer::Late), now);
             self.note(What::Late, q.what, 1, now);
             new = true;
         }
@@ -173,11 +200,12 @@ impl Desk {
 mod tests {
     use super::*;
 
-    fn q(id: &str) -> Question {
+    fn q(key: &str) -> Question {
         let s = String::new;
         Question {
-            id: id.into(),
+            id: s(),
             agent: s(),
+            project: s(),
             title: s(),
             what: s(),
             kind: Kind::File,
@@ -188,51 +216,77 @@ mod tests {
             task: s(),
             before: vec![],
             ends: 0,
+            key: key.into(),
         }
     }
 
     #[test]
     fn answers_reach_the_right_question() {
         let mut d = Desk::default();
-        let (a, b) = (d.ask(q("a"), 0), d.ask(q("b"), 0));
-        assert!(
-            !d.answer("b", Answer::Once, 1),
-            "b is not on the screen yet"
-        );
-        assert!(d.answer("a", Answer::Once, 1));
-        assert!(!d.answer("a", Answer::Task, 2), "a second click");
-        assert_eq!(a.try_recv(), Ok(Answer::Once));
-        assert!(b.try_recv().is_err());
-        assert!(d.answer("b", Answer::Deny, 3));
-        assert_eq!(b.try_recv(), Ok(Answer::Deny));
+        let ((a, for_a), (b, for_b)) = (d.ask(q("a"), 0), d.ask(q("b"), 0));
+        assert!(!d.answer(&b, Answer::Once, 1), "b is not on the screen yet");
+        assert!(d.answer(&a, Answer::Once, 1));
+        assert!(!d.answer(&a, Answer::Task, 2), "a second click");
+        assert_eq!(for_a.try_recv(), Ok(Answer::Once));
+        assert!(for_b.try_recv().is_err());
+        assert!(d.answer(&b, Answer::Deny, 3));
+        assert_eq!(for_b.try_recv(), Ok(Answer::Deny));
     }
 
     #[test]
     fn no_answer_is_a_denial() {
         let mut d = Desk::default();
-        let (a, b) = (d.ask(q("a"), 0), d.ask(q("b"), 0));
+        let ((a, for_a), (_, for_b)) = (d.ask(q("a"), 0), d.ask(q("b"), 0));
         assert!(!d.tick(WAIT - 1));
-        assert!(!d.answer("a", Answer::Once, WAIT), "too late");
+        assert!(!d.answer(&a, Answer::Once, WAIT), "too late");
         assert!(d.tick(WAIT));
-        assert_eq!(a.try_recv(), Ok(Answer::Deny));
-        assert!(b.try_recv().is_err(), "the next one has its full time");
+        assert_eq!(for_a.try_recv(), Ok(Answer::Late));
+        assert!(for_b.try_recv().is_err(), "the next one has its full time");
         assert_eq!(d.view.questions[0].ends, 2 * WAIT);
         assert_eq!(d.view.note.as_ref().map(|n| n.kind), Some(What::Late));
         assert!(d.tick(WAIT + NOTE));
         assert!(d.view.note.is_none());
         drop(d);
-        assert!(b.recv().is_err(), "the app ended");
+        assert!(for_b.recv().is_err(), "the app ended");
+        assert!(serde_json::from_str::<Answer>("\"late\"").is_err());
     }
 
     #[test]
-    fn the_same_id_or_too_many_are_denied() {
+    fn only_for_this_task_is_remembered() {
         let mut d = Desk::default();
-        let _a = d.ask(q("a"), 0);
-        assert!(d.ask(q("a"), 0).recv().is_err());
-        for i in 1..MOST {
-            let _ = d.ask(q(&i.to_string()), 0);
+        let mut round = |key, how| {
+            let (id, r) = d.ask(q(key), 0);
+            let asked = d.answer(&id, how, 1);
+            assert_eq!(r.try_recv(), Ok(if asked { how } else { Answer::Task }));
+            asked
+        };
+        assert!(round("a", Answer::Once) && round("a", Answer::Deny) && round("a", Answer::Task));
+        assert!(!round("a", Answer::Deny), "it was asked again");
+        assert!(round("b", Answer::Deny));
+        assert!(
+            round("", Answer::Task) && round("", Answer::Task),
+            "without a key"
+        );
+    }
+
+    #[test]
+    fn withdrawn_or_too_many() {
+        let mut d = Desk::default();
+        let ((a, for_a), (b, _for_b), (c, _for_c)) =
+            (d.ask(q("a"), 0), d.ask(q("b"), 0), d.ask(q("c"), 0));
+        d.withdraw(&b, 5);
+        assert_eq!(d.view.questions[0].ends, WAIT, "the first one goes on");
+        d.withdraw(&a, 5);
+        assert!(for_a.recv().is_err());
+        assert_eq!(
+            (&d.view.questions[0].id, d.view.questions[0].ends),
+            (&c, WAIT + 5)
+        );
+        d.withdraw("other", 5);
+        for _ in 1..MOST {
+            let _ = d.ask(q("x"), 0);
         }
-        assert!(d.ask(q("more"), 0).recv().is_err());
+        assert!(d.ask(q("more"), 0).1.recv().is_err());
         assert_eq!(d.view.questions.len(), MOST);
     }
 }

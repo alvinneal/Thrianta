@@ -48,7 +48,7 @@ func walk(t *testing.T, fn func(rel string, data []byte)) {
 		rel := filepath.ToSlash(strings.TrimPrefix(p, root+string(filepath.Separator)))
 		if d.IsDir() {
 			switch rel {
-			case ".git", "dist", ".idea", ".vscode", "web/node_modules":
+			case ".git", "dist", ".idea", ".vscode", "web/node_modules", "web/app/dist", "web/src-tauri/target", "web/src-tauri/gen":
 				return filepath.SkipDir
 			}
 			return nil

@@ -19,7 +19,7 @@ Show data as text only, never as HTML: names and commands come from others.
 
 ## The desktop app
 
-`app/` has the windows of the desktop app, the island and the main window, and `src-tauri/` the program around them (Tauri, needs Rust). They use the colours and parts of `src`. No agent is connected yet.
+`app/` has the windows of the desktop app, the island and the main window, and `src-tauri/` the program around them (Tauri, needs Rust). They use the colours and parts of `src`. The hook of Thrianta asks through it: see [docs/HOOK.md](../docs/HOOK.md#questions-in-the-desktop-app).
 
 ```sh
 npm run app                        # both windows in a browser, with made-up data
@@ -32,6 +32,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - `app/island.tsx`, `app/window.tsx`: the two windows. `app/answers.tsx`: the buttons for a question, the same in both
 - `app/tauri.tsx`: the link to the app. `app/desk.tsx`, `app/sample.ts`: the page for the browser
 - `src-tauri/src/desk.rs`: the questions, and what counts as an answer. No answer is a denial
+- `src-tauri/src/listen.rs`: takes the questions of the hook (`internal/cli/hookapp.go`)
 - `src-tauri/src/main.rs`: the windows, the menu bar and what the windows may ask for. `mac.rs`: the notch
 
 Not solved yet: on Linux with Wayland, a program cannot choose the place of its window, so the island needs another way there.

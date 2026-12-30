@@ -17,6 +17,7 @@ import (
 	"github.com/alvinneal/Thrianta/internal/fsview"
 	"github.com/alvinneal/Thrianta/internal/platform"
 	"github.com/alvinneal/Thrianta/internal/store"
+	"github.com/alvinneal/Thrianta/internal/watch"
 )
 
 // App holds CLI state. Tests construct it directly with a custom
@@ -25,11 +26,13 @@ type App struct {
 	In       io.Reader // nil: standard input
 	Out, Err io.Writer
 	Env      map[string]string
-	agent    string // that started the hook
-	news     string // about the memory of the agent, for the person
-	hint     string // and for the agent, with a message of the person
-	orders   bool   // and something in it seems to give orders
-	refuse   bool   // the hook does not ask, but refuses
+	agent    string     // that started the hook
+	news     string     // about the memory of the agent, for the person
+	hint     string     // and for the agent, with a message of the person
+	orders   bool       // and something in it seems to give orders
+	refuse   bool       // the hook does not ask, but refuses
+	call     watch.Call // that the hook is about
+	session  string     // of the agent
 	GOOS     string
 	Cwd      string
 

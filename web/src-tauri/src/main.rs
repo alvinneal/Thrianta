@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod desk;
+#[cfg(unix)]
+mod listen;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(debug_assertions)]
@@ -42,6 +44,7 @@ enum Message {
     Open(Screen),
 }
 
+#[derive(Default)]
 struct App {
     desk: Mutex<Desk>,
     windows: Mutex<HashMap<String, Channel<Message>>>,
@@ -148,14 +151,19 @@ fn show_main(handle: &AppHandle, screen: Option<Screen>) {
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    // ponytail: not on Windows, where Rust has no stable listener for this
+    #[cfg(unix)]
+    let Some(listener) = listen::listener()? else {
+        eprintln!("Thrianta runs already.");
+        std::process::exit(0);
+    };
     #[cfg(target_os = "macos")]
     let notch = mac::notch();
     #[cfg(not(target_os = "macos"))]
     let notch = None;
     app.manage(App {
-        desk: Mutex::default(),
-        windows: Mutex::default(),
         notch,
+        ..App::default()
     });
 
     // The pages are in the program. No window ever goes anywhere else.
@@ -226,6 +234,22 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             handle.state::<App>().change(|d| ((), d.tick(now())));
         }
     });
+    #[cfg(unix)]
+    {
+        let handle = app.handle().clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                match stream {
+                    Ok(stream) => {
+                        let handle = handle.clone();
+                        // An error closes the connection: then the terminal asks.
+                        std::thread::spawn(move || listen::serve(&handle.state::<App>(), stream));
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_secs(1)), // too many open files
+                }
+            }
+        });
+    }
     #[cfg(debug_assertions)]
     if std::env::args().any(|a| a == "--sample") {
         sample::play(app.handle().clone());

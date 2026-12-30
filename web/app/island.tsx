@@ -1,7 +1,7 @@
 import { Check, FileText, Globe, type LucideIcon, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Answers } from "./answers";
-import { type Backend, type Question, clock, files, result, useNow, useView } from "./link";
+import { type Backend, type Question, clock, files, long, result, useNow, useView } from "./link";
 import { Rabbit } from "./rabbit";
 
 export const kinds: Record<Question["kind"], LucideIcon> = { file: FileText, host: Globe, program: SquareTerminal };
@@ -18,10 +18,10 @@ export function Island({ backend, notch }: { backend: Backend; notch: Notch }) {
     body = (
       <div role="group" aria-label="Question from Thrianta" className="p-4 pt-3.5">
         <Line icon={kinds[q.kind]} look="asked" title={q.title} onClick={() => backend.open("question")} side={questions.length > 1 && <span className="rounded-full bg-asked-wash px-2.5 py-0.5 text-sm font-medium whitespace-nowrap text-asked-text">1 of {questions.length}</span>}>
-          <span className="block truncate font-mono text-sm text-asked-text">{q.what}</span>
-          <span className="block truncate text-sm text-soft">{q.why}</span>
+          <span className="line-clamp-3 font-mono text-sm break-all whitespace-pre-wrap text-asked-text">{q.what}</span>
+          <span className="line-clamp-2 text-sm text-soft">{q.why}</span>
         </Line>
-        <Answers key={q.id} q={q} backend={backend} />
+        <Answers key={q.id} q={q} backend={backend} look={long(q) ? () => backend.open("question") : undefined} />
       </div>
     );
   } else if (note) {

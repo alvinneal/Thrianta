@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 // it comes from the backend. The windows decide nothing and keep nothing.
 export type Answer = "deny" | "once" | "task";
 export type Question = {
-  id: string; agent: string; title: string; what: string; kind: "file" | "host" | "program";
+  id: string; agent: string; project: string; title: string; what: string; kind: "file" | "host" | "program";
   why: string; rule: string; model: string; once: string; task: string;
   before: { what: string; about: string }[];
   ends: number; // when it is denied, in milliseconds since 1970
@@ -26,9 +26,10 @@ export const waitFor = 120_000; // a question that nobody answers is denied
 export const nothing: View = { task: null, questions: [], note: null };
 
 // Agents and projects chose many of these texts. React shows them as text only,
-// and signs that are invisible or turn the text around are written out.
+// and signs that are invisible or turn the text around are written out. A new
+// line stays one: commands and files have them.
 const unseen = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
-export const visible = (s: string) => s.replace(unseen, (c) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`);
+export const visible = (s: string) => s.replace(unseen, (c) => c === "\n" ? c : `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`);
 export const cleaned = <T,>(v: T): T =>
   (typeof v === "string" ? visible(v) : Array.isArray(v) ? v.map(cleaned) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "id" ? x : cleaned(x)])) : v) as T;
 
@@ -43,5 +44,7 @@ export const useView = () => useSyncExternalStore(subscribe, () => view);
 let now = Date.now();
 export const useNow = () => useSyncExternalStore((f) => { const t = setInterval(() => { now = Date.now(); f(); }, 250); return () => clearInterval(t); }, () => now);
 export const clock = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+// What the island cannot show completely must not be allowed there.
+export const long = (q: Question) => q.what.length > 120 || q.what.split("\n").length > 3 || q.why.length > 110;
 export const files = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 export const result = (t: Task) => `${files(t.files)} changed, ${t.flagged ? `${t.flagged} flagged` : "nothing flagged"}`;
