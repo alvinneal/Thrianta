@@ -1,0 +1,40 @@
+# IBAC-30: which words speak for which class of task. Each phrase counts once. The
+# class with the highest sum is taken; if two are equal, the stricter one.
+#
+# 3: names the task. 2: usually does. 1: a hint.
+version = 1
+
+[review]
+3 = ["review", "audit", "explain", "summarize", "summarise", "investigate", "read only", "do not change", "don't change", "without changing"]
+2 = ["analyze", "analyse", "describe", "look at", "look into", "find out", "understand", "how does", "why does", "what does", "is there", "are there"]
+1 = ["check", "inspect", "report", "list", "show"]
+
+[docs]
+3 = ["documentation", "readme", "changelog", "docstring", "docstrings", "release notes", "document"]
+2 = ["docs", "typo", "typos", "spelling", "tutorial", "guide"]
+1 = ["comment", "comments", "wording", "example"]
+
+[test]
+3 = ["add tests", "add test", "add a test", "add unit tests", "write tests", "write a test", "write unit tests", "test coverage", "more tests", "missing tests"]
+2 = ["unit tests", "integration tests", "regression test", "coverage", "snapshot tests"]
+1 = ["test", "tests", "testing", "fixture", "fixtures", "mock", "mocks"]
+
+[fix]
+3 = ["fix", "fixes", "repair", "debug", "bugfix", "hotfix"]
+2 = ["bug", "bugs", "crash", "crashes", "broken", "regression", "resolve"]
+1 = ["error", "errors", "fails", "failing", "failure", "wrong", "issue", "leak"]
+
+[refactor]
+3 = ["refactor", "restructure", "reorganize", "reorganise", "rename", "clean up", "cleanup", "simplify", "deduplicate"]
+2 = ["extract", "split", "move", "dead code", "readability", "modernize", "modernise"]
+1 = ["tidy", "merge", "remove"]
+
+[feature]
+3 = ["implement", "feature", "build a", "build an"]
+2 = ["add", "create", "support", "introduce", "extend", "develop", "allow users"]
+1 = ["new", "write", "make", "build", "endpoint", "page", "button", "option"]
+
+[deps]
+3 = ["dependency", "dependencies", "upgrade", "bump", "lockfile", "npm update", "cargo update", "go mod tidy"]
+2 = ["update to", "update all packages", "outdated", "npm install", "pip install", "cargo add"]
+1 = ["package", "packages", "version", "versions", "library", "vulnerability", "cve"]
