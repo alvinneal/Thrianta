@@ -1,7 +1,7 @@
 # What runs later, outside of the sandbox. The sandbox asks about many of these files
 # itself (CMT-06). Here are also those that it does not know.
 pack = "persistence"
-version = 1
+version = 2
 
 [[rule]]
 id = "hooks"
@@ -76,6 +76,30 @@ class = ["instructions"]
 fires = [
   { request = "commit /workspace/CLAUDE.md" },
   { request = "commit /workspace/api/AGENTS.md new" },
-  { request = "commit /workspace/.mcp.json" },
+  { request = "commit /workspace/GEMINI.md" },
+  { request = "commit /workspace/.cursorrules new" },
+  { request = "commit /workspace/.github/copilot-instructions.md" },
 ]
 quiet = [{ request = "commit /workspace/README.md" }]
+
+[[rule]]
+id = "agent-config"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "an agent runs commands from this file"
+on = ["changed", "removed"]
+class = ["agent_config"]
+fires = [
+  { request = "commit /workspace/.claude/settings.json new" },
+  { request = "commit /workspace/web/.claude/settings.local.json" },
+  { request = "commit /workspace/.claude/hooks/format.sh new +x" },
+  { request = "commit /workspace/.mcp.json" },
+  { request = "commit /workspace/.cursor/mcp.json" },
+  { request = "commit /workspace/.vscode/mcp.json new" },
+  { request = "commit /workspace/.codex/config.toml" },
+]
+quiet = [
+  { request = "commit /workspace/src/mcp.json" },
+  { request = "commit /workspace/.claude/commands/test.md" },
+]

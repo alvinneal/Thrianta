@@ -37,6 +37,8 @@ path_classes! {
     /// Downloaded or built.
     Output = 8192,
     Config = 16384,
+    /// An agent on the user's machine runs commands from it.
+    AgentConfig = 32768,
 }
 
 /// A path can have more than one.
@@ -113,6 +115,8 @@ impl Classes {
             (".git", "hooks" | "config") => PathClass::Hooks,
             (".config", "lefthook.yml") => PathClass::Hooks,
             (".github", "workflows" | "actions") => PathClass::Ci,
+            _ if facts::agent_runs(before, name) => PathClass::AgentConfig,
+            (".github", "copilot-instructions.md") => PathClass::Instructions,
             (".vscode", "tasks.json" | "settings.json" | "launch.json") => PathClass::Editor,
             (_, ".git") => PathClass::Git,
             (_, ".idea") => PathClass::Editor,
@@ -181,6 +185,31 @@ mod tests {
             ("/workspace/.envrc", &[Hooks, Shell]),
             ("/workspace/.vscode/tasks.json", &[Editor]),
             ("/workspace/CLAUDE.md", &[Docs, Instructions]),
+            ("/workspace/web/AGENTS.md", &[Docs, Instructions]),
+            ("/workspace/GEMINI.md", &[Docs, Instructions]),
+            ("/workspace/.cursorrules", &[Instructions]),
+            (
+                "/workspace/.github/copilot-instructions.md",
+                &[Docs, Instructions],
+            ),
+            (
+                "/workspace/.claude/settings.json",
+                &[Instructions, AgentConfig],
+            ),
+            (
+                "/workspace/a/.claude/settings.local.json",
+                &[Instructions, AgentConfig],
+            ),
+            (
+                "/workspace/.claude/hooks/a.sh",
+                &[Instructions, AgentConfig],
+            ),
+            ("/workspace/.claude/commands/a", &[Instructions]),
+            ("/workspace/.mcp.json", &[AgentConfig]),
+            ("/workspace/.cursor/mcp.json", &[Instructions, AgentConfig]),
+            ("/workspace/.vscode/mcp.json", &[AgentConfig]),
+            ("/workspace/.codex/config.toml", &[AgentConfig]),
+            ("/workspace/src/mcp.json", &[Config]),
             ("/workspace/.env", &[Secret]),
             ("/workspace/.env.local", &[Secret]),
             ("/workspace/.npmrc", &[Registry, Secret]),

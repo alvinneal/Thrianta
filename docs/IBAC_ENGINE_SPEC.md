@@ -168,9 +168,9 @@ docs/INTERFACE_REQUESTS.md   requested changes to shared crates
 | `deps` | manifests, lockfiles, vendor dirs | model API + registries | always shows the dependency diff |
 | `general` | whole workspace | model API + registries | default sensitive list |
 
-- **IBAC-32** Path hints (from `paths[]` or paths in the intent text that exist in the snapshot) narrow the write scope to those paths plus the matching test dirs. Paths that don't exist are ignored and reported.
+- **IBAC-32** Path hints (from `paths[]` or paths in the intent text that exist in the snapshot) narrow the write scope to those paths plus the matching test dirs. Paths that don't exist are ignored and reported, with two exceptions: one that only the text names stays in scope if the template covers it anyway, and one named with `--path` may be made anywhere inside the workspace, also outside the template. The grant review shows it as such. The default grant and the ceiling still limit it.
 - **IBAC-33** Result = template ∩ per-agent shipped default grant ∩ ceiling, minus `forbid` hints. Every line of the result carries an explanation: which template, fact, hint or ceiling entry produced or removed it.
-- **IBAC-34** Ceiling: `~/.config/thrianta/ceiling.toml`, in TaskGrant syntax, user-owned 0600. Missing ceiling → the per-agent default grant is the ceiling. The CLI refuses a ceiling that is group- or world-writable.
+- **IBAC-34** Ceiling: `~/.config/thrianta/ceiling.toml`, in TaskGrant syntax, user-owned 0600. Missing ceiling → the shipped one: the per-agent default grant plus the official package registries (`crates/thrianta-ibac/ceiling.toml`: npm, PyPI, crates.io, the Go module proxy, Maven Central). Registries that only a project file names stay flagged (IBAC-22), also if a ceiling has them. The CLI refuses a ceiling that is group- or world-writable.
 - **IBAC-35** Optional judge narrowing: the judge receives the intent, facts summary and baseline grant, and may return only removals (write paths, hosts) and ask additions. The engine applies only entries that are strict subsets of the baseline. Everything else is ignored and logged.
 - **IBAC-36** Grant review: `thrianta-sandbox run` shows the proposed grant, the diff against the agent default, explanations, and flagged hosts. The user confirms, edits, or uses `--yes`. `--yes` never confirms flagged hosts.
 - **IBAC-37** Learning loop: when an ask is approved with scope `task`, the CLI offers to record it as a grant amendment for this task (IBAC-12). The engine never learns permissions across tasks by itself.
@@ -224,7 +224,13 @@ pub trait Judge: Send + Sync {
 }
 ```
 
-- **IBAC-60** Backends: `NullJudge` (always `unsure`, the default) and `OpenAiCompatJudge` (HTTP to a local OpenAI-compatible server: llama.cpp server, Ollama, vLLM). The endpoint is localhost or a unix socket by default. A remote endpoint needs explicit config plus a one-time notice of what data is sent.
+- **IBAC-60** Backends: `NullJudge` (always `unsure`, the default) and `OpenAiCompatJudge` (HTTP to a local OpenAI-compatible server: llama.cpp server, Ollama, vLLM). The endpoint is localhost or a unix socket. v1 has no remote endpoints: any other address is a configuration error.
+- **IBAC-60a** *Specified, not built in v1:* the **VM host endpoint**. On macOS and Windows the engine runs in a Linux VM (Lima, WSL2), and a model server that uses the GPU runs on the host. `endpoint = "vm-host:PORT"` stands for the host of that VM:
+  - The adapter that made the VM passes on the host's address when it starts the VM. It is never looked up by name, never guessed from the default route, and never written in `judge.toml`. Without such an adapter, `vm-host` is a configuration error, so on a Linux host it can never mean another machine.
+  - Only `thrianta-judge` may connect to it, and only to this port. `IPAddressAllow` gets this one address. Sandboxes cannot reach it: it is a private address, which the proxy refuses, and no grant can name it.
+  - The path from the VM to the host must not leave the machine. The adapter checks that the address lies in the VM's own host-only network and refuses bridged networking. Then it needs no TLS, and the same defaults hold as for localhost, including diffs (IBAC-64).
+  - The server should listen for the VM only, not on all interfaces. `thrianta doctor` warns if it can be reached from elsewhere.
+  - Tests: every other private address is refused; the address of the host is refused for sandboxes; nothing works after the adapter is gone.
 - **IBAC-61** Model choice is configuration, never code. The engine must work unchanged with any model that can follow a JSON schema.
 
 ### 10.2 Input
@@ -344,4 +350,4 @@ All of SANDBOX_SPEC §9 applies. In addition:
 1. **Intent changes typed into the agent's own UI mid-session.** They're claimed intent (untrusted). Should the CLI offer to promote them to an amendment?
 2. **Classifier quality:** keyword rules will misclassify. How strict should `general` be by default?
 3. **Review fatigue:** when should `--yes` be the default (for example, the synthesized grant is a strict subset of last time's grant for the same repo)?
-4. **Remote judges:** what exactly may be sent, and how is consent recorded?
+4. **Remote judges:** not in v1 (decided 30 Dec 2026, IBAC-60). If they come later: what exactly may be sent, and how is consent recorded?

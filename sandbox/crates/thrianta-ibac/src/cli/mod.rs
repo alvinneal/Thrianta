@@ -21,7 +21,8 @@ policy synth --task TEXT --grant FILE [OPTION...]
     --task TEXT, --task-file FILE   what the agent is to do
     --grant FILE                    the default grant of the agent
     --project DIR                   default: this directory
-    --ceiling FILE                  default: ~/.config/thrianta/ceiling.toml
+    --ceiling FILE                  default: ~/.config/thrianta/ceiling.toml, or else
+                                    the official package registries
     --agent-profile FILE            from thrianta's discovery
     --class CLASS                   review, docs, test, fix, refactor, feature, deps, general
     --path PATH                     may be changed; more than once

@@ -298,6 +298,15 @@ pub(crate) const HOOKS: [&str; 16] = [
     ".overcommit.yml",
     ".envrc",
 ];
+/// Settings from which an agent on the user's machine runs commands: hooks, and servers for
+/// its tools. As good as a git hook. `before` is the directory.
+pub(crate) fn agent_runs(before: &str, name: &str) -> bool {
+    matches!(
+        (before, name),
+        (_, ".mcp.json" | ".codex") | (".cursor" | ".vscode", "mcp.json") | (".claude", "hooks")
+    ) || before == ".claude" && name.starts_with("settings") && name.ends_with(".json")
+}
+
 pub(crate) const INSTRUCTIONS: [&str; 9] = [
     "CLAUDE.md",
     "CLAUDE.local.md",
@@ -305,7 +314,7 @@ pub(crate) const INSTRUCTIONS: [&str; 9] = [
     "GEMINI.md",
     ".cursorrules",
     ".windsurfrules",
-    ".mcp.json",
+    ".github/copilot-instructions.md",
     ".claude",
     ".cursor",
 ];
@@ -382,6 +391,11 @@ fn ending(tree: &Tree, list: &[&str]) -> BTreeSet<Below> {
 
 fn hooks(tree: &Tree) -> Fact<BTreeSet<Below>> {
     let mut found = ending(tree, &HOOKS);
+    let agents = tree.entries.keys().filter(|path| {
+        let before = parent(path).map(name).unwrap_or_default();
+        agent_runs(before, name(path))
+    });
+    found.extend(agents.cloned());
     match tree.files.get(".git/config").map(Content::text) {
         None => {}
         Some(Some(config)) => found.extend(hooks_path(config)),

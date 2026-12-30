@@ -131,11 +131,31 @@ Status: open. `policy synth` works today as a library function. `run --task` can
   yes to. `synth::render` gives the text for `Task { grant, .. }`. With `--yes`: `accept_unflagged`.
 - **Where the default grant is:** `policy synth` needs `--grant FILE`. If the packages install
   `packaging/grants/*.toml` in a fixed place, it can find them by the name of the agent.
+- **The ceiling:** `files::ceiling(home, project, &default)` instead of `files::grant`. It takes the user's file or, if there
+  is none, the shipped one. That is in the program already. Please also install `crates/thrianta-ibac/ceiling.toml` where
+  users can copy it from, for example `/usr/share/thrianta/ceiling.toml`.
 - **To check on your side:** `--forbid ci_changes` lists places that may not exist yet, such as
   `/workspace/.circleci`, as `read_only`. Cedar refuses to make them. Does the kernel (BPF-16)?
 
 ## IR-9 `extra_sensitive` in every directory (CMT-06)
-Status: open. Not urgent.
+Status: open, decided by Neal on 30 Dec 2026: add to the built-in list, and more than was proposed here. Needed with the
+commit gate (phase 5).
+
+**What.** `sensitive::PATHS` in `thrianta-common`, each in every directory:
+- **Instructions for agents:** `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.github/copilot-instructions.md`.
+- **Settings from which an agent on the host runs commands:** `.claude/settings*.json` (today `settings.json` and
+  `settings.local.json`; the list has no patterns, so either both names or a small one), `.claude/hooks`, `.mcp.json`,
+  `.cursor/mcp.json`, `.vscode/mcp.json`, `.codex`. **Neal: treat these like git hooks.** So also `read_only` in
+  `packaging/grants/*.toml`, next to `/workspace/.git/hooks/`, as far as the kernel's rules can say it. To check: Claude
+  Code writes `.claude/settings.local.json` itself when the user allows something for good. If a refusal there disturbs
+  it, `ask` at the commit has to do for this one file.
+- **Common manifests and lock files**, as proposed below: `Cargo.toml`, `go.mod`, `requirements.txt` and the lock files.
+  Neal's answer names only the two groups above, so this is my reading of "yes, and wider".
+
+The rules of the engine have both groups since today (`persistence/instructions`, `persistence/agent-config`), in every
+directory, and `synth` protects those that exist like hooks. Without the engine, only your list counts.
+
+**Before that:**
 Entries of `commit.extra_sensitive` count from the top of the project, those of the built-in list in every directory. So
 `Cargo.toml`, `go.mod` or `CLAUDE.md` that the agent makes in a new directory is not asked about. **Proposed:** an entry
 that starts with `**/` counts everywhere. Or add the common manifests and lock files, `CLAUDE.md` and `AGENTS.md` to

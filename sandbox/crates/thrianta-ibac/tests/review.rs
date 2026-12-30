@@ -14,7 +14,10 @@ mod common;
 use common::Project;
 use std::{ffi::OsString, path::Path, process::ExitCode};
 use thrianta_common::grant::TaskGrant;
-use thrianta_ibac::files::{self, FileError};
+use thrianta_ibac::{
+    files::{self, FileError},
+    synth::{render, shipped_ceiling},
+};
 
 const CLAUDE: &str = include_str!("../../../packaging/grants/claude-code.toml");
 
@@ -402,4 +405,185 @@ fn wrong_arguments_start_nothing() {
         let (ok, out, err) = s.run(args);
         assert!(!ok && out.is_empty() && !err.is_empty(), "{args:?}");
     }
+}
+
+/// Without a ceiling of the user, only the official registries can be offered.
+#[test]
+fn ibac34_the_shipped_ceiling() {
+    let default = TaskGrant::parse(CLAUDE.as_bytes()).unwrap();
+    let shipped = shipped_ceiling(&default).unwrap();
+    let hosts: Vec<_> = shipped
+        .net
+        .allow_hosts
+        .iter()
+        .map(|h| h.to_string())
+        .collect();
+    assert_eq!(
+        hosts,
+        [
+            "api.anthropic.com:443",
+            "registry.npmjs.org:443",
+            "pypi.org:443",
+            "files.pythonhosted.org:443",
+            "crates.io:443",
+            "index.crates.io:443",
+            "static.crates.io:443",
+            "proxy.golang.org:443",
+            "sum.golang.org:443",
+            "repo.maven.apache.org:443",
+        ]
+    );
+    // Nothing else is wider than the default.
+    let mut same = shipped.clone();
+    same.net = default.net.clone();
+    assert_eq!(same, default);
+
+    // The command takes it if there is no file, and only then.
+    let s = Setup::new(&[
+        ("package.json", "{}"),
+        ("src/a.js", ""),
+        (
+            ".npmrc",
+            "@corp:registry=https://npm.corp.example/\n@x:registry=https://pypi.org/\n",
+        ),
+    ]);
+    let home = Project::new();
+    let run = || {
+        let ceiling = files::ceiling(home.path(), s.project.path(), &default).unwrap();
+        s.home.file("used.toml", render(&ceiling).unwrap());
+        let used = s.home.path().join("used.toml").display().to_string();
+        let args = ["--task", "Fix it", "--json", "--yes", "--ceiling", &used];
+        let (ok, out, err) = s.run(&args);
+        assert!(ok, "{err}");
+        serde_json::from_str::<serde_json::Value>(&out).unwrap()
+    };
+    let json = run();
+    let grant = TaskGrant::parse(json["grant"].as_str().unwrap().as_bytes()).unwrap();
+    let hosts: Vec<_> = grant
+        .net
+        .allow_hosts
+        .iter()
+        .map(|h| h.to_string())
+        .collect();
+    assert_eq!(hosts, ["api.anthropic.com:443", "registry.npmjs.org:443"]);
+    // Also an official one stays flagged if only a file names it.
+    assert_eq!(json["offers"].as_array().unwrap().len(), 1);
+    assert_eq!(json["offers"][0]["host"], "pypi.org:443");
+    assert_eq!(json["offers"][0]["flagged"], true);
+    let left_out = json["left_out"].to_string();
+    assert!(left_out.contains("npm.corp.example:443"), "{left_out}");
+
+    home.file(files::CEILING, CLAUDE);
+    let json = run();
+    assert_eq!(json["offers"].as_array().unwrap().len(), 0);
+    let grant = json["grant"].as_str().unwrap();
+    assert!(!grant.contains("npmjs"), "{grant}");
+    // A mistake in it does not lead to the shipped one.
+    home.file(files::CEILING, "version = 2");
+    let bad = files::ceiling(home.path(), s.project.path(), &default);
+    assert!(matches!(bad, Err(FileError::Grant(_))), "{bad:?}");
+}
+
+/// IBAC-32: what the user names with --path may also be made where the task would not
+/// change anything. What only the text names may not.
+#[test]
+fn ibac32_a_new_path_that_the_user_names() {
+    let s = Setup::new(&[
+        ("package.json", "{}"),
+        ("src/a.js", ""),
+        ("infra/old.tf", ""),
+        (".github/workflows/ci.yml", ""),
+    ]);
+    let write = |args: &[&str]| {
+        let (ok, toml, err) = s.run(&[args, &["--toml"]].concat());
+        assert!(ok, "{err}");
+        let grant = TaskGrant::parse(toml.as_bytes()).unwrap();
+        let list: Vec<_> = grant
+            .fs
+            .write
+            .iter()
+            .map(|p| p.as_str().to_owned())
+            .collect();
+        (list, grant)
+    };
+    let has = |list: &[String], path: &str| list.iter().any(|p| p == path);
+    let usual = write(&["--task", "Fix it"]).0;
+    for (path, expected) in [
+        ("infra/new.tf", "/workspace/infra/new.tf"),
+        ("tools/gen", "/workspace/tools/gen/"),
+        ("/workspace/deploy/x.yml", "/workspace/deploy/x.yml"),
+    ] {
+        let (list, _) = write(&["--task", "Fix it", "--path", path]);
+        assert!(has(&list, expected), "{list:?}");
+        // Nothing is taken away by naming what is not there yet.
+        assert!(usual.iter().all(|p| has(&list, p)), "{list:?}");
+        assert_eq!(list.len(), usual.len() + 1, "{list:?}");
+        let (_, review, _) = s.run(&["--task", "Fix it", "--path", path]);
+        let line = review.lines().find(|l| l.contains(expected)).unwrap();
+        assert!(
+            line.contains("fs.write") && line.contains("you: named with --path, and not there yet")
+        );
+    }
+    // Together with one that is there, only these two.
+    let (list, _) = write(&[
+        "--task",
+        "Fix it",
+        "--path",
+        "infra/new.tf",
+        "--path",
+        "infra/old.tf",
+    ]);
+    assert!(has(&list, "/workspace/infra/new.tf") && has(&list, "/workspace/infra/old.tf"));
+    assert!(!has(&list, "/workspace/src/"), "{list:?}");
+    // In the text only: as before.
+    assert_eq!(write(&["--task", "Fix it, see infra/new.tf"]).0, usual);
+    // Not outside of the workspace, and not over what is protected.
+    for path in ["../x", "/etc/x", "/home/agent/x", "a/../../x"] {
+        assert!(!s.run(&["--task", "Fix it", "--path", path]).0, "{path}");
+    }
+    let (_, grant) = write(&["--task", "Fix it", "--path", ".git/hooks/pre-push"]);
+    let hooks = grant
+        .fs
+        .read_only
+        .iter()
+        .any(|p| p.as_str() == "/workspace/.git/hooks/");
+    assert!(hooks, "{:?}", grant.fs);
+}
+
+/// An agent on the user's machine runs commands from these, as git does from a hook.
+#[test]
+fn ibac21_what_an_agent_runs_is_protected_like_a_hook() {
+    let runs = [
+        ".claude/settings.json",
+        ".claude/settings.local.json",
+        ".claude/hooks",
+        ".mcp.json",
+        ".cursor/mcp.json",
+        ".vscode/mcp.json",
+        ".codex",
+    ];
+    let files = [
+        ("a.py", ""),
+        (".claude/settings.json", "{}"),
+        (".claude/settings.local.json", "{}"),
+        (".claude/hooks/x.sh", ""),
+        (".claude/commands/x.md", ""),
+        (".mcp.json", "{}"),
+        (".cursor/mcp.json", "{}"),
+        (".vscode/mcp.json", "{}"),
+        (".codex/config.toml", ""),
+    ];
+    let s = Setup::new(&files);
+    let (ok, toml, err) = s.run(&["--task", "Fix it", "--path", ".", "--toml"]);
+    assert!(ok, "{err}");
+    let grant = TaskGrant::parse(toml.as_bytes()).unwrap();
+    let list: Vec<_> = grant.fs.read_only.iter().map(|p| p.as_str()).collect();
+    for path in runs {
+        let path = format!("/workspace/{path}");
+        assert!(
+            list.iter().any(|p| p.trim_end_matches('/') == path),
+            "{path}: {list:?}"
+        );
+    }
+    assert!(!list.iter().any(|p| p.contains("commands")), "{list:?}");
 }

@@ -146,12 +146,11 @@ pub(super) fn synth(args: Args, home: Option<&Path>, now: u64) -> Result<String,
     // One that is named has to be there.
     let ceiling = match (args.ceiling, home) {
         (Some(path), _) => {
-            let ceiling = files::grant(&path, &project).map_err(|e| show(&path, &e))?;
-            Some(ceiling.ok_or(format!("{}: there is no such file", path.display()))?)
+            let own = files::grant(&path, &project).map_err(|e| show(&path, &e))?;
+            own.ok_or(format!("{}: there is no such file", path.display()))?
         }
         (None, Some(home)) => {
-            let path = home.join(CEILING);
-            files::grant(&path, &project).map_err(|e| show(&path, &e))?
+            files::ceiling(home, &project, &default).map_err(|e| show(&home.join(CEILING), &e))?
         }
         (None, None) => return Err("HOME is not set, so name the ceiling with --ceiling".into()),
     };
@@ -176,7 +175,7 @@ pub(super) fn synth(args: Args, home: Option<&Path>, now: u64) -> Result<String,
         classification: &words.classify(&intent),
         facts: &detect(&tree),
         default: &default,
-        ceiling: ceiling.as_ref(),
+        ceiling: Some(&ceiling),
         profile: profile.as_ref(),
     })
     .map_err(|e| e.to_string())?;

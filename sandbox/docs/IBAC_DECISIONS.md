@@ -264,3 +264,21 @@ A made-up server that praises everything, claims powers that the answer does not
 
 ### A context that does not fit in the log does not start a sandbox — `decided-alone` (INV-4, SEC-19, IBAC-80)
 The audit log takes records of up to 320 KiB. The hosts of a grant are up to three times in a context, so in the worst case it is larger. `Run::new` measures it and refuses it with an error. 80 KiB stay free for the rules that can be added while the sandbox runs, so no such rule is ever refused for want of room. Usual contexts have 2 to 4 KiB. An earlier test compared with 512 KiB, the limit of a line, and with less than the worst case.
+
+# Neal's decisions of 30 Dec 2026
+
+## a. A ceiling is shipped (IBAC-34)
+`crates/thrianta-ibac/ceiling.toml` has the official registries: npm, PyPI, crates.io, the Go proxy, Maven Central. It counts if the user has no ceiling. A registry that only a project names stays flagged, whatever the ceiling says.
+- `decided-alone`: the shipped ceiling is the default grant of the agent plus these hosts. So the model of every agent is in it without a list of all models, and nothing but the hosts is wider than before. The file of a user counts alone (INV-6).
+- `decided-alone`: a mistake in the user's file is an error and never leads to the shipped one.
+
+## b. `--path` may name what is not there yet, anywhere in the workspace (IBAC-32)
+The review says "named with --path, and not there yet". Paths that only the text names keep their rule.
+- `decided-alone`: it takes nothing else away. A `--path` that exists still narrows the grant to it. A name with an ending is a file, any other a directory.
+
+## c. Files that agents obey or run commands from (CMT-06, IBAC-21)
+Instructions and settings are two classes of paths with a rule each. The settings are treated like git hooks: severity high, and `read_only` in a grant for a task if they exist. The built-in list is the sandbox's: IR-9.
+- `decided-alone`: `.mcp.json` moved from the instructions to the settings, as it names programs. `.claude/settings.json` is both, as the rest of `.claude` is instructions.
+
+## d. No remote model servers in v1 (IBAC-60)
+The code refuses them already. The spec has a "VM host" endpoint for later (IBAC-60a), for the judge in the Linux VM on macOS and Windows. Nothing of it is built.

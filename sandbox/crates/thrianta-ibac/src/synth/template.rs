@@ -286,20 +286,34 @@ impl Template {
             let why = "does not exist, so ignored";
             self.note("fs.write", path, because(Source::Hint, why));
         }
-        if narrowed.is_empty() {
-            return;
-        }
-        for path in made {
+        let new = |path: &Below, why: String| {
             // A file has an ending.
-            let ending = crate::facts::name(&path)
+            let ending = crate::facts::name(path)
                 .trim_start_matches('.')
                 .contains('.');
             let form = if ending { Form::Exact } else { Form::Dir };
-            let why = format!("the task names {path}, which is not there yet");
-            narrowed.push(Entry {
-                region: region(&path, form),
+            Entry {
+                region: region(path, form),
                 why: vec![because(Source::Hint, why)],
-            });
+            }
+        };
+        // With --path the user has said it: also where the template has nothing.
+        let wanted = paths.wanted.iter();
+        let wanted: Vec<Entry> = wanted
+            .map(|path| new(path, "named with --path, and not there yet".into()))
+            .collect();
+        if narrowed.is_empty() {
+            for entry in wanted {
+                if !self.write.iter().any(|e| e.region.contains(&entry.region)) {
+                    self.rewrite(|all| all.push(entry));
+                }
+            }
+            return;
+        }
+        narrowed.extend(wanted);
+        for path in made {
+            let why = format!("the task names {path}, which is not there yet");
+            narrowed.push(new(&path, why));
         }
         let known = packages
             .iter()
@@ -425,15 +439,14 @@ impl Template {
             }
             // Leaves room for the entries of the default grant.
             if self.read_only.len() < MAX_PREFIXES / 2 {
-                let why = because(Source::Fact, "run by CI or git");
+                let why = because(Source::Fact, "run by CI, git or an agent");
                 self.read_only(path, Form::Name, why);
             } else {
                 left = left.saturating_add(1);
             }
         }
         if left > 0 {
-            let why =
-                "run by CI or git, and more than a grant can list; look for them when you commit";
+            let why = "run by CI, git or an agent, and more than a grant can list; look for them when you commit";
             self.note(
                 "fs.read_only",
                 format!("{left} more"),
@@ -527,13 +540,15 @@ struct Paths {
     explicit: Vec<(Below, Form)>,
     /// In the text.
     mentioned: Vec<(Below, Form)>,
-    /// Not there yet, as in "rename src/api to src/server".
+    /// In the text, and not there yet, as in "rename src/api to src/server".
     new: BTreeSet<Below>,
+    /// With `--path`, and not there yet.
+    wanted: BTreeSet<Below>,
 }
 
 impl Paths {
     fn of(intent: &Intent, facts: &Facts, template: &mut Template) -> Self {
-        let mut new = BTreeSet::new();
+        let (mut new, mut wanted) = (BTreeSet::new(), BTreeSet::new());
         let mut found = |path: Below, explicit: bool| {
             let why = match facts.named.get(&path).copied().flatten() {
                 _ if path.is_empty() => return Some((path, Form::Dir)),
@@ -541,8 +556,10 @@ impl Paths {
                 Some(Kind::File) => return Some((path, Form::Name)),
                 Some(Kind::Symlink | Kind::Other) => "neither a file nor a directory, so ignored",
                 None => {
+                    if explicit {
+                        wanted.insert(path);
                     // Every "e.g." in a text would be one.
-                    if explicit || parent(&path).is_some_and(|p| !p.is_empty()) {
+                    } else if parent(&path).is_some_and(|p| !p.is_empty()) {
                         new.insert(path);
                     }
                     return None;
@@ -559,6 +576,7 @@ impl Paths {
             explicit,
             mentioned,
             new,
+            wanted,
         }
     }
 }

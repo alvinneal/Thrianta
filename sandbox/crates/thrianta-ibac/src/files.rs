@@ -7,6 +7,7 @@
 use crate::{
     eval::{Corpus, Project, Scenario},
     rules::{MAX_REPORT_BYTES, Reported},
+    synth::{SynthError, shipped_ceiling},
 };
 use rustix::{
     fs::{self, CWD, FileType, Mode, OFlags},
@@ -41,6 +42,8 @@ pub enum FileError {
     TooLarge(usize),
     #[error("{0}")]
     Grant(#[from] GrantError),
+    #[error("the shipped ceiling cannot be used: {0}")]
+    Ceiling(SynthError),
     #[error("{0}")]
     Report(String),
 }
@@ -122,6 +125,15 @@ pub fn trusted(path: &Path, project: &Path, max: usize) -> Result<Option<Vec<u8>
 pub fn grant(path: &Path, project: &Path) -> Result<Option<TaskGrant>, FileError> {
     let raw = trusted(path, project, MAX_GRANT_BYTES)?;
     Ok(raw.map(|raw| TaskGrant::parse(&raw)).transpose()?)
+}
+
+/// IBAC-34: the ceiling of the user, or the shipped one if there is none. Anything that is
+/// wrong with the one of the user is an error.
+pub fn ceiling(home: &Path, project: &Path, default: &TaskGrant) -> Result<TaskGrant, FileError> {
+    match grant(&home.join(CEILING), project)? {
+        Some(own) => Ok(own),
+        None => shipped_ceiling(default).map_err(FileError::Ceiling),
+    }
 }
 
 /// IBAC-24, for `--supply-chain`. The user named the file, so there has to be one.

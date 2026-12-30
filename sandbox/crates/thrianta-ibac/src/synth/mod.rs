@@ -81,13 +81,31 @@ pub struct Offer {
     pub flagged: bool,
 }
 
+/// IBAC-34: for users without a ceiling of their own.
+const CEILING: &str = include_str!("../../ceiling.toml");
+
+/// What the default grant allows, and the official package registries.
+pub fn shipped_ceiling(default: &TaskGrant) -> Result<TaskGrant, SynthError> {
+    let shipped = TaskGrant::parse(CEILING.as_bytes()).map_err(SynthError::Grant)?;
+    let mut ceiling = default.clone();
+    let hosts = &mut ceiling.net.allow_hosts;
+    for host in shipped.net.allow_hosts {
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    render(&ceiling)?;
+    Ok(ceiling)
+}
+
 pub struct Inputs<'a> {
     pub intent: &'a Intent,
     pub classification: &'a Classification,
     pub facts: &'a Facts,
     /// The shipped grant of the agent, or the one of the user in its place.
     pub default: &'a TaskGrant,
-    /// IBAC-34. Without one, the default is the ceiling.
+    /// IBAC-34: that of the user, or [`shipped_ceiling`]. Without one, the default is the
+    /// ceiling.
     pub ceiling: Option<&'a TaskGrant>,
     pub profile: Option<&'a AgentProfile>,
 }
