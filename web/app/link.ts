@@ -10,8 +10,7 @@ export type Question = {
   ends: number; // when it is denied, in milliseconds since 1970
 };
 export type Task = { text: string; agent: string; project: string; status: "running" | "paused" | "ready"; since: number; files: number; flagged: number; allowed: number };
-export type Note = { id: number; kind: "stopped" | "late" | "applied"; what: string; count: number };
-export type View = { task: Task | null; questions: Question[]; note: Note | null };
+export type View = { task: Task | null; questions: Question[] };
 export type Screen = "home" | "question";
 
 export type Backend = {
@@ -23,7 +22,7 @@ export type Backend = {
 };
 
 export const waitFor = 120_000; // a question that nobody answers is denied
-export const nothing: View = { task: null, questions: [], note: null };
+export const nothing: View = { task: null, questions: [] };
 
 // Agents and projects chose many of these texts. React shows them as text only,
 // and signs that are invisible or turn the text around are written out. A new

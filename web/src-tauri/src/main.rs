@@ -22,7 +22,10 @@ use tauri::{
 
 const MAIN: &str = "main";
 const ISLAND: &str = "island";
+const TICK: u64 = 100; // milliseconds
+const SHRINKS: u64 = 500; // as in app.css
 const GAP: f64 = 10.0; // above the island, where there is no notch
+const OVER: f64 = 4.0; // and how far it reaches over the edge with one, as in island.tsx
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Notch {
@@ -132,7 +135,7 @@ fn place(
     window.set_size(LogicalSize::new(width, height))?;
     window.set_position(LogicalPosition::new(
         at.x + (size.width - width) / 2.0,
-        at.y + if notch.is_some() { 0.0 } else { GAP },
+        at.y + if notch.is_some() { -OVER } else { GAP },
     ))
 }
 
@@ -202,13 +205,14 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             .visible_on_all_workspaces(true)
             .skip_taskbar(true)
             .focused(false)
+            .visible(false)
             .focusable(false)
             .accept_first_mouse(true)
             .on_navigation(ours)
             .build()?;
     #[cfg(target_os = "macos")]
     mac::above_menu_bar(&island)?;
-    let (width, height) = notch.map_or((46.0, 38.0), |n| (n.width, n.height));
+    let (width, height) = notch.map_or((46.0, 38.0), |n| (n.width, n.height + OVER));
     place(&island, notch, width, height)?;
 
     let menu = MenuBuilder::new(app)
@@ -228,10 +232,20 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .build(app)?;
 
     let handle = app.handle().clone();
+    let (mut shown, mut empty) = (false, 0);
     std::thread::spawn(move || {
         loop {
-            std::thread::sleep(Duration::from_millis(250));
-            handle.state::<App>().change(|d| ((), d.tick(now())));
+            std::thread::sleep(Duration::from_millis(TICK));
+            let asks = handle.state::<App>().change(|d| {
+                let new = d.tick(now());
+                (!d.view.questions.is_empty(), new)
+            });
+            // Only there with a question. It goes when it has shrunk.
+            empty = if asks { 0 } else { empty + TICK };
+            if asks != shown && (asks || empty >= SHRINKS) {
+                shown = asks;
+                let _ = if asks { island.show() } else { island.hide() };
+            }
         }
     });
     #[cfg(unix)]

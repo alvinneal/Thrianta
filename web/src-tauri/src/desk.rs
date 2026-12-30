@@ -7,7 +7,6 @@ use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 pub const WAIT: u64 = 120_000; // milliseconds, as `waitFor` in link.ts
-const NOTE: u64 = 4_000;
 const MOST: usize = 32; // questions at once
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -77,30 +76,10 @@ pub struct Task {
     pub allowed: u32,
 }
 
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum What {
-    Stopped,
-    Late,
-    Applied,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Note {
-    pub id: u64,
-    pub kind: What,
-    pub what: String,
-    pub count: u32,
-    #[serde(skip)]
-    until: u64,
-}
-
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct View {
     pub task: Option<Task>,
     pub questions: Vec<Question>,
-    pub note: Option<Note>,
 }
 
 #[derive(Default)]
@@ -108,7 +87,6 @@ pub struct Desk {
     pub view: View,
     answers: Vec<Sender<Answer>>, // one for each question, in the same order
     asked: u64,
-    notes: u64,
     allowed: HashSet<String>, // the keys, until the app ends
 }
 
@@ -169,30 +147,13 @@ impl Desk {
         q
     }
 
-    pub fn note(&mut self, kind: What, what: String, count: u32, now: u64) {
-        self.notes += 1;
-        self.view.note = Some(Note {
-            id: self.notes,
-            kind,
-            what,
-            count,
-            until: now + NOTE,
-        });
-    }
-
     /// Denies what waited too long. Says whether there is something new to show.
     pub fn tick(&mut self, now: u64) -> bool {
-        let mut new = false;
-        if self.view.note.as_ref().is_some_and(|n| n.until <= now) {
-            self.view.note = None;
-            new = true;
+        let late = self.view.questions.first().is_some_and(|q| q.ends <= now);
+        if late {
+            self.close(0, Some(Answer::Late), now);
         }
-        if self.view.questions.first().is_some_and(|q| q.ends <= now) {
-            let q = self.close(0, Some(Answer::Late), now);
-            self.note(What::Late, q.what, 1, now);
-            new = true;
-        }
-        new
+        late
     }
 }
 
@@ -243,9 +204,6 @@ mod tests {
         assert_eq!(for_a.try_recv(), Ok(Answer::Late));
         assert!(for_b.try_recv().is_err(), "the next one has its full time");
         assert_eq!(d.view.questions[0].ends, 2 * WAIT);
-        assert_eq!(d.view.note.as_ref().map(|n| n.kind), Some(What::Late));
-        assert!(d.tick(WAIT + NOTE));
-        assert!(d.view.note.is_none());
         drop(d);
         assert!(for_b.recv().is_err(), "the app ended");
         assert!(serde_json::from_str::<Answer>("\"late\"").is_err());

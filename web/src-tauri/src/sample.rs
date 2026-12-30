@@ -1,6 +1,6 @@
 //! `--sample`: plays an agent with made-up data. Not in the program that ships.
 
-use crate::desk::{Answer, Before, Kind, Question, Status, Task, What};
+use crate::desk::{Answer, Before, Kind, Question, Status, Task};
 use crate::{App, now};
 use std::{thread, time::Duration};
 use tauri::{AppHandle, Manager};
@@ -28,14 +28,6 @@ pub fn play(handle: AppHandle) {
                 .recv()
                 .unwrap_or(Answer::Deny);
             eprintln!("sample: {answer:?}");
-            if answer == Answer::Deny {
-                app.change(|d| {
-                    (
-                        d.note(What::Stopped, "Upload to paste.example".into(), 1, now()),
-                        true,
-                    )
-                });
-            }
             wait(6);
             app.change(|d| (d.view.task = Some(task(Status::Ready, 2)), true));
             wait(5);

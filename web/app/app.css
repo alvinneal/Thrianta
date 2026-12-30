@@ -4,13 +4,22 @@
 /* The window of the island has no background of its own. */
 html.island, html.island body { background: transparent; overflow: clip; user-select: none; }
 @utility island {
-  background: #000; border-radius: 1.6rem; border: 1px solid color-mix(in srgb, var(--edge, var(--line)) 65%, transparent);
+  background: #000;
   transition: width 0.42s cubic-bezier(0.3, 1.25, 0.45, 1), height 0.42s cubic-bezier(0.3, 1.25, 0.45, 1);
 }
-/* It grows out of the notch of a Mac: no upper corners, and the notch stays free. */
-@utility island-notch { border-top: 0; border-radius: 0 0 1.6rem 1.6rem; }
+@utility island-pill {
+  border-radius: 1.6rem; border: 1px solid color-mix(in srgb, var(--asked) 65%, transparent); transition: opacity 0.2s;
+  &[data-rest] { opacity: 0; }
+}
+/* It grows out of the notch of a Mac: black without an edge, and curved into the
+   upper edge of the screen like the notch itself. */
+@utility island-notch {
+  border-radius: 0 0 1.5rem 1.5rem;
+  &::before, &::after { content: ""; position: absolute; top: var(--over); width: var(--flare); height: var(--flare); transition: opacity 0.2s; }
+  &::before { right: calc(100% - 0.5px); background: radial-gradient(circle at 0 100%, transparent calc(var(--flare) - 0.5px), #000 var(--flare)); }
+  &::after { left: calc(100% - 0.5px); background: radial-gradient(circle at 100% 100%, transparent calc(var(--flare) - 0.5px), #000 var(--flare)); }
+  &[data-rest]::before, &[data-rest]::after { opacity: 0; }
+}
 @utility come { animation: come 0.3s 0.08s both; }
-@utility breathe { animation: breathe 2.6s ease-in-out infinite; }
 @keyframes come { from { opacity: 0; } }
-@keyframes breathe { 50% { opacity: 0.35; } }
-@media (prefers-reduced-motion: reduce) { .come, .breathe { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .come { animation: none !important; } }

@@ -7,8 +7,8 @@ const settle = 700; // milliseconds
 // the id of the question as key. When the next question takes the place of one that
 // was just answered, a second click must not allow it unseen: so nothing can be
 // allowed in the first moment. Denying always works.
-// With look, the person has to see more before they can allow it.
-export function Answers({ q, backend, look }: { q: Question; backend: Backend; look?: () => void }) {
+// With brief, the time is shown elsewhere. With look, the person has to see more before they can allow it.
+export function Answers({ q, backend, look, brief }: { q: Question; backend: Backend; look?: () => void; brief?: boolean }) {
   const now = useNow();
   const [seen, setSeen] = useState(false), [sent, setSent] = useState(false);
   useEffect(() => { const t = setTimeout(() => setSeen(true), settle); return () => clearTimeout(t); }, []);
@@ -27,7 +27,7 @@ export function Answers({ q, backend, look }: { q: Question; backend: Backend; l
           : <>{button("once", "Allow once", q.once)}{button("task", "Allow for this task", q.task)}</>}
       </div>
       <div aria-hidden className="mt-3.5 h-[3px] overflow-clip rounded-full bg-raised"><div className="h-full origin-left bg-asked" style={{ transform: `scaleX(${Math.min(1, left / waitFor)})` }} /></div>
-      <p className="mt-1.5 text-sm text-soft">Denied in {clock(left)} if you do not answer</p>
+      {!brief && <p className="mt-1.5 text-sm text-soft">Denied in {clock(left)} if you do not answer</p>}
     </div>
   );
 }
