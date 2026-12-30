@@ -9,6 +9,7 @@
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
 mod argv;
+mod asks;
 mod cgroup;
 mod create;
 mod disk;
@@ -22,6 +23,7 @@ mod server;
 mod store;
 
 use argv::ArgvKey;
+use asks::Asks;
 use cgroup::Slice;
 use log::Log;
 use sandboxes::{Registry, Sandbox, Saved};
@@ -41,15 +43,22 @@ use std::{
     },
     path::Path,
     process::ExitCode,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
+    time::{Duration, Instant},
 };
 use thrianta_bpf::observe::{Observer, Start};
 use thrianta_common::{
     event::{EventClass, Severity},
     id::SandboxId,
 };
-use thrianta_policy::Engine;
+use thrianta_policy::{
+    Engine,
+    slow::{CedarOnly, SlowPathDecider},
+};
 use thrianta_sys::stub::fork_stub;
 
 const STATE: &str = "/var/lib/thrianta";
@@ -64,6 +73,26 @@ struct Shared {
     pub sandboxes: Registry,
     pub self_test_cgroup: u64,
     pub policy: Engine,
+    /// POL-06: who decides about what can wait for an answer. Never less strict than the grant.
+    pub decider: Box<dyn SlowPathDecider>,
+    /// The monitor has written down everything that happened before this, on the kernel's
+    /// clock.
+    pub reached_ns: AtomicU64,
+}
+
+impl Shared {
+    /// Waits until everything from before `ns` is written down. `false` if that takes longer
+    /// than `most`.
+    fn monitor_reaches(&self, ns: u64, most: Duration) -> bool {
+        let start = Instant::now();
+        while self.reached_ns.load(Ordering::Acquire) < ns {
+            if start.elapsed() >= most {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
 }
 
 pub fn main(args: &[OsString]) -> ExitCode {
@@ -135,6 +164,8 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
         sandboxes,
         self_test_cgroup: self_test_cgroup.get(),
         policy,
+        decider: Box::new(CedarOnly),
+        reached_ns: AtomicU64::new(0),
     });
     let how = match start {
         Start::Loaded => "daemon started, kernel programs loaded",
@@ -263,9 +294,8 @@ fn reconcile(
             {
                 let Saved { meta, rules } = old;
                 kept.push(cg.id);
-                // The same ones, in the words of this version (BPF-03).
                 if let Some(rules) = &rules {
-                    rules.apply(&shared.observer, cg.id)?;
+                    rules.apply_again(&shared.observer, cg.id)?;
                 }
                 let ids = (id, meta.task_id);
                 let agent = sandboxes::find_agent(&meta);
@@ -279,6 +309,7 @@ fn reconcile(
                     ending: false.into(),
                     proxy: Mutex::default(),
                     disk: Mutex::new(disk),
+                    asks: Mutex::new(Asks::restored(rules.as_ref())),
                     rules: Mutex::new(rules),
                 });
                 shared.sandboxes.resume(sandbox.clone());
@@ -289,6 +320,7 @@ fn reconcile(
                 shared
                     .log
                     .daemon(Some(ids), EventClass::AuditGap, Severity::Low, what);
+                asks::after_restart(shared, &sandbox);
             }
             other => {
                 cg.kill_and_wait()?;

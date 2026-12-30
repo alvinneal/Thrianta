@@ -435,6 +435,7 @@ description = ""
 agent = "test"
 [net]
 allow_hosts = ["good.example:443", "good.example:80", "rebind.example:8443", "own.example:8443", "loop.example:8443"]
+unlisted = "deny"
 """)
     log = lambda: root("journalctl", "-u", "thriantad", "-u", "thrianta-proxy@*", "-u", "thrianta-proxy.socket", "--no-pager", "-n", "40")[1]
     asked = "good.example:443 other.example:443 own.example:8443 loop.example:8443 169.254.169.254:80"
@@ -475,6 +476,70 @@ allow_hosts = ["good.example:443", "good.example:80", "rebind.example:8443", "ow
     check("and its proxy with it", wait(lambda: not root("pgrep", "-u", "thrianta-proxy")[1]), log())
     check("no failed service is left", sh("systemctl", "--failed", "--no-legend", "--plain")[1] == "", sh("systemctl", "--failed")[1])
     internet.stdin.close(); internet.wait(20)
+    new = denials()[int(open(f"{T}/refused-before").read()):]
+    check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
+
+
+def asks():
+    """DMN-13 to DMN-15, PRX-03: questions, answered by the user in another terminal, by nobody, and by another user."""
+    internet = subprocess.Popen(["sudo", "python3", "-I", f"{T}/src/tests/vm/src/internet.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    check("the test network is up", internet.stdout.readline() == "ready\n")
+    log = lambda: root("journalctl", "-u", "thriantad", "-u", "thrianta-proxy@*", "--no-pager", "-n", "40")[1]
+    root("rm", "-rf", PROJECT); os.makedirs(f"{PROJECT}/ask")
+    for name in ("ask/a", "ask/b"): open(f"{PROJECT}/{name}", "w").write("of the user")
+    grant = os.path.expanduser("~/asks.toml")
+    open(grant, "w").write('version = 1\n[task]\ndescription = ""\nagent = "test"\n[fs]\nwrite = ["/workspace/src/"]\nask = ["/workspace/ask/"]\n'
+                           '[options]\nask_timeout_s = 20\n')
+    p = subprocess.Popen(["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-u", "-c", open(f"{T}/src/tests/vm/src/asks.py").read()],
+                         cwd=PROJECT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    ready = p.stdout.readline()
+    check("an agent starts", ready == '"ready"\n', "" if ready else p.communicate()[1] + log())
+    tell = lambda *step: p.stdin.write(json.dumps(step) + "\n")
+    said = lambda: json.loads(p.stdout.readline() or "null")
+    question = lambda: re.search(r"^Question (\w+)\n(?:.*\n)*?  It wants to (.*)$", sh("thrianta-sandbox", "approve")[1], re.M)
+
+    tell("write", "ask/a")
+    q = wait(question)
+    check("a change that needs an answer is a question", q and q[2] == "write to /workspace/ask/a", sh("thrianta-sandbox", "approve")[1] + log())
+    id = sandboxes().split()[0]
+    check("and the agent is paused", "PAUSED" in sandboxes() and "1" in root("sh", "-c", "cat /sys/fs/cgroup/thrianta.slice/sbx-*/cgroup.freeze")[1].split(), sandboxes())
+    other = sh("sudo", "-u", "nobody", "thrianta-sandbox", "approve", q[1])
+    check("another user cannot answer", other[0] != 0 and wait(question), other)
+    code, out = sh("thrianta-sandbox", "approve", q[1])
+    check("the user can say yes", code == 0 and said() == "EPERM", out)
+    tell("write", "ask/a")
+    check("then it is allowed", said() == "ok", log())
+    tell("write", "ask/b")
+    q = wait(question)
+    code, out = sh("thrianta-sandbox", "deny", q[1], "--task")
+    check("or no", code == 0 and said() == "EPERM", out)
+    tell("write", "ask/b")
+    check("for the whole task", said() == "EPERM" and not question())
+
+    tell("tunnel", "good.example:443")
+    q = wait(question)
+    check("an unlisted host is a question", q and q[2] == "connect to good.example:443", log())
+    code, out = sh("thrianta-sandbox", "approve", q[1], "--task")
+    check("the connection waits for the yes", code == 0 and said() == "200", out + log())
+    tell("tunnel", "six.example:443")
+    begun = time.monotonic()
+    check("silence is a no", wait(question) and said() == "403" and 15 < time.monotonic() - begun < 40, log())
+
+    tell("write", "ask/new")
+    check("one more question", wait(question), log())
+    root("systemctl", "restart", "thriantad")
+    wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
+    check("a restart is a no, and the agent stays paused", "PAUSED: the daemon was restarted" in sandboxes() + sh("thrianta-sandbox", "ls")[1] and not question(), log())
+    code, out = sh("thrianta-sandbox", "resume", id)
+    check("until the user lets it go on", code == 0 and said() == "EPERM", out)
+    tell("tunnel", "good.example:443")
+    check("what was allowed for the task still is", said() == "200", log())
+    p.stdin.close()
+    check("the agent ends", p.wait(20) == 0, log())
+    of = [e["decision"] for e in events() if e["class"] == "ask.resolved" and e.get("sandbox_id") == id]
+    check("the log has every answer", of == ["ask_approved", "ask_denied", "ask_approved", "ask_denied", "ask_denied"], of)
+    internet.stdin.close(); internet.wait(20)
+    root("rm", "-rf", PROJECT, os.path.expanduser("~/.local/state/thrianta/sandboxes")); os.makedirs(PROJECT)
     new = denials()[int(open(f"{T}/refused-before").read()):]
     check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
 
@@ -631,5 +696,5 @@ def remove():
     check("nothing is left but the log", not left and root("test", "-d", "/var/lib/thrianta/audit")[0] == 0, left)
 
 
-{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "files": files, "programs": programs, "network": network, "limits": limits, "upgrade": upgrade, "remove": remove}[sys.argv[1]]()
+{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "files": files, "programs": programs, "network": network, "asks": asks, "limits": limits, "upgrade": upgrade, "remove": remove}[sys.argv[1]]()
 sys.exit(1 if failed else 0)

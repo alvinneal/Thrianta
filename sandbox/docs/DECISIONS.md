@@ -1650,3 +1650,37 @@ the process limit; 6 processes killed at the memory limit". The sandbox had reac
   which. One that waits for half a second after each refusal, which has to stay at the limit until `kill`. The checks are
   those from before: never more than 150 processes, and others can start processes all the time.
 - More memory for the test would not have helped: with 1000 MB, two of the eight runs reached the limit.
+
+## 2026-12-30 Questions to the user (DMN-13 to DMN-16, PRX-03, E20, E21, E52 to E54) `decided-alone`
+- **A yes is for a name, and for every kind of change of it.** Saving a file is more than one call: open, cut off, write,
+  set the mode, or a new file moved over the old one. With one question for each call, people would stop reading them.
+  Each kind can do what the others can: who may write a file can also empty it.
+- **Moving a directory is an exception.** What is in it comes along without a question. With a yes to making the directory
+  `x`, the agent could have moved a full one onto it. So the question says "with everything in it", and only a yes to
+  that one counts.
+- **Once means: until 10 seconds after it was first used.** For the same reason it cannot be one call. Not used at all, it ends
+  after 10 minutes. The prompt says so. The kernel's program ends it itself, so a slow or dead daemon does not make it longer.
+- **In the kernel, a yes is a number in the rules and a time in a second map.** New rules can then be written at any
+  time without renewing a yes. Numbers are not used again. It is no part of the grant, so Cedar and the kernel still agree (POL-05).
+- **A yes is saved before it holds, and the sandbox goes on after that.** If the daemon ends in between, the next one knows
+  that there was a yes, and writes that down.
+- **`tighten` ends what was approved for the same place.** That is also the way to take a yes back.
+- **One place pauses a sandbox,** for all reasons. Before, a sandbox that was over its disk limit and had a question
+  could have gone on after the answer.
+- **Hosts that are in no list are asked about by default,** as PRX-03 says. Nothing gets out without a yes, and not even the
+  name is looked up. `net.unlisted = "deny"` is for runs that nobody watches: a question there would stop the
+  agent for two minutes each time.
+- **An address is never asked about.** `93.184.215.14` tells nobody whom the agent wants to talk to.
+- **The proxy asks, and the daemon decides,** after its log has come to the time of the request. The IBAC engine needs that: what
+  the agent has read a moment before can matter. At most 10 hosts of a sandbox are thought about at once.
+- **The launcher says that the agent is paused, and where to answer. It does not say what is asked.** The agent can
+  write anything to that terminal, so a question there could be imitated. There is only one place where one is real.
+- **`approve` takes whole words, has no default, and forgets what was typed before the question was there.**
+- **The pause begins up to about 20 ms after the refusal,** when the daemon reads the event. Until then the agent goes on
+  with what it is allowed anyway. What was refused stays refused, so nothing depends on this time.
+- **The kernel asks about creating a file before it has looked whether there is one.** So the first event for an existing file can
+  say "create". The question is corrected by the next event, as a user must not take overwriting for a new file.
+- `thrianta-cli` uses `rustix` directly now, to discard what was typed too early. It is in the program already.
+- **What this does not solve:** a program that does not try again after a refusal needs to be told to. And whoever says yes
+  for the task to `package.json` has said yes to everything that the agent writes there later. The commit asks again (CMT-06).
+- Answers "no, for the task" are forgotten when the daemon is restarted. Then it is asked again.

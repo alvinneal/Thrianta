@@ -12,15 +12,13 @@ pub mod slow;
 pub use cedar::{Engine, Policy};
 pub use kernel::{KernelRules, Programs};
 
-use serde::{Deserialize, Serialize};
 use std::{fmt, net::IpAddr};
+pub use thrianta_common::request::{Address, ChangeKind, FileAction};
 use thrianta_common::{
     escape::{DEFAULT_MAX, escape},
     grant::{AGENT_HOME, Fs, HostPath, HostRule, PROJECT},
+    request::MAX_PATH,
 };
-
-/// Longest path that is decided about. The kernel's own limit.
-const MAX_PATH: usize = 4096;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PolicyError {
@@ -55,30 +53,6 @@ pub struct Ruling {
     pub rule: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileAction {
-    Read,
-    /// Also truncating, and making a hard link to it.
-    Write,
-    /// Of any kind, also the new name of a hard link.
-    Create,
-    Delete,
-    /// Once for each end.
-    Rename,
-    /// Mode, owner, access control lists and extended attributes.
-    Chmod,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChangeKind {
-    File,
-    Directory,
-    Symlink,
-    Deleted,
-}
-
 /// Paths are absolute, as in the sandbox, and without symlinks. All of this is
 /// the agent's: any bytes, any length.
 #[derive(Debug, Clone, Copy)]
@@ -110,7 +84,7 @@ pub enum Request<'a> {
     /// The proxy is to connect to an address of `target`.
     Proxy {
         target: &'a HostRule,
-        public: bool,
+        address: Address,
     },
     /// Phase 5: a change is to be applied to the project.
     Commit {
@@ -140,9 +114,8 @@ impl fmt::Display for Request<'_> {
             Self::MakeCode { path } => write!(f, "Code in memory of {}", show(path)),
             Self::Connect { ip, port } => write!(f, "Connect {ip} port {port}"),
             Self::Socket { path } => write!(f, "Connect {}", show(path)),
-            Self::Proxy { target, public } => {
-                let kind = if *public { "public" } else { "private" };
-                write!(f, "Proxy {target} at a {kind} address")
+            Self::Proxy { target, address } => {
+                write!(f, "Proxy {target}, address {address:?}")
             }
             Self::Commit { path, .. } => write!(f, "Commit {}", show(path)),
         }

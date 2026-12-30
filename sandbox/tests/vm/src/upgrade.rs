@@ -451,6 +451,7 @@ fn stricter() {
         (&["rename", "src/deep", "src/d"], "EXDEV"),
     ]);
     let id = sandboxes()[0].clone();
+    let _no = crate::asks::NoToAll::start();
     let tighten = |uid: &str, how: &str, path: &str| {
         let o = cli(uid, &["tighten", &id, how, path]).output().unwrap();
         (o.status.success(), text(&o))

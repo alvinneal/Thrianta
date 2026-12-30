@@ -86,7 +86,7 @@ impl Proxy {
             Ok((_, ip, rule)) => {
                 egress.allowed = true;
                 egress.ip = Some(*ip);
-                egress.rule = rule.to_string();
+                egress.rule.clone_from(rule);
             }
             Err(r) => {
                 egress.allowed = r.rule.is_empty();
@@ -121,7 +121,7 @@ impl Proxy {
     }
 
     /// PRX-03, PRX-04. The address that was checked is the one that is used.
-    async fn connect(&self, target: &HostRule) -> Result<(TcpStream, IpAddr, &HostRule), Refusal> {
+    async fn connect(&self, target: &HostRule) -> Result<(TcpStream, IpAddr, String), Refusal> {
         let covers = |rules: &'_ [HostRule]| rules.iter().position(|r| r.covers(target));
         let refusal = |status, text: String, ip, rule| Refusal {
             status,
@@ -130,9 +130,27 @@ impl Proxy {
             rule,
         };
         let rule = covers(&self.setup.allow_hosts).and_then(|n| self.setup.allow_hosts.get(n));
-        let Some(rule) = rule else {
-            let text = format!("{target} is not in net.allow_hosts of this task's grant");
-            return Err(refusal(FORBIDDEN, text, None, "net.allow_hosts"));
+        let rule = match (rule, self.setup.ask_s, &target.host) {
+            (Some(rule), ..) => rule.to_string(),
+            // An address has to be listed.
+            (None, Some(wait), HostPattern::Exact(_)) => {
+                if !self
+                    .daemon
+                    .ask(target, Duration::from_secs(wait.into()))
+                    .await
+                {
+                    let text = format!(
+                        "{target} is not in net.allow_hosts of this task's grant, and the user \
+                         did not allow it"
+                    );
+                    return Err(refusal(FORBIDDEN, text, None, "net.unlisted"));
+                }
+                "approved".to_owned()
+            }
+            _ => {
+                let text = format!("{target} is not in net.allow_hosts of this task's grant");
+                return Err(refusal(FORBIDDEN, text, None, "net.allow_hosts"));
+            }
         };
         let private = covers(&self.setup.allow_private).is_some();
         let found = resolve(target).await.map_err(|e| {

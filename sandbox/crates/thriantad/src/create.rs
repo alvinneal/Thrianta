@@ -2,7 +2,7 @@
 
 use crate::{
     Shared,
-    disk::Disk,
+    disk::{Disk, Pause},
     log::now,
     place::{self, Proc, Refusal},
     rules::Rules,
@@ -113,7 +113,8 @@ pub fn create(
         pid,
         start_time: place::start_time(pid).map_err(|e| undo_observe(e.into()))?,
         upper_mb: isolated.then_some(grant.limits.upper_mb),
-        paused: None,
+        pause: Pause::default(),
+        ask_timeout_s: grant.options.ask_timeout_s,
     };
     let disk = Disk::new(meta.upper_mb);
     let sandbox = Arc::new(Sandbox {
@@ -126,6 +127,7 @@ pub fn create(
         proxy: Mutex::default(),
         disk: Mutex::new(disk),
         rules: Mutex::default(),
+        asks: Mutex::default(),
     });
     match shared.sandboxes.insert(sandbox.clone()) {
         Ok(true) => {}

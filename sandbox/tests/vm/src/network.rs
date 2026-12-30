@@ -99,10 +99,10 @@ pub fn networks() -> usize {
 }
 
 /// See internet.py. Gone when this is dropped.
-struct Internet(Child, BufReader<ChildStdout>);
+pub struct Internet(Child, BufReader<ChildStdout>);
 
 impl Internet {
-    fn start() -> Self {
+    pub fn start() -> Self {
         let script = "/run/t/internet.py";
         fs::write(script, INTERNET).unwrap();
         let mut c = Command::new("python3")
@@ -119,7 +119,7 @@ impl Internet {
     }
 
     /// Ends it, and returns the names that were looked up.
-    fn asked(mut self) -> Vec<String> {
+    pub fn asked(mut self) -> Vec<String> {
         drop(self.0.stdin.take());
         let lines = self.1.by_ref().lines().map(Result::unwrap);
         let asked = lines.filter_map(|l| Some(l.strip_prefix("asked ")?.to_owned()));
@@ -136,9 +136,11 @@ impl Drop for Internet {
     }
 }
 
+/// Nobody is there to answer questions about other hosts. For those, see asks.rs.
 fn grant(name: &str, net: &str) -> String {
     let path = format!("{HOME}/{name}.toml");
-    fs::write(&path, format!("{GRANT}[net]\n{net}")).unwrap();
+    let text = format!("{GRANT}[net]\nunlisted = \"deny\"\n{net}");
+    fs::write(&path, text).unwrap();
     path
 }
 

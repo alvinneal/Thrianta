@@ -1669,6 +1669,7 @@ dependencies = [
 name = "thrianta-cli"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
  "thrianta-bpf",
@@ -1710,7 +1711,6 @@ version = "0.1.0"
 dependencies = [
  "cedar-policy",
  "serde",
- "serde_json",
  "thiserror",
  "thrianta-common",
  "toml",
