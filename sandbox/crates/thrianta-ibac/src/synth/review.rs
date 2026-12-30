@@ -4,7 +4,10 @@ use super::{Line, Proposal, Source, Why, render::binds};
 use crate::classify::Because;
 use serde::Serialize;
 use std::fmt::Write as _;
-use thrianta_common::{escape::escape_str, grant::TaskGrant};
+use thrianta_common::{
+    escape::escape_str,
+    grant::{Net, TaskGrant, Unlisted},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Change {
@@ -83,6 +86,9 @@ pub fn changes(old: &TaskGrant, new: &TaskGrant) -> Vec<Change> {
         true,
         false,
     );
+    let unlisted = |n: &Net| vec![format!("{:?}", n.unlisted).to_lowercase()];
+    let asks = b.unlisted == Unlisted::Ask;
+    list("net.unlisted", unlisted(a), unlisted(b), asks, false);
     list(
         "env.pass",
         old.env.pass.clone(),
@@ -138,6 +144,13 @@ pub fn changes(old: &TaskGrant, new: &TaskGrant) -> Vec<Change> {
         token(a),
         token(b),
         alert,
+        false,
+    );
+    list(
+        "options.ask_timeout_s",
+        one(&a.ask_timeout_s),
+        one(&b.ask_timeout_s),
+        b.ask_timeout_s > a.ask_timeout_s,
         false,
     );
     all

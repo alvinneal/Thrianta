@@ -21,9 +21,10 @@ use thrianta_ibac::{
     deps::Packages,
     facts::{Content, Kind, Tree, detect},
     intent::{Forbid, Hints, Intent, TaskClass},
-    request::{ChangeKind, FileAction, Request},
-    synth::{Inputs, Proposal, SynthError, meet, render, synthesize},
+    request::{Address, ChangeKind, FileAction, Request},
+    synth::{Inputs, Proposal, SynthError, changes, meet, render, synthesize},
 };
+use thrianta_policy::Policy;
 
 /// What the policy says about files, from its description in SANDBOX_SPEC §7. Cedar
 /// takes too long for as many grants as are needed here. The next test compares the
@@ -77,11 +78,17 @@ fn files(grant: &TaskGrant, request: &Request) -> Option<Outcome> {
         );
         let new_directory = action == Some(FileAction::Create) && directory;
         let moves = action == Some(FileAction::Rename);
+        // BPF-07: a directory moves only where all of it may be written.
+        let inside = [path, b"/x"].concat();
+        let writes = match moves && directory {
+            true => fs.write.iter().any(|r| r.covers(&inside)),
+            false => covers(&fs.write),
+        };
         if makes && !new_directory && (above(&fs.ask) || above_refusal) || moves && above_refusal {
             Outcome::Deny
-        } else if guards(&fs.ask) || moves && above(&fs.ask) && covers(&fs.write) {
+        } else if guards(&fs.ask) || moves && above(&fs.ask) && writes {
             Outcome::Ask
-        } else if covers(&fs.write) {
+        } else if writes {
             Outcome::Allow
         } else {
             Outcome::Deny
@@ -157,7 +164,7 @@ fn all_requests() -> Vec<Request> {
         for action in [Read, Write, Create, Delete, Rename, Chmod] {
             for directory in [false, true] {
                 // Only here does it count.
-                if directory && action != Create {
+                if directory && !matches!(action, Create | Rename) {
                     continue;
                 }
                 all.push(Request::File {
@@ -256,6 +263,48 @@ fn inv6_also_where_rules_lie_in_each_other() {
     });
 }
 
+/// Whoever refuses hosts that are in no list does not get questions about them, and nobody
+/// gets more time than either gives.
+#[test]
+fn inv6_unlisted_hosts_and_the_time_for_an_answer() {
+    let with = |unlisted: &str, seconds: u32| {
+        let text = format!(
+            "version = 1\n[task]\ndescription = ''\nagent = 'a'\n[net]\nunlisted = '{unlisted}'\n\
+             [options]\nask_timeout_s = {seconds}\n"
+        );
+        TaskGrant::parse(text.as_bytes()).unwrap()
+    };
+    for (a, b, expected) in [
+        (with("ask", 9), with("deny", 120), with("deny", 9)),
+        (with("deny", 120), with("ask", 9), with("deny", 9)),
+        (with("ask", 9), with("ask", 9), with("ask", 9)),
+    ] {
+        let both = meet(&a, &b).unwrap();
+        assert_eq!(both, expected);
+        assert_eq!(
+            TaskGrant::parse(render(&both).unwrap().as_bytes()).unwrap(),
+            both
+        );
+        assert!(changes(&a, &both).iter().all(|c| !c.widens));
+    }
+    let wider = changes(&with("deny", 9), &with("ask", 120));
+    let wider: Vec<_> = wider.iter().filter(|c| c.widens).map(|c| c.field).collect();
+    assert_eq!(wider, ["net.unlisted", "options.ask_timeout_s"]);
+}
+
+/// What a grant allows at most. PRX-03: the address of a host in its list is looked up before
+/// anybody decides, so what the policy says of an unknown one there is no limit.
+fn limit(decider: &Decider, policy: &Policy, hosts: &[HostRule], request: &Request) -> Outcome {
+    let mut request = request.clone();
+    if let Request::Egress { target, address } = &mut request
+        && *address == Address::Unknown
+        && hosts.iter().any(|h| h.covers(target))
+    {
+        *address = Address::Public;
+    }
+    decider.with(&request, policy, Vec::new()).outcome()
+}
+
 /// The same with Cedar, for programs and hosts as well.
 #[test]
 fn inv6_the_policy_agrees() {
@@ -264,12 +313,13 @@ fn inv6_the_policy_agrees() {
             let rules = [Rules::with_programs(r), Rules::with_programs(r)];
             let both = meet(&rules[0].grant(), &rules[1].grant()).unwrap();
             let both = decider.engine().compile(&both).unwrap();
+            let hosts = rules.each_ref().map(|rules| rules.grant().net.allow_hosts);
             let single = rules.map(|rules| rules.compile(decider));
             for _ in 0..150 {
                 let request = r.request();
-                let outcome = |policy| decider.with(&request, policy, Vec::new()).outcome();
-                let strictest = outcome(&single[0]).max(outcome(&single[1]));
-                assert!(outcome(&both) >= strictest, "{request:?}");
+                let [a, b] = [0, 1].map(|n| limit(decider, &single[n], &hosts[n], &request));
+                let new = decider.with(&request, &both, Vec::new()).outcome();
+                assert!(new >= a.max(b), "{request:?}");
             }
         }
     });
@@ -481,13 +531,14 @@ fn inv6_the_policy_agrees_on_whole_proposals() {
     in_parallel(|decider: &Decider, r| {
         for _ in 0..10 {
             let rules = Rules::with_programs(r);
-            let (default, limit) = (rules.grant(), rules.compile(decider));
+            let (default, policy) = (rules.grant(), rules.compile(decider));
             let new = propose(&random_intent(r), &mut random_tree(r), &default, None).unwrap();
             let new = decider.engine().compile(&new.grant).unwrap();
             for _ in 0..150 {
                 let request = r.request();
-                let outcome = |policy| decider.with(&request, policy, Vec::new()).outcome();
-                assert!(outcome(&new) >= outcome(&limit), "{request:?}");
+                let limit = limit(decider, &policy, &default.net.allow_hosts, &request);
+                let new = decider.with(&request, &new, Vec::new()).outcome();
+                assert!(new >= limit, "{request:?}");
             }
         }
     });

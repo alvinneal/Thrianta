@@ -21,7 +21,7 @@
 //! ```text
 //! ask read|write|create|delete|rename|chmod PATH
 //! ask exec PATH
-//! egress HOST:PORT [private]
+//! egress HOST:PORT [private|unknown]   of a public address, or of one nobody looked up
 //! commit PATH [OPTION...]              with a slash at the end, a directory
 //! remove PATH                          a commit deletes it
 //! whole CHANGED DELETED                the commit as a whole
@@ -32,7 +32,7 @@
 
 use crate::{
     deps::{self, Changed, Package, Packages},
-    request::{ChangeKind, FileAction, Request},
+    request::{Address, ChangeKind, FileAction, Request},
 };
 use thrianta_common::{
     bytes::RawBytes,
@@ -77,9 +77,10 @@ fn asked(words: &[&str]) -> Option<Request> {
         },
         ["egress", host, rest @ ..] => Request::Egress {
             target: HostRule::try_from((*host).to_owned()).ok()?,
-            public: match rest {
-                [] => true,
-                ["private"] => false,
+            address: match rest {
+                [] => Address::Public,
+                ["private"] => Address::Private,
+                ["unknown"] => Address::Unknown,
                 _ => return None,
             },
         },

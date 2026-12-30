@@ -12,39 +12,15 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
+pub use thrianta_common::request::{Address, ChangeKind, FileAction};
 use thrianta_common::{
     bytes::RawBytes,
     escape::{DEFAULT_MAX, escape},
     grant::{HostRule, PROJECT},
+    request::MAX_PATH,
 };
 #[cfg(feature = "policy")]
 use thrianta_policy as policy;
-
-/// Longer paths are cut to one byte more, which no policy allows. So a record has
-/// a limit, and the decision about it stays the same.
-const MAX_PATH: usize = 4096;
-
-/// As `FileAction` in `thrianta-policy`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileAction {
-    Read,
-    Write,
-    Create,
-    Delete,
-    Rename,
-    Chmod,
-}
-
-/// As `ChangeKind` in `thrianta-policy`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChangeKind {
-    File,
-    Directory,
-    Symlink,
-    Deleted,
-}
 
 /// Paths are absolute, as in the sandbox. All of it is the agent's (§9.2 of the
 /// sandbox's specification).
@@ -65,8 +41,7 @@ pub enum Request {
     /// Through the proxy.
     Egress {
         target: HostRule,
-        /// The address is a public one.
-        public: bool,
+        address: Address,
     },
     /// One change that is to be applied to the project.
     Commit {
@@ -149,22 +124,15 @@ impl Request {
                 directory,
                 setid,
             } => policy::Request::File {
-                action: match action {
-                    FileAction::Read => policy::FileAction::Read,
-                    FileAction::Write => policy::FileAction::Write,
-                    FileAction::Create => policy::FileAction::Create,
-                    FileAction::Delete => policy::FileAction::Delete,
-                    FileAction::Rename => policy::FileAction::Rename,
-                    FileAction::Chmod => policy::FileAction::Chmod,
-                },
+                action: *action,
                 path: &path.0,
                 directory: *directory,
                 setid: *setid,
             },
             Self::Exec { path } => policy::Request::Exec { path: &path.0 },
-            Self::Egress { target, public } => policy::Request::Proxy {
+            Self::Egress { target, address } => policy::Request::Proxy {
                 target,
-                public: *public,
+                address: *address,
             },
             Self::Commit {
                 path,
@@ -175,12 +143,7 @@ impl Request {
                 packages: _,
             } => policy::Request::Commit {
                 path: &path.0,
-                kind: match kind {
-                    ChangeKind::File => policy::ChangeKind::File,
-                    ChangeKind::Directory => policy::ChangeKind::Directory,
-                    ChangeKind::Symlink => policy::ChangeKind::Symlink,
-                    ChangeKind::Deleted => policy::ChangeKind::Deleted,
-                },
+                kind: *kind,
                 size: *size,
                 mode: *mode,
             },
@@ -235,8 +198,11 @@ impl Request {
                 format!("{verb} {}", show(&path.0))
             }
             Self::Exec { path } => format!("run {}", show(&path.0)),
-            Self::Egress { target, public } => {
-                let private = if *public { "" } else { ", a private address" };
+            Self::Egress { target, address } => {
+                let private = match address {
+                    Address::Private => ", a private address",
+                    Address::Unknown | Address::Public => "",
+                };
                 format!("connect to {target}{private}")
             }
             Self::Commit { path, kind, .. } => {
@@ -296,7 +262,7 @@ mod tests {
             Request::Exec { path: path.clone() },
             Request::Egress {
                 target,
-                public: true,
+                address: Address::Unknown,
             },
             Request::Commit {
                 path,

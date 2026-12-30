@@ -9,8 +9,8 @@
 use super::SynthError;
 use std::collections::BTreeSet;
 use thrianta_common::grant::{
-    Exec, ExecMode, Fs, HoneytokenAction, HostPattern, HostRule, MAX_PREFIXES, SandboxPath,
-    TaskGrant,
+    Commit, Env, Exec, ExecMode, Fs, HoneytokenAction, HostPattern, HostRule, Limits, MAX_PREFIXES,
+    Net, Options, SandboxPath, TaskGrant, Unlisted,
 };
 
 /// Smallest first.
@@ -243,37 +243,78 @@ fn exec(a: &Exec, b: &Exec) -> Exec {
 
 /// `task` is that of `a`.
 pub(super) fn grants(a: &TaskGrant, b: &TaskGrant) -> Result<TaskGrant, SynthError> {
+    // Each field of a section by its name, so that a new one cannot be forgotten: that
+    // would give what only `a` allows. `added` is only in the grant of a running sandbox.
+    let TaskGrant {
+        fs,
+        exec: programs,
+        net,
+        env: Env { pass },
+        limits,
+        commit,
+        options,
+        ..
+    } = b;
     let mut both = a.clone();
     Rights::of(&a.fs)
-        .meet(&Rights::of(&b.fs))
+        .meet(&Rights::of(fs))
         .write_to(&mut both.fs)?;
-    both.fs.extra_ro_binds = in_both(&a.fs.extra_ro_binds, &b.fs.extra_ro_binds);
-    both.exec = exec(&a.exec, &b.exec);
-    both.net.allow_hosts = hosts(&a.net.allow_hosts, &b.net.allow_hosts);
-    both.net.allow_private = hosts(&a.net.allow_private, &b.net.allow_private);
-    both.env.pass = in_both(&a.env.pass, &b.env.pass);
+    both.fs.extra_ro_binds = in_both(&a.fs.extra_ro_binds, &fs.extra_ro_binds);
+    both.exec = exec(&a.exec, programs);
+    let Net {
+        allow_hosts,
+        unlisted,
+        allow_private,
+    } = net;
+    both.net.allow_hosts = hosts(&a.net.allow_hosts, allow_hosts);
+    both.net.allow_private = hosts(&a.net.allow_private, allow_private);
+    if *unlisted == Unlisted::Deny {
+        both.net.unlisted = Unlisted::Deny;
+    }
+    both.env.pass = in_both(&a.env.pass, pass);
 
-    let (l, m) = (&mut both.limits, &b.limits);
-    l.memory_mb = l.memory_mb.min(m.memory_mb);
-    l.pids = l.pids.min(m.pids);
-    l.cpu_pct = l.cpu_pct.min(m.cpu_pct);
-    l.wall_clock_min = l.wall_clock_min.min(m.wall_clock_min);
-    l.tmp_mb = l.tmp_mb.min(m.tmp_mb);
-    l.upper_mb = l.upper_mb.min(m.upper_mb);
+    let Limits {
+        memory_mb,
+        pids,
+        cpu_pct,
+        wall_clock_min,
+        tmp_mb,
+        upper_mb,
+    } = limits;
+    let l = &mut both.limits;
+    l.memory_mb = l.memory_mb.min(*memory_mb);
+    l.pids = l.pids.min(*pids);
+    l.cpu_pct = l.cpu_pct.min(*cpu_pct);
+    l.wall_clock_min = l.wall_clock_min.min(*wall_clock_min);
+    l.tmp_mb = l.tmp_mb.min(*tmp_mb);
+    l.upper_mb = l.upper_mb.min(*upper_mb);
 
-    let (c, d) = (&mut both.commit, &b.commit);
-    c.max_files = c.max_files.min(d.max_files);
-    c.max_bytes = c.max_bytes.min(d.max_bytes);
-    for entry in &d.extra_sensitive {
+    let Commit {
+        max_files,
+        max_bytes,
+        extra_sensitive,
+    } = commit;
+    let c = &mut both.commit;
+    c.max_files = c.max_files.min(*max_files);
+    c.max_bytes = c.max_bytes.min(*max_bytes);
+    for entry in extra_sensitive {
         if !c.extra_sensitive.contains(entry) {
             c.extra_sensitive.push(entry.clone());
         }
     }
 
-    both.options.nested_userns &= b.options.nested_userns;
-    if b.options.honeytoken_action == HoneytokenAction::Freeze {
-        both.options.honeytoken_action = HoneytokenAction::Freeze;
+    let Options {
+        nested_userns,
+        honeytoken_action,
+        ask_timeout_s,
+    } = options;
+    let o = &mut both.options;
+    o.nested_userns &= nested_userns;
+    if *honeytoken_action == HoneytokenAction::Freeze {
+        o.honeytoken_action = HoneytokenAction::Freeze;
     }
+    // No answer is a no, so a shorter time allows less.
+    o.ask_timeout_s = o.ask_timeout_s.min(*ask_timeout_s);
     drop_changeable_programs(&mut both);
     Ok(both)
 }

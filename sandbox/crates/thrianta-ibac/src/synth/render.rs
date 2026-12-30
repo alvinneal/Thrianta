@@ -3,7 +3,7 @@
 use super::SynthError;
 use std::fmt::{Display, Write as _};
 use thrianta_common::grant::{
-    AGENT_HOME, ExecMode, HoneytokenAction, HostPath, SandboxPath, TaskGrant,
+    AGENT_HOME, ExecMode, HoneytokenAction, HostPath, SandboxPath, TaskGrant, Unlisted,
 };
 
 /// A string of TOML, whatever is in it.
@@ -65,17 +65,21 @@ pub fn render(grant: &TaskGrant) -> Result<String, SynthError> {
         HoneytokenAction::Freeze => "freeze",
         HoneytokenAction::Alert => "alert",
     };
+    let unlisted = match net.unlisted {
+        Unlisted::Ask => "ask",
+        Unlisted::Deny => "deny",
+    };
     let binds = binds(grant)?;
     let text = format!(
         "version = {}\n\n\
          [task]\ndescription = {}\nagent = {}\n\n\
          [fs]\nread = {}\nwrite = {}\nask = {}\nread_only = {}\ndeny = {}\nextra_ro_binds = {}\n\n\
          [exec]\nmode = \"{mode}\"\nallow = {}\nallow_workspace = {}\njit = {}\n\n\
-         [net]\nallow_hosts = {}\nallow_private = {}\n\n\
+         [net]\nallow_hosts = {}\nunlisted = \"{unlisted}\"\nallow_private = {}\n\n\
          [env]\npass = {}\n\n\
          [limits]\nmemory_mb = {}\npids = {}\ncpu_pct = {}\nwall_clock_min = {}\ntmp_mb = {}\nupper_mb = {}\n\n\
          [commit]\nmax_files = {}\nmax_bytes = {}\nextra_sensitive = {}\n\n\
-         [options]\nnested_userns = {}\nhoneytoken_action = \"{honeytoken}\"\n",
+         [options]\nnested_userns = {}\nhoneytoken_action = \"{honeytoken}\"\nask_timeout_s = {}\n",
         grant.version,
         quoted(&grant.task.description),
         quoted(&grant.task.agent),
@@ -101,6 +105,7 @@ pub fn render(grant: &TaskGrant) -> Result<String, SynthError> {
         commit.max_bytes,
         list(&commit.extra_sensitive),
         options.nested_userns,
+        options.ask_timeout_s,
     );
     let back = TaskGrant::parse(text.as_bytes()).map_err(SynthError::Grant)?;
     if back != *grant {

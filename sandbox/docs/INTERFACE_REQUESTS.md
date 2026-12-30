@@ -32,7 +32,8 @@ would be allowed without it:
 The sentence in the comment is the property to test, for Cedar and for the kernel's rules.
 
 ## IR-2 Unlisted hosts: ask instead of deny (PRX-03, IBAC-50, exit criterion of I4)
-Status: open. Needed for I4.
+Status: done in d41b455, with `Address::Unknown` as the third value and `net.unlisted`. The engine uses the types in
+`thrianta_common::request` now. What is still missing for listed hosts is in IR-13.
 
 **What.** PRX-03 says that an unlisted host is asked about from phase 3 on. `Request::Proxy` for one gives
 `Deny`, "nothing allows it".
@@ -246,3 +247,21 @@ I move the reading into `thrianta-ibac`.
 
 **A yes for the whole task** no longer counts for commits, neither for one change nor for all: the next commit can look the
 same and have other contents. So `approve` should offer only "once" there.
+
+## IR-13 Rules about hosts that the grant has (IBAC-50, IBAC-51, PRX-03, PRX-06)
+Status: open. Needed for I4.
+
+**What.** Since d41b455, the proxy asks the daemon about hosts that are in no list. What the grant has, it allows by itself. So
+the engine is never asked about it, and the rules in `rules/flow.toml` cannot do anything there: a secret was read and then a
+new host is contacted, much is sent after that, events were lost before it.
+
+**Why.** Six of the 43 attacks in the corpus send data to a registry that the grant has. That is the way out that a task with
+dependencies always leaves open, and the only thing that notices it is a rule about what was read before.
+
+**Proposed.** The decision about each new connection comes from the daemon, for listed hosts as well. The proxy already waits for
+`ToProxy::Recorded` before it passes anything on (PRX-06), so this needs no further round trip: the daemon decides before it
+records, and `Recorded` gets a field `allowed`. The request is `SlowPathRequest::Egress` with the address that was found,
+`Public` or `Private`, as the grant refuses a listed host whose address is `Unknown`. As for an unlisted host, the daemon first
+waits until it knows of everything that happened before.
+
+If the engine asks, the connection is held, or refused with a 403 that says so. Without an engine (`CedarOnly`), nothing changes.

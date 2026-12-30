@@ -214,6 +214,11 @@ impl<'a> Run<'a> {
     }
 
     #[must_use]
+    pub fn task(&self) -> &Task {
+        &self.force.task
+    }
+
+    #[must_use]
     pub fn context(&self) -> &Context {
         &self.context
     }

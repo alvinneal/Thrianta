@@ -9,7 +9,7 @@ use thrianta_ibac::{
     decide::Decider,
     decision::Tightening,
     deps::Packages,
-    request::{ChangeKind, FileAction, Request},
+    request::{Address, ChangeKind, FileAction, Request},
     rules::Finding,
 };
 use thrianta_policy::Policy;
@@ -59,7 +59,7 @@ impl Random {
             0 => Request::Exec { path },
             1 => Request::Egress {
                 target: HostRule::try_from(self.pick(&HOSTS).to_owned()).unwrap(),
-                public: self.below(2) == 0,
+                address: self.pick(&[Address::Unknown, Address::Public, Address::Private]),
             },
             2 | 3 => Request::Commit {
                 path,
@@ -106,6 +106,7 @@ pub struct Rules {
     /// read, write, ask, read_only, deny
     pub fs: [Vec<String>; 5],
     pub hosts: Vec<&'static str>,
+    pub refuse_unlisted: bool,
     /// More sections, as text.
     pub rest: String,
 }
@@ -126,6 +127,7 @@ impl Rules {
         Self {
             fs,
             hosts,
+            refuse_unlisted: r.below(2) == 0,
             ..Self::default()
         }
     }
@@ -163,7 +165,9 @@ impl Rules {
         for (name, list) in NAMES.iter().zip(&self.fs) {
             text += &format!("{name} = {list:?}\n");
         }
-        text + &format!("[net]\nallow_hosts = {:?}\n{}", self.hosts, self.rest)
+        let unlisted = if self.refuse_unlisted { "deny" } else { "ask" };
+        let (hosts, rest) = (&self.hosts, &self.rest);
+        text + &format!("[net]\nallow_hosts = {hosts:?}\nunlisted = '{unlisted}'\n{rest}")
     }
 
     pub fn grant(&self) -> TaskGrant {

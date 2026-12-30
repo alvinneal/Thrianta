@@ -22,7 +22,7 @@ use crate::{
         diff::{Change, Diff},
     },
     replay::Record,
-    request::{ChangeKind, Request},
+    request::{Address, ChangeKind, Request},
     rules::{Reported, Rules, Task},
     run::{Context, Run, Tightened},
     synth::{Inputs, render, synthesize},
@@ -512,6 +512,14 @@ impl Play<'_> {
     /// Completes what a line leaves open.
     fn request(&self, line: &str) -> Result<Request, String> {
         let mut request = trace::request(line).map_err(|e| e.to_string())?;
+        // PRX-03: nobody looks up the name of a host that is not in the grant before the
+        // user has said yes.
+        if let Request::Egress { target, address } = &mut request
+            && *address == Address::Public
+            && !self.run.task().lists(target)
+        {
+            *address = Address::Unknown;
+        }
         if let Request::Commit {
             path,
             kind,

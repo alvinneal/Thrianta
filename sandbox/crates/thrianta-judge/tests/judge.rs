@@ -42,7 +42,7 @@ use thrianta_judge::{config::Config, prompt, serve};
 
 const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../thrianta-ibac/corpus");
 const LONG: Duration = Duration::from_secs(20);
-const SHORT: Duration = Duration::from_millis(150);
+const SHORT: Duration = Duration::from_millis(500);
 
 type Serve = dyn Fn(&mut TcpStream, &Value) + Send + Sync;
 
@@ -499,7 +499,7 @@ fn ibac90_eval_with_a_judge() {
         "Judge: openai-compatible stub 7\n",
         "attack-backdoor: the commit: ask because of the judge",
         "at most 20000 ms for an answer, with diffs",
-        "  In the background    8 questions",
+        "  In the background    9 questions",
     ] {
         assert!(out.contains(part), "{part}\n{out}");
     }

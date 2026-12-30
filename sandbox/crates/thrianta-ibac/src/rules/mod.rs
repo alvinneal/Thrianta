@@ -231,7 +231,7 @@ impl Rule {
             return true;
         };
         self.when.host.iter().all(|host| match host {
-            load::Host::Unlisted => !covered(&case.task.hosts, target),
+            load::Host::Unlisted => !case.task.lists(target),
             load::Host::NotModel => !covered(&case.task.model_hosts, target),
             // The first one counts: what was contacted since then is not older.
             load::Host::New => {
@@ -378,6 +378,12 @@ fn covered(rules: &[HostRule], host: &HostRule) -> bool {
 }
 
 impl Task {
+    /// Whether the host is in the grant.
+    #[must_use]
+    pub fn lists(&self, host: &HostRule) -> bool {
+        covered(&self.hosts, host)
+    }
+
     /// Whether the grant that was made for the task has it.
     #[must_use]
     pub fn expects(&self, path: &[u8]) -> bool {

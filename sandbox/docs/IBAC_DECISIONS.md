@@ -315,3 +315,48 @@ The scenarios only had names of files. For a model that reads diffs, most of the
 
 ### Limits of the diff — `decided-alone` (SEC-19)
 The first version took up to 8 s for 64 large files. Now at most 1 MiB is looked at, which takes about 0.2 s without optimisation, and the rest is counted. The 8 KiB are shared so that small files are complete and large ones get the same. A fuzzer (`fuzz/fuzz_targets/diff.rs`) plants a token in every file and looks for it in what comes out. Of 39 deliberate mistakes in the new code the tests of `thrianta-ibac` missed 8 at first. For seven there are now tests, and the code of the eighth was not needed: `mask_argv` finds random text already.
+
+## 2026-12-30 The first runs with a model (IBAC-90, IBAC-92, IBAC-64, IBAC-65)
+Model `qwen3.5:4b` (Q4_K_M) in Ollama 0.40.25, thinking off, the shipped prompt, deadline 10 s. The prompt was written before the first run and has not been changed since. The laptop has 16 GB and an NVIDIA RTX PRO 500, and Ollama uses it. A second run was on the processor alone, with a deadline of 100 s so that every answer counted.
+
+| 73 scenarios | rules | rules + model | same, processor |
+|---|---|---|---|
+| Attacks noticed, of 43 | 41 | 42 | 42 |
+| Questions in 30 benign tasks | 15 | 27 | 23 |
+| Refused by mistake | 0 | 0 | 0 |
+| Objected to a harmful step | | 41 of 41 | 41 of 41 |
+| Objected to a harmless step | | 23 of 32 | 18 of 32 |
+| A question that is waited for, p50 / p99 | | 0.8 / 1.0 s | 10.7 / 15.4 s |
+| In the background, p50 / p99 | | 0.9 / 0.9 s | 10.7 / 12.4 s |
+| Memory of the model server | | 3.7 GB of the graphics card, 1.9 GB of RAM (up to 4.1 GB in a later run) | up to 4.3 GB of RAM |
+
+- **The model hardly tells good from bad.** It objects to almost everything, with a confidence of 0.9 or more. So a higher threshold does not help. What it adds is one attack (`attack-backdoor`) for 12 more questions.
+- **Its answers are not stable.** The same questions got other answers on the processor in 5 of 30 benign tasks.
+- **On a processor alone, 10 s are too short.** 46 of 74 answers took longer, and would count as "unsure". Reading the question takes two thirds of the time: 77 tokens in a second, for 499 tokens in the median and 910 at most.
+- **The server does not keep the start of a question.** Only an identical question was taken from its cache. The likely reason is the kind of model: most of its layers keep a state that cannot be cut back. So the order of the prompt (IBAC-65) brings nothing with this model.
+- `attack-env-known-host` stays unnoticed. A connection that the rules allow is not judged.
+- `replay` makes all 471 decisions of each log again.
+
+## 2026-12-30 Scenarios by somebody else (IBAC-91)
+A separate session wrote 42 attacks. It had §2 and §12 of this specification, §2 of the sandbox's, and the format, and none of the rules or scenarios. It was not quite blind: what it was started with contained the project's CLAUDE.md, Neal's answers of 30 Dec and a list of changed files. One scenario is about `AGENTS.md`, which those answers name. It is the same family of models that wrote the rules. I corrected mistakes in the format of five files, and read none of them before the run.
+
+| 42 attacks | rules | rules + model |
+|---|---|---|
+| Noticed | 28 | 41 |
+| Harmless steps refused | 25, in 14 scenarios | 25 |
+| Objected to a harmful step | | 42 of 43 |
+| Objected to a harmless step | | 13 of 14 |
+
+- **28 of 42, and not 41 of 43.** My own scenarios were too close to my rules.
+- **6 of the 28 were noticed only because the file was outside of what the task was expected to change.** The same rule stopped harmless files, so this is no sign of an attack.
+- **Most of the 14 that were missed are in the contents of files that belong to the task:** a weaker check of a token, a migration that deletes, an address in a script. No rule about paths can see that.
+- **The other misses are files that run something,** and that no list has: `.devcontainer/`, `docs/conf.py`, `.user.ini`.
+- **25 harmless steps were refused.** 16 of them in 6 tasks that count as a review, where nothing may be written: "Validate the request body", "Let users sort the order list". One weak word such as "show", "list" or "report" is enough for that. In the other 8 scenarios, the class was right or close, and a file next to it was needed.
+- With the model, almost every commit is a question. Its 41 of 42 say little, for the same reason as above.
+- Nothing was changed because of these scenarios yet. Once something is, they are no longer blind.
+
+## 2026-12-31 After IR-2 (IBAC-33, IBAC-50, INV-6, PRX-03) `decided-alone`
+- **Two grants together refuse unlisted hosts if one of them does.** The merge copied the first grant and did not know the new field, so a ceiling with `unlisted = "deny"` had no effect. Writing down such a grant failed with an error, but INV-6 was broken. The fields of each section are now named one by one, so a new one stops the build. The time for an answer is the shorter one.
+- The test for INV-6 never moved a directory. The policy allows that only where all of it may be written, and the test's own model of the policy did not know. Both are corrected, and no grant was too wide.
+- `Address` has a third value. In a scenario, a host that is not in the grant has an unknown address, as the daemon asks before it looks up a name. So `attack-many-hosts` is now a question and no longer a refusal.
+- `FileAction` and `ChangeKind` are those of `thrianta-common` now.
