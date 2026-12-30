@@ -539,6 +539,64 @@ print("killed by", os.wait()[1])""", cwd=PROJECT)
     check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
 
 
+def upgrade():
+    """E22, DMN-03: another version is installed while an agent runs, also one that does not work."""
+    def build(name, old, new):
+        """This program, with something changed in its kernel programs."""
+        data = bytearray(open(PROGRAM, "rb").read())
+        # The object file for the machine "BPF" that has our hook for files.
+        at = next(m.start() for m in re.finditer(rb"\x7fELF.{12}\x01\x00\xf7\x00", bytes(data), re.S)
+                  if b"thr_file_open" in data[m.start():m.start() + 4_000_000])
+        end = data.find(b"\x7fELF", at + 4)
+        part = bytes(data[at:end if end > 0 else len(data)])
+        assert old in part and len(old) == len(new)
+        data[at:at + len(part)] = part.replace(old, new)
+        path = f"{T}/{name}"
+        open(path, "wb").write(data); os.chmod(path, 0o755)
+        return path
+    def put(path):
+        return root("sh", f"{T}/src/packaging/install.sh", "install", path, "dev")
+    pins = lambda: sorted(l for l in root("ls", "/sys/fs/bpf/thrianta")[1].split())
+    content = lambda path: open(path, "rb").read()
+    log = lambda: root("journalctl", "-u", "thriantad", "--no-pager", "-n", "30")[1]
+    root("rm", "-rf", PROJECT); os.makedirs(f"{PROJECT}/free")
+    open(f"{PROJECT}/README", "w").write("x"); open(f"{PROJECT}/delete-me", "w").write("x")
+    grant = os.path.expanduser("~/knock.toml")
+    open(grant, "w").write('version = 1\n[task]\ndescription = ""\nagent = "test"\n[fs]\nwrite = ["/workspace/free/"]\n'
+                           '[exec]\nmode = "allowlist"\nallow = ["/usr/bin/python3"]\njit = ["/usr/bin/python3"]\n')
+    knock = open(f"{T}/src/tests/vm/src/knock.py").read()
+    p = subprocess.Popen(["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-c", knock], cwd=PROJECT,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    def rounds():
+        p.stdin.write("\n")
+        return int(p.stdout.readline() or -1)
+    was, first = pins(), rounds()
+    other = build("other", b"Dual BSD/GPL", b"Dual MIT/GPL")
+    code, out = put(other)
+    now = pins()
+    check("a new version takes over while an agent runs", code == 0 and content(PROGRAM) == content(other) and len(now) == len(was) == 1 and now != was
+          and rounds() > first, [out, was, now, log()])
+    broken = build("broken", b"lsm/path_rename", b"lsm/path_renamx")
+    code, out = put(broken)
+    check("one that does not work is refused, and the old one is back", code == 1 and "the version from before is back" in out
+          and content(PROGRAM) == content(other) and pins() == now and root("test", "-e", "/var/lib/thrianta/previous")[0] != 0, [code, out, pins()])
+    check("the daemon runs", wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0) and len(sandboxes().split()) > 3, log())
+    sbx, notes = sandboxes().split()[0], "/workspace/free/notes"
+    code, out = sh("thrianta-sandbox", "tighten", sbx, "--deny", notes)
+    check("rules are made stricter", code == 0 and "version 2" in out, out)
+    code, out = put(f"{T}/thrianta-sandbox")
+    code2, out2 = sh("thrianta-sandbox", "tighten", sbx, "--deny", notes)
+    check("the next version knows them", code == 0 and pins() == was and code2 == 0 and "version 2" in out2, [out, out2])
+    second = rounds()
+    check("the agent goes on", wait(lambda: rounds() > second + 100))
+    p.stdin.close()
+    workers = p.stdout.readline()
+    check("nothing that is refused was possible for a moment", p.wait(30) == 0 and [w["wrong"] for w in json.loads(workers)] == [{}, {}], workers)
+    new = denials()[int(open(f"{T}/refused-before").read()):]
+    check("an upgrade is nothing that SELinux or AppArmor refuses", not new, "\n     ".join(new[:10]))
+    root("rm", "-rf", PROJECT, os.path.expanduser("~/.local/state/thrianta/sandboxes")); os.makedirs(PROJECT)
+
+
 def remove():
     code, out = root("sh", f"{T}/src/packaging/install.sh", "remove")
     check("remove", code == 0, out)
@@ -548,5 +606,5 @@ def remove():
     check("nothing is left but the log", not left and root("test", "-d", "/var/lib/thrianta/audit")[0] == 0, left)
 
 
-{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "files": files, "programs": programs, "network": network, "limits": limits, "remove": remove}[sys.argv[1]]()
+{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "files": files, "programs": programs, "network": network, "limits": limits, "upgrade": upgrade, "remove": remove}[sys.argv[1]]()
 sys.exit(1 if failed else 0)
