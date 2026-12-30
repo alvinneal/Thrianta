@@ -80,3 +80,22 @@ without it: it needs the types and the parser, and should not contain a policy e
 ## 2026-12-30 Where the documents are
 The specification is `/docs/IBAC_ENGINE_SPEC.md`, committed on `sandbox`. This log and `INTERFACE_REQUESTS.md` are
 in `/sandbox/docs`, next to the sandbox's own.
+
+## 2026-12-30 — Phase I1
+
+### Detectors: one part reads, one part concludes — `decided-alone`
+`facts::scan` walks and reads and returns a `Tree`; `facts::detect` is a pure function of it (INV-2), so the fuzzer and the replay need no files. `scan.rs` is the only file with an exception from the clippy guard. It uses `rustix` with the flags of `thrianta-sys`, as `thrianta-sys` has no way to look a path up without opening it, and is not my crate.
+
+### Detectors: what a limit does — `decided-alone` (IBAC-20)
+- The walk goes level by level, so a limit leaves out what is deepest. All facts about the whole project are then `unknown`, also those that were found: a missing one could be the one that matters. What the intent names is looked up by itself and stays known.
+- Directories that tools fill (`node_modules`, `target`, `vendor`, `.venv` and others) are not looked into, or almost every Node project would be over the limit. Their names are known.
+- Nothing below 32 directories is looked at, as no rule of a grant can name it.
+- Names with control characters, or that are not UTF-8, are left out: no rule can have them.
+
+### Detectors: a project cannot make its grant wider — `decided-alone` (INV-3)
+- What CI or git runs, everything hidden, and what lies in a test directory is never a package or code, whatever manifest is there.
+- Packages in a workspace count only if the workspace lists them. If its file cannot be read or understood, none do. An `examples/x/package.json` adds nothing.
+- Of an address in `.npmrc` and the like only host and port are kept. An address that is not understood is reported without showing it, as it can hold a password (SEC-12).
+
+### `toml` in `thrianta-ibac` — `decided-alone`
+A dependency of the workspace already. For `Cargo.toml` and the word lists. YAML is not parsed: of `pnpm-workspace.yaml` only the list that pnpm itself writes is understood, and everything else names no members.

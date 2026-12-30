@@ -1699,12 +1699,14 @@ dependencies = [
 name = "thrianta-ibac"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
  "thiserror",
  "thrianta-common",
  "thrianta-policy",
+ "toml",
 ]
 
 [[package]]

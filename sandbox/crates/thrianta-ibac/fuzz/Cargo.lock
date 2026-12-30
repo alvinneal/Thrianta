@@ -306,6 +306,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "thrianta-common",
+ "toml",
 ]
 
 [[package]]

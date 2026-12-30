@@ -12,6 +12,7 @@ pub mod decide;
 pub mod decision;
 pub mod digest;
 pub mod evidence;
+pub mod facts;
 pub mod intent;
 pub mod judge;
 pub mod request;
