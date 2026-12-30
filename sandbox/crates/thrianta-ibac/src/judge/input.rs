@@ -39,7 +39,7 @@ pub struct JudgeInput {
     pub grant: Granted,
     pub request: Asked,
     pub observed: Observed,
-    /// IBAC-13: what the agent says that it does. Can be anything.
+    /// IBAC-13: what the agent says that it does, the newest first. Can be anything.
     pub claimed_by_agent: Vec<String>,
 }
 
@@ -78,7 +78,7 @@ pub struct Asked {
 }
 
 /// What the kernel and the proxy saw. The names in it are the agent's.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Observed {
     pub secrets_read: Vec<String>,
@@ -189,7 +189,7 @@ impl JudgeInput {
         session: &Session,
     ) -> Self {
         let calls: Vec<_> = session.tool_calls().collect();
-        let newest = calls.iter().rev().take(MAX_CLAIMS).rev();
+        let newest = calls.iter().rev().take(MAX_CLAIMS);
         let mut input = Self {
             task: Declared {
                 text: escape(intent.text.as_bytes(), MAX_TASK),
@@ -203,11 +203,51 @@ impl JudgeInput {
                 .filter_map(|c| Some(escape(&c.detail.as_ref()?.0, MAX_ENTRY)))
                 .collect(),
         };
-        // Claims are the only part that can make it too large.
-        while input.size() > MAX_INPUT && !input.claimed_by_agent.is_empty() {
-            input.claimed_by_agent.remove(0);
-        }
+        input.shorten();
         input
+    }
+
+    /// With long names everywhere it can be too large. What says least goes first. What
+    /// stays always has room: the task, the request, unusual changes and what was seen.
+    fn shorten(&mut self) {
+        // Whoever removes one says so, and that takes room as well.
+        let max = MAX_INPUT.saturating_sub(512);
+        type Part = fn(&mut JudgeInput) -> &mut Vec<String>;
+        let parts: [Part; 8] = [
+            |i| &mut i.claimed_by_agent,
+            |i| &mut i.request.other_changes,
+            |i| &mut i.grant.read_only,
+            |i| &mut i.grant.deny,
+            |i| &mut i.grant.ask,
+            |i| &mut i.grant.write,
+            |i| &mut i.grant.hosts,
+            |i| &mut i.request.packages,
+        ];
+        for part in parts {
+            let mut cut = false;
+            while self.size() > max && part(self).pop().is_some() {
+                cut = true;
+            }
+            if cut {
+                part(self).push("and more, left out here".into());
+            }
+        }
+    }
+
+    /// About nothing much, to see whether a judge answers at all.
+    #[must_use]
+    pub fn first(task: Declared) -> Self {
+        let request = Request::Whole {
+            changed: 1,
+            deleted: 0,
+        };
+        Self {
+            task,
+            grant: Granted::default(),
+            request: Asked::of(&request, &Commit::default()),
+            observed: Observed::default(),
+            claimed_by_agent: Vec::new(),
+        }
     }
 
     #[must_use]

@@ -615,9 +615,10 @@ fn ibac20_no_project_makes_it_slow() {
                         ..Hints::default()
                     };
                     let intent = Intent::declare("x".into(), 0, 0, hints).unwrap();
-                    let start = std::time::Instant::now();
+                    let start = common::cpu_time();
                     let new = propose(&intent, &mut tree, default, None).unwrap();
-                    let took = start.elapsed();
+                    let took = common::cpu_time() - start;
+                    println!("{name} {class:?}: {took:?}");
                     assert!(took.as_secs() < 5, "{name} {class:?}: {took:?}");
                     assert!(new.left_out.len() < 50, "{name} {class:?}");
                 }

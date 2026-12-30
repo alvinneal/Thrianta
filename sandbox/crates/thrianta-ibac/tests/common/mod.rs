@@ -17,12 +17,24 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
+    time::Duration,
 };
 
 /// More rounds than usual, for a longer run: `IBAC_ROUNDS=20 cargo test`.
 pub fn rounds(usual: usize) -> usize {
     let times = std::env::var("IBAC_ROUNDS").ok();
     usual * times.map_or(1, |t| t.parse::<usize>().unwrap())
+}
+
+/// Of this thread. How long something takes on the clock says more about what else runs.
+pub fn cpu_time() -> Duration {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    Duration::try_from(now).unwrap()
+}
+
+/// For commands that need none.
+pub fn no_judge(_: &Path) -> std::io::Result<std::os::unix::net::UnixStream> {
+    Err(std::io::Error::other("there is none"))
 }
 
 pub struct Project(PathBuf);

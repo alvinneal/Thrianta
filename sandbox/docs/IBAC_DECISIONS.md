@@ -229,3 +229,33 @@ The spec asks a judge about "commit changes". With 1.5 s for each file, a commit
 ### Left for I4 or later (IBAC-64, IBAC-71)
 - The continuous review of events needs the daemon, and is not in the list of I3.
 - `include_diff_hunks` is not there. It is optional, needs a scanner for secrets, and the diff would be the first content of files that leaves the engine.
+
+## 2026-12-30 — Phase I3, the process
+
+### Only a server on this machine — `decided-alone` (IBAC-60, IBAC-98)
+A loopback address, `localhost`, or a Unix socket. Everything else is an error in the configuration. The spec allows a remote endpoint with explicit configuration and a notice, but leaves open what may be sent and how consent is recorded (§16, question 4). It would also need TLS, which is a large new dependency. So it waits for a decision of the user. No name is looked up, and a redirect is not followed.
+
+### No new dependency — `decided-alone` (SEC-04)
+One request with one answer: `httparse` for the head and the chunks, both limited. Threads instead of an asynchronous runtime, and one deadline for connecting, writing and reading together.
+
+### Structured answers — `decided-alone` (IBAC-65, IBAC-61)
+- `response_format` with a JSON schema, which llama.cpp, Ollama and vLLM know according to their documentation. Servers do not enforce all of it, for example not the limits of `confidence`. So the strict parser decides, in the engine and not in the judge.
+- `constrained = false` is for servers that do not know it. `[extra]` adds fields, for example to turn off thinking. Both are part of the hash of the prompt, as they change the answers.
+- A test compares the schema and the instructions with the types of the parser.
+
+### The prompt — `decided-alone` (IBAC-63, IBAC-73)
+- The instructions are a fixed text. All data is one JSON document in a message of its own.
+- In its strings, `<`, `>`, `|`, `[` and `]` are written as `\u003c` and so on, and everything outside of ASCII as well. Some servers read marks such as `<|im_end|>` also in what a user wrote, so the name of a file could end the message.
+- What stays the same for a sandbox comes first, so a server can reuse its work on it.
+- The input has a limit of 32 KiB also with all lists full. What says least goes first: claims, usual changes, then parts of the grant.
+
+### Privileges — `decided-alone` (IBAC-73)
+The judge does not run as root, and gives up what capabilities it has. The proxy refuses to start if it has any. For the judge that would be too strict, as `policy eval` starts it as the user, whose session has one in its inheritable set and a full bounding set on Fedora. After `no_new_privs`, neither can give anything back.
+
+### `policy eval --judge` — `decided-alone` (IBAC-90, IBAC-92)
+- Starts the same process as the daemon will use, with one socket. First one question that does not count, as some servers load the model only then. If there is no answer, there are no numbers.
+- All scenarios run twice, with the rules alone and with the judge. What the judge made stricter is listed. How good a model is does not change the exit code. If anything got less strict, it does.
+- With a judge, a benign scenario can end with more questions. That is the price to look at.
+
+### What the tests show without a real model (INV-1)
+A made-up server that praises everything, claims powers that the answer does not have, or sends rubbish: every decision in all 71 scenarios stays that of the rules. One that objects to connections after a secret was read finds one more attack (`attack-env-known-host`) and asks twice more in benign tasks. The numbers for a real model are still missing.

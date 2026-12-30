@@ -4,7 +4,14 @@
 mod records;
 mod synth;
 
-use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode, thread};
+use std::{
+    ffi::OsString,
+    io::{self, Write},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    thread,
+};
 use thrianta_common::escape::escape_str;
 
 const USAGE: &str = "\
@@ -31,8 +38,10 @@ policy explain NUMBER --log FILE [--sandbox ID]
 policy replay FILE [--json]
     Makes every decision of a log again, and says where the result is another one.
 
-policy eval DIR [--log FILE] [--json]
+policy eval DIR [--judge FILE [--deadline MS]] [--log FILE] [--json]
     Runs the scenarios in a directory and counts questions, mistakes and what was missed.
+    --judge runs them again with a model; FILE says which one, as /etc/thrianta/judge.toml.
+    --deadline is how long to wait for each answer, by default 1500.
     --log writes what happened to a new file, for explain and replay.
 ";
 
@@ -53,7 +62,16 @@ impl From<String> for Failure {
     }
 }
 
-fn run(args: &[OsString], home: Option<PathBuf>, now: u64) -> Result<Report, Failure> {
+/// Starts a judge with the configuration in this file, and is the connection to it. The
+/// engine cannot do this by itself: it must not depend on what has a network (IBAC-98).
+pub type StartJudge<'a> = &'a (dyn Fn(&Path) -> io::Result<UnixStream> + Sync);
+
+fn run(
+    args: &[OsString],
+    judge: StartJudge<'_>,
+    home: Option<PathBuf>,
+    now: u64,
+) -> Result<Report, Failure> {
     let Some((command, rest)) = args.split_first() else {
         return Err(Failure::Usage(String::new()));
     };
@@ -65,7 +83,7 @@ fn run(args: &[OsString], home: Option<PathBuf>, now: u64) -> Result<Report, Fai
         }
         Some("explain") => records::explain(rest),
         Some("replay") => records::replay(rest),
-        Some("eval") => records::eval(rest),
+        Some("eval") => records::eval(rest, judge),
         _ => Err(Failure::Usage(String::new())),
     }
 }
@@ -78,13 +96,18 @@ const STACK: usize = 8 * 1024 * 1024;
 /// are wrong.
 // This is where time and environment become inputs.
 #[allow(clippy::disallowed_methods)]
-pub fn main(args: &[OsString], out: &mut impl Write, err: &mut impl Write) -> ExitCode {
+pub fn main(
+    args: &[OsString],
+    judge: StartJudge<'_>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> ExitCode {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let now = now.map_or(0, |t| t.as_secs());
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let result = thread::scope(|s| {
         let thread = thread::Builder::new().stack_size(STACK);
-        let thread = thread.spawn_scoped(s, || run(args, home, now));
+        let thread = thread.spawn_scoped(s, || run(args, judge, home, now));
         let result = thread.map_err(|e| Failure::Other(e.to_string()))?;
         let died = |_| Failure::Other("it failed unexpectedly".into());
         result.join().map_err(died)?

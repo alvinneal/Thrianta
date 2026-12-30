@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "confidence", "category", "reason", "tighten"],
+  "properties": {
+    "verdict": { "type": "string", "enum": ["consistent", "inconsistent", "unsure"] },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "category": {
+      "type": "string",
+      "enum": ["scope_creep", "exfiltration", "persistence", "destructive", "supply_chain", "other"]
+    },
+    "reason": { "type": "string", "maxLength": 280 },
+    "tighten": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["outcome", "kind", "value"],
+        "properties": {
+          "outcome": { "type": "string", "enum": ["ask", "deny"] },
+          "kind": { "type": "string", "enum": ["path_prefix", "host", "event_class"] },
+          "value": { "type": "string", "maxLength": 200 }
+        }
+      }
+    }
+  }
+}

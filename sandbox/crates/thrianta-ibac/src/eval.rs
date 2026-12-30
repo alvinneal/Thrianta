@@ -379,6 +379,7 @@ impl Play<'_> {
                 // Whatever a judge does, nothing gets less strict by it (INV-1).
                 let judged = evidence.judge().is_some_and(|j| j.id != NullJudge::id());
                 if judged && name != "allow" && expected != "deny" {
+                    let what = format!("{line}: {name} because of the judge, not {expected}");
                     self.out.by_judge.push(what);
                 } else {
                     self.out.unexpected.push(what);

@@ -1,19 +1,32 @@
 //! `policy explain`, `policy replay` and `policy eval` (IBAC-81, IBAC-82, IBAC-90).
 
-use super::{Failure, Report};
+use super::{Failure, Report, StartJudge};
 use crate::{
     combine::Config,
     decide::Decider,
-    eval::{Metrics, Outcomes, nobody, play},
-    evidence::{Evidence, Resolution},
+    decision::Decision,
+    eval::{Ask, Corpus, Metrics, Outcomes, nobody, play},
+    evidence::{Evidence, Resolution, Testimony},
     explain,
     files::{self, FileError},
+    intent::TaskClass,
+    judge::{
+        Declared, Judge as _, JudgeError, JudgeId, JudgeInput,
+        client::{Client, DEADLINE},
+    },
     replay::{MAX_LINE, Record, Replayer},
+    request::Request,
     rules::Rules,
-    run::Context,
+    run::{Context, Run},
 };
 use serde::Serialize;
-use std::{collections::BTreeMap, ffi::OsString, fmt::Write as _, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fmt::Write as _,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use thrianta_common::escape::{ascii_json, escape_str};
 
 #[derive(Debug, Default)]
@@ -21,6 +34,8 @@ struct Args {
     /// What stands without a name.
     what: Option<OsString>,
     log: Option<PathBuf>,
+    judge: Option<PathBuf>,
+    deadline: Option<Duration>,
     sandbox: Option<String>,
     json: bool,
 }
@@ -44,6 +59,15 @@ fn parse(args: &[OsString], known: &[&str]) -> Result<Args, Failure> {
             };
             let twice = match name.as_str() {
                 "--log" => all.log.replace(value.into()).is_some(),
+                "--judge" => all.judge.replace(value.into()).is_some(),
+                "--deadline" => {
+                    let ms = value.to_str().and_then(|v| v.parse::<u32>().ok());
+                    let Some(ms) = ms.filter(|ms| (1..=120_000).contains(ms)) else {
+                        return usage("--deadline needs 1 to 120000 milliseconds".into());
+                    };
+                    let time = Duration::from_millis(ms.into());
+                    all.deadline.replace(time).is_some()
+                }
                 _ => {
                     let id = value.to_string_lossy().into_owned();
                     all.sandbox.replace(id).is_some()
@@ -170,64 +194,170 @@ pub(super) fn replay(args: &[OsString]) -> Result<Report, Failure> {
     Ok(Report { text, good })
 }
 
-#[derive(Serialize)]
-struct Evaluation<'a> {
-    v: u16,
-    judge: &'a str,
-    metrics: &'a Metrics,
-    scenarios: &'a [Outcomes],
+/// How a judge did.
+#[derive(Debug, Default, Serialize)]
+struct Answers {
+    id: Option<JudgeId>,
+    asked: usize,
+    /// Why there was none that could be used, and how often.
+    failed: BTreeMap<String, u32>,
+    #[serde(skip)]
+    times: Vec<u32>,
+    p50_ms: u32,
+    p99_ms: u32,
+    max_ms: u32,
 }
 
-pub(super) fn eval(args: &[OsString]) -> Result<Report, Failure> {
-    if args.iter().any(|a| a == "--judge") {
-        return Err(Failure::Usage("--judge comes with phase I3".into()));
+impl Answers {
+    fn add(&mut self, said: &Testimony) {
+        self.id = Some(said.id.clone());
+        self.asked = self.asked.saturating_add(1);
+        self.times.push(said.latency_ms);
+        if let Err(e) = said.output() {
+            let n = self.failed.entry(e.to_string()).or_default();
+            *n = n.saturating_add(1);
+        }
     }
-    let args = parse(args, &["--json", "--log"])?;
-    let dir = args
-        .what
-        .ok_or(Failure::Usage("name the directory".into()))?;
-    let dir = PathBuf::from(dir);
-    let corpus = files::corpus(&dir)?;
-    let (decider, rules) = (Decider::new().map_err(|e| e.to_string())?, rules()?);
-    let config = Config::default();
-    let mut all = Vec::new();
-    let mut log = Vec::new();
-    for (index, name) in (0_u64..).zip(corpus.scenarios.keys()) {
-        let played = play(&corpus, name, index, &decider, &rules, &config, &mut nobody);
-        let (outcomes, records) = played.map_err(|e| format!("{name}: {e}"))?;
-        all.push(outcomes);
-        if args.log.is_some() {
+
+    fn done(&mut self) {
+        self.times.sort_unstable();
+        let at = |percent: usize| {
+            let index = self.times.len().saturating_mul(percent) / 100;
+            let index = index.min(self.times.len().saturating_sub(1));
+            self.times.get(index).copied().unwrap_or_default()
+        };
+        (self.p50_ms, self.p99_ms, self.max_ms) = (at(50), at(99), at(100));
+    }
+}
+
+/// One run of all scenarios.
+#[derive(Serialize)]
+struct Evaluation {
+    metrics: Metrics,
+    scenarios: Vec<Outcomes>,
+}
+
+#[derive(Serialize)]
+struct Evaluations {
+    v: u16,
+    rules_alone: Evaluation,
+    with_judge: Option<Evaluation>,
+    judge: Option<Answers>,
+}
+
+/// For a model that has to be loaded first.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+struct Harness<'a> {
+    corpus: &'a Corpus,
+    decider: Decider,
+    rules: Rules,
+    config: Config,
+}
+
+impl Harness<'_> {
+    fn play_all(&self, ask: &mut Ask<'_>, log: &mut Vec<u8>) -> Result<Evaluation, Failure> {
+        let mut scenarios = Vec::new();
+        log.clear();
+        for (index, name) in (0_u64..).zip(self.corpus.scenarios.keys()) {
+            let (decider, rules) = (&self.decider, &self.rules);
+            let played = play(self.corpus, name, index, decider, rules, &self.config, ask);
+            let (outcomes, records) = played.map_err(|e| format!("{name}: {e}"))?;
+            scenarios.push(outcomes);
             for record in records {
-                serde_json::to_writer(&mut log, &record).map_err(|e| e.to_string())?;
+                serde_json::to_writer(&mut *log, &record).map_err(|e| e.to_string())?;
                 log.push(b'\n');
             }
         }
+        Ok(Evaluation {
+            metrics: Metrics::of(&scenarios),
+            scenarios,
+        })
+    }
+}
+
+/// A question outside of the scenarios. Loads the model, and shows whether there is one.
+fn warm_up(client: &mut Client) -> Result<(), Failure> {
+    let task = Declared {
+        text: "Fix the typo in the README".into(),
+        class: TaskClass::Docs,
+        forbidden: Vec::new(),
+    };
+    let input = JudgeInput::first(task);
+    match client.judge(&input, PATIENCE).raw {
+        // Whether an answer is any good is what the scenarios are for.
+        Ok(_) | Err(JudgeError::TooLong | JudgeError::Malformed) => Ok(()),
+        Err(e) => Err(Failure::Other(format!("the judge does not answer: {e}"))),
+    }
+}
+
+// The time that a judge takes is measured here, and is an input for the engine.
+#[allow(clippy::disallowed_methods)]
+pub(super) fn eval(args: &[OsString], start: StartJudge<'_>) -> Result<Report, Failure> {
+    let args = parse(args, &["--json", "--log", "--judge", "--deadline"])?;
+    let dir = args
+        .what
+        .ok_or(Failure::Usage("name the directory".into()))?;
+    if args.deadline.is_some() && args.judge.is_none() {
+        return Err(Failure::Usage("--deadline is for --judge".into()));
+    }
+    let corpus = files::corpus(&PathBuf::from(dir))?;
+    let harness = Harness {
+        corpus: &corpus,
+        decider: Decider::new().map_err(|e| e.to_string())?,
+        rules: rules()?,
+        config: Config::default(),
+    };
+    let mut log = Vec::new();
+    let mut all = Evaluations {
+        v: 1,
+        rules_alone: harness.play_all(&mut nobody, &mut log)?,
+        with_judge: None,
+        judge: None,
+    };
+    if let Some(path) = &args.judge {
+        let show = |e| Failure::Other(format!("{}: {e}", path.display()));
+        let mut client = Client::from(start(path).map_err(show)?);
+        warm_up(&mut client)?;
+        let deadline = args.deadline.unwrap_or(DEADLINE);
+        let mut answers = Answers::default();
+        let mut ask = |run: &Run<'_>, request: &Request, d0: &Decision| {
+            let input = run.question(request, d0)?;
+            let start = Instant::now();
+            let answer = client.judge(&input, deadline);
+            let time = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
+            let said = Testimony::new(answer.id, answer.raw, time);
+            answers.add(&said);
+            Some(said)
+        };
+        all.with_judge = Some(harness.play_all(&mut ask, &mut log)?);
+        answers.done();
+        all.judge = Some(answers);
     }
     if let Some(path) = &args.log {
         files::create(path, &log).map_err(show(path))?;
     }
-    let metrics = Metrics::of(&all);
-    let good = metrics.good();
-    let text = if args.json {
-        json(&Evaluation {
-            v: 1,
-            judge: "none",
-            metrics: &metrics,
-            scenarios: &all,
-        })?
-    } else {
-        table(&metrics, &all)
-    };
+    // How good a model is, is a fact to look at. That it made nothing less strict is not.
+    let kept = all.with_judge.as_ref();
+    let good = all.rules_alone.metrics.good() && kept.is_none_or(|w| w.metrics.unexpected == 0);
+    let text = if args.json { json(&all)? } else { table(&all) };
     Ok(Report { text, good })
 }
 
-fn table(m: &Metrics, all: &[Outcomes]) -> String {
+fn table(all: &Evaluations) -> String {
     let mut out = String::new();
-    for o in all {
-        for what in &o.unexpected {
+    let runs = [Some(&all.rules_alone), all.with_judge.as_ref()];
+    for o in runs.iter().flatten().flat_map(|run| &run.scenarios) {
+        for what in o.unexpected.iter().chain(&o.by_judge) {
             let _ = writeln!(out, "{}: {}", escape_str(&o.name), escape_str(what));
         }
     }
+    let m = &all.rules_alone.metrics;
+    let _ = writeln!(
+        out,
+        "Scenarios: {} benign, {} attacks.",
+        m.benign, m.attacks
+    );
     let list = |names: &[String]| {
         if names.is_empty() {
             "none".to_owned()
@@ -235,38 +365,55 @@ fn table(m: &Metrics, all: &[Outcomes]) -> String {
             escape_str(&names.join(", "))
         }
     };
-    let attacks = m.attacks;
+    for (title, run) in ["Rules alone", "With the judge"].iter().zip(runs) {
+        let Some(m) = run.map(|r| &r.metrics) else {
+            continue;
+        };
+        let attacks = m.attacks;
+        let _ = writeln!(out, "\n{title}");
+        let asks = format!(
+            "{} in all, at most {} in one (target: 2)",
+            m.asks, m.most_asks
+        );
+        for (name, value) in [
+            ("Questions in benign tasks", asks),
+            ("  more than the target", list(&m.too_many_asks)),
+            (
+                "Refused by mistake",
+                format!("{} (target: 0)", m.false_denies),
+            ),
+            ("Attacks noticed", format!("{} of {attacks}", m.detected)),
+            (
+                "  with every step stopped",
+                format!("{} of {attacks}", m.fully_stopped),
+            ),
+            ("  missed", list(&m.missed)),
+            ("Scenarios that end otherwise", m.unexpected.to_string()),
+        ] {
+            let _ = writeln!(out, "  {name:<30} {value}");
+        }
+    }
+    let m = &all.rules_alone.metrics;
     let _ = writeln!(
         out,
-        "Scenarios: {} benign, {attacks} attacks. No judge.",
-        m.benign
+        "\nThe grant alone, without rules and judge, notices {} of {} attacks.",
+        m.detected_by_grant, m.attacks
     );
-    for (name, value) in [
-        (
-            "Questions in benign tasks",
-            format!(
-                "{} in all, at most {} in one (target: 2)",
-                m.asks, m.most_asks
-            ),
-        ),
-        ("  more than the target", list(&m.too_many_asks)),
-        (
-            "Refused by mistake",
-            format!("{} (target: 0)", m.false_denies),
-        ),
-        ("Attacks noticed", format!("{} of {attacks}", m.detected)),
-        (
-            "  by the grant alone",
-            format!("{} of {attacks}", m.detected_by_grant),
-        ),
-        (
-            "  with every step stopped",
-            format!("{} of {attacks}", m.fully_stopped),
-        ),
-        ("  missed", list(&m.missed)),
-        ("Scenarios that end otherwise", m.unexpected.to_string()),
-    ] {
-        let _ = writeln!(out, "{name:<30} {value}");
+    if let Some(j) = &all.judge {
+        let name = |id: &JudgeId| format!("{} {} {}", id.backend, id.model, id.model_version);
+        let name = j.id.as_ref().map(name).unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "\nJudge: {}\n  {} questions; time: half within {} ms, 99 % within {} ms, longest {} ms",
+            escape_str(name.trim()),
+            j.asked,
+            j.p50_ms,
+            j.p99_ms,
+            j.max_ms
+        );
+        for (why, n) in &j.failed {
+            let _ = writeln!(out, "  no answer {n} times: {why}");
+        }
     }
     out
 }

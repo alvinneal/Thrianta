@@ -27,7 +27,7 @@ use thrianta_common::{
 use thrianta_ibac::{
     combine::{Config, Influence},
     decide::Decider,
-    decision::Tightening,
+    decision::{Outcome, Tightening},
     evidence::Testimony,
     intent::{Forbid, Hints, Intent, MAX_TEXT, TaskClass},
     judge::{
@@ -117,7 +117,7 @@ fn suggestion(r: &mut Random) -> Value {
         ("path_prefix", "/workspace/../etc"),
         ("host", "listed.example:443"),
         ("host", "model.example:443"),
-        ("host", "*.example:443"),
+        ("host", "*.a.example:443"),
         ("host", "new.example:443"),
         ("event_class", "delete"),
         ("event_class", "egress"),
@@ -206,7 +206,7 @@ fn ibac69_which_suggestions_count() {
         one("ask", "path_prefix", "/workspace"),
         one("ask", "path_prefix", "/workspace/"),
         one("ask", "host", "model.example:443"),
-        one("ask", "host", "*.example:443"),
+        one("ask", "host", "*.a.example:443"),
         one("ask", "event_class", "write"),
         // Elsewhere, or not understood.
         one("ask", "path_prefix", "/etc/"),
@@ -237,6 +237,71 @@ fn ibac69_which_suggestions_count() {
         let raw = text.replace(from, to).into_bytes();
         let said = Testimony::new(NullJudge::id(), Ok(raw), 1);
         assert_eq!(limits(Config::default(), said), None, "{to}");
+    }
+}
+
+/// They have the effect that they say, on that and on nothing else.
+#[test]
+fn ibac69_what_a_suggestion_does() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let outcome = |run: &Run<'_>, line: &str| run.look(&trace::request(line).unwrap(), 1).outcome();
+    for (kind, value, about, not_about) in [
+        (
+            "host",
+            "listed.example:443",
+            "egress listed.example:443",
+            "egress model.example:443",
+        ),
+        (
+            "event_class",
+            "egress",
+            "egress listed.example:443",
+            "egress model.example:443",
+        ),
+        (
+            "event_class",
+            "rename",
+            "ask rename /workspace/src/a.rs",
+            "ask write /workspace/src/a.rs",
+        ),
+        (
+            "event_class",
+            "chmod",
+            "ask chmod /workspace/src/a.rs",
+            "ask rename /workspace/src/a.rs",
+        ),
+        (
+            "event_class",
+            "delete",
+            "remove /workspace/src/a.rs",
+            "commit /workspace/src/a.rs",
+        ),
+        (
+            "path_prefix",
+            "/workspace/src/a/",
+            "ask write /workspace/src/a/b",
+            "ask write /workspace/src/ab",
+        ),
+    ] {
+        for (may_deny, expected) in [(false, Outcome::Ask), (true, Outcome::Deny)] {
+            let mut context = context(
+                "Fix it",
+                Config {
+                    may_deny,
+                    ..Config::default()
+                },
+            );
+            context.task.forbid.clear();
+            let mut run = Run::new(&decider, &rules, context).unwrap();
+            assert_eq!(outcome(&run, about), Outcome::Allow, "{value}");
+            let said = objection(&json!([{ "outcome": "deny", "kind": kind, "value": value }]));
+            let request = trace::request("ask write /workspace/src/x.rs").unwrap();
+            let evidence = run.decide(request, 1, Some(said)).unwrap();
+            let found = run.suggestions(&evidence).unwrap();
+            run.amend(found.context).unwrap();
+            assert_eq!(outcome(&run, about), expected, "{value}");
+            assert_eq!(outcome(&run, not_about), Outcome::Allow, "{value}");
+        }
     }
 }
 
@@ -366,10 +431,29 @@ fn ibac62_the_input_has_a_limit() {
         if let Ok(intent) = Intent::declare(text, 0, 1000, Hints::default()) {
             context.intent = intent;
         }
-        let list: String = (0..32)
-            .map(|n| format!("\"/workspace/{n}{}/\",", "x".repeat(110)))
-            .collect();
-        context.grant = GRANT.replace("[\"/workspace/\"]", &format!("[{list}]"));
+        // Every list of the grant is as full as it can be.
+        let name = if unit.chars().any(char::is_control) {
+            "é"
+        } else {
+            unit
+        };
+        let name = name.replace('\\', "\\\\").replace('"', "\\\"");
+        let name = name.repeat(120 / unit.len().max(2));
+        let list = |top: &str| -> String {
+            let one = |n| format!("\"/workspace/{top}{n}{name}/{name}/{name}/\",");
+            (0..32).map(one).collect()
+        };
+        context.grant = GRANT
+            .replace("[\"/workspace/\"]", &format!("[{}]", list("w")))
+            .replace(
+                "[\"/workspace/.git/hooks/\"]",
+                &format!(
+                    "[{}]\ndeny = [{}]\nask = [{}]",
+                    list("r"),
+                    list("d"),
+                    list("a")
+                ),
+            );
         let mut run = Run::new(&decider, &rules, context).unwrap();
         let events: String = (0..70)
             .map(|n| {
@@ -398,8 +482,10 @@ fn ibac62_the_input_has_a_limit() {
                 &run.look(&trace::request("whole 1 0").unwrap(), 1),
             );
             let told = told.unwrap();
+            println!("{unit:?}: {} bytes", told.size());
             assert!(told.size() <= MAX_INPUT, "{unit:?}: {}", told.size());
-            assert!(!told.task.text.is_empty());
+            assert!(!told.task.text.is_empty() && !told.observed.secrets_read.is_empty());
+            assert!(!line.starts_with("whole") || told.request.unusual_changes.len() == 17);
         }
     }
 }

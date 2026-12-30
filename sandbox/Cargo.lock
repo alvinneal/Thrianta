@@ -1719,6 +1719,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "thrianta-judge"
+version = "0.1.0"
+dependencies = [
+ "httparse",
+ "rustix",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "thrianta-common",
+ "thrianta-ibac",
+ "thrianta-sys",
+ "toml",
+]
+
+[[package]]
 name = "thrianta-policy"
 version = "0.1.0"
 dependencies = [

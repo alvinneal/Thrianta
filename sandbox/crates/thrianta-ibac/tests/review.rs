@@ -66,7 +66,7 @@ impl Setup {
         }
         args.extend(more.iter().map(OsString::from));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = thrianta_ibac::cli::main(&args, &mut out, &mut err);
+        let code = thrianta_ibac::cli::main(&args, &common::no_judge, &mut out, &mut err);
         let text = |v| String::from_utf8(v).unwrap();
         (
             format!("{code:?}") == format!("{:?}", ExitCode::SUCCESS),

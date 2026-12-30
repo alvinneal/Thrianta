@@ -101,17 +101,20 @@ and `AddAskHost` with a `HostRule` would do, with the property of IR-1. For even
 engine keeps those rules itself, as they only matter for what it decides.
 
 ## IR-7 What `thrianta-judge` needs from packages (IBAC-73, IBAC-02, DST-01 to DST-03, PKG-01)
-Status: draft. Final in I3, when the process exists. Nothing to do before.
+Status: open. The process exists since I3. Needed for I4.
 - **Program:** a role of the one static file (PKG-01), as the proxy is. So `thrianta-cli` gets a line that starts it.
-  The code is in `crates/thrianta-judge`.
+  The code is in `crates/thrianta-judge`: `["judge", ..] => thrianta_judge::main(rest)`. It takes `--config FILE`, by
+  default `/etc/thrianta/judge.toml`.
 - **User:** `DynamicUser=yes` with `User=thrianta-judge`. systemd makes the user when the service starts and removes it
   when it stops, so a package has none to create or leave behind.
 - **Socket:** started by systemd, `/run/thrianta-judge.sock`, `SocketUser=root`, `SocketMode=0600`. Only the daemon can
-  connect. The judge connects to nothing of ours.
+  connect. The judge connects to nothing of ours. `StandardInput=socket` as for the proxy, but with `Accept=no`: one
+  process for all sandboxes, with a thread for each connection, up to 16. It works with `Accept=yes` as well.
 - **Directories:** none that it can write. It reads `/etc/thrianta/judge.toml`, which belongs to root. `ProtectHome=yes`,
   `ProtectSystem=strict`, `PrivateTmp=yes`, `PrivateDevices=yes`, no capabilities, `NoNewPrivileges=yes`.
-- **Network:** `IPAddressDeny=any` and `IPAddressAllow=localhost`, for a model server on the same machine, the default. For
-  another endpoint, the user has to add its address in a drop-in. That is one more explicit step, which IBAC-60 asks for.
+- **Network:** `IPAddressDeny=any` and `IPAddressAllow=localhost`. The judge itself accepts only addresses of this machine
+  and Unix sockets, so no drop-in is needed.
+- **System calls:** as the proxy. It starts no program. `policy eval` starts it, as the user.
 - **To test on every Tier 1 system:** it reaches a stub server on localhost and nothing else, also with SELinux
   enforcing; and after the package is removed there is no user, socket or file.
 
@@ -119,7 +122,7 @@ Status: draft. Final in I3, when the process exists. Nothing to do before.
 Status: open. `policy synth` works today as a library function. `run --task` can wait until I4.
 - **`policy …`:** `["policy", ..] => thrianta_ibac::cli::main(rest, &mut stdout, &mut stderr)`. It returns an
   `ExitCode`, escapes everything that comes from the project, and prints its own usage. Until then:
-  `cargo run -p thrianta-ibac --example policy -- synth …`.
+  `cargo run -p thrianta-judge --example policy -- synth …`.
 - **`run --task TEXT`:** `files::grant` for the ceiling, `facts::scan` and `facts::detect` for the project,
   `synth::synthesize`, then `Proposal::review` and a question. `Proposal::accept` takes the hosts that the user says
   yes to. `synth::render` gives the text for `Task { grant, .. }`. With `--yes`: `accept_unflagged`.
@@ -180,6 +183,16 @@ use the same code.
 - `policy explain` and `policy replay` read a file with one record of `replay::Record` in each line. When the form of the
   audit log is decided, I adapt them.
 
-**For IR-8.** `files::supply_chain` reads the file for `--supply-chain` (IBAC-24), up to 64 KiB; it goes into
+**For IR-8.** `cli::main` has one more argument since I3: `&thrianta_judge::start`, for `policy eval --judge`.
+`files::supply_chain` reads the file for `--supply-chain` (IBAC-24), up to 64 KiB; it goes into
 `Task::new`. `cli::main` now also has `explain`, `replay` and `eval`. The engine runs in a thread of its own with 8 MiB of
 stack, because of what you found out about musl.
+
+**For a judge (I3).**
+- When a question comes: `run.look`, then `run.question`. If that is `None`, no judge is asked. Otherwise, without a lock on
+  the sandbox: `Client::connect("/run/thrianta-judge.sock", …)` and `judge(&input, DEADLINE)`. Then `run.decide` with the
+  answer, also with one that failed. The model can be slow, so a connection for each question is simplest.
+- After `decide`: `run.suggestions(&evidence)`. If there are any, send those about paths with `TightenPolicy`, set
+  `context.generation` to what the daemon answers, write the new `ibac.context`, and call `run.amend`. The user should see
+  them in `approve`, and be able to take them back (IBAC-69).
+- Of a commit, only the question about the whole goes to the judge. So the changes have to be decided before it (IR-10).

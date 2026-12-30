@@ -7,9 +7,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use super::{Answer, Judge, JudgeError, JudgeId, JudgeInput, MAX_OUTPUT};
-use rustix::net::{
-    AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with, sockopt,
-};
+use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
@@ -121,6 +119,15 @@ where
     }
 }
 
+/// Waits only that long, also if many others want to connect.
+pub fn connect(path: &Path, at_most: Duration) -> io::Result<UnixStream> {
+    let flags = SocketFlags::CLOEXEC;
+    let socket = net::socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
+    sockopt::set_socket_timeout(&socket, sockopt::Timeout::Send, Some(at_most))?;
+    net::connect(&socket, &SocketAddrUnix::new(path)?)?;
+    Ok(socket.into())
+}
+
 /// A connection. One question at a time.
 #[derive(Debug)]
 pub struct Client {
@@ -140,13 +147,8 @@ impl From<UnixStream> for Client {
 }
 
 impl Client {
-    /// Waits only that long, also if many others want to connect.
     pub fn connect(path: &Path, at_most: Duration) -> io::Result<Self> {
-        let flags = SocketFlags::CLOEXEC;
-        let socket = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
-        sockopt::set_socket_timeout(&socket, sockopt::Timeout::Send, Some(at_most))?;
-        connect(&socket, &SocketAddrUnix::new(path)?)?;
-        Ok(UnixStream::from(socket).into())
+        connect(path, at_most).map(Self::from)
     }
 
     fn exchange(&mut self, input: &JudgeInput, deadline: Duration) -> Result<Reply, IpcError> {

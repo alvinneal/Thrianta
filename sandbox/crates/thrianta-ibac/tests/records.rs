@@ -20,7 +20,7 @@ const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/corpus");
 fn policy(args: &[&str]) -> (u8, String, String) {
     let args: Vec<OsString> = args.iter().map(OsString::from).collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = thrianta_ibac::cli::main(&args, &mut out, &mut err);
+    let code = thrianta_ibac::cli::main(&args, &common::no_judge, &mut out, &mut err);
     let code = (0..=2).find(|n| format!("{:?}", ExitCode::from(*n)) == format!("{code:?}"));
     let text = |v| String::from_utf8(v).unwrap();
     (code.unwrap(), text(out), text(err))
@@ -139,7 +139,7 @@ fn ibac90_a_scenario_that_ends_otherwise_is_a_failure() {
         (
             "src/login.js =>",
             "infra/x =>",
-            "Refused by mistake             1",
+            "Refused by mistake             1 ",
         ),
         ("whole => allow", "whole", "needs `=>`"),
         ("whole => allow", "all => allow", "can only `freeze`"),
@@ -164,7 +164,10 @@ fn ibac90_a_scenario_that_ends_otherwise_is_a_failure() {
     dir.file(path, &text);
     let (code, json, _) = policy(&["eval", at, "--json"]);
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert_eq!((code, &json["metrics"]["asks"]), (0, &1.into()));
+    assert_eq!(
+        (code, &json["rules_alone"]["metrics"]["asks"]),
+        (0, &1.into())
+    );
 }
 
 #[test]
@@ -182,7 +185,8 @@ fn wrong_arguments_and_files() {
         &["explain", "1", "--log"],
         &["explain", "1", "--log", &text, "--log", &text],
         &["eval"],
-        &["eval", &here, "--judge", "x"],
+        &["eval", &here, "--deadline", "9"],
+        &["eval", &here, "--judge", "x", "--deadline", "0"],
         &["other"],
         &[],
     ] {
@@ -197,6 +201,7 @@ fn wrong_arguments_and_files() {
         &["replay", &here],
         &["explain", "1", "--log", &text],
         &["eval", &none],
+        &["eval", CORPUS, "--judge", &text],
     ] {
         assert_eq!(policy(args).0, 1, "{args:?}");
     }
