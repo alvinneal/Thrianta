@@ -10,6 +10,8 @@ Local-first security control plane for AI agents.
 
 How discovery works, step by step: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**. The data formats: **[docs/SCHEMA.md](docs/SCHEMA.md)**.
 
+To see it at work on a made-up computer: `go run ./cmd/thrianta-demo`, see [docs/DEMO.md](docs/DEMO.md).
+
 ## Quick start
 
 ```sh
