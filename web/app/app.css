@@ -1,0 +1,16 @@
+@import "../src/index.css";
+@source ".";
+
+/* The window of the island has no background of its own. */
+html.island, html.island body { background: transparent; overflow: clip; user-select: none; }
+@utility island {
+  background: #000; border-radius: 1.6rem; border: 1px solid color-mix(in srgb, var(--edge, var(--line)) 65%, transparent);
+  transition: width 0.42s cubic-bezier(0.3, 1.25, 0.45, 1), height 0.42s cubic-bezier(0.3, 1.25, 0.45, 1);
+}
+/* It grows out of the notch of a Mac: no upper corners, and the notch stays free. */
+@utility island-notch { border-top: 0; border-radius: 0 0 1.6rem 1.6rem; }
+@utility come { animation: come 0.3s 0.08s both; }
+@utility breathe { animation: breathe 2.6s ease-in-out infinite; }
+@keyframes come { from { opacity: 0; } }
+@keyframes breathe { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .come, .breathe { animation: none !important; } }

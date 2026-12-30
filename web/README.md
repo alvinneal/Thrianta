@@ -16,3 +16,22 @@ npm run build
 - `src/index.css`: the colours, dark and light
 
 Show data as text only, never as HTML: names and commands come from others.
+
+## The desktop app
+
+`app/` has the windows of the desktop app, the island and the main window, and `src-tauri/` the program around them (Tauri, needs Rust). They use the colours and parts of `src`. No agent is connected yet.
+
+```sh
+npm run app                        # both windows in a browser, with made-up data
+npm run tauri build -- --debug     # the app
+src-tauri/target/debug/thrianta-app --sample   # plays an agent, only in a debug build
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+- `app/link.ts`: all that the windows get from the backend and send to it
+- `app/island.tsx`, `app/window.tsx`: the two windows. `app/answers.tsx`: the buttons for a question, the same in both
+- `app/tauri.tsx`: the link to the app. `app/desk.tsx`, `app/sample.ts`: the page for the browser
+- `src-tauri/src/desk.rs`: the questions, and what counts as an answer. No answer is a denial
+- `src-tauri/src/main.rs`: the windows, the menu bar and what the windows may ask for. `mac.rs`: the notch
+
+Not solved yet: on Linux with Wayland, a program cannot choose the place of its window, so the island needs another way there.

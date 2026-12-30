@@ -1,0 +1,25 @@
+[package]
+name = "thrianta-app"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# macos-private-api: the only way to a window without a background there.
+tauri = { version = "2.13", features = ["custom-protocol", "image-png", "macos-private-api", "tray-icon"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSResponder", "NSScreen", "NSWindow"] }
+objc2-foundation = "0.3"
+
+[workspace]
+
+[lints.rust]
+unused_must_use = "deny"

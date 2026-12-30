@@ -4,5 +4,5 @@
     "jsx": "react-jsx", "strict": true, "noUnusedLocals": true, "noUnusedParameters": true, "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true, "noEmit": true, "types": ["vite/client"]
   },
-  "include": ["src"]
+  "include": ["src", "app"]
 }

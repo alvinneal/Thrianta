@@ -1,0 +1,47 @@
+import { useSyncExternalStore } from "react";
+
+// What the windows of the app show, and what a person can do in them. All of
+// it comes from the backend. The windows decide nothing and keep nothing.
+export type Answer = "deny" | "once" | "task";
+export type Question = {
+  id: string; agent: string; title: string; what: string; kind: "file" | "host" | "program";
+  why: string; rule: string; model: string; once: string; task: string;
+  before: { what: string; about: string }[];
+  ends: number; // when it is denied, in milliseconds since 1970
+};
+export type Task = { text: string; agent: string; project: string; status: "running" | "paused" | "ready"; since: number; files: number; flagged: number; allowed: number };
+export type Note = { id: number; kind: "stopped" | "late" | "applied"; what: string; count: number };
+export type View = { task: Task | null; questions: Question[]; note: Note | null };
+export type Screen = "home" | "question";
+
+export type Backend = {
+  listen(show: (v: View) => void): void;
+  // With the id: an answer never goes to another question than the one that was shown.
+  answer(id: string, how: Answer): void;
+  open(screen: Screen): void; // brings the main window to the front
+  resize(width: number, height: number): void; // of the island
+};
+
+export const waitFor = 120_000; // a question that nobody answers is denied
+export const nothing: View = { task: null, questions: [], note: null };
+
+// Agents and projects chose many of these texts. React shows them as text only,
+// and signs that are invisible or turn the text around are written out.
+const unseen = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+export const visible = (s: string) => s.replace(unseen, (c) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`);
+export const cleaned = <T,>(v: T): T =>
+  (typeof v === "string" ? visible(v) : Array.isArray(v) ? v.map(cleaned) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "id" ? x : cleaned(x)])) : v) as T;
+
+let view = nothing;
+const waiting = new Set<() => void>();
+export function follow(b: Backend) {
+  b.listen((v) => { view = cleaned(v); for (const f of waiting) f(); });
+}
+const subscribe = (f: () => void) => { waiting.add(f); return () => waiting.delete(f); };
+export const useView = () => useSyncExternalStore(subscribe, () => view);
+
+let now = Date.now();
+export const useNow = () => useSyncExternalStore((f) => { const t = setInterval(() => { now = Date.now(); f(); }, 250); return () => clearInterval(t); }, () => now);
+export const clock = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+export const files = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
+export const result = (t: Task) => `${files(t.files)} changed, ${t.flagged ? `${t.flagged} flagged` : "nothing flagged"}`;
