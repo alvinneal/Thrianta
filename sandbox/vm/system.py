@@ -464,9 +464,11 @@ for id in sys.stdin:
         q.stdin.write(id + "\n"); q.stdin.flush()
         line = q.stdout.readline()
         check(f"a tool call is recorded {id} a restart of the daemon", "ok" in line and any(e.get("tool_call_id") == id and e["source"] == "agent_reported" for e in events()), [line, log()])
-        root("systemctl", "restart", "thriantad")
-        wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
+        if id == "before":
+            root("systemctl", "restart", "thriantad")
+            wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
     q.stdin.close(); q.wait(20)
+    root("systemctl", "reset-failed", "thriantad")  # it refuses more than 5 starts in 10 s, and there are more to come
     root("systemctl", "stop", "thriantad")
     out = again()
     check("without a daemon, nothing gets out", "200" not in out, out)
