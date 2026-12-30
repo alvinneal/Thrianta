@@ -2,9 +2,11 @@
 //! peer checks and per-connection limits (IPC-04) belong to the daemon.
 
 use crate::{
+    bytes::RawBytes,
     event::{Event, EventClass},
     grant::SandboxPath,
     id::{AskId, SandboxId},
+    request::SlowPathRequest,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
@@ -116,7 +118,9 @@ pub enum Request {
         /// A new limit.
         upper_mb: Option<u32>,
     },
+    /// The questions that are open, the oldest first.
     ListAsks {},
+    /// DMN-14: the only way to answer one.
     ResolveAsk {
         ask_id: AskId,
         approve: bool,
@@ -136,8 +140,30 @@ pub enum Request {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Scope {
+    /// Until it was used, and for ten seconds after that.
     Once,
     Task,
+}
+
+/// An open question (DMN-13). What the agent wants was refused or is held up, and its
+/// sandbox is paused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ask {
+    pub ask_id: AskId,
+    pub sandbox_id: SandboxId,
+    pub agent: String,
+    /// What the agent tried. Two for whatever has two names: each end of a move, or the
+    /// new name and the file of a link.
+    pub requests: Vec<SlowPathRequest>,
+    /// The program that tried. Unknown for the network.
+    pub program: Option<RawBytes>,
+    /// Why this is asked.
+    pub rules: Vec<String>,
+    /// For the user. Can be empty, and can quote the agent: whoever shows it escapes it.
+    pub explanation: String,
+    /// After that, it is a no.
+    pub seconds_left: u32,
 }
 
 /// The disk space that a sandbox takes, and what is left.
@@ -167,7 +193,7 @@ impl Room {
     }
 }
 
-/// Why a sandbox is paused (DMN-18).
+/// Why a sandbox is paused (DMN-13, DMN-15, DMN-18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Paused {
@@ -177,6 +203,13 @@ pub enum Paused {
     Space,
     /// The launcher does not report.
     Silent,
+    /// A question is open.
+    Ask,
+    /// It had more questions than anybody can answer with care.
+    Flood,
+    /// The daemon was restarted meanwhile. What was asked is refused now, and nobody has
+    /// seen that yet.
+    Restarted,
 }
 
 impl std::fmt::Display for Paused {
@@ -185,6 +218,11 @@ impl std::fmt::Display for Paused {
             Self::Limit => "its changes take more disk space than upper_mb allows",
             Self::Space => "less than 5 % of the disk is free",
             Self::Silent => "nobody measures how much disk space it takes",
+            Self::Ask => "the agent wants something that needs your answer",
+            Self::Flood => "it caused more than 10 questions within a minute; all were refused",
+            Self::Restarted => {
+                "the daemon was restarted while it was paused; what was asked then is refused"
+            }
         })
     }
 }
@@ -224,7 +262,7 @@ pub enum Response {
         sandboxes: Vec<SandboxInfo>,
     },
     Asks {
-        asks: Vec<AskId>,
+        asks: Vec<Ask>,
     },
     Done {},
     /// The rules are in force. The number goes up with every change (POL-10).

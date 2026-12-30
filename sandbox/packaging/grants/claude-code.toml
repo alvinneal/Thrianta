@@ -9,8 +9,8 @@ agent = "claude-code"
 [fs]
 # Everything in its copy of the project. Your project itself is never touched.
 write = ["/workspace/"]
-# Git runs commands that are named in this file. Until questions can be answered,
-# changes to it are refused.
+# Git runs commands that are named in this file, so you are asked about each change of
+# it. The agent is paused until then: thrianta-sandbox approve
 ask = ["/workspace/.git/config"]
 # Your hooks run when the agent commits. It cannot change them, or add one.
 read_only = ["/workspace/.git/hooks/"]
@@ -26,6 +26,9 @@ mode = "observe"
 # The first is all it needs. Add what the task needs, for example:
 #   "registry.npmjs.org:443", "github.com:443"
 allow_hosts = ["api.anthropic.com:443"]
+# With any other host, you are asked. "deny" refuses them at once, for a run that nobody
+# watches.
+unlisted = "ask"
 
 [env]
 # Passed on if they are set. The names and addresses are for `git commit`.

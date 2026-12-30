@@ -11,7 +11,7 @@
 use serde::Deserialize;
 use std::time::Instant;
 use thrianta_common::grant::{HostRule, SandboxPath, TaskGrant};
-use thrianta_policy::{ChangeKind, Engine, FileAction, Request, Verdict};
+use thrianta_policy::{Address, ChangeKind, Engine, FileAction, Request, Verdict};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,7 +51,7 @@ fn ask(line: &str, f: impl FnOnce(&Request<'_>)) {
     let mut words = rest.split(' ');
     let to = words.next().unwrap();
     let flags: Vec<_> = words.collect();
-    let known = ["dir", "setid", "public", "private"];
+    let known = ["dir", "setid", "public", "private", "unknown"];
     assert!(flags.iter().all(|f| known.contains(f)), "{line}");
     let has = |f: &str| flags.contains(&f);
     let path = match to.strip_prefix('@') {
@@ -74,12 +74,16 @@ fn ask(line: &str, f: impl FnOnce(&Request<'_>)) {
             return f(&Request::Connect { ip, port });
         }
         "proxy" => {
-            assert!(has("public") != has("private"), "{line}");
             let target = HostRule::try_from(to.to_owned()).unwrap();
-            let public = has("public");
+            let address = match flags[..] {
+                ["public"] => Address::Public,
+                ["private"] => Address::Private,
+                ["unknown"] => Address::Unknown,
+                _ => panic!("{line}"),
+            };
             return f(&Request::Proxy {
                 target: &target,
-                public,
+                address,
             });
         }
         "commit" => {

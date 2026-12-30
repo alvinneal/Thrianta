@@ -1,8 +1,8 @@
 //! POL-05: do the two forms of a grant say the same?
 
-use crate::{Engine, FileAction, Policy, PolicyError, Request, Ruling, Verdict};
+use crate::{Address, Engine, FileAction, Policy, PolicyError, Request, Ruling, Verdict};
 use std::{collections::BTreeSet, net::IpAddr};
-use thrianta_common::grant::{HostPattern, HostRule, Net, SandboxPath, TaskGrant};
+use thrianta_common::grant::{HostPattern, HostRule, Net, SandboxPath, TaskGrant, Unlisted};
 
 use FileAction::{Chmod, Create, Delete, Read, Rename, Write};
 
@@ -47,10 +47,14 @@ fn around(entry: &SandboxPath) -> Vec<String> {
 }
 
 /// What the proxy does with a target that leads to such an address.
-pub fn proxy(net: &Net, target: &HostRule, public: bool) -> Verdict {
+pub fn proxy(net: &Net, target: &HostRule, address: Address) -> Verdict {
     let covers = |rules: &[HostRule]| rules.iter().any(|r| r.covers(target));
-    if covers(&net.allow_hosts) && (public || covers(&net.allow_private)) {
+    let listed = covers(&net.allow_hosts);
+    let is_name = matches!(target.host, HostPattern::Exact(_));
+    if listed && (address == Address::Public || covers(&net.allow_private)) {
         Verdict::Allow
+    } else if !listed && is_name && address == Address::Unknown && net.unlisted == Unlisted::Ask {
+        Verdict::Ask
     } else {
         Verdict::Deny
     }
@@ -119,12 +123,12 @@ pub fn agree(engine: &Engine, policy: &Policy, grant: &TaskGrant) -> Result<(), 
     let net = &grant.net;
     for rule in net.allow_hosts.iter().chain(&net.allow_private) {
         for target in targets(rule) {
-            for public in [true, false] {
+            for address in [Address::Unknown, Address::Public, Address::Private] {
                 let request = Request::Proxy {
                     target: &target,
-                    public,
+                    address,
                 };
-                let answer = Some(proxy(net, &target, public));
+                let answer = Some(proxy(net, &target, address));
                 compare(&request, answer, &engine.decide(policy, &request))?;
             }
         }

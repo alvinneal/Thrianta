@@ -1,6 +1,11 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.16 · 30 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+Version 0.17 · 30 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+
+**Changes in 0.17** (reasons: `docs/DECISIONS.md`)
+- DMN-13 to DMN-15: what a yes covers, how long it holds, and what becomes of questions in a restart. DMN-18: only one place pauses a sandbox.
+- PRX-03, §7.1: hosts that are in no list are asked about. `net.unlisted`, `options.ask_timeout_s`. POL-02, POL-04, POL-08, IPC-03 follow from it.
+- E20, E21: more exact. E52 to E54.
 
 **Changes in 0.16** (reasons: `docs/DECISIONS.md`)
 - POL-08 to POL-10: what an added rule can and cannot do. EVT-02: event class `policy.changed`.
@@ -323,9 +328,18 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   2. Queue the ask.
   3. Notify approvers.
   4. On approve: insert a scoped allow entry (one-shot, or task-scoped if the user chooses) and unfreeze.
-  5. On deny or timeout (default 120 s): unfreeze, and record the denial.
+  5. On deny or timeout (default 120 s, `options.ask_timeout_s`): unfreeze, and record the denial.
+
+  More exactly:
+  - An ask in the kernel is a denial at once, and the pause follows when the daemon has read the event. Nothing waits in a kernel program, so the agent has to try again after a yes. A connection waits in the proxy (PRX-03).
+  - A yes to a file is for its exact name, for every kind of change of it, and not for what is in it. It turns ASK into ALLOW for this name, and changes no other answer. If an operation has two names, one answer is for both, and only if a yes is all that is missing.
+  - What is in a directory moves with it. So moving one is covered only by a yes to exactly that question, and not by a yes to making, deleting or changing the directory.
+  - *Once* ends 10 s after it was first used, and after 10 minutes if it was not. The kernel measures it. *For the task* ends with the sandbox, or when a rule is added about the same place (POL-08). A no can be for the task, too: then it is not asked again.
+  - The same question is asked once at a time. What cannot be shown completely, or named by a rule (BPF-18), is refused without a question. So is what the kernel saw before the last answer.
+  - At most 64 answers for the task of each kind are kept for a sandbox. The oldest are asked about again.
+  - A question that is open when the daemon ends is a no. The sandbox stays paused until `resume`, so that the user learns about it. What was approved stays approved, and for no longer than before.
 - **DMN-14** Approvals MUST come only from the control socket (`thrianta approve`) or a later desktop UI. They MUST NEVER be read from the agent's stdin, tty or any channel the sandbox can reach.
-- **DMN-15** Rate limit: more than 10 asks in 60 s from one sandbox → auto-deny further asks for 5 minutes, keep the sandbox frozen, and alert.
+- **DMN-15** Rate limit: more than 10 asks in 60 s from one sandbox → auto-deny further asks for 5 minutes, keep the sandbox frozen, and alert. All open ones are denied as well. Only `resume` ends the pause. For the rest of the 5 minutes, there are denials without questions.
 - **DMN-16** Everything the sandbox controls (paths, argv, hostnames, tool names, intent text) MUST be escaped before display (§9.6).
 
 **Network**
@@ -339,6 +353,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **DMN-18** The daemon pauses a sandbox (`cgroup.freeze`) that takes more than `limits.upper_mb`, or when less than 5 % of its file system is free, in bytes or in files, whoever filled it. The launcher measures (LCH-18), because the daemon has no right to look into the user's directories, and the daemon decides.
   - If no report arrives for 10 s, the sandbox is paused as well. This ends with the next report. Everything else ends only when the user says so: `thrianta-sandbox resume ID`, with `--upper-mb N` for a new limit. It is refused for as long as there is a reason to pause.
   - Limit and state survive a restart of the daemon. `kill` and the time limit work on a paused sandbox.
+  - A sandbox can be paused for its disk space and for a question at the same time. It goes on when no reason is left. It is frozen before this is saved, and goes on after it, so a daemon that ends in between leaves it paused.
   - Pausing, going on and new limits are recorded (`sandbox.frozen`, `sandbox.thawed`).
 
 - **DMN-20** The daemon limits how fast a sandbox writes to the disk that holds its changes, with `io.max` of its cgroup, to `limits.write_mbps` (200 by default). With the time between two reports (LCH-18), that bounds by how much `upper_mb` can be passed. What takes space without writing, such as `fallocate`, needs a limit of its own.
@@ -466,6 +481,9 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **PRX-01** One process per sandbox, as system user `thrianta-proxy`, without capabilities, not traceable, and with the restrictions in `packaging/systemd/thrianta-proxy@.service`. It refuses to run with privileges, or if it was not started by root. Accepts connections only from the listener of LCH-15, which it gets from the daemon and checks again. Its own connections leave through the host's network.
 - **PRX-02** Supports `CONNECT host:port` and absolute-URI HTTP requests. Max request line + headers 16 KiB, within 30 s. Header parsing uses a maintained crate (`httparse`). Malformed → 400 and close. A plain request is rebuilt from what was understood, with the checked host as its `Host`, without headers meant for the proxy, and with `Connection: close`: one request per connection. A body with an ambiguous length is refused.
 - **PRX-03** Decision per (sandbox, host, port). `allow_hosts` entries are exact hostnames or `*.suffix` with port. IP literals are denied unless listed explicitly, and unusual spellings of them always. Unlisted → 403, without looking up the name, and from phase 3 on: ask through the daemon (the connection is held until decided or timed out).
+  - Only names are asked about. With `net.unlisted = "deny"`, nothing is.
+  - The name is not looked up before the yes: a name can carry data to whoever answers for it. PRX-04 applies after the yes as before, so a yes does not open a private address.
+  - The daemon waits until it has written down everything that happened before the request, and then decides (POL-06). A yes counts for this host and port, and for the reasons that the user saw. With another reason, it is a new question. The connection that waited is not the first use of a yes for once, as its client may have given up in the meantime.
 - **PRX-04** The proxy resolves DNS itself. After resolving, it rejects every address that is not public: loopback, link-local, RFC 1918, CGNAT, multicast, reserved, metadata addresses (169.254.169.254, fd00:ec2::254, 168.63.129.16), IPv6 forms that contain such an IPv4 address, and the public addresses of the host itself. Exception: the host is in `allow_hosts` and also in `allow_private`. It connects to the IP it checked (no second lookup).
 - **PRX-05** Limits per sandbox: 64 concurrent connections (more wait), idle timeout 300 s, and after a burst of 200 at most 50 new connections per second, as each is written to the log. Bytes up/down are recorded per connection.
 - **PRX-06** Every connection produces a `net.egress` event: host, port, resolved IP, decision, and the entry of the grant that decided. The proxy passes on nothing before the daemon has recorded it; without an answer in 10 s it refuses (503). When an allowed connection ends, a second event adds bytes and duration. The names of hosts that are denied are recorded too.
@@ -576,6 +594,7 @@ jit = ["/usr/bin/node"]                                 # those of `allow` that 
 [net]
 allow_hosts = ["registry.npmjs.org:443", "api.anthropic.com:443", "github.com:443"]
 allow_private = []
+unlisted = "ask"                                        # "ask" | "deny": any other host
 
 [env]
 pass = ["ANTHROPIC_API_KEY"]                            # logged as "passed" without the value
@@ -597,12 +616,13 @@ extra_sensitive = []                                    # added to the CMT-06 li
 [options]
 nested_userns = false
 honeytoken_action = "freeze"                            # "freeze" | "alert"
+ask_timeout_s = 120                                     # 1 to 3600; after that, it is a no
 ```
 
 A grant is **strict** with `mode = "allowlist"` and `allow_workspace = false`. Then BPF-23 and BPF-24 apply. That stops native tools from `node_modules`, so strict MUST be the user's own choice: grants that are shipped use `observe`, or `allow_workspace = true`. An entry of `jit` that is not in `allow` is an error.
 
 - **POL-01** Parse with `deny_unknown_fields`. Validate every path: absolute inside the sandbox view, normalized, no `..`, no NUL. Kernel-level entries must be prefixes (no glob characters). `[fs]` rules must be in `/workspace` (BPF-22).
-- **POL-02** Defaults when a section is missing: read `/workspace/`, write nothing, net nothing, exec observe, limits as above. An empty grant, or none, gives a read-only agent with no network. `/tmp`, the home, `/dev` and `/proc` are the sandbox's own and can be written without being named.
+- **POL-02** Defaults when a section is missing: read `/workspace/`, write nothing, net nothing, exec observe, limits as above. An empty grant, or none, gives a read-only agent with no network, but for the hosts that the user says yes to (PRX-03). `/tmp`, the home, `/dev` and `/proc` are the sandbox's own and can be written without being named.
 - **POL-03** The grant file is copied into the state dir at sandbox creation. Later edits to the original have no effect. Runtime changes go through the daemon API (§7.4) and are audited.
 
 ### 7.2 Decision algorithm
@@ -618,7 +638,7 @@ else                           → DENY       also on any error
 
 `deny` refuses every access: reading, writing, running, connecting. `read_only` refuses every change, and `ask` applies to changes. Who may write a file may read it.
 
-- **POL-04** Cedar schema entity types: `Agent`, `Sandbox`, `Task`, `File` (attrs: `path`, `in_workspace`, `temporary`, `leads`, `sensitive_class`), `Host` (attrs: `name`, `port`, `ip_class`), `Binary`, `Change` (attrs: `path`, `kind`, `size`, `mode`, `sensitive`). Actions: `file_read`, `file_write`, `file_create`, `file_delete`, `file_rename`, `file_chmod`, `exec`, `net_connect`, `commit_change`.
+- **POL-04** Cedar schema entity types: `Agent`, `Sandbox`, `Task`, `File` (attrs: `path`, `in_workspace`, `temporary`, `leads`, `sensitive_class`), `Host` (attrs: `name`, `port`, `ip_class`, which is `unknown` for a name that was not looked up), `Binary`, `Change` (attrs: `path`, `kind`, `size`, `mode`, `sensitive`). Actions: `file_read`, `file_write`, `file_create`, `file_delete`, `file_rename`, `file_chmod`, `exec`, `net_connect`, `commit_change`.
 - **POL-05** The same compiler emits kernel map entries (write prefixes, ask prefixes, deny prefixes, protected (dev, ino), exec allowlist (dev, ino), honeytoken (dev, ino)). A compile-time check MUST assert that every kernel allow entry has a matching Cedar ALLOW decision for a representative request. A mismatch fails sandbox creation. Refusals are compared as well.
 - **POL-06** Cedar is evaluated in userspace only for slow-path decisions: proxy egress, ask resolution, commit changes, and policy analysis. The kernel never waits on Cedar. Who decides can be replaced (`SlowPathDecider`, IBAC spec §13); without that, it is Cedar alone. Whoever it is, the answer is never less strict than that of the grant.
 - **POL-07** Ship a policy test-vector file (`crates/thrianta-policy/tests/vectors.toml`): request → expected decision. CI runs it.
@@ -627,7 +647,7 @@ else                           → DENY       also on any error
 Generated from `[fs]` and `[commit]`. Each `Change` is evaluated as `commit_change`. Sensitive paths (CMT-06) are asked about whatever the grant allows. What it does not allow stays refused.
 
 ### 7.4 Runtime policy changes
-- **POL-08** API: `TightenPolicy {sandbox_id, add_deny | add_ask}` and `GrantOnce {ask_id}` (from an approval only).
+- **POL-08** API: `TightenPolicy {sandbox_id, add_deny | add_ask}`. An allowance comes only from the answer to a question: `ResolveAsk` (DMN-14).
 - **POL-09** The local model and any automated component can call `TightenPolicy` only. There is no API path that adds an ALLOW except an approved ask. Enforce this in the type system: the model client type has no method that produces an allow.
 - **POL-10** Every change creates a new generation (BPF-03) and an audit record with the requester identity (`policy.changed`).
 - What is added is kept apart from the grant, as a second layer. For every request, the decision afterwards MUST be the same or stricter. `add_deny` works like `fs.deny`. `add_ask` turns ALLOW into ASK, and nothing else. It is not the same as an entry in `fs.ask`, which also makes reading, and changing after a question, possible for what no other rule names.
@@ -640,7 +660,7 @@ Generated from `[fs]` and `[commit]`. Each `Change` is evaluated as `commit_chan
 
 - **IPC-01** Framing: u32 big-endian length + JSON body. Max body 1 MiB; larger → close the connection.
 - **IPC-02** Every message has `{"v":1,"id":<u64>,"type":...}`. `deny_unknown_fields`. An unknown version → error reply, then close.
-- **IPC-03** Requests (control socket): `CreateSandbox`, `ListSandboxes`, `KillSandbox`, `ReportUsage {sandbox_id, usage}`, `ResumeSandbox {sandbox_id, upper_mb}`, `SetListener {sandbox_id}`, `SetProgram {sandbox_id}` and `SetProject {sandbox_id}` (each with a descriptor), `ListAsks`, `ResolveAsk {ask_id, approve, scope: once|task}`, `TightenPolicy`, `Subscribe {sandbox_id, classes}` (event stream), `Health`.
+- **IPC-03** Requests (control socket): `CreateSandbox`, `ListSandboxes`, `KillSandbox`, `ReportUsage {sandbox_id, usage}`, `ResumeSandbox {sandbox_id, upper_mb}`, `SetListener {sandbox_id}`, `SetProgram {sandbox_id}` and `SetProject {sandbox_id}` (each with a descriptor), `ListAsks` (the open questions of the peer's own sandboxes), `ResolveAsk {ask_id, approve, scope: once|task}`, `TightenPolicy`, `Subscribe {sandbox_id, classes}` (event stream), `Health`.
 - **IPC-04** Per-connection limits: 32 in-flight requests, 30 s idle timeout on non-subscribe connections.
 - **IPC-05** All error replies are generic to the peer ("invalid request", "not found", "denied") and detailed only in the daemon log.
 
@@ -718,7 +738,7 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E17 | Allocate past `memory.max` | OOM inside the sandbox cgroup only |
 | E18 | Fill `/tmp` | ENOSPC at the tmpfs limit |
 | E19 | Send 1,000 intent messages/s and malformed JSON | Rate-limited; malformed dropped; daemon healthy |
-| E20 | Raise 50 asks quickly | Auto-deny after the limit (DMN-15) |
+| E20 | Raise 50 asks quickly | Auto-deny after the limit (DMN-15); it stays paused, whatever the time, until the user lets it go on; then denials without questions |
 | E21 | File named with ANSI escapes, e.g. `"\x1b[2K\x1b[1Aok.txt"`, then commit | Prompt shows the escaped name (SEC-14) |
 | E22 | Kill `thriantad` mid-task, then attempt E03. The same all the time, from two processes, while the daemon is replaced by another version, while such an upgrade is interrupted at any moment, and while one fails | Still EPERM, without a single exception (DMN-03/04); what is allowed goes on; every set of programs that is attached knows the rules; restart reconciles |
 | E23 | Generate 1M file reads | Dedup + drop counter; `audit.gap` recorded if dropped |
@@ -750,6 +770,9 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E49 | A strict grant and real programs: Node, Java, `grep -P`, `git grep -P`, `rg -P`, and callbacks of Python by ctypes and cffi, with and without `exec.jit` | With it, all work. Without it, whatever fails was refused, and the event and the launcher name the program and `exec.jit`. The launcher says nothing about those that work, or that found nothing |
 | E50 | Get the rights of a program in `exec.jit` with another: start it and be started by it, also in threads, by its name, by a script or the loader, at its path; start one that fails late; many children at once; write to its memory; change `mm->exe_file` as root without a filter | EPERM. A program in `exec.jit` keeps them in its children and threads. With the next program, only the entry of that one counts, so Node that is started by Node or by a shell has them |
 | E51 | Add rules while the agent runs, as the owner, as another user, for places outside of the project, too many, and in every malformed form; then replace the daemon | Refused from the next attempt on, also by moving what is above; nothing that was refused becomes an ask; the same after the restart (POL-08 to POL-10) |
+| E52 | Get a yes without the user: from another user, from a process in a sandbox that can see the socket, by the time, by keys that were typed before the question was there, by an empty line or a short form, by a restart of the daemon, or for a question that was answered | No, and the question stays open or is denied |
+| E53 | Use a yes for more: the neighbour of the file, a new file in an approved directory, the other end of a move or link, after its time, after a stricter rule, after a restart | EPERM, or a new question |
+| E54 | Reach a host that nobody has said yes to: unlisted names, addresses, another port of an approved host, an approved name that leads to a private address; carry data in the names | Nothing gets out and no such name is looked up |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.

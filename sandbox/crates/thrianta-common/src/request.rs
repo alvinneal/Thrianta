@@ -1,0 +1,211 @@
+//! What something may still wait for an answer to (POL-06, IBAC spec §13): a question that
+//! the kernel or the proxy left open, or a change that is to be applied to the project.
+
+use crate::{bytes::RawBytes, grant::HostRule};
+use serde::{Deserialize, Serialize};
+
+/// Longest path that is decided about. The kernel's own limit.
+pub const MAX_PATH: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileAction {
+    Read,
+    /// Also truncating, and making a hard link to it.
+    Write,
+    /// Of any kind, also the new name of a hard link.
+    Create,
+    Delete,
+    /// Once for each end.
+    Rename,
+    /// Mode, owner, access control lists and extended attributes.
+    Chmod,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKind {
+    File,
+    Directory,
+    Symlink,
+    Deleted,
+}
+
+/// Where the address of a host is. Its name is not looked up before somebody has said yes
+/// to it: a name can carry data to whoever answers for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Address {
+    Unknown,
+    Public,
+    /// All others.
+    Private,
+}
+
+/// Paths are absolute, as in the sandbox. All of it is the agent's: any bytes. Whoever
+/// decides names every kind, so a new one cannot be overlooked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SlowPathRequest {
+    File {
+        action: FileAction,
+        path: RawBytes,
+        /// What is created or moved is a directory.
+        directory: bool,
+        /// The new mode has setuid or setgid.
+        setid: bool,
+    },
+    Exec {
+        path: RawBytes,
+    },
+    /// Through the proxy.
+    Egress {
+        target: HostRule,
+        address: Address,
+    },
+    /// Phase 5: one change that is to be applied to the project.
+    Commit {
+        path: RawBytes,
+        kind: ChangeKind,
+        size: u64,
+        mode: u32,
+        /// The mode that the file has in the project. `None`: there is none.
+        before: Option<u32>,
+    },
+    /// Phase 5: all changes of a commit together, once, besides the question about each.
+    /// The grant is about each of them, so it says nothing about this.
+    Whole {
+        changed: u32,
+        /// Files. Those of a deleted directory count one by one.
+        deleted: u32,
+    },
+}
+
+impl SlowPathRequest {
+    /// Cuts a path that is too long to one byte more than what any policy allows. So a
+    /// record of it has a limit, and the decision stays the same.
+    #[must_use]
+    pub fn bounded(mut self) -> Self {
+        match &mut self {
+            Self::File { path, .. } | Self::Exec { path } | Self::Commit { path, .. } => {
+                path.0.truncate(MAX_PATH.saturating_add(1));
+            }
+            Self::Egress { .. } | Self::Whole { .. } => {}
+        }
+        self
+    }
+}
+
+/// What a question is about, in one line for people (SEC-14, SEC-15). Nothing is left out,
+/// so there is no part of a name that the user could not see.
+#[must_use]
+pub fn describe(requests: &[SlowPathRequest]) -> String {
+    use FileAction::{Chmod, Create, Delete, Read, Rename, Write};
+    use SlowPathRequest::{Commit, Egress, Exec, File, Whole};
+    const TREE: &str = "move the directory, with everything in it,";
+    let show = |path: &RawBytes| crate::escape::escape(&path.0, usize::MAX);
+    match requests {
+        [
+            File {
+                action: Rename,
+                path: from,
+                directory,
+                ..
+            },
+            File {
+                action: Rename,
+                path: to,
+                ..
+            },
+        ] => {
+            let what = if *directory { TREE } else { "move" };
+            format!("{what} {} to {}", show(from), show(to))
+        }
+        [
+            File {
+                action: Create,
+                path: name,
+                ..
+            },
+            File {
+                action: Write,
+                path: file,
+                ..
+            },
+        ] => format!("make {} a second name of {}", show(name), show(file)),
+        [one] => match one {
+            File {
+                action,
+                path,
+                directory,
+                ..
+            } => {
+                let what = match (action, directory) {
+                    (Read, _) => "read",
+                    (Write, _) => "write to",
+                    (Create, false) => "create",
+                    (Create, true) => "create the directory",
+                    (Delete, false) => "delete",
+                    (Delete, true) => "delete the directory",
+                    (Rename, false) => "move",
+                    (Rename, true) => TREE,
+                    (Chmod, _) => "change the permissions or attributes of",
+                };
+                format!("{what} {}", show(path))
+            }
+            Exec { path } => format!("start {}", show(path)),
+            Egress { target, .. } => format!("connect to {target}"),
+            Commit { path, .. } => format!("apply the change of {} to your project", show(path)),
+            Whole { changed, deleted } => {
+                format!("apply {changed} changes to your project, {deleted} of them deletions")
+            }
+        },
+        many => {
+            let all: Vec<_> = many
+                .iter()
+                .map(|r| describe(std::slice::from_ref(r)))
+                .collect();
+            all.join(", and ")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sec15_questions_show_the_whole_escaped_name() {
+        let file = |action, path: &[u8]| SlowPathRequest::File {
+            action,
+            path: path.into(),
+            directory: false,
+            setid: false,
+        };
+        let (from, to) = (b"/workspace/a\x1b[2K\r".as_slice(), "/workspace/\u{202e}b");
+        let text = describe(&[
+            file(FileAction::Rename, from),
+            file(FileAction::Rename, to.as_bytes()),
+        ]);
+        assert_eq!(
+            text,
+            r"move /workspace/a\x1b[2K\x0d to /workspace/\u{202e}b"
+        );
+        let long = [b"/workspace/".as_slice(), &[b'a'; 4000], b"/z"].concat();
+        assert!(describe(&[file(FileAction::Write, &long)]).ends_with("a/z"));
+        let host = HostRule::try_from("Example.org:443".to_owned()).unwrap();
+        let egress = SlowPathRequest::Egress {
+            target: host,
+            address: Address::Unknown,
+        };
+        assert_eq!(describe(&[egress]), "connect to example.org:443");
+        let link = [
+            file(FileAction::Create, b"/workspace/x"),
+            file(FileAction::Write, b"/workspace/y"),
+        ];
+        assert_eq!(
+            describe(&link),
+            "make /workspace/x a second name of /workspace/y"
+        );
+    }
+}

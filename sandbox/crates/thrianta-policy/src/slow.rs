@@ -4,69 +4,15 @@
 //! Who decides can be replaced. [`CedarOnly`] is what happens without anything else: the
 //! grant decides, and so do the rules that were added while the sandbox runs.
 
-use crate::{ChangeKind, Engine, FileAction, MAX_PATH, Policy, Request, Verdict};
-use serde::{Deserialize, Serialize};
-use thrianta_common::{bytes::RawBytes, event::IbacRecord, grant::HostRule, id::SandboxId};
+use crate::{Engine, Policy, Request, Verdict};
+use thrianta_common::{event::IbacRecord, id::SandboxId, request::SlowPathRequest};
 
-/// Paths are absolute, as in the sandbox. All of it is the agent's: any bytes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-#[non_exhaustive]
-pub enum SlowPathRequest {
-    File {
-        action: FileAction,
-        path: RawBytes,
-        /// What is created or moved is a directory.
-        directory: bool,
-        /// The new mode has setuid or setgid.
-        setid: bool,
-    },
-    Exec {
-        path: RawBytes,
-    },
-    /// Through the proxy.
-    Egress {
-        target: HostRule,
-        /// The address is a public one.
-        public: bool,
-    },
-    /// Phase 5: one change that is to be applied to the project.
-    Commit {
-        path: RawBytes,
-        kind: ChangeKind,
-        size: u64,
-        mode: u32,
-        /// The mode that the file has in the project. `None`: there is none.
-        before: Option<u32>,
-    },
-    /// Phase 5: all changes of a commit together, once, besides the question about each.
-    /// The grant is about each of them, so it says nothing about this.
-    Whole {
-        changed: u32,
-        /// Files. Those of a deleted directory count one by one.
-        deleted: u32,
-    },
-}
-
-impl SlowPathRequest {
-    /// Cuts a path that is too long to one byte more than what any policy allows. So a
-    /// record of it has a limit, and the decision stays the same.
-    #[must_use]
-    pub fn bounded(mut self) -> Self {
-        match &mut self {
-            Self::File { path, .. } | Self::Exec { path } | Self::Commit { path, .. } => {
-                path.0.truncate(MAX_PATH.saturating_add(1));
-            }
-            Self::Egress { .. } | Self::Whole { .. } => {}
-        }
-        self
-    }
-
+impl<'a> Request<'a> {
     /// The question for the grant. `None` if a grant says nothing about it.
     #[must_use]
-    pub fn as_request(&self) -> Option<Request<'_>> {
-        Some(match self {
-            Self::File {
+    pub fn of(request: &'a SlowPathRequest) -> Option<Self> {
+        Some(match request {
+            SlowPathRequest::File {
                 action,
                 path,
                 directory,
@@ -77,12 +23,12 @@ impl SlowPathRequest {
                 directory: *directory,
                 setid: *setid,
             },
-            Self::Exec { path } => Request::Exec { path: &path.0 },
-            Self::Egress { target, public } => Request::Proxy {
+            SlowPathRequest::Exec { path } => Request::Exec { path: &path.0 },
+            SlowPathRequest::Egress { target, address } => Request::Proxy {
                 target,
-                public: *public,
+                address: *address,
             },
-            Self::Commit {
+            SlowPathRequest::Commit {
                 path,
                 kind,
                 size,
@@ -94,7 +40,7 @@ impl SlowPathRequest {
                 size: *size,
                 mode: *mode,
             },
-            Self::Whole { .. } => return None,
+            SlowPathRequest::Whole { .. } => return None,
         })
     }
 }
@@ -122,7 +68,7 @@ pub struct Decision {
     pub verdict: Verdict,
     /// What decided, the strictest first.
     pub rules: Vec<String>,
-    /// For the user, in words. Escaped already (SEC-14). Can be empty.
+    /// For the user, in words. Can be empty. Whoever shows it escapes it (SEC-14).
     pub explanation: String,
     /// IBAC-80: what the decider needs to make the decision again. For the log.
     pub record: Option<IbacRecord>,
@@ -141,7 +87,7 @@ pub struct CedarOnly;
 
 impl SlowPathDecider for CedarOnly {
     fn decide(&self, request: &SlowPathRequest, context: &DecisionContext<'_>) -> Decision {
-        let Some(request) = request.as_request() else {
+        let Some(request) = Request::of(request) else {
             // Nothing that a grant decides, so nothing is added to what it says of the rest.
             return Decision {
                 verdict: Verdict::Allow,
@@ -184,9 +130,13 @@ pub fn decide(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use thrianta_common::grant::TaskGrant;
+    use thrianta_common::{
+        bytes::RawBytes,
+        grant::{HostRule, TaskGrant},
+        request::{Address, ChangeKind, FileAction},
+    };
 
-    const GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"a\"\n[fs]\nwrite = [\"/workspace/src/\"]\nask = [\"/workspace/package.json\"]\n[net]\nallow_hosts = [\"example.org:443\"]\n";
+    const GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"a\"\n[fs]\nwrite = [\"/workspace/src/\"]\nask = [\"/workspace/package.json\"]\n[net]\nallow_hosts = [\"example.org:443\"]\nunlisted = \"deny\"\n";
 
     struct Always(Verdict);
     impl SlowPathDecider for Always {
@@ -212,7 +162,7 @@ mod tests {
     fn egress(target: &str) -> SlowPathRequest {
         SlowPathRequest::Egress {
             target: HostRule::try_from(target.to_owned()).unwrap(),
-            public: true,
+            address: Address::Public,
         }
     }
 

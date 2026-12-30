@@ -1,6 +1,14 @@
 //! The registry of live sandboxes and its copy on disk (DMN-03).
 
-use crate::{cgroup::Cgroup, disk::Disk, log::lock, place, proxy::Link, rules::Rules};
+use crate::{
+    asks::Asks,
+    cgroup::Cgroup,
+    disk::{Disk, Pause},
+    log::lock,
+    place,
+    proxy::Link,
+    rules::Rules,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -16,7 +24,6 @@ use std::{
 use thrianta_common::{
     escape::escape_str,
     id::{SandboxId, TaskId},
-    ipc::Paused,
 };
 use thrianta_policy::Engine;
 use thrianta_sys::pidfd::PidFd;
@@ -29,8 +36,9 @@ const RULES: &str = "rules";
 /// So that one user cannot use up the room of all others.
 const MAX_PER_USER: usize = 32;
 
-/// Version of [`Meta`]. Since 2, the rules are kept in a file next to it.
-pub const META: u32 = 2;
+/// Version of [`Meta`]. Since 2, the rules are kept in a file next to it. Since 3, a pause
+/// can have more than one reason.
+pub const META: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,7 +57,9 @@ pub struct Meta {
     pub start_time: u64,
     /// `None` for `run --no-isolate`, whose agent works on the project itself.
     pub upper_mb: Option<u32>,
-    pub paused: Option<Paused>,
+    pub pause: Pause,
+    /// DMN-13
+    pub ask_timeout_s: u32,
 }
 
 pub struct Sandbox {
@@ -69,6 +79,8 @@ pub struct Sandbox {
     pub disk: Mutex<Disk>,
     /// `None` before they are in force, after the end, and with `run --no-isolate`.
     pub rules: Mutex<Option<Rules>>,
+    /// Its open questions. Of all locks of a sandbox, this one is taken first.
+    pub asks: Mutex<Asks>,
 }
 
 impl Sandbox {
@@ -138,7 +150,7 @@ impl Registry {
         }
         self.save(&Meta {
             upper_mb: disk.upper_mb,
-            paused: disk.paused,
+            pause: disk.pause.clone(),
             ..s.meta.clone()
         })
     }
@@ -298,9 +310,10 @@ fn visible(s: &Sandbox, uid: u32) -> bool {
     uid == 0 || s.meta.uid == uid
 }
 
-/// At most what the daemon itself writes: a grant of 64 KB and lists of rules, as JSON.
+/// At most what the daemon itself writes, as JSON: a grant of 64 KB, lists of rules, and 64
+/// names of files, which can each be six times as long as 4 KB there.
 fn read(path: &Path) -> io::Result<Vec<u8>> {
-    const MAX: u64 = 1 << 20;
+    const MAX: u64 = 4 << 20;
     let mut raw = Vec::new();
     File::open(path)?.take(MAX).read_to_end(&mut raw)?;
     Ok(raw)
@@ -316,6 +329,7 @@ pub fn find_agent(meta: &Meta) -> Option<PidFd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use thrianta_common::{id::AskId, ipc::Paused};
 
     fn sandbox(n: u8, uid: u32) -> Arc<Sandbox> {
         let meta = Meta {
@@ -330,7 +344,8 @@ mod tests {
             pid: 1,
             start_time: 1,
             upper_mb: Some(5),
-            paused: None,
+            pause: Pause::default(),
+            ask_timeout_s: 1,
         };
         let cgroup = Cgroup::for_test();
         Arc::new(Sandbox {
@@ -343,6 +358,7 @@ mod tests {
             proxy: Mutex::default(),
             disk: Mutex::new(Disk::new(Some(5))),
             rules: Mutex::default(),
+            asks: Mutex::default(),
         })
     }
 
@@ -372,11 +388,13 @@ mod tests {
         assert!(saved(true).unwrap().iter().all(|s| !s.complete()));
         // DMN-18: a new limit survives a restart.
         let mut disk = Disk::new(Some(7));
-        disk.paused = Some(Paused::Limit);
+        disk.pause.disk = Some(Paused::Limit);
+        disk.pause.asks = vec![AskId::from_random_bytes([1; 16])];
         r.update(&a, &disk).unwrap();
+        let changed = metas().remove(0);
         assert_eq!(
-            (metas()[0].upper_mb, metas()[0].paused),
-            (Some(7), disk.paused)
+            (changed.upper_mb, changed.pause),
+            (Some(7), disk.pause.clone())
         );
         // Unreadable rules: an error only if they are needed.
         r.save_rules(a.meta.sandbox_id, b"{").unwrap();

@@ -130,6 +130,20 @@ pub fn connect_packets(path: &Path) -> io::Result<OwnedFd> {
 
 /// Sends one packet: all of it, or an error.
 pub fn send_packet(socket: impl AsFd, packet: &[u8], fd: Option<BorrowedFd<'_>>) -> io::Result<()> {
+    send(socket, packet, fd, SendFlags::empty())
+}
+
+/// The same, but an error if the other side has not read enough of what was sent before.
+pub fn send_packet_now(socket: impl AsFd, packet: &[u8]) -> io::Result<()> {
+    send(socket, packet, None, SendFlags::DONTWAIT)
+}
+
+fn send(
+    socket: impl AsFd,
+    packet: &[u8],
+    fd: Option<BorrowedFd<'_>>,
+    flags: SendFlags,
+) -> io::Result<()> {
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut control = SendAncillaryBuffer::new(&mut space);
     let fds: Vec<BorrowedFd<'_>> = fd.into_iter().collect();
@@ -140,7 +154,7 @@ pub fn send_packet(socket: impl AsFd, packet: &[u8], fd: Option<BorrowedFd<'_>>)
         socket,
         &[IoSlice::new(packet)],
         &mut control,
-        SendFlags::NOSIGNAL,
+        SendFlags::NOSIGNAL | flags,
     )?;
     if n == packet.len() {
         Ok(())

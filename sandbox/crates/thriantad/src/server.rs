@@ -1,7 +1,7 @@
 //! The control socket (DMN-05 to DMN-08, spec section 8).
 
 use crate::{
-    Shared,
+    Shared, asks,
     cgroup::in_slice,
     create::{CreateError, Created, create},
     disk,
@@ -319,6 +319,16 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
                     },
                 }
             }
+            // DMN-14: not from a sandbox (`check`), and only about the peer's own.
+            Request::ResolveAsk {
+                ask_id,
+                approve,
+                scope,
+            } => {
+                let of_peer = shared.sandboxes.visible_to(peer.uid);
+                let who = format!("uid {}, pid {pid}", peer.uid);
+                asks::resolve(shared, &of_peer, ask_id, approve, scope, &who)
+            }
             other => simple(shared, &peer, &other),
         };
         reply(&mut stream, id, &answer)?;
@@ -383,13 +393,15 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
             Some(s) => disk::resume(shared, &s, *upper_mb),
             None => error(PeerError::NotFound),
         },
-        Request::ListAsks {} => Response::Asks { asks: vec![] },
-        Request::ResolveAsk { .. } => error(PeerError::NotFound),
+        Request::ListAsks {} => Response::Asks {
+            asks: asks::list(&shared.sandboxes.visible_to(peer.uid)),
+        },
         Request::CreateSandbox { .. }
         | Request::SetListener { .. }
         | Request::SetProgram { .. }
         | Request::SetProject { .. }
         | Request::TightenPolicy { .. }
+        | Request::ResolveAsk { .. }
         | Request::Subscribe { .. } => error(PeerError::InvalidRequest),
     }
 }
@@ -408,7 +420,7 @@ fn info(shared: &Shared, s: &crate::sandboxes::Sandbox) -> SandboxInfo {
         created: s.meta.created,
         events: counters.emitted,
         dropped: counters.dropped,
-        paused: lock(&s.disk).paused,
+        paused: lock(&s.disk).pause.why(),
     }
 }
 

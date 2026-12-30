@@ -9,7 +9,7 @@
 #ifndef THRIANTA_STATE_H
 #define THRIANTA_STATE_H
 
-#define LAYOUT 1
+#define LAYOUT 2
 #define MAX_SANDBOXES 256
 #define BPF_F_NO_PREALLOC 1
 
@@ -109,6 +109,11 @@ struct {
 /* POL-08: added while the sandbox runs. With everything in it. What the grant allows
  * to change is asked about, and nothing else becomes possible. */
 #define M_ADDED_ASK (1u << 10)
+/* DMN-13: the yes is for moving a directory, with all that is in it. */
+#define M_APPROVED_TREE (1u << 11)
+/* From here up, the number of the user's yes to changes of this very name. It is not for
+ * what is in it. */
+#define M_APPROVAL_SHIFT 16
 #define M_INHERITED (M_READ_ALL | M_WRITE_ALL | M_ASK | M_READ_ONLY | M_DENY | M_ADDED_ASK)
 
 /* Which programs may be started. In the same map, so that they change together with
@@ -150,6 +155,25 @@ struct {
 	__type(key, __u64);
 	__array(values, struct rules);
 } thr_rules SEC(".maps");
+
+/* Until when a yes counts, on the clock of bpf_ktime_get_ns. The rules only have its
+ * number, so new rules do not give it any more time. Only the daemon puts something in
+ * here, and a program can only make it end sooner. */
+struct approval {
+	__u64 sandbox;
+	__u64 number;
+};
+#define FOR_THE_TASK (~0ull)
+/* A yes for once is over this long after it was used. One change of a file is more than
+ * one call: to open it, to cut it off, to set its mode. */
+#define ONCE_NS (10ull * 1000000000)
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, MAX_SANDBOXES * 64);
+	__type(key, struct approval);
+	__type(value, __u64);
+} thr_approvals SEC(".maps");
 
 /* The device number of each sandbox's project. Written once, before the rules. */
 struct {

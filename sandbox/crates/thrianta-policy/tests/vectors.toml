@@ -5,7 +5,7 @@
 #   exec PATH            connect ADDRESS:PORT      a process does it itself
 #   socket PATH          a Unix socket; @NAME is an abstract one
 #   (making a hard link is file_write for the file and file_create for the name)
-#   proxy HOST:PORT public|private                 through the proxy
+#   proxy HOST:PORT public|private|unknown         through the proxy; unknown: not looked up yet
 #   commit PATH [dir]    phase 5; PATH is below the project
 #
 # `grant` is what follows [task]. `file` is a grant that we ship.
@@ -27,7 +27,10 @@ deny = [
   "file_write /etc/passwd", "file_rename /", "file_create /run/x",
   "proxy example.org:443 public", "proxy example.org:443 private", "proxy 127.0.0.1:80 private",
   "commit a", "commit Makefile", "commit .git/config",
+  # Only a name can be asked about, and an address has to be listed.
+  "proxy 1.1.1.1:443 unknown", "proxy [::1]:443 unknown",
 ]
+ask = ["proxy example.org:443 unknown"]
 
 [[case]] # D9, BPF-10
 name = "connections: the sandbox's own loopback, any port"
@@ -271,6 +274,12 @@ allow = [
   "proxy example.org:443 public", "proxy registry.npmjs.org:443 public", "proxy a.b.npmjs.org:443 public", "proxy nas.lan:80 private",
   "proxy nas.lan:80 public", "proxy 10.1.2.3:80 private", "proxy 1.1.1.1:53 public", "proxy [::ffff:1.1.1.1]:53 public",
 ]
+ask = [
+  "proxy example.org:80 unknown", "proxy a.example.org:443 unknown", "proxy npmjs.org:443 unknown", "proxy evilnpmjs.org:443 unknown",
+  "proxy registry.npmjs.org.evil.org:443 unknown",
+  # Only half of what it needs is listed.
+  "proxy other.lan:80 unknown",
+]
 deny = [
   "proxy example.org:80 public", "proxy a.example.org:443 public", "proxy npmjs.org:443 public", "proxy evilnpmjs.org:443 public",
   "proxy registry.npmjs.org.evil.org:443 public", "proxy org:443 public",
@@ -279,7 +288,19 @@ deny = [
   "proxy 169.254.169.254:80 private", "proxy 127.0.0.1:3128 private",
   # Listed for the proxy, which does not open the direct way.
   "connect 10.1.2.3:80", "connect 1.1.1.1:53",
+  # The proxy looks up what is listed, and asks nobody.
+  "proxy example.org:443 unknown", "proxy 10.1.2.3:81 unknown",
 ]
+
+[[case]]
+name = "net.unlisted"
+grant = '''
+[net]
+allow_hosts = ["example.org:443"]
+unlisted = "deny"
+'''
+allow = ["proxy example.org:443 public"]
+deny = ["proxy example.com:443 unknown", "proxy example.org:80 unknown", "proxy 1.1.1.1:443 unknown"]
 
 [[case]] # CMT-06
 name = "sensitive files are asked about at commit, whatever the grant says"

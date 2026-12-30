@@ -5,7 +5,7 @@
 //! privilege to become another user.
 
 use crate::{
-    Shared,
+    Shared, asks,
     log::{lock, now_ns},
     sandboxes::Sandbox,
     store,
@@ -33,10 +33,12 @@ use thrianta_common::{
     event::{
         Attribution, Decision, EVENT_VERSION, Event, EventClass, Flags, Severity, Source, Target,
     },
-    grant::Net,
-    proxy::{Egress, FromProxy, MAX_REPORT, MAX_SETUP, Recorded, SOCKET, Setup, decode},
+    grant::{Net, Unlisted},
+    proxy::{Egress, FromProxy, MAX_REPORT, MAX_SETUP, SOCKET, Setup, ToProxy, decode},
 };
-use thrianta_sys::net::{connect_packets, receive_packet, sandbox_listener, send_packet};
+use thrianta_sys::net::{
+    connect_packets, receive_packet, sandbox_listener, send_packet, send_packet_now,
+};
 
 const START: Duration = Duration::from_secs(5);
 /// How long the last reports may take when a sandbox ends.
@@ -47,6 +49,15 @@ pub struct Link {
     socket: OwnedFd,
     /// The proxy has closed its end, and everything it said is written down.
     done: AtomicBool,
+}
+
+impl Link {
+    /// PRX-03. Never waits. A proxy that does not read its answers, or is gone, says no.
+    pub fn answer(&self, id: u64, allowed: bool) {
+        if let Ok(packet) = serde_json::to_vec(&ToProxy::Answer { id, allowed }) {
+            let _ = send_packet_now(&self.socket, &packet);
+        }
+    }
 }
 
 /// Returns when the proxy serves the sandbox.
@@ -60,6 +71,7 @@ pub fn start(
         sandbox_id: sandbox.meta.sandbox_id,
         allow_hosts: net.allow_hosts.clone(),
         allow_private: net.allow_private.clone(),
+        ask_s: (net.unlisted == Unlisted::Ask).then_some(sandbox.meta.ask_timeout_s),
     })?;
     if setup.len() > MAX_SETUP {
         return Err(Errno::MSGSIZE.into());
@@ -120,7 +132,7 @@ pub fn follow(shared: &Arc<Shared>, sandbox: &Arc<Sandbox>, socket: OwnedFd) -> 
     Ok(())
 }
 
-fn reports(shared: &Shared, sandbox: &Sandbox, link: &Link) -> String {
+fn reports(shared: &Arc<Shared>, sandbox: &Arc<Sandbox>, link: &Link) -> String {
     loop {
         let mut buf = [0u8; MAX_REPORT];
         let packet = match receive_packet(&link.socket, &mut buf) {
@@ -130,8 +142,15 @@ fn reports(shared: &Shared, sandbox: &Sandbox, link: &Link) -> String {
             Ok(_) => return "it sent a descriptor".into(),
             Err(e) => return e.to_string(),
         };
-        let Some(FromProxy::Egress(report)) = decode(packet) else {
-            return "it sent something else than a report".into();
+        let report = match decode(packet) {
+            Some(FromProxy::Egress(report)) => report,
+            Some(FromProxy::Ask { id, target }) => {
+                asks::host(shared, sandbox, id, target);
+                continue;
+            }
+            Some(FromProxy::Ready {}) | None => {
+                return "it sent something else than a report".into();
+            }
         };
         let (id, ended) = (report.id, report.ended.is_some());
         shared.log.record(event(sandbox, report));
@@ -139,7 +158,7 @@ fn reports(shared: &Shared, sandbox: &Sandbox, link: &Link) -> String {
         if ended {
             continue;
         }
-        let Ok(answer) = serde_json::to_vec(&Recorded { id }) else {
+        let Ok(answer) = serde_json::to_vec(&ToProxy::Recorded { id }) else {
             return "no answer".into();
         };
         match send_packet(&link.socket, &answer, None) {

@@ -21,6 +21,9 @@ pub struct Setup {
     pub sandbox_id: SandboxId,
     pub allow_hosts: Vec<HostRule>,
     pub allow_private: Vec<HostRule>,
+    /// Whether the daemon wants to be asked about other hosts, and for how many seconds
+    /// an answer can take. `None`: they are refused.
+    pub ask_s: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,12 +32,18 @@ pub enum FromProxy {
     /// It has the listener and serves the sandbox from now on.
     Ready {},
     Egress(Egress),
+    /// PRX-03: may the agent connect to a host that is in no list? The name was not looked
+    /// up. Answered with [`ToProxy::Answer`] of the same number, or never, which is a no.
+    Ask {
+        id: u64,
+        target: HostRule,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Egress {
-    /// Answered with [`Recorded`] of the same number. Until then, nothing of
+    /// Answered with [`ToProxy::Recorded`] of the same number. Until then, nothing of
     /// the sandbox leaves the proxy.
     pub id: u64,
     /// `None` if the request was no request.
@@ -47,11 +56,18 @@ pub struct Egress {
     pub ended: Option<Traffic>,
 }
 
-/// The daemon has written it down.
+/// What the daemon sends after the [`Setup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Recorded {
-    pub id: u64,
+#[serde(tag = "type", deny_unknown_fields)]
+pub enum ToProxy {
+    /// It has written it down.
+    Recorded {
+        id: u64,
+    },
+    Answer {
+        id: u64,
+        allowed: bool,
+    },
 }
 
 /// `None` if it is anything else than this message.
@@ -77,7 +93,9 @@ mod tests {
                 duration_ms: 3,
             }),
         };
-        for m in [FromProxy::Ready {}, FromProxy::Egress(e)] {
+        let target = HostRule::try_from("example.org:1".to_owned()).unwrap();
+        let ask = FromProxy::Ask { id: 2, target };
+        for m in [FromProxy::Ready {}, FromProxy::Egress(e), ask] {
             let packet = serde_json::to_vec(&m).unwrap();
             assert_eq!(decode::<FromProxy>(&packet).unwrap(), m);
         }
@@ -89,6 +107,15 @@ mod tests {
             b"\xff",
         ] {
             assert!(decode::<FromProxy>(bad).is_none());
+        }
+        assert!(decode::<ToProxy>(br#"{"type":"Recorded","id":1}"#).is_some());
+        for bad in [
+            &br#"{"type":"Answer","id":1}"#[..],
+            br#"{"type":"Answer","id":1,"allowed":1}"#,
+            br#"{"type":"Recorded","id":1,"allowed":true}"#,
+            br#"{"id":1}"#,
+        ] {
+            assert!(decode::<ToProxy>(bad).is_none());
         }
     }
 }

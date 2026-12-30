@@ -71,7 +71,7 @@ pub fn run(args: &RunArgs<'_>) -> ExitCode {
     }
 }
 
-fn ask(r: &Request) -> Result<Response, String> {
+pub fn ask(r: &Request) -> Result<Response, String> {
     Client::connect()
         .and_then(|mut c| c.request(r, None))
         .map_err(|e| e.to_string())

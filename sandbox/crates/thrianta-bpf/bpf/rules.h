@@ -125,6 +125,32 @@ static __always_inline __u32 judge(__u32 marks, __u32 action, __u32 more)
 	return DECIDED(V_ALLOW, WHY_WRITE);
 }
 
+/* DMN-13: the user has said yes to changes of this name. Turns an ask into "allowed",
+ * and no other answer. What is in a directory moves with it, or could be put in the place
+ * of an empty one, so for that the question must have been about it. */
+static __always_inline __u32 answered(__u64 sandbox, __u32 marks, __u32 action, __u32 more,
+				      __u32 decided)
+{
+	struct approval key = { .sandbox = sandbox, .number = marks >> M_APPROVAL_SHIFT };
+	__u64 *until, end, now;
+
+	if ((decided >> 16 & 0xff) != V_ASK || !key.number)
+		return decided;
+	if (action == RENAME && more & DIRECTORY && !(marks & M_APPROVED_TREE))
+		return decided;
+	until = bpf_map_lookup_elem(&thr_approvals, &key);
+	if (!until)
+		return decided;
+	end = *until;
+	now = bpf_ktime_get_ns();
+	if (now >= end)
+		return decided;
+	/* If this fails, somebody else has just done it, or the daemon has taken it back. */
+	if (end != FOR_THE_TASK && end - now > ONCE_NS)
+		__sync_val_compare_and_swap(until, end, now + ONCE_NS);
+	return DECIDED(V_ALLOW, WHY_APPROVED);
+}
+
 /*
  * Whatever is not in the project. File systems that were made in the sandbox, by us
  * or by the agent, end with it. One of the host's is only mounted read-only, so this
@@ -201,7 +227,7 @@ __noinline __u32 decide(__u64 sandbox, __u64 file, __u32 action, __u32 more)
 	bpf_loop(MAX_RULE_DEPTH + 1, search_step, &s, 0);
 	if (s.unknown)
 		return DECIDED(V_DENY, WHY_UNKNOWN);
-	return judge(s.marks, action, more);
+	return answered(sandbox, s.marks, action, more, judge(s.marks, action, more));
 }
 
 /* Whether the agent can write to this place. */

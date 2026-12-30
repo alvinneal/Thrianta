@@ -3,6 +3,7 @@
 
 use crate::{
     USER,
+    asks::NoToAll,
     daemon::{Daemon, SELF, audit, finish, sandboxes, wait_for},
     isolate::{GRANT, HOME, PROJECT, command, forget_states, plant, states, stdout},
     run, text,
@@ -72,6 +73,8 @@ pub fn project(names: &[&[u8]]) {
 fn agent(grant: &str, args: &[&str]) -> Value {
     let path = "/run/t/ext4/files.toml";
     fs::write(path, grant).unwrap();
+    // What the grant asks about is refused, and this is about nothing else.
+    let _no = NoToAll::start();
     let o = command(&["run", "--grant", path, "--", "python3", "-I", "-c", AGENT])
         .args(args)
         .stdin(Stdio::null())
@@ -644,7 +647,7 @@ fn git_works() {
     for (what, got) in r.as_object().unwrap() {
         match what.as_str() {
             "the user's hook ran" => assert_eq!(got, true),
-            // Refused until questions can be answered.
+            // The answer is no.
             "git config core.hooksPath /workspace/src" => assert_ne!(got, 0),
             _ => assert_eq!(got, 0, "{what}"),
         }

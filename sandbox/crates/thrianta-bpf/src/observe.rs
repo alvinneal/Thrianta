@@ -27,6 +27,7 @@ use std::{
         unix::fs::{DirBuilderExt as _, MetadataExt as _},
     },
     path::{Path, PathBuf},
+    time::Duration,
 };
 use thrianta_common::rules::{FileRules, KEY_SIZE, ProgramRules, VALUE_SIZE};
 
@@ -39,6 +40,9 @@ const SANDBOXES: &str = "thr_sandboxes";
 const EVENTS: &str = "thr_events";
 const RULES: &str = "thr_rules";
 const PROJECTS: &str = "thr_projects";
+const APPROVALS: &str = "thr_approvals";
+/// `FOR_THE_TASK` in `state.h`.
+const FOR_THE_TASK: u64 = u64::MAX;
 /// Attached to nothing. The daemon runs it itself.
 const IDENTIFY: &str = "thr_identify";
 /// The one map that is not shared with other builds (`state.h`).
@@ -74,6 +78,7 @@ pub struct Observer {
     events: MapHandle,
     rules: MapHandle,
     projects: MapHandle,
+    approvals: MapHandle,
     ran: MapHandle,
     identify: OwnedFd,
     dir: PathBuf,
@@ -242,6 +247,7 @@ impl Observer {
             events: MapHandle::from_pinned_path(dir.join(EVENTS))?,
             rules: MapHandle::from_pinned_path(dir.join(RULES))?,
             projects: MapHandle::from_pinned_path(dir.join(PROJECTS))?,
+            approvals: MapHandle::from_pinned_path(dir.join(APPROVALS))?,
             ran: MapHandle::from_pinned_path(dir.join(RAN))?,
             identify: Program::fd_from_pinned_path(dir.join(IDENTIFY))?,
         })
@@ -369,6 +375,42 @@ impl Observer {
             .update(&cgroup.to_ne_bytes(), &fd, MapFlags::ANY)?)
     }
 
+    /// DMN-13: how long a yes counts that the rules name by its number. Not at all before
+    /// this. `None`: for as long as the sandbox runs. Otherwise until it was not used for
+    /// that long, and the kernel ends it soon after it was.
+    pub fn approve(
+        &self,
+        cgroup: u64,
+        number: u16,
+        wait: Option<Duration>,
+    ) -> Result<(), BpfError> {
+        let until = match wait {
+            None => FOR_THE_TASK,
+            Some(d) => u64::try_from(d.as_nanos())
+                .unwrap_or(0)
+                .saturating_add(thrianta_sys::monotonic_ns())
+                .min(FOR_THE_TASK.saturating_sub(1)),
+        };
+        let key = approval(cgroup, number);
+        Ok(self
+            .approvals
+            .update(&key, &until.to_ne_bytes(), MapFlags::ANY)?)
+    }
+
+    /// Whether it counts now.
+    pub fn approved(&self, cgroup: u64, number: u16) -> Result<bool, BpfError> {
+        let until = self
+            .approvals
+            .lookup(&approval(cgroup, number), MapFlags::ANY)?;
+        let until = until.and_then(|u| u.try_into().ok());
+        Ok(until.map_or(0, u64::from_ne_bytes) > thrianta_sys::monotonic_ns())
+    }
+
+    /// Takes a yes back.
+    pub fn unapprove(&self, cgroup: u64, number: u16) -> Result<(), BpfError> {
+        gone_is_fine(self.approvals.delete(&approval(cgroup, number)))
+    }
+
     /// Device and inode number of an open file, as the kernel's programs see
     /// them (BPF-19). On btrfs, `stat` reports another device.
     pub fn identify(&self, file: impl AsFd) -> Result<(u32, u64), BpfError> {
@@ -392,10 +434,11 @@ impl Observer {
     /// observed any more, so it can be repeated.
     pub fn remove(&self, cgroup: u64) -> Result<(), BpfError> {
         for map in [&self.sandboxes, &self.rules, &self.projects] {
-            match map.delete(&cgroup.to_ne_bytes()) {
-                Err(e) if e.kind() == libbpf_rs::ErrorKind::NotFound => {}
-                r => r?,
-            }
+            gone_is_fine(map.delete(&cgroup.to_ne_bytes()))?;
+        }
+        let of_it = |key: &Vec<u8>| key.starts_with(&cgroup.to_ne_bytes());
+        for key in self.approvals.keys().filter(of_it).collect::<Vec<_>>() {
+            gone_is_fine(self.approvals.delete(&key))?;
         }
         Ok(())
     }
@@ -451,6 +494,18 @@ impl Observer {
             0
         })?;
         Ok(b.build()?)
+    }
+}
+
+/// `struct approval`
+fn approval(cgroup: u64, number: u16) -> Vec<u8> {
+    [cgroup, number.into()].map(u64::to_ne_bytes).concat()
+}
+
+fn gone_is_fine(r: libbpf_rs::Result<()>) -> Result<(), BpfError> {
+    match r {
+        Err(e) if e.kind() != libbpf_rs::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
     }
 }
 
@@ -516,7 +571,7 @@ mod tests {
             .map(|b| format!("{b:02x}"))
             .collect();
         assert_eq!(
-            sum, "16814e740b2fae97",
+            sum, "ee88657e06542b58",
             "state.h has changed. Could a version from before misunderstand what is in the \
              maps, or this one what is there from before? Then raise LAYOUT. After that, put \
              the new checksum here."

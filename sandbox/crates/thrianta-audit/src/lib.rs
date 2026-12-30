@@ -266,6 +266,12 @@ impl Writer {
         Ok(rec.event)
     }
 
+    /// The number of the last event.
+    #[must_use]
+    pub fn last(&self) -> u64 {
+        self.tail.seq
+    }
+
     /// Hands everything appended so far to the kernel. After this, a crash of
     /// this process loses nothing.
     pub fn flush(&mut self) -> Result<(), AuditError> {

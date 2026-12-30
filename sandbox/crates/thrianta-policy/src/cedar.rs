@@ -1,8 +1,8 @@
 //! The Cedar form of a grant, and decisions by it.
 
 use crate::{
-    ChangeKind, FileAction, KernelRules, PROJECT, PolicyError, Request, Ruling, Verdict, check,
-    is_normal, is_temporary, is_writable, read_only_binds, within,
+    Address, ChangeKind, FileAction, KernelRules, PROJECT, PolicyError, Request, Ruling, Verdict,
+    check, is_normal, is_temporary, is_writable, read_only_binds, within,
 };
 use cedar_policy::{
     Authorizer, Context, Entities, Entity, EntityId, EntityTypeName, EntityUid, PolicySet,
@@ -14,7 +14,7 @@ use std::{
     str::FromStr as _,
 };
 use thrianta_common::{
-    grant::{ExecMode, HostPattern, HostRule, SandboxPath, TaskGrant},
+    grant::{ExecMode, HostPattern, HostRule, SandboxPath, TaskGrant, Unlisted},
     sensitive,
 };
 
@@ -177,6 +177,7 @@ fn task(grant: &TaskGrant) -> Result<Entity> {
         ("added_ask", guarded(&grant.added.ask)?),
         ("hosts", host(&grant.net.allow_hosts)?),
         ("private_hosts", host(&grant.net.allow_private)?),
+        ("ask_unlisted", flag(grant.net.unlisted == Unlisted::Ask)),
         ("any_program", flag(exec.mode == ExecMode::Observe)),
         ("programs", place(&listed(&exec.allow))?),
         ("writable_programs", flag(exec.allow_workspace)),
@@ -365,8 +366,14 @@ fn resource(policy: &Policy, request: &Request<'_>) -> Result<Entity> {
             let own = ip.to_canonical().is_loopback();
             host(&target, if own { "loopback" } else { "private" })
         }
-        Request::Proxy { target, public } => {
-            host(target, if public { "public" } else { "private" })
+        Request::Proxy { target, address } => {
+            let class = match (address, &target.host) {
+                (Address::Public, _) => "public",
+                (Address::Unknown, HostPattern::Exact(_)) => "unknown",
+                // Whoever names an address has nothing to look up, and has to list it.
+                (Address::Private | Address::Unknown, _) => "private",
+            };
+            host(target, class)
         }
         Request::Commit {
             path,

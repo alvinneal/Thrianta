@@ -157,8 +157,18 @@ impl Exec {
 #[serde(default, deny_unknown_fields)]
 pub struct Net {
     pub allow_hosts: Vec<HostRule>,
+    pub unlisted: Unlisted,
     /// Hosts allowed to resolve to a private address (PRX-04).
     pub allow_private: Vec<HostRule>,
+}
+
+/// What happens with a host that is not in `allow_hosts` (PRX-03).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Unlisted {
+    #[default]
+    Ask,
+    Deny,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -224,11 +234,23 @@ pub enum HoneytokenAction {
     Alert,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Options {
     pub nested_userns: bool,
     pub honeytoken_action: HoneytokenAction,
+    /// How long the agent waits for an answer. After that, it is a no (DMN-13).
+    pub ask_timeout_s: u32,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            nested_userns: false,
+            honeytoken_action: HoneytokenAction::default(),
+            ask_timeout_s: 120,
+        }
+    }
 }
 
 /// An absolute, normalized path as seen inside the sandbox. A trailing slash
@@ -685,6 +707,7 @@ impl TaskGrant {
             ("limits.wall_clock_min", l.wall_clock_min, 1, 7 * 24 * 60),
             ("limits.tmp_mb", l.tmp_mb, 1, 1 << 20),
             ("limits.upper_mb", l.upper_mb, 1, MAX_UPPER_MB),
+            ("options.ask_timeout_s", self.options.ask_timeout_s, 1, 3600),
         ] {
             if !(min..=max).contains(&value) {
                 return bad(field, "out of range");
@@ -758,6 +781,10 @@ mod tests {
         assert!(g.fs.write.is_empty() && g.fs.ask.is_empty() && g.net.allow_hosts.is_empty());
         assert!(g.env.pass.is_empty() && !g.options.nested_userns && !g.exec.allow_workspace);
         assert_eq!(g.options.honeytoken_action, HoneytokenAction::Freeze);
+        assert_eq!(
+            (g.net.unlisted, g.options.ask_timeout_s),
+            (Unlisted::Ask, 120)
+        );
         // A section that is present but empty means the same.
         assert_eq!(
             parse("[fs]\n[exec]\n[net]\n[limits]\n[options]\n").unwrap(),
