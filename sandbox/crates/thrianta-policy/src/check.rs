@@ -61,7 +61,16 @@ pub fn proxy(net: &Net, target: &HostRule, public: bool) -> Verdict {
 pub fn agree(engine: &Engine, policy: &Policy, grant: &TaskGrant) -> Result<(), PolicyError> {
     let kernel = |r: &Request<'_>| policy.kernel.decide(r);
     let fs = &grant.fs;
-    let lists = [&fs.read, &fs.write, &fs.ask, &fs.read_only, &fs.deny];
+    let added = &grant.added;
+    let lists = [
+        &fs.read,
+        &fs.write,
+        &fs.ask,
+        &fs.read_only,
+        &fs.deny,
+        &added.ask,
+        &added.deny,
+    ];
     let mut files: BTreeSet<String> = FIXED.map(String::from).into();
     files.extend(lists.into_iter().flatten().flat_map(around));
     let programs: BTreeSet<String> = grant.exec.allow.iter().flat_map(around).collect();
@@ -147,6 +156,7 @@ fn compare(
             request: request.to_string(),
             kernel,
             cedar: cedar.verdict,
+            rule: cedar.rule.clone(),
         }),
         _ => Ok(()),
     }

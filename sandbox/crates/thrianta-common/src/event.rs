@@ -207,7 +207,7 @@ classes! {
     NetEgress = "net.egress", SysMount = "sys.mount", SysBpf = "sys.bpf",
     SysModule = "sys.module", SandboxCreated = "sandbox.created", SandboxFrozen = "sandbox.frozen",
     SandboxThawed = "sandbox.thawed", SandboxKilled = "sandbox.killed", AskRaised = "ask.raised",
-    AskResolved = "ask.resolved", CommitApplied = "commit.applied",
+    AskResolved = "ask.resolved", PolicyChanged = "policy.changed", CommitApplied = "commit.applied",
     CommitRejected = "commit.rejected", CommitDiscarded = "commit.discarded",
     HoneytokenAccess = "honeytoken.access", AuditGap = "audit.gap",
     AgentToolCallStart = "agent.tool_call_start", AgentToolCallEnd = "agent.tool_call_end",
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn evt04_class_names_match_serialization() {
-        assert_eq!(EventClass::ALL.len(), 34);
+        assert_eq!(EventClass::ALL.len(), 35);
         for c in EventClass::ALL {
             assert_eq!(serde_json::to_value(c).unwrap(), c.name());
         }

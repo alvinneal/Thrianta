@@ -1,6 +1,6 @@
 //! The registry of live sandboxes and its copy on disk (DMN-03).
 
-use crate::{cgroup::Cgroup, disk::Disk, log::lock, place, proxy::Link};
+use crate::{cgroup::Cgroup, disk::Disk, log::lock, place, proxy::Link, rules::Rules};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -14,15 +14,23 @@ use std::{
     },
 };
 use thrianta_common::{
+    escape::escape_str,
     id::{SandboxId, TaskId},
     ipc::Paused,
 };
+use thrianta_policy::Engine;
 use thrianta_sys::pidfd::PidFd;
 
 /// The kernel map has room for this many.
 pub const MAX_SANDBOXES: usize = 256;
+/// What the names of the two files of a sandbox end with.
+const STATE: &str = "json";
+const RULES: &str = "rules";
 /// So that one user cannot use up the room of all others.
 const MAX_PER_USER: usize = 32;
+
+/// Version of [`Meta`]. Since 2, the rules are kept in a file next to it.
+pub const META: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +67,8 @@ pub struct Sandbox {
     pub proxy: Mutex<Option<Arc<Link>>>,
     /// Its limit and state now. Those in `meta` are from the start.
     pub disk: Mutex<Disk>,
+    /// `None` before they are in force, after the end, and with `run --no-isolate`.
+    pub rules: Mutex<Option<Rules>>,
 }
 
 impl Sandbox {
@@ -133,6 +143,15 @@ impl Registry {
         })
     }
 
+    /// Keeps the rules for the next daemon.
+    pub fn save_rules(&self, id: SandboxId, rules: &[u8]) -> io::Result<()> {
+        let live = lock(&self.live);
+        if !live.contains_key(&id) {
+            return Err(io::Error::other("the sandbox has ended"));
+        }
+        self.write(&self.file(id, RULES), rules)
+    }
+
     /// The state file goes first, but the sandbox is gone either way.
     pub fn remove(&self, id: SandboxId) -> io::Result<()> {
         let r = self.forget(id);
@@ -165,48 +184,113 @@ impl Registry {
         v
     }
 
-    fn file(&self, id: SandboxId) -> PathBuf {
-        self.dir.join(format!("{id}.json"))
+    fn file(&self, id: SandboxId, end: &str) -> PathBuf {
+        self.dir.join(format!("{id}.{end}"))
     }
 
     fn save(&self, meta: &Meta) -> io::Result<()> {
-        let (path, tmp) = (self.file(meta.sandbox_id), self.dir.join("new.tmp"));
+        let file = self.file(meta.sandbox_id, STATE);
+        self.write(&file, &serde_json::to_vec(meta)?)
+    }
+
+    /// The caller holds the lock of `live`, as there is only one name for a new file.
+    fn write(&self, path: &Path, content: &[u8]) -> io::Result<()> {
+        let tmp = self.dir.join("new.tmp");
         let _ = fs::remove_file(&tmp);
         let mut f = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(&tmp)?;
-        f.write_all(&serde_json::to_vec(meta)?)?;
+        f.write_all(content)?;
         f.sync_all()?;
         fs::rename(&tmp, path)?;
         File::open(&self.dir)?.sync_all()
     }
 
     pub fn forget(&self, id: SandboxId) -> io::Result<()> {
-        match fs::remove_file(self.file(id)) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            r => r,
+        for end in [STATE, RULES] {
+            match fs::remove_file(self.file(id, end)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
         }
+        Ok(())
     }
 
-    /// State files from before a restart. An unreadable one is an error: the
-    /// daemon must not guess what is running.
-    pub fn saved(&self) -> io::Result<Vec<Meta>> {
+    /// What is known from before a restart. `alive` says whether anything still runs in a
+    /// sandbox. If so, state that cannot be read is an error: the daemon must not guess
+    /// which rules are to be in force. Nothing depends on that of the others.
+    pub fn saved(
+        &self,
+        engine: &Engine,
+        alive: impl Fn(SandboxId) -> bool,
+    ) -> io::Result<Vec<Saved>> {
         let mut out = Vec::new();
         for entry in fs::read_dir(&self.dir)? {
             let path = entry?.path();
-            if path.extension().is_none_or(|e| e != "json") {
-                continue;
+            let end = path.extension().and_then(|e| e.to_str());
+            let id = path.file_stem().and_then(|s| s.to_str()?.parse().ok());
+            match (end, id) {
+                (Some("tmp"), None) => {}
+                (Some(STATE), Some(id)) => match self.load(id, engine) {
+                    Ok(saved) => out.push(saved),
+                    Err(why) if alive(id) => {
+                        return Err(io::Error::other(format!(
+                            "{}: not a valid state file, and the sandbox is running: {}. Put the \
+                             version from before back, or end that sandbox first",
+                            path.display(),
+                            escape_str(&why)
+                        )));
+                    }
+                    Err(_) => {
+                        eprintln!(
+                            "thriantad: removing the unreadable state of sandbox {id}, which has ended"
+                        );
+                        self.forget(id)?;
+                    }
+                },
+                // Of a sandbox that was being removed.
+                (Some(RULES), Some(id)) if !self.file(id, STATE).exists() => self.forget(id)?,
+                (Some(RULES), Some(_)) => {}
+                _ => {
+                    let e = format!("{}: not a file of the daemon", path.display());
+                    return Err(io::Error::other(e));
+                }
             }
-            let bad = || io::Error::other(format!("{} is not a valid state file", path.display()));
-            let meta = load(&path).map_err(|_| bad())?;
-            if meta.v != 1 || self.file(meta.sandbox_id) != path {
-                return Err(bad());
-            }
-            out.push(meta);
         }
         Ok(out)
+    }
+
+    fn load(&self, id: SandboxId, engine: &Engine) -> Result<Saved, String> {
+        let read = |end| read(&self.file(id, end));
+        let meta = read(STATE).map_err(|e| e.to_string())?;
+        let meta: Meta = serde_json::from_slice(&meta).map_err(|e| e.to_string())?;
+        if meta.v != META || meta.sandbox_id != id {
+            return Err("unknown version".into());
+        }
+        let rules = match read(RULES) {
+            Ok(raw) => Some(Rules::read(&raw, engine)?),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.to_string()),
+        };
+        Ok(Saved { meta, rules })
+    }
+}
+
+/// What is known about a sandbox from before a restart.
+pub struct Saved {
+    pub meta: Meta,
+    /// `None` if they never came in force, and with `run --no-isolate`.
+    pub rules: Option<Rules>,
+}
+
+impl Saved {
+    /// Whether everything is there that a sandbox of its kind needs.
+    #[must_use]
+    pub fn complete(&self) -> bool {
+        let isolated = self.meta.upper_mb.is_some();
+        self.rules.is_some() == isolated
     }
 }
 
@@ -214,10 +298,12 @@ fn visible(s: &Sandbox, uid: u32) -> bool {
     uid == 0 || s.meta.uid == uid
 }
 
-fn load(path: &Path) -> io::Result<Meta> {
+/// At most what the daemon itself writes: a grant of 64 KB and lists of rules, as JSON.
+fn read(path: &Path) -> io::Result<Vec<u8>> {
+    const MAX: u64 = 1 << 20;
     let mut raw = Vec::new();
-    File::open(path)?.take(1 << 20).read_to_end(&mut raw)?;
-    Ok(serde_json::from_slice(&raw)?)
+    File::open(path)?.take(MAX).read_to_end(&mut raw)?;
+    Ok(raw)
 }
 
 /// The agent's first process, if it is still the same one (SEC-10).
@@ -233,7 +319,7 @@ mod tests {
 
     fn sandbox(n: u8, uid: u32) -> Arc<Sandbox> {
         let meta = Meta {
-            v: 1,
+            v: META,
             sandbox_id: SandboxId::from_random_bytes([n; 16]),
             task_id: TaskId::from_random_bytes([n; 16]),
             uid,
@@ -256,6 +342,7 @@ mod tests {
             ending: false.into(),
             proxy: Mutex::default(),
             disk: Mutex::new(Disk::new(Some(5))),
+            rules: Mutex::default(),
         })
     }
 
@@ -273,21 +360,38 @@ mod tests {
         assert_eq!(r.visible_to(65534).len(), 0);
 
         // DMN-03: what a restarted daemon reads back.
-        let mut saved = Registry::new(dir.clone()).saved().unwrap();
-        saved.sort_by_key(|m| m.uid);
-        assert_eq!(saved, [a.meta.clone(), b.meta.clone()]);
+        let engine = Engine::new().unwrap();
+        let saved = |alive: bool| Registry::new(dir.clone()).saved(&engine, |_| alive);
+        let metas = || {
+            let mut all: Vec<_> = saved(true).unwrap().into_iter().map(|s| s.meta).collect();
+            all.sort_by_key(|m| m.uid);
+            all
+        };
+        assert!(metas() == [a.meta.clone(), b.meta.clone()]);
+        // Its rules never came in force, so it is not to be trusted.
+        assert!(saved(true).unwrap().iter().all(|s| !s.complete()));
         // DMN-18: a new limit survives a restart.
         let mut disk = Disk::new(Some(7));
         disk.paused = Some(Paused::Limit);
         r.update(&a, &disk).unwrap();
-        let saved = Registry::new(dir.clone()).saved().unwrap();
-        let of_a = saved.iter().find(|m| m.uid == 1000).unwrap();
-        assert_eq!((of_a.upper_mb, of_a.paused), (Some(7), disk.paused));
+        assert_eq!(
+            (metas()[0].upper_mb, metas()[0].paused),
+            (Some(7), disk.paused)
+        );
+        // Unreadable rules: an error only if they are needed.
+        r.save_rules(a.meta.sandbox_id, b"{").unwrap();
+        assert!(saved(true).is_err());
+        assert_eq!(saved(false).unwrap().len(), 1);
+        assert_eq!(metas(), std::slice::from_ref(&b.meta));
         r.remove(a.meta.sandbox_id).unwrap();
         r.update(&a, &disk).unwrap();
-        assert_eq!(r.saved().unwrap().len(), 1);
+        assert!(r.save_rules(a.meta.sandbox_id, b"{").is_err());
+        assert_eq!(metas().len(), 1);
+        fs::write(r.file(a.meta.sandbox_id, RULES), "{").unwrap();
+        assert_eq!(metas().len(), 1);
+        assert!(!r.file(a.meta.sandbox_id, RULES).exists());
         fs::write(dir.join("x.json"), "{}").unwrap();
-        assert!(r.saved().is_err());
+        assert!(saved(false).is_err());
 
         // SEC-19: one user cannot take every slot.
         for n in 10..=40 {

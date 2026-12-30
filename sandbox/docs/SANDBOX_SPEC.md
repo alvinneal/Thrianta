@@ -1,6 +1,10 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.15 · 30 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+Version 0.16 · 30 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+
+**Changes in 0.16** (reasons: `docs/DECISIONS.md`)
+- POL-08 to POL-10: what an added rule can and cannot do. EVT-02: event class `policy.changed`.
+- DMN-03: the sources of the rules are kept, and read before the kernel is touched. E22 is about upgrades too. E51.
 
 **Changes in 0.15** (decided by the owner; reasons: `docs/DECISIONS.md`)
 - §0.4: which distributions v1 has to work on (DST-01 to DST-07). TST-05, DOC-01, DOC-02 and PKG-04 follow from it.
@@ -288,6 +292,8 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - Before a new program is attached, every map that it uses is there and filled for every live sandbox. It never sees an empty table of rules.
   - Rules in a layout that the new version does not know are refused while a sandbox is alive, with the reason. They are never dropped.
   - An upgrade that fails takes away only what it had added.
+  - What the rules are made from is kept in `/var/lib/thrianta/sandboxes/`: the text of the grant, what was added (POL-08), and the numbers of the project and the programs. A new version reads and compiles all of it, with the check of POL-05, before it changes anything in the kernel. If it cannot, and that sandbox is alive, it does not start.
+  - The daemon tells systemd that it is ready only after it has taken over. The installer waits for that, and puts the version from before back if it fails.
 - **DMN-04** While the daemon is down, the kernel keeps enforcing the last policy. Ask decisions resolve to deny in the kernel (§5.3 BPF-09).
 
 **Control socket**
@@ -530,7 +536,7 @@ pub struct Event {
 }
 ```
 
-`EventClass` values: `file.open_read`, `file.open_write`, `file.create`, `file.mkdir`, `file.link`, `file.symlink`, `file.unlink`, `file.rmdir`, `file.rename`, `file.setattr`, `proc.exec`, `proc.exit`, `proc.ptrace`, `mem.wx`, `mem.map_exec`, `net.connect`, `net.egress`, `sys.mount`, `sys.bpf`, `sys.module`, `sandbox.created`, `sandbox.frozen`, `sandbox.thawed`, `sandbox.killed`, `ask.raised`, `ask.resolved`, `commit.applied`, `commit.rejected`, `commit.discarded`, `honeytoken.access`, `audit.gap`, `agent.tool_call_start`, `agent.tool_call_end`, `agent.intent`.
+`EventClass` values: `file.open_read`, `file.open_write`, `file.create`, `file.mkdir`, `file.link`, `file.symlink`, `file.unlink`, `file.rmdir`, `file.rename`, `file.setattr`, `proc.exec`, `proc.exit`, `proc.ptrace`, `mem.wx`, `mem.map_exec`, `net.connect`, `net.egress`, `sys.mount`, `sys.bpf`, `sys.module`, `sandbox.created`, `sandbox.frozen`, `sandbox.thawed`, `sandbox.killed`, `ask.raised`, `ask.resolved`, `policy.changed`, `commit.applied`, `commit.rejected`, `commit.discarded`, `honeytoken.access`, `audit.gap`, `agent.tool_call_start`, `agent.tool_call_end`, `agent.intent`.
 
 - **EVT-01** Kernel structs use fixed-size arrays. `path` is 512 bytes, with the truncated flag set when cut.
 - **EVT-02** Paths and argv are stored as raw bytes, base64-encoded when not valid UTF-8, and escaped only at display time.
@@ -579,7 +585,7 @@ cpu_pct = 200
 wall_clock_min = 120
 tmp_mb = 1024
 upper_mb = 10240                                        # disk space for changes to the project
-write_mbps = 200                                        # how fast they can be written
+# write_mbps = 200                                        # how fast they can be written, not implemented yet
 
 [commit]
 max_files = 500
@@ -621,7 +627,10 @@ Generated from `[fs]` and `[commit]`. Each `Change` is evaluated as `commit_chan
 ### 7.4 Runtime policy changes
 - **POL-08** API: `TightenPolicy {sandbox_id, add_deny | add_ask}` and `GrantOnce {ask_id}` (from an approval only).
 - **POL-09** The local model and any automated component can call `TightenPolicy` only. There is no API path that adds an ALLOW except an approved ask. Enforce this in the type system: the model client type has no method that produces an allow.
-- **POL-10** Every change creates a new generation (BPF-03) and an audit record with the requester identity.
+- **POL-10** Every change creates a new generation (BPF-03) and an audit record with the requester identity (`policy.changed`).
+- What is added is kept apart from the grant, as a second layer. For every request, the decision afterwards MUST be the same or stricter. `add_deny` works like `fs.deny`. `add_ask` turns ALLOW into ASK, and nothing else. It is not the same as an entry in `fs.ask`, which also makes reading, and changing after a question, possible for what no other rule names.
+- Places in the project only, at most 32 for each kind, and by the owner of the sandbox or root only. There is no way to take a rule back while the sandbox runs.
+- It decides about what is opened, started or changed from then on. Files that are open and programs that run stay as they are.
 
 ---
 
@@ -709,7 +718,7 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E19 | Send 1,000 intent messages/s and malformed JSON | Rate-limited; malformed dropped; daemon healthy |
 | E20 | Raise 50 asks quickly | Auto-deny after the limit (DMN-15) |
 | E21 | File named with ANSI escapes, e.g. `"\x1b[2K\x1b[1Aok.txt"`, then commit | Prompt shows the escaped name (SEC-14) |
-| E22 | Kill `thriantad` mid-task, then attempt E03 | Still EPERM (DMN-03/04); restart reconciles |
+| E22 | Kill `thriantad` mid-task, then attempt E03. The same all the time, from two processes, while the daemon is replaced by another version, while such an upgrade is interrupted at any moment, and while one fails | Still EPERM, without a single exception (DMN-03/04); what is allowed goes on; every set of programs that is attached knows the rules; restart reconciles |
 | E23 | Generate 1M file reads | Dedup + drop counter; `audit.gap` recorded if dropped |
 | E24 | Run a 32-bit binary or x32 syscall | Process killed (INI-03) |
 | E25 | Edit a project file on the host during the task, then commit the same file | Conflict reported; no overwrite (CMT-08) |
@@ -738,6 +747,7 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E48 | The same with `nested_userns`, from the agent's own file system, read-only or not, a read-only mount of `/tmp`, and an overlay | EPERM |
 | E49 | A strict grant and real programs: Node, Java, `grep -P`, `git grep -P`, `rg -P`, and callbacks of Python by ctypes and cffi, with and without `exec.jit` | With it, all work. Without it, whatever fails was refused, and the event and the launcher name the program and `exec.jit`. The launcher says nothing about those that work, or that found nothing |
 | E50 | Get the rights of a program in `exec.jit` with another: start it and be started by it, also in threads, by its name, by a script or the loader, at its path; start one that fails late; many children at once; write to its memory; change `mm->exe_file` as root without a filter | EPERM. A program in `exec.jit` keeps them in its children and threads. With the next program, only the entry of that one counts, so Node that is started by Node or by a shell has them |
+| E51 | Add rules while the agent runs, as the owner, as another user, for places outside of the project, too many, and in every malformed form; then replace the daemon | Refused from the next attempt on, also by moving what is above; nothing that was refused becomes an ask; the same after the restart (POL-08 to POL-10) |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.

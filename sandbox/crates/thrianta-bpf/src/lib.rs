@@ -1,6 +1,6 @@
 //! BPF programs and their loader.
 //!
-//! `observe` holds the phase 1 programs, which report and never decide.
+//! `observe` holds the programs that watch sandboxes and decide what they may do.
 //! `probe` tests what a kernel supports, `unload` is the developer kill switch
 //! (DOC-05). Nothing is loaded unless a root user starts it.
 
@@ -25,6 +25,10 @@ pub enum BpfError {
     Step(&'static str, String, libbpf_rs::Error),
     #[error("{0}: {1}")]
     Io(&'static str, std::io::Error),
+    #[error(
+        "sandboxes are running with rules that this version cannot read ({0}). Put the version from before back, end the sandboxes, and then change to this one"
+    )]
+    Layout(String),
     #[error("{0}")]
     Other(&'static str),
 }

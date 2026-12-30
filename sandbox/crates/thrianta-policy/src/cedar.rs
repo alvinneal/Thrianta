@@ -150,6 +150,10 @@ fn above(rules: &[SandboxPath]) -> BTreeSet<String> {
         .collect()
 }
 
+fn denied(grant: &TaskGrant) -> Vec<SandboxPath> {
+    [&grant.fs.deny[..], &grant.added.deny].concat()
+}
+
 fn task(grant: &TaskGrant) -> Result<Entity> {
     let listed = |rules: &[SandboxPath]| -> Vec<String> {
         rules
@@ -169,7 +173,8 @@ fn task(grant: &TaskGrant) -> Result<Entity> {
         ("write", place(&listed(&grant.fs.write))?),
         ("ask", guarded(&grant.fs.ask)?),
         ("read_only", guarded(&grant.fs.read_only)?),
-        ("deny", guarded(&grant.fs.deny)?),
+        ("deny", guarded(&denied(grant))?),
+        ("added_ask", guarded(&grant.added.ask)?),
         ("hosts", host(&grant.net.allow_hosts)?),
         ("private_hosts", host(&grant.net.allow_private)?),
         ("any_program", flag(exec.mode == ExecMode::Observe)),
@@ -225,8 +230,8 @@ impl Engine {
             kernel: KernelRules::of(grant)?,
             extra_sensitive: grant.commit.extra_sensitive.clone(),
             read_only_binds: read_only_binds(fs),
-            above_ask: above(&fs.ask),
-            above_refusal: above(&[&fs.read_only[..], &fs.deny].concat()),
+            above_ask: above(&[&fs.ask[..], &grant.added.ask].concat()),
+            above_refusal: above(&[&fs.read_only[..], &denied(grant)].concat()),
             entities: entities().map_err(|e| PolicyError::Grant(e.to_string()))?,
         };
         check::agree(self, &policy, grant)?;

@@ -1,17 +1,16 @@
-//! DMN-09: from a request to a process under observation, and DMN-19: to rules
-//! that are in force.
+//! DMN-09: from a request to a process under observation.
 
 use crate::{
     Shared,
     disk::Disk,
     log::now,
     place::{self, Proc, Refusal},
-    sandboxes::{Meta, Sandbox},
+    rules::Rules,
+    sandboxes::{META, Meta, Sandbox},
 };
 use std::{
-    collections::BTreeMap,
     io,
-    os::fd::{AsFd, OwnedFd},
+    os::fd::OwnedFd,
     sync::{Arc, Mutex, atomic::Ordering},
 };
 use thrianta_bpf::BpfError;
@@ -19,10 +18,9 @@ use thrianta_common::{
     event::{EventClass, Severity},
     grant::{GrantError, Net, TaskGrant},
     id::{SandboxId, TaskId},
-    rules::ProgramRules,
 };
-use thrianta_policy::{KernelRules, PolicyError};
-use thrianta_sys::{fs_magic_of, fsmagic, pidfd::PidFd};
+use thrianta_policy::PolicyError;
+use thrianta_sys::pidfd::PidFd;
 
 /// Details are for the daemon's log only (IPC-05).
 #[derive(Debug, thiserror::Error)]
@@ -62,75 +60,6 @@ pub struct Created {
     pub rules: Option<Rules>,
 }
 
-/// The rules of a grant, before they are in force.
-pub struct Rules {
-    kernel: KernelRules,
-    /// The programs of `exec.allow`: device and inode number, and whether it is in
-    /// `exec.jit`.
-    programs: BTreeMap<(u32, u64), bool>,
-}
-
-impl Rules {
-    /// BPF-19: one of the programs that the grant lists, or `thrianta-init`. The
-    /// launcher looked them up, as only it sees the sandbox. It belongs to the
-    /// user, who also wrote the grant.
-    pub fn add_program(
-        &mut self,
-        shared: &Shared,
-        file: impl AsFd,
-        jit: bool,
-    ) -> Result<(), CreateError> {
-        let listed = self.kernel.programs.as_ref().ok_or(CreateError::Program)?;
-        let stat = rustix::fs::fstat(&file).map_err(io::Error::from)?;
-        let kind = rustix::fs::FileType::from_raw_mode(stat.st_mode);
-        if kind != rustix::fs::FileType::RegularFile
-            || self.programs.len() > listed.allow.len()
-            || (jit && listed.jit.is_empty())
-        {
-            return Err(CreateError::Program);
-        }
-        // Two names can lead to one file.
-        let known = self.programs.entry(shared.observer.identify(file)?);
-        *known.or_default() |= jit;
-        Ok(())
-    }
-}
-
-/// DMN-19: puts the rules in force.
-pub fn enforce(
-    shared: &Shared,
-    sandbox: &Sandbox,
-    rules: Rules,
-    project: impl AsFd,
-) -> Result<(), CreateError> {
-    let stat = rustix::fs::fstat(&project).map_err(io::Error::from)?;
-    let kind = rustix::fs::FileType::from_raw_mode(stat.st_mode);
-    if kind != rustix::fs::FileType::Directory
-        || fs_magic_of(project).map_err(io::Error::from)? != fsmagic::OVERLAY
-    {
-        return Err(CreateError::Project);
-    }
-    let device = kernel_device(stat.st_dev).ok_or(CreateError::Project)?;
-    let programs = match rules.kernel.programs {
-        None => ProgramRules::Any,
-        Some(p) => ProgramRules::Only {
-            files: rules.programs,
-            writable: p.writable,
-        },
-    };
-    shared
-        .observer
-        .enforce(sandbox.cgroup.id, device, &rules.kernel.files, &programs)
-        .map_err(Into::into)
-}
-
-/// `st_dev` in the form that the kernel uses inside, with 20 bits for the minor
-/// number. An overlay has no real device, and only the minor.
-fn kernel_device(st_dev: u64) -> Option<u32> {
-    let (major, minor) = (rustix::fs::major(st_dev), rustix::fs::minor(st_dev));
-    (major == 0 && minor != 0 && minor < 1 << 20).then_some(minor)
-}
-
 fn random() -> Result<[u8; 16], CreateError> {
     let mut b = [0; 16];
     getrandom::fill(&mut b).map_err(|_| CreateError::Random)?;
@@ -141,14 +70,14 @@ pub fn create(
     shared: &Shared,
     peer_pid: u32,
     peer_uid: u32,
-    grant: &str,
+    text: &str,
     isolated: bool,
     pidfd: Option<OwnedFd>,
 ) -> Result<Created, CreateError> {
     if peer_uid == 0 {
         return Err(CreateError::Root);
     }
-    let grant = TaskGrant::parse(grant.as_bytes())?;
+    let grant = TaskGrant::parse(text.as_bytes())?;
     let stub = PidFd::from_received(pidfd.ok_or(CreateError::NoPidfd)?)
         .map_err(|_| CreateError::NoPidfd)?;
     // Before anything is created. Repeated right before the move.
@@ -173,7 +102,7 @@ pub fn create(
         undo_cgroup(e)
     };
     let meta = Meta {
-        v: 1,
+        v: META,
         sandbox_id,
         task_id: TaskId::from_random_bytes(random().map_err(undo_observe)?),
         uid: peer_uid,
@@ -196,6 +125,7 @@ pub fn create(
         ending: false.into(),
         proxy: Mutex::default(),
         disk: Mutex::new(disk),
+        rules: Mutex::default(),
     });
     match shared.sandboxes.insert(sandbox.clone()) {
         Ok(true) => {}
@@ -230,11 +160,8 @@ pub fn create(
     placed?;
     Ok(Created {
         sandbox,
-        net: Some(grant.net),
-        rules: isolated.then_some(Rules {
-            kernel: policy.kernel,
-            programs: BTreeMap::new(),
-        }),
+        net: Some(grant.net.clone()),
+        rules: isolated.then(|| Rules::new(text, grant, policy)),
     })
 }
 
@@ -243,19 +170,4 @@ fn place_agent(s: &Sandbox, peer_pid: u32, peer_uid: u32) -> Result<(), Refusal>
     let pid = place::check(stub, &Proc, peer_pid, peer_uid)?;
     s.cgroup.add(pid)?;
     place::check_moved(stub, &Proc, pid, &s.cgroup.name)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dmn19_device_numbers_as_the_kernel_has_them() {
-        // Three hundred, as `stat` gives it: the lower 8 bits, and the rest above.
-        assert_eq!(kernel_device(rustix::fs::makedev(0, 300)), Some(300));
-        assert_eq!(kernel_device(rustix::fs::makedev(0, 77)), Some(77));
-        for other in [(8, 1), (0, 0), (0, 1 << 20)] {
-            assert_eq!(kernel_device(rustix::fs::makedev(other.0, other.1)), None);
-        }
-    }
 }

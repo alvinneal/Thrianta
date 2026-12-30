@@ -1562,3 +1562,44 @@ Seven systems, for everything from now on and for what is already built. The lis
   in what the later steps build on. `decided-alone`
 - The time of a CI run with all of them is reported. Above about 45 minutes, a split is proposed.
 - The IBAC engine follows the same list, with its packages and the user `thrianta-judge`.
+
+## 2026-12-30 Phase 3, step 4: a new version takes over from the old one (BPF-03, DMN-03, E22)
+- **The maps outlive the programs.** Everything that has to stay while the programs are replaced is in one file,
+  `bpf/state.h`. The new programs are loaded with the maps of the old ones, so they know every rule before
+  the first of them is attached. Nothing is copied, and no table is ever empty. They are attached beside the old
+  ones, proven to run (DOC-02), and only then the old ones go. The strictest answer of both counts meanwhile.
+- **The layout has a number** (`LAYOUT`), and a test holds the checksum of the file, so that it cannot change unnoticed.
+  The loader also compares type, sizes and flags of every map. With a difference and a live sandbox, the
+  daemon does not start, names the map, and leaves everything as it was. Without a live sandbox it starts fresh.
+- **What is kept is the source of the rules, not the rules:** the grant and what was added. Another version may
+  need other rules for the same grant. It compiles them itself, with the check of POL-05, before it changes
+  anything in the kernel. `decided-alone`
+- **An unreadable state file stops the start only if that sandbox is alive.** One of a sandbox that has ended is removed,
+  with a line in the log. `decided-alone`
+- **Recorded twice:** while both sets are attached, both report. The log says so. Losing records would be worse.
+- **The installer keeps the program and units from before** until the new daemon says that it is ready
+  (`Type=notify`), and puts them back if it does not. An installation that was interrupted is no exception: what was
+  kept then is what counts, not the files that were never tried. `decided-alone`
+- **How it was tested:** two processes try ten refused actions all the time, on 6.1, 7.0 and 7.3, during eight upgrades,
+  24 that were interrupted at some moment, and three that failed. Not one got through. The other versions are
+  this program with a change in its kernel programs, so CI needs no second build.
+- **The test was tested.** With a version that detaches first, it fails at once. With one that attaches programs with empty
+  tables and fills them later, trying did **not** find the gap: the kernel detaches the old programs a little
+  later, and by then the tables were full. So there is a second check, which does not depend on
+  timing. After every interruption, each set with an attached program has to know the rules. That one finds it.
+- **A mistake that this found:** Cedar refuses to decide when less than 100 KB of stack are left. For the first
+  thread of a process, musl names only the part in use so far. So the daemon could not compile a
+  grant at its start. It failed closed. Policies are now read in a thread with a stack of known size.
+
+## 2026-12-30 Rules that are added while a sandbox runs (POL-08 to POL-10, E51) `decided-alone`
+- **A layer of its own.** `fs.ask` in a grant also makes something possible: what only `fs.ask` names can be read, and
+  changed after a question. So adding to that list could turn a refusal into an ask. What is added has its
+  own mark in the kernel and its own rule in Cedar, `fs.ask (added)`, which counts only where the grant allows a
+  change. The IBAC engine's side found the same (its request IR-1).
+- **Tested as a property,** with random grants and up to three additions: no answer becomes less strict, and both forms agree.
+- **Kept before it is in force.** A daemon that is ended in between puts it in force at its next start. The other order could
+  lose a rule that somebody was told is in force.
+- **Files that are open stay open,** and programs that run go on. To close them would need a look into every process, and
+  still leave what was read. The command says so. Whoever wants more can end the sandbox.
+- **For a client that is no person** there is a type of its own, `Tightener`, whose only method is this. `thrianta-run` has it.
+- 32 additions for each kind, as for each list in a grant (BPF-18). More are refused, never dropped.

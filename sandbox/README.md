@@ -32,6 +32,7 @@ of the group `thrianta`.
     thrianta-sandbox ls
     thrianta-sandbox events ID           # JSON lines, live
     thrianta-sandbox kill ID
+    thrianta-sandbox tighten ID --deny /workspace/secret     # or --ask: stricter from now on
     thrianta-sandbox resume ID           # after a pause because of disk space
     thrianta-sandbox diff                # sandboxes that left changes
     thrianta-sandbox diff ID             # what the agent changed
@@ -260,6 +261,11 @@ It must belong to root, with mode 0755 and without setuid or file capabilities,
 because the daemon runs it as root. `packaging/install.sh` does that, and
 `doctor` warns when it is not so.
 
+A new version is installed the same way, also while agents run. The kernel goes on with
+the rules it has until the new version has taken over, so there is no moment without
+them. If the new version does not start, the installer puts the one from before back. A
+version that cannot read the rules of a running sandbox does not take over, and says so.
+
 ## Layout
 
 | Path | Content | State |
@@ -267,7 +273,7 @@ because the daemon runs it as root. `packaging/install.sh` does that, and
 | `crates/thrianta-common` | events, TaskGrant, IPC messages, display escaping | in use |
 | `crates/thrianta-sys` | system calls; the only crate that may use `unsafe` | grows per phase |
 | `crates/thrianta-bpf` | BPF programs and loader | decide about files, programs, connections and mounts, and record |
-| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `diff`, `discard` |
+| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `tighten`, `resume`, `diff`, `discard` |
 | `crates/thriantad` | the privileged daemon | puts the rules in force, records |
 | `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal, project copy |
 | `crates/thrianta-audit` | hash-chained log | unsigned (signatures: phase 5) |

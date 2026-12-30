@@ -19,8 +19,8 @@ use thrianta_run::Client;
 use thrianta_sys::{pidfd::PidFd, stub::fork_stub};
 
 pub const SELF: &str = "/run/t/vm-tests";
-const AUDIT: &str = "/var/lib/thrianta/audit";
-const STATE: &str = "/var/lib/thrianta/sandboxes";
+pub const AUDIT: &str = "/var/lib/thrianta/audit";
+pub const STATE: &str = "/var/lib/thrianta/sandboxes";
 const SOCKET: &str = "/run/thrianta/thriantad.sock";
 const SLICE: &str = "/sys/fs/cgroup/thrianta.slice";
 const LOG: &str = "/run/t/daemon.log";
@@ -49,9 +49,10 @@ pub const TESTS: &[(&str, fn())] = &[
     ("e34_no_secret_in_the_log", no_secret_in_the_log),
 ];
 
+#[derive(Debug)]
 pub struct Daemon(Child);
 
-fn spawn_daemon() -> Child {
+fn spawn_daemon(program: &str) -> Child {
     fs::create_dir_all(SLICE).unwrap(); // as the unit's ExecStartPre does
     let log = fs::File::options()
         .create(true)
@@ -64,7 +65,7 @@ fn spawn_daemon() -> Child {
             "--bounding-set=-all,+bpf,+perfmon,+net_admin",
             "--no-new-privs",
             "--",
-            CLI,
+            program,
             "daemon",
         ])
         .env_clear()
@@ -90,18 +91,35 @@ impl Drop for Daemon {
 
 impl Daemon {
     pub fn start() -> Self {
-        let mut child = spawn_daemon();
+        Self::start_build(CLI).unwrap_or_else(|e| panic!("{e}"))
+    }
+    /// Another build of the daemon. The error is what it wrote to its log.
+    pub fn start_build(program: &str) -> Result<Self, String> {
+        let before = fs::read_to_string(LOG).unwrap_or_default().len();
+        let mut child = spawn_daemon(program);
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut line)
             .unwrap();
-        assert_eq!(
-            line,
-            "thriantad: ready\n",
-            "{}",
-            fs::read_to_string(LOG).unwrap()
-        );
-        Self(child)
+        if line == "thriantad: ready\n" {
+            return Ok(Self(child));
+        }
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+        Err(fs::read_to_string(LOG).unwrap().split_off(before))
+    }
+    /// Starts it, and ends it at some moment, ready or not.
+    pub fn kill_after(program: &str, time: Duration) {
+        let start = Instant::now();
+        Self::kill_when(program, || start.elapsed() >= time);
+    }
+    pub fn kill_when(program: &str, now: impl Fn() -> bool) {
+        let mut child = spawn_daemon(program);
+        // No sleep: that would miss a moment that is short.
+        while !now() && child.try_wait().unwrap().is_none() {
+            std::hint::spin_loop();
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
     pub fn signal(&self, name: &str) {
         crate::run("kill", &[name, &self.0.id().to_string()]);
@@ -186,6 +204,13 @@ fn assert_killed(agent: &mut Child) {
     assert_eq!(agent.wait().unwrap().code(), Some(137));
 }
 
+/// Of a line in the log.
+pub fn event(line: &str) -> Event {
+    let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+    serde_json::from_value(v["event"].take()).unwrap()
+}
+
+/// All of it. What still happens at the same time can end in half a line.
 pub fn audit() -> Vec<Event> {
     let mut files: Vec<_> = fs::read_dir(AUDIT)
         .unwrap()
@@ -196,12 +221,7 @@ pub fn audit() -> Vec<Event> {
         .iter()
         .map(|f| fs::read_to_string(f).unwrap())
         .collect();
-    text.lines()
-        .map(|l| {
-            let mut v: serde_json::Value = serde_json::from_str(l).unwrap();
-            serde_json::from_value(v["event"].take()).unwrap()
-        })
-        .collect()
+    text.lines().map(event).collect()
 }
 
 /// After a failed test, what may explain it. Some failures come once in hundreds of
@@ -737,12 +757,20 @@ fn malformed_input() {
         assert!(send(&frame(bad)).contains("invalid request"));
     }
     assert!(send(&frame(br#"{"v":1,"id":1,"type":"Health"}"#)).contains("Healthy"));
-    // Not implemented yet, so it must not claim success.
-    let tighten = format!(
-        r#"{{"v":1,"id":1,"type":"TightenPolicy","sandbox_id":"{}","change":{{"add_deny":"/a"}}}}"#,
-        "0".repeat(32)
-    );
-    assert!(send(&frame(tighten.as_bytes())).contains("denied"));
+    // POL-09: there is no way to say it.
+    for (change, answer) in [
+        (r#"{"add_deny":"/a"}"#, "not found"),
+        (r#"{"add_allow":"/a"}"#, "invalid request"),
+        (r#"{"add_ask":"/a","add_allow":"/a"}"#, "invalid request"),
+        (r#"{"add_ask":"/a/../b"}"#, "invalid request"),
+    ] {
+        let id = "0".repeat(32);
+        let request = format!(
+            r#"{{"v":1,"id":1,"type":"TightenPolicy","sandbox_id":"{id}","change":{change}}}"#
+        );
+        let got = send(&frame(request.as_bytes()));
+        assert!(got.contains(answer), "{change}: {got}");
+    }
     // SEC-19: root is limited too, and slots are given back.
     let held: Vec<_> = (0..100)
         .map(|_| UnixStream::connect(SOCKET).unwrap())
@@ -772,7 +800,7 @@ fn e22_daemon_restart() {
         .unwrap();
     wait_for(|| sandboxes().len() == 2);
     // A second daemon must not touch the first one's state.
-    assert!(!spawn_daemon().wait().unwrap().success());
+    assert!(!spawn_daemon(CLI).wait().unwrap().success());
     d.crash();
     let ticks = || {
         audit()
@@ -955,7 +983,7 @@ fn unload_is_noticed() {
 }
 
 pub fn doc02_daemon_refuses_without_bpf_lsm() {
-    let mut c = spawn_daemon();
+    let mut c = spawn_daemon(CLI);
     assert!(!c.wait().unwrap().success());
     let log = fs::read_to_string(LOG).unwrap();
     assert!(log.contains("does not run BPF LSM programs"), "{log}");

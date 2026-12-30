@@ -3,11 +3,11 @@
 use crate::{
     Shared,
     cgroup::in_slice,
-    create::{self, CreateError, Created, create},
+    create::{CreateError, Created, create},
     disk,
     log::lock,
     place::{ByPid as _, Handle, Proc},
-    proxy,
+    proxy, rules,
     sandboxes::Sandbox,
 };
 use std::{
@@ -292,8 +292,8 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
             }
             Request::SetProject { sandbox_id } => {
                 match (completes(&mut created, sandbox_id, |c| c.rules.take()), fd) {
-                    (Some((sandbox, rules)), Some(fd)) => {
-                        match create::enforce(shared, &sandbox, rules, &fd) {
+                    (Some((sandbox, new)), Some(fd)) => {
+                        match rules::enforce(shared, &sandbox, new, &fd) {
                             Ok(()) => Response::Done {},
                             Err(e) => {
                                 eprintln!("thriantad: rules of sandbox {sandbox_id}: {e}");
@@ -305,6 +305,17 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
                     }
                     _ => Response::Error {
                         error: PeerError::InvalidRequest,
+                    },
+                }
+            }
+            Request::TightenPolicy { sandbox_id, change } => {
+                match shared.sandboxes.get(sandbox_id, peer.uid) {
+                    Some(s) => {
+                        let who = format!("uid {}, pid {pid}", peer.uid);
+                        rules::tighten(shared, &s, &change, &who)
+                    }
+                    None => Response::Error {
+                        error: PeerError::NotFound,
                     },
                 }
             }
@@ -374,12 +385,11 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
         },
         Request::ListAsks {} => Response::Asks { asks: vec![] },
         Request::ResolveAsk { .. } => error(PeerError::NotFound),
-        // Phase 3. Must not look as if it had been applied.
-        Request::TightenPolicy { .. } => error(PeerError::Denied),
         Request::CreateSandbox { .. }
         | Request::SetListener { .. }
         | Request::SetProgram { .. }
         | Request::SetProject { .. }
+        | Request::TightenPolicy { .. }
         | Request::Subscribe { .. } => error(PeerError::InvalidRequest),
     }
 }

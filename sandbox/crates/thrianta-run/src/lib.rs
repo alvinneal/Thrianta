@@ -17,7 +17,7 @@ mod state;
 mod tree;
 mod view;
 
-pub use client::{Client, SOCKET};
+pub use client::{Client, SOCKET, Tightener};
 pub use diff::{Change, What};
 pub use state::{Meta, Snapshot};
 

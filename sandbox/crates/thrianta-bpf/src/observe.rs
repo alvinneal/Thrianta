@@ -1,10 +1,18 @@
-//! Loads the programs, pins them, and finds them again after a
-//! daemon restart (DMN-03).
+//! Loads the programs, pins them, and finds them again after a daemon restart, also
+//! when that is another version of the daemon (DMN-03).
+//!
+//! Each build has a directory of its own below [`PIN_ROOT`]:
+//! - `observe-BUILD` is complete: every program in it is attached and was proven to run.
+//! - `load-BUILD` is one that is being made. Whatever is in it counts for nothing.
+//! - `old-BUILD` is one that is being removed.
+//!
+//! One name changes to the next in a single step. So a daemon that is ended at any
+//! moment leaves at least one complete set, for as long as a sandbox needs it.
 
 use crate::{BpfError, PIN_ROOT, unload};
 use libbpf_rs::{
-    Link, MapCore as _, MapFlags, MapHandle, MapType, ObjectBuilder, PrintLevel, Program,
-    RingBuffer, RingBufferBuilder,
+    Link, MapCore as _, MapFlags, MapHandle, MapType, ObjectBuilder, OpenMapMut, PrintLevel,
+    Program, RingBuffer, RingBufferBuilder,
     btf::{Btf, types::Func},
     libbpf_sys::bpf_map_create_opts,
     query::LinkTypeInfo,
@@ -33,6 +41,11 @@ const RULES: &str = "thr_rules";
 const PROJECTS: &str = "thr_projects";
 /// Attached to nothing. The daemon runs it itself.
 const IDENTIFY: &str = "thr_identify";
+/// The one map that is not shared with other builds (`state.h`).
+const RAN: &str = "thr_ran";
+const COMPLETE: &str = "observe-";
+const NEW: &str = "load-";
+const OLD: &str = "old-";
 /// Programs in `observe.bpf.c` that are attached on every kernel.
 const PROGRAMS: usize = 38;
 /// Programs for hooks that only newer kernels have, with the hook.
@@ -52,6 +65,8 @@ pub enum Start {
     Loaded,
     /// Programs from before the restart were still pinned and are kept.
     Reattached,
+    /// The programs of another build were replaced under running sandboxes.
+    Replaced,
 }
 
 pub struct Observer {
@@ -59,6 +74,7 @@ pub struct Observer {
     events: MapHandle,
     rules: MapHandle,
     projects: MapHandle,
+    ran: MapHandle,
     identify: OwnedFd,
     dir: PathBuf,
     slice_id: u64,
@@ -80,40 +96,106 @@ fn optional() -> Result<Vec<&'static str>, BpfError> {
 pub struct Counters {
     pub emitted: u64,
     pub dropped: u64,
-    /// An LSM program ran for this cgroup. Attaching alone proves nothing: it
-    /// also succeeds on kernels that never call BPF LSM programs (DOC-02).
-    pub lsm_ran: bool,
 }
 
 fn name_of(name: &std::ffi::OsStr) -> String {
     name.to_string_lossy().into_owned()
 }
 
+fn entries(root: &Path) -> Result<Vec<String>, BpfError> {
+    let failed = |e| BpfError::Io(PIN_ROOT, e);
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(root).map_err(failed)? {
+        names.push(name_of(&entry.map_err(failed)?.file_name()));
+    }
+    Ok(names)
+}
+
+fn rename(from: &Path, to: &Path) -> Result<(), BpfError> {
+    std::fs::rename(from, to).map_err(|e| BpfError::Io("rename pinned programs", e))
+}
+
+/// Removes a complete set. From the first step on, nobody takes it for one.
+fn retire(root: &Path, name: &str) -> Result<(), BpfError> {
+    let old = name.replacen(COMPLETE, OLD, 1);
+    rename(&root.join(name), &root.join(&old))?;
+    unload::remove(&old)
+}
+
 impl Observer {
-    /// `slice` is the opened `thrianta.slice` cgroup. If other programs are
-    /// pinned (another version, or half a load) they are replaced, but only
-    /// when no sandbox is alive.
-    pub fn start(slice: &File, live_sandboxes: bool) -> Result<(Self, Start), BpfError> {
-        // One directory per build, so programs and daemon always match.
-        let mut name = String::from("observe-");
+    /// `slice` is the opened `thrianta.slice` cgroup. `prove` has to find out whether
+    /// the programs run (DOC-02), before anything relies on them.
+    ///
+    /// The programs of another build are replaced. While sandboxes are alive, the new
+    /// ones work with the same maps and are attached beside the old ones, which go last.
+    pub fn start<E: From<BpfError>>(
+        slice: &File,
+        live_sandboxes: bool,
+        prove: impl Fn(&Self) -> Result<(), E>,
+    ) -> Result<(Self, Start), E> {
+        let mut build = String::new();
         for b in Sha256::digest(&OBJECT.0).iter().take(8) {
-            let _ = write!(name, "{b:02x}");
+            let _ = write!(build, "{b:02x}");
         }
         let root = Path::new(PIN_ROOT);
-        let dir = root.join(name);
+        let [name, new] = [COMPLETE, NEW].map(|kind| format!("{kind}{build}"));
+        let mut others = Vec::new();
         if root.exists() {
             check_owner(root)?;
-            if let Ok(found) = Self::reattach(&dir, slice) {
+            for entry in entries(root)? {
+                if !entry.starts_with(COMPLETE) {
+                    unload::remove(&entry)?; // left by a daemon that was ended
+                } else if entry != name {
+                    others.push(entry);
+                }
+            }
+            if let Ok(found) = Self::reattach(&root.join(&name), slice) {
+                prove(&found)?;
+                for other in others {
+                    retire(root, &other)?;
+                }
                 return Ok((found, Start::Reattached));
             }
-            if live_sandboxes {
-                return Err(BpfError::Other(
-                    "other Thrianta programs are loaded and sandboxes are running; stop those sandboxes first",
-                ));
-            }
-            unload::unload()?;
         }
-        Self::load(root, &dir, slice).map(|o| (o, Start::Loaded))
+        let start = if live_sandboxes && root.join(&name).exists() {
+            return Err(BpfError::Other(
+                "sandboxes are running, and the kernel programs that guard them are not complete; end the sandboxes first",
+            )
+            .into());
+        } else if live_sandboxes && !others.is_empty() {
+            Start::Replaced
+        } else {
+            // There is no sandbox that could lose a rule. If one is alive, somebody has
+            // removed the programs, and it is ended.
+            if root.exists() {
+                unload::unload()?;
+            }
+            others.clear();
+            Start::Loaded
+        };
+        let old = others.first().map(|other| root.join(other));
+        let ready = Self::load(root, &root.join(&new), old.as_deref(), slice)
+            .map_err(E::from)
+            .and_then(|o| prove(&o).map(|()| o))
+            .and_then(|o| {
+                rename(&root.join(&new), &root.join(&name))?;
+                Ok(o)
+            });
+        let mut ready = match ready {
+            Ok(ready) => ready,
+            Err(e) => {
+                // The old ones were not touched.
+                if let Err(e) = unload::remove(&new) {
+                    eprintln!("thriantad: programs that do not work are still there: {e}");
+                }
+                return Err(e);
+            }
+        };
+        ready.dir = root.join(&name);
+        for other in others {
+            retire(root, &other)?;
+        }
+        Ok((ready, start))
     }
 
     fn reattach(dir: &Path, slice: &File) -> Result<Self, BpfError> {
@@ -160,23 +242,34 @@ impl Observer {
             events: MapHandle::from_pinned_path(dir.join(EVENTS))?,
             rules: MapHandle::from_pinned_path(dir.join(RULES))?,
             projects: MapHandle::from_pinned_path(dir.join(PROJECTS))?,
+            ran: MapHandle::from_pinned_path(dir.join(RAN))?,
             identify: Program::fd_from_pinned_path(dir.join(IDENTIFY))?,
         })
     }
 
-    fn load(root: &Path, dir: &Path, slice: &File) -> Result<Self, BpfError> {
+    /// Loads the programs and attaches them. With `old`, they work with the maps in that
+    /// directory, so they know every rule before the first of them is attached.
+    fn load(root: &Path, dir: &Path, old: Option<&Path>, slice: &File) -> Result<Self, BpfError> {
         let mkdir = |p: &Path| {
             DirBuilder::new()
                 .mode(0o700)
                 .create(p)
                 .map_err(|e| BpfError::Io("create pin directory", e))
         };
-        mkdir(root)?;
-        mkdir(dir)?;
-        mkdir(&dir.join("links"))?;
+        if old.is_none() {
+            mkdir(root)?;
+        }
         let mut obj = ObjectBuilder::default()
             .debug(false)
             .open_memory(&OBJECT.0)?;
+        if let Some(old) = old {
+            for mut map in obj.maps_mut().filter(|m| is_shared(m.name())) {
+                let kept = kept_map(old, &map)?;
+                map.reuse_fd(kept.as_fd())?;
+            }
+        }
+        mkdir(dir)?;
+        mkdir(&dir.join("links"))?;
         let optional = optional()?;
         for mut prog in obj.progs_mut() {
             if prog.name().to_str().is_some_and(|n| optional.contains(&n)) {
@@ -190,9 +283,9 @@ impl Observer {
         set_print(None);
         let mut obj = loaded?;
         for mut map in obj.maps_mut() {
-            // The compiler's own, for constants. The programs keep it, nobody
-            // else needs it, and bpffs takes no name with a dot.
-            if map.name().as_encoded_bytes().starts_with(b".") {
+            // The programs keep it, and nobody else needs it. bpffs takes no name
+            // with a dot.
+            if of_compiler(map.name()) {
                 continue;
             }
             let path = dir.join(map.name());
@@ -232,8 +325,8 @@ impl Observer {
     /// Without `isolated`, nothing at all is blocked in it. With it, no program
     /// can be started before [`Observer::enforce`].
     pub fn add(&self, cgroup: u64, isolated: bool) -> Result<(), BpfError> {
-        // struct sandbox: five numbers, all zero, and the flags.
-        let mut value = [0; 48];
+        // struct sandbox: four numbers, all zero, and the flags.
+        let mut value = [0; 40];
         if let Some(flags) = value.last_chunk_mut() {
             *flags = u64::from(isolated).to_ne_bytes();
         }
@@ -320,14 +413,21 @@ impl Observer {
                 .and_then(|b| b.try_into().ok())
                 .map(u64::from_ne_bytes)
         };
-        match (at(0..8), at(8..16), at(32..40)) {
-            (Some(emitted), Some(dropped), Some(ran)) => Ok(Some(Counters {
-                emitted,
-                dropped,
-                lsm_ran: ran != 0,
-            })),
+        match (at(0..8), at(8..16)) {
+            (Some(emitted), Some(dropped)) => Ok(Some(Counters { emitted, dropped })),
             _ => Err(BpfError::Other("unexpected map layout")),
         }
+    }
+
+    /// Calls `f`, and says whether an LSM program of this build ran meanwhile, for `f` or
+    /// a sandbox. Attaching alone proves nothing: it also succeeds on kernels that never
+    /// call BPF LSM programs (DOC-02).
+    pub fn ran_during<T>(&self, f: impl FnOnce() -> T) -> Result<(T, bool), BpfError> {
+        let (key, no) = ([0; 4], [0; 4]);
+        self.ran.update(&key, &no, MapFlags::ANY)?;
+        let result = f();
+        let ran = self.ran.lookup(&key, MapFlags::ANY)?;
+        Ok((result, ran.is_some_and(|r| r != no)))
     }
 
     /// Every observed cgroup.
@@ -354,6 +454,43 @@ impl Observer {
     }
 }
 
+/// Of the compiler, for constants.
+fn of_compiler(map: &std::ffi::OsStr) -> bool {
+    map.as_encoded_bytes().starts_with(b".")
+}
+
+/// Maps that hold what is known about sandboxes, and that every build uses.
+fn is_shared(map: &std::ffi::OsStr) -> bool {
+    !of_compiler(map) && map != RAN
+}
+
+/// The map of another build, if this one would have made the same. The number of the
+/// layout is the size of a map too, so this compares it as well.
+fn kept_map(old: &Path, new: &OpenMapMut<'_>) -> Result<MapHandle, BpfError> {
+    let differs = || BpfError::Layout(name_of(new.name()));
+    let kept = MapHandle::from_pinned_path(old.join(new.name())).map_err(|_| differs())?;
+    let info = kept.info()?.info;
+    let is = (
+        info.type_,
+        info.key_size,
+        info.value_size,
+        info.max_entries,
+        info.map_flags,
+    );
+    let wanted = (
+        new.map_type() as u32,
+        new.key_size(),
+        new.value_size(),
+        new.max_entries(),
+        new.map_flags(),
+    );
+    if is == wanted {
+        Ok(kept)
+    } else {
+        Err(differs())
+    }
+}
+
 fn check_owner(root: &Path) -> Result<(), BpfError> {
     let m = std::fs::symlink_metadata(root).map_err(|e| BpfError::Io(PIN_ROOT, e))?;
     if m.is_dir() && m.uid() == 0 && m.mode() & 0o077 == 0 {
@@ -362,5 +499,27 @@ fn check_owner(root: &Path) -> Result<(), BpfError> {
         Err(BpfError::Other(
             "/sys/fs/bpf/thrianta is not a private directory of root",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DMN-03: nobody changes by accident what another version finds in the kernel.
+    #[test]
+    fn dmn03_the_layout_has_not_changed() {
+        const STATE: &[u8] = include_bytes!("../bpf/state.h");
+        let sum: String = Sha256::digest(STATE)
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(
+            sum, "16814e740b2fae97",
+            "state.h has changed. Could a version from before misunderstand what is in the \
+             maps, or this one what is there from before? Then raise LAYOUT. After that, put \
+             the new checksum here."
+        );
     }
 }

@@ -4,7 +4,7 @@
 
 use crate::{
     Shared, disk,
-    log::{now, now_ns},
+    log::{lock, now, now_ns},
     proxy,
     sandboxes::Sandbox,
 };
@@ -342,6 +342,8 @@ impl Monitor<'_> {
             }
         }
         self.report_losses(std::slice::from_ref(s));
+        // First, or a change of the rules could come after the end of them.
+        drop(lock(&s.rules).take());
         self.shared.observer.remove(s.cgroup.id)?;
         let why = format!("{why}{}", s.cgroup.limits_reached());
         s.cgroup.remove()?;
