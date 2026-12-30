@@ -1508,3 +1508,9 @@ run before the push, as complete systems do not run on the laptop.
 - **Proof before the push:** the same part of `vm/system.py` ran in a bare VM with Ubuntu's Python 3.14 and the
   `libffi` of Arch. The checks as they were pushed fail there in the same three places as in CI, and
   the corrected ones pass. They also pass with the own `libffi` of Fedora and Ubuntu.
+
+## 2026-12-30 Each git worktree builds in its own volumes (TST-02) `decided-alone`
+The IBAC engine is built at the same time, in a worktree of its own. Every worktree is at `/src` in
+its containers, so with shared volumes cargo takes what one has built for the other's, and the test VMs
+could run the wrong program. A linked worktree now has its name in the names of its volumes
+(`vm/limits`). Downloads (`thrianta-sbx-cargo`), images and the memory limit stay shared.

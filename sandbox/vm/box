@@ -18,5 +18,5 @@ tty=; [ "${THR_TTY:-0}" = 1 ] && tty=-t
 # shellcheck disable=SC2086
 exec podman run $limits --rm --init $tty $kvm $net \
   --cap-drop=all --security-opt=no-new-privileges --pids-limit=2048 --memory=6g --oom-score-adj=1000 --cpus="${THR_CPUS:-8}" \
-  -v "$PWD:/src:$mode,z" -v thrianta-sbx-cargo:/cargo:z -v "thrianta-sbx-target-$vol:/target:z" -v thrianta-sbx-target-static:/static:ro,z \
+  -v "$PWD:/src:$mode,z" -v thrianta-sbx-cargo:/cargo:z -v "$target-$vol:/target:z" -v "$target-static:/static:ro,z" \
   "localhost/thrianta-sbx-dev:$image" "$@"
