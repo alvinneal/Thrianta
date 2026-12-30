@@ -3,7 +3,7 @@
 #   vm/test [IMAGE...]      nolsm: Fedora booted without BPF LSM
 set -u
 cd "$(dirname "$0")/.."
-[ $# -gt 0 ] || set -- fedora ubuntu k61 nolsm
+[ $# -gt 0 ] || set -- fedora ubuntu k61 el10 nolsm
 vm/build || exit 1
 logs=$(mktemp -d) || exit 1
 # Two VMs per kernel, with half of the tests each.

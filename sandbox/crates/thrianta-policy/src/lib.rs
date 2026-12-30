@@ -7,10 +7,12 @@
 mod cedar;
 mod check;
 mod kernel;
+pub mod slow;
 
 pub use cedar::{Engine, Policy};
 pub use kernel::{KernelRules, Programs};
 
+use serde::{Deserialize, Serialize};
 use std::{fmt, net::IpAddr};
 use thrianta_common::{
     escape::{DEFAULT_MAX, escape},
@@ -53,7 +55,8 @@ pub struct Ruling {
     pub rule: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FileAction {
     Read,
     /// Also truncating, and making a hard link to it.
@@ -67,7 +70,8 @@ pub enum FileAction {
     Chmod,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ChangeKind {
     File,
     Directory,

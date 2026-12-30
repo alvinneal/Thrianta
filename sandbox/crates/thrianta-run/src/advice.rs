@@ -171,6 +171,7 @@ mod tests {
             rule_id: None,
             severity: Severity::Info,
             flags: Flags::default(),
+            ibac: None,
         }
     }
 

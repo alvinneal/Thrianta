@@ -115,6 +115,7 @@ impl Log {
             rule_id: None,
             severity,
             flags: Flags::default(),
+            ibac: None,
         });
         self.sync();
     }

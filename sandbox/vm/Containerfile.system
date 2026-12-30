@@ -1,9 +1,18 @@
-# Complete systems for `vm/system`: the official cloud images of Fedora, Ubuntu,
-# Debian and Arch, pinned by checksum, and what is needed to boot and log in to
-# them. Debian and Arch delete old images after some months; then the build
-# fails here and needs a newer one.
+# Complete systems for `vm/system` (DST-01): the official cloud images, pinned by
+# checksum, and what is needed to boot and log in to them. Debian and Arch delete old
+# images after some months; then the build fails here and needs a newer one.
+
+# The kernel that Ubuntu offers for an LTS version of before (HWE). apt checks its signature.
+FROM docker.io/library/ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS hwe
+RUN apt-get update && mkdir /debs && cd /debs \
+  && image=$(apt-cache depends linux-image-generic-hwe-24.04 | sed -n 's/^ *Depends: \(linux-image-[0-9].*\)/\1/p') \
+  && modules=$(apt-cache depends "$image" | sed -n 's/^ *Depends: \(linux-.*modules.*\)/\1/p') \
+  && apt-get download "$image" $modules && ls -l
+
 FROM localhost/thrianta-sbx-dev:fedora
-RUN dnf -y --setopt=install_weak_deps=False install qemu-img openssh-clients dosfstools mtools && dnf clean all
+RUN dnf -y --setopt=install_weak_deps=False install qemu-img openssh-clients dosfstools mtools gnupg2 && dnf clean all
+# Fedora's image has no program to make an encrypted disk.
+RUN mkdir /luks && cd /luks && dnf -y download cryptsetup cryptsetup-libs --arch x86_64 && rpm -K ./*.rpm
 RUN mkdir /images && cd /images \
   && curl -fsSLo fedora https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2 \
   && echo "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0  fedora" | sha256sum -c
@@ -16,3 +25,18 @@ RUN cd /images \
 RUN cd /images \
   && curl -fsSLo arch https://geo.mirror.pkgbuild.com/images/v20261215.640028/Arch-Linux-x86_64-cloudimg-20261215.640028.qcow2 \
   && echo "3de1de012f79d1a1f7b06be245563f37074f02502361016419e3dcb35e64cb29  arch" | sha256sum -c
+RUN cd /images \
+  && curl -fsSLo ubuntu24 https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img \
+  && echo "ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2  ubuntu24" | sha256sum -c
+COPY --from=hwe /debs /hwe
+RUN cd /images \
+  && curl -fsSLo rocky https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base-10.3-20261112.0.x86_64.qcow2 \
+  && echo "68eae06d402c8b19e7dca06e85bdc43a3476089afa3ee20d93d0d43cf9871e9e  rocky" | sha256sum -c
+# There is a new one every few days, and the old ones go. So the key is pinned, with which
+# the project signs the checksum. If it changes between the downloads, this fails.
+RUN cd /images && base=https://download.opensuse.org/tumbleweed name=openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2 \
+  && export GNUPGHOME=/tmp/gpg && mkdir -m 700 "$GNUPGHOME" \
+  && curl -fsSL "$base/repo/oss/repodata/repomd.xml.key" | gpg -q --import \
+  && curl -fsSL --fail-early --retry 5 --retry-all-errors --remote-name-all "$base/appliances/$name" "$base/appliances/$name.sha256" "$base/appliances/$name.sha256.asc" \
+  && gpg --status-fd 1 --verify "$name.sha256.asc" "$name.sha256" | grep '^\[GNUPG:\] VALIDSIG .*AD485664E901B867051AB15F35A2F86E29B700A4$' \
+  && sha256sum -c "$name.sha256" && mv "$name" opensuse && rm -r "$name".* "$GNUPGHOME"

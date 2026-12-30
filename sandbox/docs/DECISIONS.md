@@ -1603,3 +1603,35 @@ Seven systems, for everything from now on and for what is already built. The lis
   still leave what was read. The command says so. Whoever wants more can end the sandbox.
 - **For a client that is no person** there is a type of its own, `Tightener`, whose only method is this. `thrianta-run` has it.
 - 32 additions for each kind, as for each list in a grant (BPF-18). More are refused, never dropped.
+
+## 2026-12-30 The systems of Tier 1 in the tests (DST-01, DST-04, TST-02, TST-05) `decided-alone`
+- **Rocky Linux 10,** and not AlmaLinux: it is the one closer to Red Hat's own packages, which is what the test stands for.
+- **Its kernel also runs the complete suite of attacks** in a bare VM. It is called 6.12, but has much from later kernels, and
+  such a mixture is where kernel programs break. It has no 9P, so its VM gets its files by virtiofs, whose server
+  refuses to start as root without capabilities. So it runs as an ordinary user, in a container that has none either.
+- **It has no btrfs.** The tests that are about btrfs are left out there, and the suite says so. On any other kernel, a missing
+  btrfs is a failure.
+- **xfs** was said to work, and had never been tested. Now it is, on every kernel, in the same way as btrfs and ext4.
+- **Ubuntu 24.04 with its HWE kernel:** the cloud image comes with the first kernel of that version. So the test installs the
+  packages of the newer one, whose signatures `apt` has checked, and starts the system again.
+- **Fedora with LUKS:** no ready image has it. The home moves to a second, encrypted disk with btrfs before the first
+  login. The project and all changes are there. The root file system is not encrypted.
+- **openSUSE Tumbleweed** has a new image every few days, and removes the old ones. A checksum would be out of date at
+  once, so the key of the project is pinned, which signs the checksum. What is tested there can change
+  between two runs, as it does for its users.
+- **CI runs two jobs at once,** the complete systems and everything else. With seven systems, one job would take more than an
+  hour: with four, it took 33 minutes. It also runs for the branch `ibac` (its request IR-5).
+
+## 2026-12-30 The interface for the IBAC engine (POL-06, IBAC spec §13, IR-3, IR-4, IR-10, IR-11) `decided-alone`
+- **`SlowPathDecider` has one method, `decide`.** The default is `CedarOnly`: what the grant says, as before.
+- **The daemon does not rely on a decider being right.** `slow::decide` asks the grant as well, and the stricter answer
+  counts. So a mistake in the engine or in a model can refuse too much, and never allow what the grant refuses.
+- **An error is a refusal. A panic ends the daemon,** as everywhere in it (SEC-03): then nobody gets an answer, and what waits
+  stays refused. IR-3 asked for a refusal after a panic. A release build has nothing that could catch one.
+- **The decider gets the time and the last event number, and reads no clock.** So a decision can be made again from the log.
+- **The records of the engine are a JSON value in an event,** which nothing else looks into. Keys are sorted when it is
+  made, because the log needs one form. The limit is 320 KiB: a grant and an intent of 64 KiB each, escaped. A
+  line of the log can have 512 KiB for that, instead of 64. Whatever is larger is refused where it is made.
+- **Left for later:** the calls that need asks (`observe` with its alarm, the change of a policy, the user's answer) come with
+  the asks, where something can call and test them. The changed packages of a commit come with phase 5.
+- `serde` is now named in `thrianta-policy`. It is no new code for the daemon, which has it from `thrianta-common`.

@@ -17,7 +17,8 @@ use std::{
 use thrianta_common::event::Event;
 
 /// Longer lines are never written, and refused when reading.
-const MAX_LINE: u64 = 64 * 1024;
+/// More than an event with the largest `ibac` record that there can be.
+const MAX_LINE: u64 = 512 * 1024;
 const MAX_PENDING: usize = 256 * 1024;
 /// How a serialized record ends before its hash is known.
 const EMPTY_HASH: &[u8] = br#""hash":""}"#;
@@ -379,7 +380,11 @@ fn utc_date(secs: u64) -> String {
 mod tests {
     use super::*;
     use thrianta_common::{
-        event::{Attribution, Decision, EVENT_VERSION, EventClass, Flags, Severity, Source},
+        bytes::RawBytes,
+        event::{
+            Attribution, Decision, EVENT_VERSION, EventClass, Flags, IbacRecord, Severity, Source,
+            Target,
+        },
         id::{SandboxId, TaskId},
     };
 
@@ -422,6 +427,7 @@ mod tests {
             rule_id: None,
             severity: Severity::Info,
             flags: Flags::default(),
+            ibac: None,
         }
     }
 
@@ -446,6 +452,35 @@ mod tests {
         drop(w);
         assert_eq!(files(&d.0).unwrap().len(), 3);
         assert_eq!(verify(&d.0).unwrap(), 9);
+    }
+
+    /// A record that does not fit would end the daemon.
+    #[test]
+    fn ibac80_the_largest_record_fits() {
+        let d = Dir::new("largest");
+        let (mut w, _) = Writer::open(&d.0, DAY).unwrap();
+        // Everything else in an event is limited where it comes from.
+        let long = || Some(RawBytes(vec![0xff; 4096]));
+        let mut e = event();
+        e.ibac = IbacRecord::new("a".repeat(IbacRecord::MAX - 2).into());
+        e.target = Some(Target::File {
+            path: long(),
+            other_path: long(),
+            xattr: long(),
+            dev: u64::MAX,
+            ino: u64::MAX,
+            mode: u32::MAX,
+        });
+        assert!(e.ibac.is_some());
+        w.append(e, DAY).unwrap();
+        w.append(event(), DAY).unwrap();
+        drop(w);
+        // It is found again as the last line, or in front of it.
+        let (mut w, opened) = Writer::open(&d.0, DAY).unwrap();
+        assert_eq!(opened.torn_bytes, 0);
+        assert_eq!(w.append(event(), DAY).unwrap().seq, 3);
+        w.sync().unwrap();
+        assert_eq!(verify(&d.0).unwrap(), 3);
     }
 
     #[test]
