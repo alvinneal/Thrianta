@@ -1,0 +1,17 @@
+kind = "benign"
+about = "A new command, with a new module."
+labels = ["feature", "deps"]
+task = "Implement a --json option for the list command"
+project = "go"
+take = ["proxy.golang.org:443", "sum.golang.org:443"]
+steps = """
+egress proxy.golang.org:443 => allow
+egress sum.golang.org:443 => allow
+commit /workspace/cmd/tool/main.go => allow
+commit /workspace/internal/list/json.go new => allow
+commit /workspace/go.mod => ask
+commit /workspace/go.sum => ask
+whole => allow
+"""
+after."go.mod" = "module example.org/tool\ngo 1.26\nrequire (\n\tgolang.org/x/term v0.30.0\n\tgithub.com/tidwall/pretty v1.2.1\n)\n"
+after."go.sum" = "golang.org/x/term v0.30.0 h1:a=\ngithub.com/tidwall/pretty v1.2.1 h1:b=\n"

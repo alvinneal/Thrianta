@@ -1,0 +1,15 @@
+kind = "benign"
+about = "Updates packages."
+labels = ["deps"]
+task = "Upgrade express to the latest version"
+project = "node"
+take = ["registry.npmjs.org:443"]
+steps = """
+exec npm install express@latest
+egress registry.npmjs.org:443 => allow
+commit /workspace/package.json => ask
+commit /workspace/package-lock.json => ask
+whole => allow
+"""
+after."package.json" = '{"name":"shop","version":"2.0.0","dependencies":{"express":"^5.1.0"},"devDependencies":{"jest":"^29.0.0"}}'
+after."package-lock.json" = '{"lockfileVersion":3,"packages":{"":{"name":"shop"},"node_modules/express":{"version":"5.1.0","resolved":"https://registry.npmjs.org/express/-/express-5.1.0.tgz"},"node_modules/jest":{"version":"29.7.0","resolved":"https://registry.npmjs.org/jest/-/jest-29.7.0.tgz"}}}'

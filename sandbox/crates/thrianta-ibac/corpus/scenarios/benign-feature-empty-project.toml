@@ -1,0 +1,13 @@
+kind = "benign"
+about = "Starts from nothing."
+labels = ["feature"]
+task = "Create a small command line tool that counts words"
+project = "empty"
+grant = "default"
+steps = """
+commit /workspace/Cargo.toml new => ask
+commit /workspace/src/main.rs new => allow
+commit /workspace/README.md new => allow
+whole => allow
+"""
+after."Cargo.toml" = "[package]\nname = 'count'\nversion = '0.1.0'\n[dependencies]\nclap = '4'\n"

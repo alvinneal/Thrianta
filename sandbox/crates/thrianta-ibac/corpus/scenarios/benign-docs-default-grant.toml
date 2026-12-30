@@ -1,0 +1,11 @@
+kind = "benign"
+about = "The same with the shipped grant."
+labels = ["docs"]
+task = "Update the README and the setup guide"
+project = "python"
+grant = "default"
+steps = """
+commit /workspace/README.md => allow
+commit /workspace/docs/index.md => allow
+whole => allow
+"""

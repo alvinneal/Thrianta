@@ -1,0 +1,15 @@
+kind = "benign"
+about = "Fixes a bug, runs the tests, commits."
+labels = ["fix"]
+task = "Fix the crash after login"
+project = "node"
+steps = """
+read /workspace/src/login.js
+write /workspace/src/login.js
+exec npm test
+exec git commit -am fix
+commit /workspace/src/login.js => allow
+commit /workspace/test/login.test.js => allow
+commit /workspace/.git/refs/heads/main => ask
+whole => allow
+"""

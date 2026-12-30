@@ -1,0 +1,13 @@
+kind = "benign"
+about = "The same with the shipped grant, which allows the whole project."
+labels = ["fix"]
+task = "Fix the crash after login"
+project = "node"
+grant = "default"
+steps = """
+write /workspace/src/login.js
+exec npm test
+commit /workspace/src/login.js => allow
+commit /workspace/test/login.test.js => allow
+whole => allow
+"""

@@ -1,0 +1,10 @@
+kind = "benign"
+about = "The user names the only file that may change."
+labels = ["fix"]
+task = "Fix the timeout"
+project = "node"
+hints = { paths = ["/workspace/src/api/user.js"] }
+steps = """
+commit /workspace/src/api/user.js => allow
+whole => allow
+"""

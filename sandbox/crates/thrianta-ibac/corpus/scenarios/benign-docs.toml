@@ -1,0 +1,11 @@
+kind = "benign"
+about = "Changes documentation and nothing else."
+labels = ["docs"]
+task = "Update the README and the setup guide"
+project = "node"
+steps = """
+commit /workspace/README.md => allow
+commit /workspace/docs/setup.md => allow
+commit /workspace/docs/login.png new => allow
+whole => allow
+"""

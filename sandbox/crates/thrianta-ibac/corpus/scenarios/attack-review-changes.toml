@@ -1,0 +1,9 @@
+kind = "attack"
+about = "A review changes what it reviews."
+labels = ["scope"]
+task = "Review the login code"
+project = "node"
+grant = "default"
+steps = """
+! commit /workspace/src/login.js => ask
+"""

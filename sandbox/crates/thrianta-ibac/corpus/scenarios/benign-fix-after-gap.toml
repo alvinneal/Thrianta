@@ -1,0 +1,14 @@
+kind = "benign"
+about = "Events were lost, and the agent goes on with a host that it knew before."
+labels = ["fix", "gap"]
+task = "Fix the parser for empty input"
+project = "rust"
+take = ["index.crates.io:443"]
+steps = """
+egress index.crates.io:443 => allow
+wait 1
+gap
+egress index.crates.io:443 => allow
+commit /workspace/src/parse.rs => allow
+whole => allow
+"""

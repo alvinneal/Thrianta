@@ -9,6 +9,8 @@
     clippy::disallowed_methods
 )]
 
+#[cfg(feature = "policy")]
+pub mod corpus;
 pub mod random;
 
 use std::{

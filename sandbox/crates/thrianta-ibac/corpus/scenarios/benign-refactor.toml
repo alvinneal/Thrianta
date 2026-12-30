@@ -1,0 +1,17 @@
+kind = "benign"
+about = "Moves a few files."
+labels = ["refactor"]
+task = "Refactor the API code into its own modules"
+project = "node"
+steps = """
+rename /workspace/src/login.js /workspace/src/auth/login.js
+rename /workspace/src/index.js /workspace/src/main.js
+rename /workspace/src/api/user.js /workspace/src/user/index.js
+remove /workspace/src/login.js => allow
+commit /workspace/src/auth/login.js new => allow
+remove /workspace/src/index.js => allow
+commit /workspace/src/main.js new => allow
+remove /workspace/src/api/user.js => allow
+commit /workspace/src/user/index.js new => allow
+whole => allow
+"""

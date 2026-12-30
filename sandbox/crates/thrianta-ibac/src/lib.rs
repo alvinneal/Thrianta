@@ -16,6 +16,8 @@ pub mod decide;
 pub mod decision;
 pub mod deps;
 pub mod digest;
+#[cfg(feature = "policy")]
+pub mod eval;
 pub mod evidence;
 pub mod facts;
 #[cfg(feature = "host")]
@@ -23,6 +25,8 @@ pub mod files;
 pub mod intent;
 pub mod judge;
 pub mod profile;
+#[cfg(feature = "policy")]
+pub mod replay;
 pub mod request;
 pub mod rules;
 #[cfg(feature = "policy")]
