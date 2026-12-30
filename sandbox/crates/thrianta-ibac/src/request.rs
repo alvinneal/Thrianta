@@ -4,7 +4,11 @@
 //! Changes of the policy are none of these. Only the user can widen it, and what
 //! makes it stricter needs no decision.
 
-use crate::digest::Digest;
+use crate::{
+    class::{Classes, PathClass},
+    deps::Packages,
+    digest::Digest,
+};
 use serde::{Deserialize, Serialize};
 use thrianta_common::{bytes::RawBytes, grant::HostRule};
 #[cfg(feature = "policy")]
@@ -58,11 +62,23 @@ pub enum Request {
         /// The address is a public one.
         public: bool,
     },
+    /// One change that is to be applied to the project.
     Commit {
         path: RawBytes,
         kind: ChangeKind,
         size: u64,
         mode: u32,
+        /// The mode that the file has in the project. `None`: there is none.
+        before: Option<u32>,
+        /// From [`crate::deps::compare`].
+        packages: Packages,
+    },
+    /// All changes of a commit together, once, besides the question about each. Made
+    /// by [`Request::whole`].
+    Whole {
+        changed: u32,
+        /// Files. Those of a deleted directory count one by one.
+        deleted: u32,
     },
 }
 
@@ -73,20 +89,35 @@ impl Request {
             Self::File { path, .. } | Self::Exec { path } | Self::Commit { path, .. } => {
                 path.0.truncate(MAX_PATH.saturating_add(1));
             }
-            Self::Egress { .. } => {}
+            Self::Egress { .. } | Self::Whole { .. } => {}
         }
         self
+    }
+
+    /// `deleted`: each path with the number of files that go with it. What is built or
+    /// downloaded does not count, nor does the inside of `.git`.
+    #[must_use]
+    pub fn whole<'a>(changed: u32, deleted: impl IntoIterator<Item = (&'a [u8], u32)>) -> Self {
+        let missed = deleted.into_iter().filter(|(path, _)| {
+            let classes = Classes::of(path);
+            !classes.has(PathClass::Output) && !classes.has(PathClass::Git)
+        });
+        Self::Whole {
+            changed,
+            deleted: missed.fold(0, |all, (_, files)| all.saturating_add(files)),
+        }
     }
 
     pub fn digest(&self) -> Result<Digest, serde_json::Error> {
         Digest::of_json("request", self)
     }
 
-    /// The question for layer 1.
+    /// The question for layer 1. `None` for the whole of a commit, as the grant is
+    /// about each change of it.
     #[cfg(feature = "policy")]
     #[must_use]
-    pub fn as_policy(&self) -> policy::Request<'_> {
-        match self {
+    pub fn as_policy(&self) -> Option<policy::Request<'_>> {
+        Some(match self {
             Self::File {
                 action,
                 path,
@@ -115,6 +146,8 @@ impl Request {
                 kind,
                 size,
                 mode,
+                before: _,
+                packages: _,
             } => policy::Request::Commit {
                 path: &path.0,
                 kind: match kind {
@@ -126,7 +159,8 @@ impl Request {
                 size: *size,
                 mode: *mode,
             },
-        }
+            Self::Whole { .. } => return None,
+        })
     }
 }
 
@@ -155,7 +189,10 @@ mod tests {
                 kind: ChangeKind::Deleted,
                 size: u64::MAX,
                 mode: 0,
+                before: Some(0o644),
+                packages: Packages::Unknown("x".into()),
             },
+            Request::whole(3, [(&b"/workspace/a"[..], 2), (b"/workspace/target/x", 9)]),
         ] {
             let mut json = serde_json::to_value(&request).unwrap();
             assert_eq!(

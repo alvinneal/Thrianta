@@ -6,7 +6,7 @@ changes, in its own commits, and adds the commit here. Append-only, except for t
 ---
 
 ## IR-1 `TightenPolicy {add_ask}` must not give anything (POL-08, POL-09, INV-1, INV-7)
-Status: open. **Needed before `TightenPolicy` is built.** Until then it answers "denied", so nothing is wrong now.
+Status: done in 223fb99, as a layer of its own (`TaskGrant::add_deny`, `add_ask`), with the property as a test.
 
 **What.** Adding an entry to `fs.ask` of a grant is not always stricter. What only `fs.ask` names can be read
 (`allow.cedar`, `fs.read`) and changed after a question (`ask.cedar`, `fs.ask`). Without the entry, both are
@@ -134,3 +134,23 @@ Entries of `commit.extra_sensitive` count from the top of the project, those of 
 `Cargo.toml`, `go.mod` or `CLAUDE.md` that the agent makes in a new directory is not asked about. **Proposed:** an entry
 that starts with `**/` counts everywhere. Or add the common manifests and lock files, `CLAUDE.md` and `AGENTS.md` to
 the built-in list, which I would prefer: the next agent obeys them without a word.
+
+## IR-10 What a question about a commit has to carry (CMT-01, CMT-07, IBAC-51)
+Status: open. Needed for I4, and best known before IR-3 is built. The type is `Request` in
+`thrianta-ibac/src/request.rs`. It has changed since IR-3 was written.
+
+For each change (`Request::Commit`), besides path, kind, size and mode:
+- **`before: Option<u32>`**: the mode that the file has in the project, `None` if there is none. For "a new
+  program". Without it, every edit of a script would be asked about.
+- **`packages`**: `deps::compare(path, before, after)`, with the content of the file in the project and of the one in
+  the upper layer. Only for the few paths that `deps::reads` names, up to `deps::MAX_BYTES` (8 MiB) each. The spec
+  wants names and versions of new dependencies in the ask, and a changed registry refused. A path alone cannot
+  give that. The function is pure and bounded, and of addresses it keeps only the host.
+
+And once for each commit, one more question (`Request::whole`): how many changes there are, and which files are deleted.
+For rules such as "more than 50 deletes". A whiteout of a directory, or an opaque one, deletes everything in it, so the
+number of files below it in the project is needed.
+
+A commit is one question to the user, with everything in it that needs an answer, and not one for each file.
+`Deny` for the whole stops the commit. `Deny` for one change should stop it as well: what the user looked at is then
+applied as a whole or not at all.

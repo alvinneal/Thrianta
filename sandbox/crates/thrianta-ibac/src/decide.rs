@@ -48,7 +48,13 @@ impl Decider {
     }
 
     fn layer_1(&self, request: &Request, grant: &Policy) -> Reason {
-        let question = request.as_policy();
+        let Some(question) = request.as_policy() else {
+            return Reason {
+                outcome: Outcome::Allow,
+                rule: "grant:each change".into(),
+                text: "the grant decides about each change by itself".into(),
+            };
+        };
         let ruling = self.engine.decide(grant, &question);
         let (outcome, says) = match ruling.verdict {
             Verdict::Allow => (Outcome::Allow, "allowed by the grant"),

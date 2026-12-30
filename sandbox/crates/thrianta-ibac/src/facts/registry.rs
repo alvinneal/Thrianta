@@ -36,6 +36,16 @@ fn format(path: &str, name: &str) -> Option<Format> {
     }
 }
 
+/// The hosts in one file. `None`: an address that is not understood.
+pub(crate) fn hosts_in(path: &str, text: &str) -> Vec<Option<String>> {
+    let addresses = format(path, super::name(path)).map(|f| f(text));
+    addresses
+        .unwrap_or_default()
+        .into_iter()
+        .map(host)
+        .collect()
+}
+
 /// With more, nobody finds the one that matters.
 const MAX_HOSTS: usize = 64;
 
@@ -62,7 +72,7 @@ pub(super) fn hosts(tree: &Tree) -> Result<BTreeSet<NamedHost>, String> {
 }
 
 /// "https://user:password@example.org/x" is "example.org:443".
-fn host(address: &str) -> Option<String> {
+pub(crate) fn host(address: &str) -> Option<String> {
     let (scheme, rest) = address.split_once("://")?;
     let port = match scheme.rsplit('+').next()? {
         "https" => 443,

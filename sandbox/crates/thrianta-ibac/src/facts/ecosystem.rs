@@ -223,6 +223,14 @@ pub(crate) fn is_lock(name: &str) -> bool {
     ALL.iter().any(|c| c.locks.contains(&name))
 }
 
+/// Of the languages that `file` could be about.
+pub(crate) fn is_public_registry(file: &str, host: &str) -> bool {
+    let about = |c: &&Convention| manifest_of(c, file) || c.locks.contains(&file);
+    let some = ALL.iter().any(|c| about(&c));
+    let ours = ALL.iter().filter(|c| !some || about(c));
+    ours.flat_map(|c| c.registries).any(|(h, _)| *h == host)
+}
+
 pub(crate) fn is_code(name: &str) -> bool {
     ALL.iter()
         .flat_map(|c| c.endings)

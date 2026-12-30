@@ -26,7 +26,9 @@ fn inv7_and_ibac50_findings_only_make_it_stricter() {
             let policy = Rules::random(r).compile(decider);
             for _ in 0..100 {
                 let request = r.request();
-                let layer_1 = decider.engine().decide(&policy, &request.as_policy());
+                let layer_1 = decider
+                    .engine()
+                    .decide(&policy, &request.as_policy().unwrap());
                 let mut findings = Vec::new();
                 let mut before = decider.decide(&request, &policy, Vec::new());
                 // Without findings, it is what the sandbox says today.

@@ -8,6 +8,7 @@ use thrianta_common::{
 use thrianta_ibac::{
     decide::{Decider, Finding},
     decision::Tightening,
+    deps::Packages,
     request::{ChangeKind, FileAction, Request},
 };
 use thrianta_policy::Policy;
@@ -69,6 +70,8 @@ impl Random {
                 ]),
                 size: 1,
                 mode: 0o644,
+                before: None,
+                packages: Packages::None,
             },
             _ => Request::File {
                 action: self.pick(&[Read, Write, Create, Delete, Rename, Chmod]),

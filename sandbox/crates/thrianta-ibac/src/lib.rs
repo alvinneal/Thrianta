@@ -14,6 +14,7 @@ pub mod combine;
 #[cfg(feature = "policy")]
 pub mod decide;
 pub mod decision;
+pub mod deps;
 pub mod digest;
 pub mod evidence;
 pub mod facts;

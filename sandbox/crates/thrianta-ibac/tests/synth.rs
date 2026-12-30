@@ -18,6 +18,7 @@ use thrianta_ibac::{
     classify::Words,
     decide::Decider,
     decision::Outcome,
+    deps::Packages,
     facts::{Content, Kind, Tree, detect},
     intent::{Forbid, Hints, Intent, TaskClass},
     request::{ChangeKind, FileAction, Request},
@@ -172,6 +173,8 @@ fn all_requests() -> Vec<Request> {
             kind: ChangeKind::File,
             size: 1,
             mode: 0o644,
+            before: None,
+            packages: Packages::None,
         });
     }
     all

@@ -12,7 +12,7 @@ mod scan;
 mod workspace;
 
 pub use ecosystem::Ecosystem;
-pub(crate) use ecosystem::{is_code, is_lock, is_manifest};
+pub(crate) use ecosystem::{is_code, is_lock, is_manifest, is_public_registry};
 #[cfg(feature = "host")]
 pub use scan::{Limits, scan};
 
@@ -204,6 +204,12 @@ pub fn reads(path: &str) -> bool {
 pub(crate) fn names_registries(path: &str) -> bool {
     registry::is_about(path, name(path))
 }
+
+pub(crate) fn reads_registries(path: &str) -> bool {
+    registry::reads(path, name(path))
+}
+
+pub(crate) use registry::{host as host_of, hosts_in};
 
 /// Of a path below the project.
 pub(crate) fn is_test(path: &str) -> bool {
