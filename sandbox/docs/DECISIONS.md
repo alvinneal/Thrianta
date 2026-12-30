@@ -1514,3 +1514,29 @@ The IBAC engine is built at the same time, in a worktree of its own. Every workt
 its containers, so with shared volumes cargo takes what one has built for the other's, and the test VMs
 could run the wrong program. A linked worktree now has its name in the names of its volumes
 (`vm/limits`). Downloads (`thrianta-sbx-cargo`), images and the memory limit stay shared.
+
+## 2026-12-30 What is left for v1, and how it is decided (owner)
+- **Order:** phase 3 step 4; the interface for the IBAC engine (`SlowPathDecider`, without the engine);
+  asks; presets of programs and strict grants for Claude Code and Codex; phase 5 with a hard limit for
+  the disk; phase 4; install, commands and README; measurements; then an escape test for every goal of
+  an attacker (§2.3) that has none.
+- **New for step 4:** while the daemon is replaced by another version, there is no moment without the
+  kernel's programs, and a test tries a denied write all the time. Rules in another layout are read or
+  refused while sandboxes are alive, never dropped. An upgrade that fails is undone.
+- **`decided-alone`** marks what was decided without asking. Only these are asked: weakening a MUST or an
+  escape test, a new privilege or code that runs as root, anything that fails open, a new dependency in
+  code that runs as root or parses hostile input, a target missed by more than 5 points, anything on
+  the owner's machine outside of the repository and the test VMs.
+- Other questions are collected in the next entry, and new ones get entries of the same name.
+
+## 2026-12-30 Open for Neal
+1. **Hard disk limit: both ways need root** (DMN-18, LCH-18). The daemon has no right to mount or to set
+   quotas, and should not get one.
+   - a) Quota of btrfs. Root has to switch quotas on for the whole file system that holds the home.
+     Works only on btrfs, so not on a default Debian or Ubuntu.
+   - b) An image file with a fixed size, mounted for each sandbox. The same on every distribution. Needs a
+     small program that runs as root, only mounts and unmounts, and is started by systemd for each
+     sandbox, as the proxy is. The image has to belong to root, or a user could give the kernel a
+     broken file system to read.
+   - c) No hard limit. What there is now stays: paused at most about half a second after the limit.
+   - Leaning towards b). Nothing is built before the answer. Needed when phase 5 is reached.
