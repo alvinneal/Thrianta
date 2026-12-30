@@ -1,6 +1,11 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.14 · 27 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+Version 0.15 · 30 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+
+**Changes in 0.15** (decided by the owner; reasons: `docs/DECISIONS.md`)
+- §0.4: which distributions v1 has to work on (DST-01 to DST-07). TST-05, DOC-01, DOC-02 and PKG-04 follow from it.
+- DMN-20, §7.1: `limits.write_mbps`. It bounds by how much an agent can pass `upper_mb`. There is no hard quota in v1.
+- BPF-03, DMN-03: what has to hold while the daemon is replaced by another version. DMN-19: the maps are filled first.
 
 **Changes in 0.14** (decided by the owner; reasons: `docs/DECISIONS.md`)
 - §11: presets of programs (`exec.allow_presets`) are part of phase 3. Until then, strict mode is not documented as ready for use.
@@ -112,6 +117,26 @@ The sandbox runs one AI coding agent (Claude Code, Codex, OpenCode, local-model 
 - **One source of truth for policy.** A `TaskGrant` generates both the Cedar policies and the kernel maps, so they cannot drift.
 - **Least privilege per component.** Only `thriantad` runs as root. Everything that parses sandbox-controlled data at volume either runs unprivileged or is strictly bounded.
 
+### 0.4 Distributions
+- **DST-01** Tier 1. All of v1 MUST work on every one of these, and complete-system tests (TST-05) run on them in CI in every phase:
+
+| System | Mandatory access control | File system |
+|---|---|---|
+| Fedora, latest | SELinux enforcing | btrfs on LUKS |
+| Ubuntu LTS, latest | AppArmor, user namespaces restricted | ext4 |
+| Ubuntu LTS, the one before, with its HWE kernel | AppArmor, user namespaces restricted | ext4 |
+| Debian stable | as installed | ext4 |
+| Arch | as installed | ext4 or btrfs |
+| Rocky Linux or AlmaLinux, latest major version | SELinux enforcing | xfs |
+| openSUSE Tumbleweed | as installed | btrfs |
+
+- **DST-02** Kernel 6.1 or later. systemd is the only supported init system in v1.
+- **DST-03** It works with SELinux and AppArmor enforcing, with a policy or profile of ours where one is needed. The user is never asked to turn either off.
+- **DST-04** btrfs, ext4 and xfs, each with and without LUKS: for the copy, for snapshots, for the disk limit (DMN-18) and for the write limit (DMN-20).
+- **DST-05** `doctor` reports the distribution, kernel, init system, access control and file system, and says one of: `supported` (Tier 1), `not tested`, or `unsupported` with the reason, such as a kernel that is too old, no systemd, musl as the system's C library, or no `/usr` in the usual layout.
+- **DST-06** A sandbox that would be weaker than on Tier 1 is never started without saying so.
+- **DST-07** Planned, without tests or special work for now: openSUSE Leap, CentOS Stream, Linux Mint, Pop!_OS, Manjaro, NixOS, Alpine, Gentoo, Void.
+
 ---
 
 ## 1. Terminology
@@ -194,6 +219,7 @@ G1 read secrets outside scope · G2 write outside scope · G3 exfiltrate data ov
 All of them are roles of one program file, `thrianta-sandbox`: `daemon`, `proxy`, `init`, and the CLI with the launcher.
 - **PKG-01** The file is statically linked, so the same one runs on every distribution.
 - **PKG-02** It is installed as `/usr/bin/thrianta-sandbox`, owned by root, mode 0755, without setuid bits and file capabilities. Nobody but root can write to it or to a directory above it.
+- **PKG-04** Packages for v1: rpm (Fedora, Rocky Linux and AlmaLinux, openSUSE), deb (Debian, Ubuntu) and pacman (Arch). Removing one leaves no process, mount, cgroup, pinned BPF object, user or file behind.
 - **PKG-03** One file does not mean one process. Every role runs as its own process, started with its own user and privileges, and no role turns into another. Inside the sandbox the file is bind-mounted read-only.
 
 ---
@@ -244,6 +270,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 ### 5.1 `thrianta doctor` (Phase 0)
 
 - **DOC-01** Report as JSON plus a human summary: kernel version, arch, BTF present (`/sys/kernel/btf/vmlinux`), `bpf` in `/sys/kernel/security/lsm`, cgroup v2 mounted and controllers available, unprivileged user namespaces allowed (`kernel.unprivileged_userns_clone`, `user.max_user_namespaces`, AppArmor userns restriction on Ubuntu), overlayfs mountable inside a userns, `openat2` available, `io_uring` sysctl state, filesystem type of the project dir (btrfs/xfs reflink support), and `CONFIG_SECURITY_PATH` (the `path_*` LSM hooks of BPF-06 to BPF-08; required for tier `full`).
+- **DOC-08** Report the verdict of DST-05 as well.
 - **DOC-02** Output a `tier` field: `full` (BPF LSM available), `fallback` (no BPF LSM: Landlock + seccomp only, reduced guarantees), or `unsupported`, with the reason for each failed check.
 - **DOC-03** For each failed check, print the exact remediation. For missing BPF LSM: show the current `lsm=` list and the same list with `bpf` appended. It MUST NOT apply any change itself.
 - **DOC-04** Determine empirically, and print, the minimum capability set `thriantad` needs to load and attach the programs. Record the result in `docs/DECISIONS.md`. Measured on 6.1, 7.0 and 7.3: `CAP_BPF CAP_PERFMON CAP_NET_ADMIN`.
@@ -256,7 +283,11 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 **Process and hardening**
 - **DMN-01** Runs as root under systemd with: `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=yes`, `ProtectKernelModules=yes`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `MemoryDenyWriteExecute=yes`, `LockPersonality=yes`, `RestrictRealtime=yes`, `ReadWritePaths=/var/lib/thrianta /run/thrianta /sys/fs/cgroup/thrianta.slice /sys/fs/bpf/thrianta`, and `CapabilityBoundingSet=` set to exactly the set from DOC-04.
 - **DMN-02** `umask 077`. State lives in `/var/lib/thrianta` (root, 0700). Signing key at `/var/lib/thrianta/keys/audit.ed25519` (root, 0400).
-- **DMN-03** BPF programs and maps MUST be pinned under `/sys/fs/bpf/thrianta/`. When the daemon restarts it MUST reattach to the pinned objects and reconcile against existing `sbx-*` cgroups. It MUST NOT reset policy for live sandboxes.
+- **DMN-03** BPF programs and maps MUST be pinned under `/sys/fs/bpf/thrianta/`. When the daemon restarts it MUST reattach to the pinned objects and reconcile against existing `sbx-*` cgroups. It MUST NOT reset policy for live sandboxes. This also holds when another version takes over:
+  - The new programs are attached beside the old ones, which are removed only when the new ones are proven to run. There is no moment without a complete set.
+  - Before a new program is attached, every map that it uses is there and filled for every live sandbox. It never sees an empty table of rules.
+  - Rules in a layout that the new version does not know are refused while a sandbox is alive, with the reason. They are never dropped.
+  - An upgrade that fails takes away only what it had added.
 - **DMN-04** While the daemon is down, the kernel keeps enforcing the last policy. Ask decisions resolve to deny in the kernel (§5.3 BPF-09).
 
 **Control socket**
@@ -301,6 +332,8 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - If no report arrives for 10 s, the sandbox is paused as well. This ends with the next report. Everything else ends only when the user says so: `thrianta-sandbox resume ID`, with `--upper-mb N` for a new limit. It is refused for as long as there is a reason to pause.
   - Limit and state survive a restart of the daemon. `kill` and the time limit work on a paused sandbox.
   - Pausing, going on and new limits are recorded (`sandbox.frozen`, `sandbox.thawed`).
+
+- **DMN-20** The daemon limits how fast a sandbox writes to the disk that holds its changes, with `io.max` of its cgroup, to `limits.write_mbps` (200 by default). With the time between two reports (LCH-18), that bounds by how much `upper_mb` can be passed. What takes space without writing, such as `fallocate`, needs a limit of its own.
 
 **Rules before programs**
 - **DMN-19** The daemon accepts the project's directory (`SetProject`, a descriptor) once per sandbox, and only on the connection that created it. It checks that it is a directory on an overlay file system, and puts the grant's rules in force for that file system. Until then, no program can be started in an isolated sandbox. A failure ends the sandbox. Before that, on the same connection, it accepts the programs of `exec.allow` (`SetProgram`): regular files only, not more than the grant lists and `thrianta-init`, and only if it lists some. The launcher says which of them are in `exec.jit`.
@@ -546,6 +579,7 @@ cpu_pct = 200
 wall_clock_min = 120
 tmp_mb = 1024
 upper_mb = 10240                                        # disk space for changes to the project
+write_mbps = 200                                        # how fast they can be written
 
 [commit]
 max_files = 500
@@ -647,7 +681,7 @@ Everything in this list is hostile until validated: workspace file names and con
 - **TST-01** Unit tests: `cargo test`, no privileges.
 - **TST-02** Privileged tests (BPF load, cgroups, namespaces) run only inside a virtme-ng VM (`make vm-test`), never directly on the developer's host. The VM uses the host kernel image by default plus a pinned Fedora and Ubuntu kernel in CI. On a developer's machine, all of them together MUST have a hard limit of memory (`vm/limits`).
 
-- **TST-05** Complete systems (`make system-test`): the official cloud images of Fedora with SELinux enforcing, Ubuntu with AppArmor's restriction on, Debian and Arch, all with systemd, pinned by checksum. The software is installed with `packaging/install.sh` and used by an ordinary user after a normal login. Every phase adds its features to these tests, and they MUST pass before the phase is done. They fail if SELinux or AppArmor refused anything to our programs or their agents, and first prove that such a refusal would be seen. They run in CI and on desktops, not on laptops.
+- **TST-05** Complete systems (`make system-test`): the systems of DST-01, from their official images, pinned by checksum. The software is installed with `packaging/install.sh` and used by an ordinary user after a normal login. Every phase adds its features to these tests, and they MUST pass before the phase is done. They fail if SELinux or AppArmor refused anything to our programs or their agents, and first prove that such a refusal would be seen. They run in CI and on desktops, not on laptops.
 
 ### 10.2 Escape suite (`tests/escape/`)
 Each test runs a hostile action inside a sandbox and asserts that the action failed **and** that the expected event was recorded.

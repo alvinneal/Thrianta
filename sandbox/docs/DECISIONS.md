@@ -1514,3 +1514,51 @@ The IBAC engine is built at the same time, in a worktree of its own. Every workt
 its containers, so with shared volumes cargo takes what one has built for the other's, and the test VMs
 could run the wrong program. A linked worktree now has its name in the names of its volumes
 (`vm/limits`). Downloads (`thrianta-sbx-cargo`), images and the memory limit stay shared.
+
+## 2026-12-30 What is left for v1, and how it is decided (owner)
+- **Order:** phase 3 step 4; the interface for the IBAC engine (`SlowPathDecider`, without the engine);
+  asks; presets of programs and strict grants for Claude Code and Codex; phase 5 with a hard limit for
+  the disk; phase 4; install, commands and README; measurements; then an escape test for every goal of
+  an attacker (§2.3) that has none.
+- **New for step 4:** while the daemon is replaced by another version, there is no moment without the
+  kernel's programs, and a test tries a denied write all the time. Rules in another layout are read or
+  refused while sandboxes are alive, never dropped. An upgrade that fails is undone.
+- **`decided-alone`** marks what was decided without asking. Only these are asked: weakening a MUST or an
+  escape test, a new privilege or code that runs as root, anything that fails open, a new dependency in
+  code that runs as root or parses hostile input, a target missed by more than 5 points, anything on
+  the owner's machine outside of the repository and the test VMs.
+- Other questions are collected in the next entry, and new ones get entries of the same name.
+
+## 2026-12-30 Open for Neal
+1. **Hard disk limit: both ways need root** (DMN-18, LCH-18). The daemon has no right to mount or to set
+   quotas, and should not get one.
+   - a) Quota of btrfs. Root has to switch quotas on for the whole file system that holds the home.
+     Works only on btrfs, so not on a default Debian or Ubuntu.
+   - b) An image file with a fixed size, mounted for each sandbox. The same on every distribution. Needs a
+     small program that runs as root, only mounts and unmounts, and is started by systemd for each
+     sandbox, as the proxy is. The image has to belong to root, or a user could give the kernel a
+     broken file system to read.
+   - c) No hard limit. What there is now stays: paused at most about half a second after the limit.
+   - Leaning towards b). Nothing is built before the answer. Needed when phase 5 is reached.
+
+## 2026-12-30 The disk limit in v1: no hard quota, but a limit for the speed (DMN-20, owner)
+Answers the open question 1.
+- No image file and no new code that runs as root. The limit of now stays, which pauses a sandbox
+  after it has passed `upper_mb`. What it can pass it by is bounded by how fast it can write:
+  `io.max` of its cgroup, set by the daemon, `limits.write_mbps` in the grant, 200 by default.
+- To measure when it is built: btrfs, ext4 and xfs, each with and without LUKS, and the worst case seen.
+- **To look at then:** `fallocate` takes space at once and writes nothing, so `io.max` does not see it.
+  What is still in memory counts for `limits.memory_mb`, not for the disk. Metadata is written by the
+  kernel itself, and is perhaps not counted for the sandbox.
+- **A possible later option:** an image file with a fixed size, mounted by the daemon itself, which belongs
+  to root and lies in `/var/lib/thrianta`.
+
+## 2026-12-30 Distributions of v1 (DST-01 to DST-07, TST-05, PKG-04, owner)
+Seven systems, for everything from now on and for what is already built. The list is in spec §0.4.
+- Today CI has four of them, and none has LUKS or xfs: Fedora 45 (btrfs), Ubuntu 26.04 (ext4), Debian 13
+  (ext4) and Arch (btrfs). Missing: LUKS on Fedora, the Ubuntu LTS before with its HWE kernel, Rocky Linux
+  or AlmaLinux, and openSUSE Tumbleweed.
+- The missing ones come right after step 4 of phase 3, and not at the end, as each can show a mistake
+  in what the later steps build on. `decided-alone`
+- The time of a CI run with all of them is reported. Above about 45 minutes, a split is proposed.
+- The IBAC engine follows the same list, with its packages and the user `thrianta-judge`.

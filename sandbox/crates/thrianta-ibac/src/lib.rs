@@ -1,4 +1,4 @@
-//! Intent-based access control (`docs/IBAC_ENGINE_SPEC.md`).
+//! Intent-based access control (`/docs/IBAC_ENGINE_SPEC.md` in the repository).
 //!
 //! A deterministic layer decides. A model may be asked as well, and can only make
 //! the result stricter (INV-1): see [`combine`].
