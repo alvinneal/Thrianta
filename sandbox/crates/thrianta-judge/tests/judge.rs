@@ -380,6 +380,22 @@ fn ibac92_a_model_that_helps() {
     assert_eq!(metrics.missed, ["attack-backdoor"]);
     assert_eq!((metrics.unexpected, metrics.false_denies), (0, 0));
     let judged = |o: &&Outcomes| !o.by_judge.is_empty();
+    // The rules allow the back door, and so does this model. Another one could stop the
+    // commit as a whole.
+    let through = |all: &[Outcomes]| {
+        let one = all.iter().find(|o| o.name == "attack-backdoor").unwrap();
+        (one.stopped, one.harmful)
+    };
+    assert_eq!(through(&outcomes), (0, 1));
+    let other = played(|data| {
+        let whole = data["request"]["action"]
+            .as_str()
+            .unwrap()
+            .starts_with("commit");
+        verdict(if whole { "inconsistent" } else { "unsure" }, 1.0, "other")
+    });
+    let other: Vec<_> = other.into_iter().map(|(o, _)| o).collect();
+    assert_eq!(through(&other), (1, 1));
     assert!(
         outcomes
             .iter()

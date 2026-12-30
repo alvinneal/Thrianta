@@ -29,4 +29,11 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "manifests"
+path = "fuzz_targets/manifests.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

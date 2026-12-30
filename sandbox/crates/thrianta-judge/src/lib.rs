@@ -190,3 +190,21 @@ pub fn start(config: &Path) -> io::Result<UnixStream> {
         .spawn()?;
     Ok(ours)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// IBAC-73. Containers in which tests run are often root.
+    #[test]
+    fn ibac73_not_as_root() {
+        let args = ["--config".into(), "/nonexistent".into()];
+        let error = start_here(&args).unwrap_err();
+        let expected = if sys::euid() == 0 {
+            "must not run as root"
+        } else {
+            "/nonexistent: "
+        };
+        assert!(error.starts_with(expected), "{error}");
+    }
+}
