@@ -7,5 +7,9 @@
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
 pub mod combine;
+pub mod decide;
 pub mod decision;
+pub mod digest;
+pub mod intent;
+pub mod request;
 pub mod verdict;

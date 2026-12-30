@@ -1,0 +1,184 @@
+//! What the sandbox asks: a question that the kernel or the proxy left open, or a
+//! change that is to be applied to the project.
+//!
+//! Changes of the policy are none of these. Only the user can widen it, and what
+//! makes it stricter needs no decision.
+
+use crate::digest::Digest;
+use serde::{Deserialize, Serialize};
+use thrianta_common::{bytes::RawBytes, grant::HostRule};
+use thrianta_policy as policy;
+
+/// Longer paths are cut to one byte more, which no policy allows. So a record has
+/// a limit, and the decision about it stays the same.
+const MAX_PATH: usize = 4096;
+
+/// As [`policy::FileAction`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileAction {
+    Read,
+    Write,
+    Create,
+    Delete,
+    Rename,
+    Chmod,
+}
+
+/// As [`policy::ChangeKind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKind {
+    File,
+    Directory,
+    Symlink,
+    Deleted,
+}
+
+/// Paths are absolute, as in the sandbox. All of it is the agent's (§9.2 of the
+/// sandbox's specification).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    File {
+        action: FileAction,
+        path: RawBytes,
+        /// What is created or moved is a directory.
+        directory: bool,
+        /// The new mode has setuid or setgid.
+        setid: bool,
+    },
+    Exec {
+        path: RawBytes,
+    },
+    /// Through the proxy.
+    Egress {
+        target: HostRule,
+        /// The address is a public one.
+        public: bool,
+    },
+    Commit {
+        path: RawBytes,
+        kind: ChangeKind,
+        size: u64,
+        mode: u32,
+    },
+}
+
+impl Request {
+    #[must_use]
+    pub fn bounded(mut self) -> Self {
+        match &mut self {
+            Self::File { path, .. } | Self::Exec { path } | Self::Commit { path, .. } => {
+                path.0.truncate(MAX_PATH.saturating_add(1));
+            }
+            Self::Egress { .. } => {}
+        }
+        self
+    }
+
+    pub fn digest(&self) -> Result<Digest, serde_json::Error> {
+        Digest::of_json("request", self)
+    }
+
+    /// The question for layer 1.
+    #[must_use]
+    pub fn as_policy(&self) -> policy::Request<'_> {
+        match self {
+            Self::File {
+                action,
+                path,
+                directory,
+                setid,
+            } => policy::Request::File {
+                action: match action {
+                    FileAction::Read => policy::FileAction::Read,
+                    FileAction::Write => policy::FileAction::Write,
+                    FileAction::Create => policy::FileAction::Create,
+                    FileAction::Delete => policy::FileAction::Delete,
+                    FileAction::Rename => policy::FileAction::Rename,
+                    FileAction::Chmod => policy::FileAction::Chmod,
+                },
+                path: &path.0,
+                directory: *directory,
+                setid: *setid,
+            },
+            Self::Exec { path } => policy::Request::Exec { path: &path.0 },
+            Self::Egress { target, public } => policy::Request::Proxy {
+                target,
+                public: *public,
+            },
+            Self::Commit {
+                path,
+                kind,
+                size,
+                mode,
+            } => policy::Request::Commit {
+                path: &path.0,
+                kind: match kind {
+                    ChangeKind::File => policy::ChangeKind::File,
+                    ChangeKind::Directory => policy::ChangeKind::Directory,
+                    ChangeKind::Symlink => policy::ChangeKind::Symlink,
+                    ChangeKind::Deleted => policy::ChangeKind::Deleted,
+                },
+                size: *size,
+                mode: *mode,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_survive_a_round_trip_and_unknown_fields_do_not() {
+        let path = RawBytes::from(&b"/workspace/\xff"[..]);
+        let target = HostRule::try_from("example.org:443".to_owned()).unwrap();
+        for request in [
+            Request::File {
+                action: FileAction::Rename,
+                path: path.clone(),
+                directory: true,
+                setid: false,
+            },
+            Request::Exec { path: path.clone() },
+            Request::Egress {
+                target,
+                public: true,
+            },
+            Request::Commit {
+                path,
+                kind: ChangeKind::Deleted,
+                size: u64::MAX,
+                mode: 0,
+            },
+        ] {
+            let mut json = serde_json::to_value(&request).unwrap();
+            assert_eq!(
+                serde_json::from_value::<Request>(json.clone()).unwrap(),
+                request
+            );
+            json["extra"] = 1.into();
+            assert!(serde_json::from_value::<Request>(json).is_err());
+        }
+    }
+
+    #[test]
+    fn sec19_long_paths_are_cut_to_what_is_refused() {
+        let path = |n: usize| RawBytes([b"/workspace/", &vec![b'a'; n][..]].concat());
+        let length = |r: &Request| match r {
+            Request::Exec { path } => path.0.len(),
+            _ => 0,
+        };
+        let long = Request::Exec {
+            path: path(100_000),
+        };
+        assert_eq!(length(&long.bounded()), MAX_PATH + 1);
+        let fits = Request::Exec {
+            path: path(MAX_PATH - 11),
+        };
+        assert_eq!(fits.clone().bounded(), fits);
+    }
+}

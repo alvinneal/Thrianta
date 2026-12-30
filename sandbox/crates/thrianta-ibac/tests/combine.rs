@@ -106,7 +106,7 @@ fn inv1_every_input_of_the_combiner() {
     assert_eq!(answers.len(), 1 + 3 * 101 * 6);
     let answers = &answers;
     // 282 million combinations, so in parallel.
-    let threads = 4;
+    let threads = 8;
     thread::scope(|scope| {
         for first in 0..threads {
             scope.spawn(move || {

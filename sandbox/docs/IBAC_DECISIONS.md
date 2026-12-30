@@ -34,3 +34,38 @@ It is a guard against mistakes. The property tests are the proof.
 ## 2026-12-30 Property tests without a new dependency (SEC-04) `decided-alone`
 Small inputs are tried completely. For the others there is a random generator of a few lines with a fixed
 start, as in `thrianta-policy/tests/vectors.rs`. `proptest` would mainly add shrinking.
+
+## 2026-12-30 Tightening is never done by editing a grant (INV-1, INV-7) `decided-alone`
+The property test for INV-7 failed on its first run, and was right. One more entry in `fs.ask` or
+`fs.read_only` of a grant can also allow something: what only it names can be read, and with `ask` be changed
+after a question. Only `fs.deny` always takes away.
+- In a grant this is intended. So the sandbox has no fault today, as `TightenPolicy` is not built yet. IR-1 asks
+  for it to be built differently.
+- In this crate, whatever is added at run time is a `Finding`, put on top of what the grant says. A finding is
+  an ask or a denial, and the strictest wins.
+- The tests keep both facts: `deny` only takes away, and what `ask` and `read_only` give is no more than that.
+
+## 2026-12-30 What is a request (§1, §13, IBAC-12) `decided-alone`
+A file, a program, a host, or a change at commit. §1 also lists policy changes, §13 does not. They are left out:
+only the user can widen a policy, by an amendment that they confirm, and what makes it stricter needs no
+decision. If a judge could object to a tightening, it could delay one.
+- Paths longer than 4096 bytes are cut to 4097, which the policy refuses. So a record has a limit, and its
+  decision is the same when it is made again.
+
+## 2026-12-30 The judge returns bytes, and the engine parses them (IBAC-60, IBAC-65, IBAC-66, INV-4) `decided-alone`
+§10.1 has `judge(…) -> Result<JudgeOutput, …>`. Here it is `Result<Vec<u8>, …>`.
+- There is one parser for every backend, and it runs where the decision is made. Nobody has to trust the judge's
+  process to have checked its model.
+- The evidence keeps the same bytes that were parsed. An answer has at most 2 KiB, which is what IBAC-80 keeps.
+  A longer one is `unsure`, so an answer that had an effect is always there in full.
+- An answer with one mistake is no answer: a missing or unknown field, text around the JSON, a reason of more than
+  280 characters, more than 5 suggestions. The `value` of a suggestion is checked only when it is to be used (I3).
+  A bad one is left out then, and the verdict still counts.
+
+## 2026-12-30 What the evidence holds beyond IBAC-80 (INV-4) `decided-alone`
+The request in full, the configuration of the combiner, and whether there was budget left. Without these, the
+decision could not be made again. The answer to an ask is a record of its own, as the log is only appended to.
+Only a user can approve: a timeout has no form that approves (SEC-15).
+
+## 2026-12-30 The fuzzer is in the crate (§10.3) `decided-alone`
+`crates/thrianta-ibac/fuzz`, as `/fuzz` belongs to the sandbox. IR-5 asks for it to run in CI.

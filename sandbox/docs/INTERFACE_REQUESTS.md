@@ -1,0 +1,100 @@
+# Interface requests
+
+What the IBAC track needs from crates and files of the sandbox (IBAC-03). The sandbox track makes these
+changes, in its own commits, and adds the commit here. Append-only, except for the line `Status`.
+
+---
+
+## IR-1 `TightenPolicy {add_ask}` must not give anything (POL-08, POL-09, INV-1, INV-7)
+Status: open. **Needed before `TightenPolicy` is built.** Until then it answers "denied", so nothing is wrong now.
+
+**What.** Adding an entry to `fs.ask` of a grant is not always stricter. What only `fs.ask` names can be read
+(`allow.cedar`, `fs.read`) and changed after a question (`ask.cedar`, `fs.ask`). Without the entry, both are
+refused. The same holds for `fs.read_only` and reading. In a grant that is right, as the user writes it.
+
+**Why.** POL-09 lets a model call `TightenPolicy`, because no variant allows anything. If the daemon adds
+the entry to `fs.ask` and compiles again, a model can turn a refusal into an ask, or allow reading:
+
+    fs.read = ["/workspace/src/"], then add_ask "/workspace/secret/"
+      file_read  /workspace/secret/key     Deny -> Allow
+      file_write /workspace/secret/key     Deny -> Ask
+
+`add_deny` is safe. Tested with random grants in `crates/thrianta-ibac/tests/decide.rs` (`inv7_…`).
+
+**Proposed.** What is added at run time is kept apart from the grant, and an added ask matches only what
+would be allowed without it:
+
+    impl Policy {
+        /// For every request, the verdict is the same or stricter.
+        pub fn tighten(&self, change: &Tighten) -> Result<Policy, PolicyError>;
+    }
+
+The sentence in the comment is the property to test, for Cedar and for the kernel's rules.
+
+## IR-2 Unlisted hosts: ask instead of deny (PRX-03, IBAC-50, exit criterion of I4)
+Status: open. Needed for I4.
+
+**What.** PRX-03 says that an unlisted host is asked about from phase 3 on. `Request::Proxy` for one gives
+`Deny`, "nothing allows it".
+
+**Why.** The engine takes the strictest of the grant and its rules. So with `Deny` from the grant, the user is
+never asked. The exit criterion of I4 wants an ask for a new host. The engine does not turn a `Deny` into an
+`Ask` by itself: that would be a more permissive decision, made outside of the policy.
+
+**Proposed.** A rule in `ask.cedar` for `net_connect` through the proxy, when no entry of `hosts` matches. It
+needs a third value next to "public" and "private", for a name that was not looked up yet. After an approval,
+the address is still checked (PRX-04).
+
+## IR-3 What `SlowPathDecider` has to carry (IBAC-40, IBAC-50, IBAC-70, INV-2, INV-4)
+Status: open. Needed for I4. For the sandbox track, which plans the trait after step 4 of phase 3.
+
+    pub trait SlowPathDecider: Send + Sync {
+        fn decide(&self, request: &SlowPathRequest, context: &DecisionContext<'_>) -> Decision;
+    }
+    pub struct DecisionContext<'a> {
+        pub sandbox_id: SandboxId,
+        pub engine: &'a Engine,
+        pub policy: &'a Policy,     // with everything that was added at run time
+        pub generation: u64,        // BPF-03
+        pub now_ns: u64,            // the same clock as `Event::ts_ns`
+        pub through_seq: u64,       // see below
+    }
+    pub struct Decision {
+        pub verdict: Verdict,
+        pub rules: Vec<String>,
+        pub explanation: String,    // already escaped
+    }
+
+- `SlowPathRequest` owns its data and can be serialized. The engine has such a type
+  (`thrianta-ibac/src/request.rs`: a file, a program, a host, a change at commit), which can move to
+  `thrianta-policy` as it is.
+- **Order.** A rule such as "a secret was read, then a new host is contacted" only works if the engine has
+  seen the read. The proxy's question can overtake it in the kernel's buffer. So before `decide`, the daemon
+  passes on every event of that sandbox with an earlier kernel timestamp. `through_seq` is the last one.
+- **Gaps.** The engine also has to get `audit.gap`. After lost events, "nothing was read" is not known.
+- **No lock.** With a judge, `decide` takes up to 1.5 s (IBAC-70). Other sandboxes must not wait for that.
+- An error or a panic inside is `Deny`.
+
+## IR-4 Records in the audit log (IBAC-80, IBAC-82, INV-4)
+Status: open. Needed for I4. I2 works with files of its own until then.
+
+**What.** Three classes: `ibac.context`, `ibac.decision` and `ibac.resolution`.
+- `ibac.context`: the text of the grant and the intent, when a sandbox is made and after each change. IBAC-80 has
+  only hashes in each decision, and a hash is not enough to make a decision again.
+- `ibac.decision`: `Evidence`. `ibac.resolution`: how an ask ended, and by whom.
+
+**Proposed.** `Event` gets `ibac: Option<serde_json::Value>`, left out when empty. `thrianta-common` need not know
+what is in it, and `thrianta-ibac` can go on depending on it. As `Value` sorts its keys, the canonical form that
+`audit verify` checks stays the only one. A decision has less than 48 KiB in the worst case (tested), below the
+64 KiB of a line.
+
+## IR-5 CI and fuzzing (§10.3)
+Status: open. Not urgent.
+- `vm/fuzz` runs only `/src/fuzz`. Please also run `crates/thrianta-ibac/fuzz`, target `judge_output`.
+- `.github/workflows/sandbox.yml` runs on pushes to `main`, `dev` and `sandbox`. A push of `ibac` starts nothing.
+
+## IR-6 `Tighten` for hosts (IBAC-69)
+Status: open. Needed for I3 at the earliest.
+A judge can suggest rules for a path, a host or an event class. `Tighten` has only paths. For hosts, `AddDenyHost`
+and `AddAskHost` with a `HostRule` would do, with the property of IR-1. For event classes nothing is needed: the
+engine keeps those rules itself, as they only matter for what it decides.

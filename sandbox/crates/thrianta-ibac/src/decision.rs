@@ -38,3 +38,81 @@ impl From<Tightening> for Outcome {
         }
     }
 }
+
+/// A rule that matched.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reason {
+    pub outcome: Outcome,
+    pub rule: String,
+    /// For people. Already escaped (SEC-14).
+    pub text: String,
+}
+
+/// D0: what the deterministic layer says, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decision {
+    outcome: Outcome,
+    reasons: Vec<Reason>,
+}
+
+impl Decision {
+    /// The strictest reason decides. Without any, nothing allows it.
+    ///
+    /// In what order the reasons come makes no difference (INV-2).
+    #[must_use]
+    pub fn strictest(mut reasons: Vec<Reason>) -> Self {
+        // The strictest first, and then by name.
+        reasons.sort_by(|a, b| b.outcome.cmp(&a.outcome).then_with(|| a.cmp(b)));
+        reasons.dedup();
+        Self {
+            outcome: reasons.first().map_or(Outcome::Deny, |r| r.outcome),
+            reasons,
+        }
+    }
+
+    #[must_use]
+    pub fn outcome(&self) -> Outcome {
+        self.outcome
+    }
+
+    /// The strictest first.
+    #[must_use]
+    pub fn reasons(&self) -> &[Reason] {
+        &self.reasons
+    }
+
+    /// The rules that made this outcome.
+    pub fn rule_ids(&self) -> impl Iterator<Item = &str> {
+        let decided = self.reasons.iter().filter(|r| r.outcome == self.outcome);
+        decided.map(|r| r.rule.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inv2_the_strictest_reason_decides_in_any_order() {
+        let reason = |outcome, rule: &str| Reason {
+            outcome,
+            rule: rule.into(),
+            text: String::new(),
+        };
+        let all = [
+            reason(Outcome::Allow, "c"),
+            reason(Outcome::Ask, "b"),
+            reason(Outcome::Ask, "a"),
+        ];
+        let first = Decision::strictest(all.to_vec());
+        assert_eq!(first.outcome(), Outcome::Ask);
+        assert_eq!(first.rule_ids().collect::<Vec<_>>(), ["a", "b"]);
+        for order in [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let reasons = order.map(|i| all[i].clone()).to_vec();
+            assert_eq!(Decision::strictest(reasons), first);
+        }
+        assert_eq!(Decision::strictest(Vec::new()).outcome(), Outcome::Deny);
+    }
+}
