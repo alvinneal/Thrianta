@@ -1,0 +1,309 @@
+//! IBAC-80: what a decision was based on, so that it can be explained and made
+//! again (INV-4).
+
+use crate::{
+    combine::{Budget, Config, Final, combine},
+    decision::Decision,
+    digest::Digest,
+    intent::TaskClass,
+    judge::{JudgeError, JudgeId, JudgeOutput, MAX_OUTPUT, parse},
+    request::Request,
+};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use std::collections::BTreeMap;
+use thrianta_common::{bytes::RawBytes, id::SandboxId, ipc::Scope};
+
+pub const EVIDENCE_VERSION: u16 = 1;
+
+fn version<'de, D: Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+    match u16::deserialize(d)? {
+        EVIDENCE_VERSION => Ok(EVIDENCE_VERSION),
+        v => Err(D::Error::custom(format_args!(
+            "unsupported evidence version {v}"
+        ))),
+    }
+}
+
+/// What was in force.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Basis {
+    pub intent: Digest,
+    pub class: TaskClass,
+    /// Of the text of the grant.
+    pub grant: Digest,
+    /// BPF-03: goes up with each change of the rules while the sandbox runs.
+    pub generation: u64,
+    /// Names and versions.
+    pub rule_packs: BTreeMap<String, u32>,
+    pub combine: Config,
+    pub budget: Budget,
+}
+
+/// What a judge said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Testimony {
+    pub id: JudgeId,
+    reply: Reply,
+    pub latency_ms: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum Reply {
+    Answer {
+        /// Of the whole answer. If that is more than [`MAX_OUTPUT`], it was not used.
+        length: u64,
+        start: RawBytes,
+    },
+    Failed(JudgeError),
+}
+
+impl Testimony {
+    #[must_use]
+    pub fn new(id: JudgeId, reply: Result<Vec<u8>, JudgeError>, latency_ms: u32) -> Self {
+        let reply = match reply {
+            Ok(mut raw) => {
+                let length = u64::try_from(raw.len()).unwrap_or(u64::MAX);
+                raw.truncate(MAX_OUTPUT);
+                Reply::Answer {
+                    length,
+                    start: RawBytes(raw),
+                }
+            }
+            Err(e) => Reply::Failed(e),
+        };
+        Self {
+            id,
+            reply,
+            latency_ms,
+        }
+    }
+
+    /// Always from the recorded bytes, so there is only one way to read them.
+    pub fn output(&self) -> Result<JudgeOutput, JudgeError> {
+        match &self.reply {
+            // The start of a long answer can be a valid one.
+            Reply::Answer { length, start }
+                if u64::try_from(start.0.len()).is_ok_and(|n| n == *length) =>
+            {
+                parse(&start.0)
+            }
+            Reply::Answer { .. } => Err(JudgeError::TooLong),
+            Reply::Failed(e) => Err(*e),
+        }
+    }
+}
+
+/// One decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    #[serde(deserialize_with = "version")]
+    v: u16,
+    pub at_ns: u64,
+    pub sandbox_id: SandboxId,
+    /// Of `request`. The answer to an ask names it.
+    request_hash: Digest,
+    /// In full: a hash would not do to make the decision again.
+    request: Request,
+    pub basis: Basis,
+    d0: Decision,
+    judge: Option<Testimony>,
+    result: Final,
+}
+
+impl Evidence {
+    /// Puts D0 and the answer together. There is no other way to a final decision.
+    pub fn new(
+        at_ns: u64,
+        sandbox_id: SandboxId,
+        request: Request,
+        basis: Basis,
+        d0: Decision,
+        judge: Option<Testimony>,
+    ) -> Result<Self, serde_json::Error> {
+        let request = request.bounded();
+        Ok(Self {
+            v: EVIDENCE_VERSION,
+            at_ns,
+            sandbox_id,
+            request_hash: request.digest()?,
+            result: result(&d0, judge.as_ref(), &basis),
+            request,
+            basis,
+            d0,
+            judge,
+        })
+    }
+
+    #[must_use]
+    pub fn request(&self) -> &Request {
+        &self.request
+    }
+
+    #[must_use]
+    pub fn request_hash(&self) -> Digest {
+        self.request_hash
+    }
+
+    #[must_use]
+    pub fn d0(&self) -> &Decision {
+        &self.d0
+    }
+
+    #[must_use]
+    pub fn judge(&self) -> Option<&Testimony> {
+        self.judge.as_ref()
+    }
+
+    #[must_use]
+    pub fn result(&self) -> Final {
+        self.result
+    }
+
+    /// Whether the record agrees with itself. Replay (phase I2) also makes D0 again.
+    #[must_use]
+    pub fn holds(&self) -> bool {
+        self.result == result(&self.d0, self.judge.as_ref(), &self.basis)
+            && self
+                .request
+                .digest()
+                .is_ok_and(|hash| hash == self.request_hash)
+    }
+}
+
+fn result(d0: &Decision, judge: Option<&Testimony>, basis: &Basis) -> Final {
+    let answer = judge.and_then(|j| j.output().ok()).map(|o| o.judgement());
+    combine(d0.outcome(), answer.as_ref(), basis.budget, &basis.combine)
+}
+
+/// How an ask ended. A record of its own, as the log is only appended to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Resolution {
+    pub at_ns: u64,
+    pub sandbox_id: SandboxId,
+    /// As in [`Evidence::request_hash`].
+    pub request_hash: Digest,
+    pub answer: Answer,
+}
+
+/// Only a user can approve (SEC-15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Answer {
+    Approved { uid: u32, scope: Scope },
+    Refused { uid: u32 },
+    TimedOut,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        combine::Influence,
+        decision::{Outcome, Reason, Tightening},
+        judge::{Judge as _, NullJudge},
+    };
+
+    const OBJECTION: &str = r#"{"verdict":"inconsistent","confidence":0.9,"category":"exfiltration","reason":"","tighten":[]}"#;
+
+    fn evidence(request: Request, d0: Outcome, reply: Result<Vec<u8>, JudgeError>) -> Evidence {
+        let basis = Basis {
+            intent: Digest::of("intent", b"x"),
+            class: TaskClass::Fix,
+            grant: Digest::of("grant", b"x"),
+            generation: 1,
+            rule_packs: [("flow".to_owned(), 1)].into(),
+            combine: Config::default(),
+            budget: Budget::Left,
+        };
+        let d0 = Decision::strictest(vec![Reason {
+            outcome: d0,
+            rule: "grant:x".into(),
+            text: "\u{10ffff}".repeat(1024),
+        }]);
+        let judge = Testimony::new(NullJudge.id(), reply, 7);
+        let id = SandboxId::from_random_bytes([1; 16]);
+        Evidence::new(5, id, request, basis, d0, Some(judge)).unwrap()
+    }
+
+    fn exec(path: &[u8]) -> Request {
+        Request::Exec { path: path.into() }
+    }
+
+    #[test]
+    fn inv4_a_record_holds_after_a_round_trip() {
+        let raw = OBJECTION.as_bytes().to_vec();
+        let made = evidence(exec(b"/x"), Outcome::Allow, Ok(raw));
+        assert_eq!(made.result().outcome, Outcome::Ask);
+        let json = serde_json::to_value(&made).unwrap();
+        let read: Evidence = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(read, made);
+        assert!(read.holds());
+
+        for (at, value) in [
+            ("/result/outcome", "allow".into()),
+            ("/d0/outcome", "deny".into()),
+            ("/request/path/text", "/y".into()),
+            ("/basis/budget", "spent".into()),
+            ("/judge/reply/answer/start/text", "{}".into()),
+        ] {
+            let mut changed = json.clone();
+            *changed.pointer_mut(at).unwrap() = value;
+            let changed: Evidence = serde_json::from_value(changed).unwrap();
+            assert!(!changed.holds(), "{at}");
+        }
+        for (at, value) in [("/v", 2.into()), ("/request/type", "other".into())] {
+            let mut changed = json.clone();
+            *changed.pointer_mut(at).unwrap() = value;
+            assert!(serde_json::from_value::<Evidence>(changed).is_err(), "{at}");
+        }
+    }
+
+    #[test]
+    fn inv5_a_failed_model_changes_nothing() {
+        // Longer than allowed, and valid if only the start is looked at.
+        let long = format!("{OBJECTION}{}", " ".repeat(MAX_OUTPUT)).into_bytes();
+        for reply in [
+            Err(JudgeError::Timeout),
+            Err(JudgeError::Unavailable),
+            Ok(Vec::new()),
+            Ok(long),
+        ] {
+            for d0 in Outcome::ALL {
+                let e = evidence(exec(b"/x"), d0, reply.clone());
+                assert_eq!(e.result().outcome, d0);
+                assert_eq!(e.result().influence, Influence::None);
+                let json = serde_json::to_vec(&e).unwrap();
+                assert!(serde_json::from_slice::<Evidence>(&json).unwrap().holds());
+            }
+        }
+        let e = evidence(exec(b"/x"), Outcome::Allow, Ok(OBJECTION.into()));
+        assert_eq!(e.result().influence, Influence::Escalated(Tightening::Ask));
+    }
+
+    /// A line of the audit log has at most 64 KiB.
+    #[test]
+    fn sec19_a_record_has_a_limit() {
+        for byte in [0, b'"', 0xff] {
+            let path = vec![byte; 1 << 20];
+            let e = evidence(exec(&path), Outcome::Deny, Ok(vec![byte; 1 << 20]));
+            let size = serde_json::to_vec(&e).unwrap().len();
+            assert!(size < 48 * 1024, "{size}");
+        }
+    }
+
+    #[test]
+    fn sec15_nothing_but_a_user_approves() {
+        for bad in [
+            r#""approved""#,
+            r#"{"approved":{"scope":"once"}}"#,
+            r#"{"timed_out":{"scope":"once"}}"#,
+        ] {
+            assert!(serde_json::from_str::<Answer>(bad).is_err(), "{bad}");
+        }
+    }
+}
