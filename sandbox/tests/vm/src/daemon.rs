@@ -19,6 +19,8 @@ use thrianta_run::Client;
 use thrianta_sys::{pidfd::PidFd, stub::fork_stub};
 
 pub const SELF: &str = "/run/t/vm-tests";
+/// Belongs to the user, and has nothing in it.
+pub const OTHER_HOME: &str = "/run/t/other-home";
 pub const AUDIT: &str = "/var/lib/thrianta/audit";
 pub const STATE: &str = "/var/lib/thrianta/sandboxes";
 const SOCKET: &str = "/run/thrianta/thriantad.sock";
@@ -647,7 +649,7 @@ except BlockingIOError: print("forks", n)
         "--grant",
         grant,
         "--project",
-        "/run/t/btrfs/home", // not where the grant is (LCH-11)
+        OTHER_HOME, // not where the grant is (LCH-11)
         "--",
         "python3",
         "-c",
@@ -689,7 +691,7 @@ except BlockingIOError: print("forks", n)
             "--grant",
             grant,
             "--project",
-            "/run/t/btrfs/home",
+            OTHER_HOME,
             "--",
             "python3",
             "-c",
@@ -861,16 +863,15 @@ fn e22_daemon_restart() {
 fn e23_lost_events_are_counted() {
     let d = Daemon::start();
     let mut agent = cli(USER, &["run", "--no-isolate", "--", "python3", "-c",
-        "import os, sys\nsys.stdin.readline()\nfor i in range(40000): os.close(os.open('flood', os.O_CREAT | os.O_WRONLY))\nprint('done', flush=True)\nsys.stdin.readline()"])
+        "import os, sys\nprint('ready', flush=True)\nsys.stdin.readline()\nfor i in range(40000): os.close(os.open('flood', os.O_CREAT | os.O_WRONLY))\nprint('done', flush=True)\nsys.stdin.readline()"])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    wait_for(|| sandboxes().len() == 1);
     let mut stdin = agent.stdin.take().unwrap();
+    let mut lines = BufReader::new(agent.stdout.take().unwrap()).lines();
+    // Not when it is listed: then the launcher does not have the daemon's answer yet.
+    assert_eq!(lines.next().unwrap().unwrap(), "ready");
     d.signal("-STOP");
     stdin.write_all(b"go\n").unwrap();
-    let mut line = String::new();
-    BufReader::new(agent.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
+    assert_eq!(lines.next().unwrap().unwrap(), "done");
     d.signal("-CONT");
     stdin.write_all(b"end\n").unwrap();
     agent.wait().unwrap();

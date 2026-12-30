@@ -4,7 +4,12 @@ import json, os, re, shutil, subprocess, sys, time
 if open("/sys/class/dmi/id/product_name").read().strip() != "thrianta-vmtest":
     sys.exit("refusing to run: this is not a Thrianta test VM")
 T = os.path.expanduser("~/t")
-OS = next(l.strip().split("=")[1].strip('"') for l in open("/etc/os-release") if l.startswith("ID="))
+RELEASE = dict(l.strip().split("=", 1) for l in open("/etc/os-release") if "=" in l)
+OS = RELEASE["ID"].strip('"')
+# DST-01: the file system of the home, and whether it is encrypted.
+HOME_ON = {"fedora": ("btrfs", True), "ubuntu": ("ext4", False), "debian": ("ext4", False), "arch": ("btrfs", False),
+           "rocky": ("xfs", False), "opensuse-tumbleweed": ("btrfs", False)}
+SELINUX = os.path.exists("/sys/fs/selinux/enforce")
 PROGRAM = "/usr/bin/thrianta-sandbox"
 failed = 0
 
@@ -77,7 +82,14 @@ def before():
     print("LSMs:", root("cat", "/sys/kernel/security/lsm")[1])
     # What makes this a complete system. If one of these fails, the rest proves little.
     check("systemd manages the system", sh("systemctl", "is-system-running", "--wait")[1] == "running", sh("systemctl", "--failed")[1])
-    if OS == "fedora":
+    home = json.loads(sh("findmnt", "-J", "-o", "FSTYPE,SOURCE", "-T", os.path.expanduser("~"))[1])["filesystems"][-1]
+    device = home["source"].split("[")[0]  # btrfs adds the subvolume
+    encrypted = "crypt" in sh("lsblk", "-snro", "TYPE", device)[1].split()
+    check(f"the home is on {HOME_ON[OS][0]}{', encrypted' * HOME_ON[OS][1]}", (home["fstype"], encrypted) == HOME_ON[OS], [home, encrypted])
+    if RELEASE.get("VERSION_ID") == '"24.04"':
+        check("this is Ubuntu's HWE kernel", int(os.uname().release.split(".")[0]) >= 7, os.uname().release)
+    check("SELinux or AppArmor is there", SELINUX or OS in ("debian", "arch") or os.path.exists("/sys/kernel/security/apparmor"))
+    if SELINUX or OS in ("fedora", "rocky"):
         check("SELinux is enforcing", open("/sys/fs/selinux/enforce").read() == "1")
         label = open("/proc/self/attr/current").read().strip("\0\n")
         check("the user has the usual SELinux domain", label.startswith("unconfined_u:unconfined_r:unconfined_t"), label)
@@ -88,12 +100,12 @@ def before():
     check("doctor warns that the user can change this copy", doctor(f"{T}/thrianta-sandbox")["program_file"] == "warn")
 
     # Proves that denials() can see one, or finding none later means nothing.
-    if OS == "fedora":
+    if SELINUX:
         # Shows also what the policy refuses silently.
         check("SELinux reports everything", root("semodule", "-DB")[0] == 0)
         sh("cp", "/usr/bin/runcon", f"{T}/thrianta-control")
         root(f"{T}/thrianta-control", "system_u:system_r:httpd_t:s0", "/usr/bin/true")
-    if OS in ("fedora", "ubuntu"):  # on Ubuntu, doctor above was refused: not at the path in our profile
+    if SELINUX or OS == "ubuntu":  # on Ubuntu, doctor above was refused: not at the path in our profile
         check("a refusal is noticed", wait(denials, 45), root("journalctl", "-b", "-n", "20", "--no-pager")[1])
     open(f"{T}/refused-before", "w").write(str(len(denials())))
 
@@ -202,7 +214,7 @@ def isolated():
     check("the changes are kept", len(kept) == 1 and open(f"{state}/{kept[0]}/upper/new/dir/f").read() == "made by the agent", kept)
 
     copied = json.load(open(f"{state}/{kept[0]}/meta.json"))["snapshot"]
-    check("the project is copied where the file system can", copied == {"btrfs": "reflink"}.get(sh("findmnt", "-no", "FSTYPE", "-T", home)[1], "live"), copied)
+    check("the project is copied where the file system can", copied == {"btrfs": "reflink", "xfs": "reflink"}.get(sh("findmnt", "-no", "FSTYPE", "-T", home)[1], "live"), copied)
     r = subprocess.run(["thrianta-sandbox", "run", "--grant", MAY_WRITE, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/own_servers.py").read(), "127.0.0.1:22", "1.1.1.1:443", "2606:4700::7:443"],
                        cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     got = json.loads(r.stdout) if r.stdout.startswith("{") else {"own": {"": r.stderr}, "other": {}}
@@ -568,8 +580,13 @@ def upgrade():
     p = subprocess.Popen(["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-c", knock], cwd=PROJECT,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
     def rounds():
-        p.stdin.write("\n")
-        return int(p.stdout.readline() or -1)
+        """How often it has tried. -1 if it has ended."""
+        try:
+            p.stdin.write("\n")
+            return int(p.stdout.readline())
+        except (BrokenPipeError, ValueError):
+            print("the agent has ended:", p.wait(20), p.stderr.read())
+            return -1
     was, first = pins(), rounds()
     other = build("other", b"Dual BSD/GPL", b"Dual MIT/GPL")
     code, out = put(other)
@@ -588,10 +605,14 @@ def upgrade():
     code2, out2 = sh("thrianta-sandbox", "tighten", sbx, "--deny", notes)
     check("the next version knows them", code == 0 and pins() == was and code2 == 0 and "version 2" in out2, [out, out2])
     second = rounds()
-    check("the agent goes on", wait(lambda: rounds() > second + 100))
-    p.stdin.close()
+    check("the agent goes on", second > 0 and wait(lambda: rounds() > second + 100))
+    try:
+        p.stdin.close()
+    except BrokenPipeError:
+        pass
     workers = p.stdout.readline()
-    check("nothing that is refused was possible for a moment", p.wait(30) == 0 and [w["wrong"] for w in json.loads(workers)] == [{}, {}], workers)
+    code = p.wait(30)
+    check("nothing that is refused was possible for a moment", code == 0 and [w["wrong"] for w in json.loads(workers or "[]")] == [{}, {}], [code, workers, p.stderr.read()])
     new = denials()[int(open(f"{T}/refused-before").read()):]
     check("an upgrade is nothing that SELinux or AppArmor refuses", not new, "\n     ".join(new[:10]))
     root("rm", "-rf", PROJECT, os.path.expanduser("~/.local/state/thrianta/sandboxes")); os.makedirs(PROJECT)

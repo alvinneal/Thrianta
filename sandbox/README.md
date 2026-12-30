@@ -223,8 +223,10 @@ nothing uses sudo.
     make fetch       # download dependencies
     make check       # everything below
     make fmt clippy test deny audit
-    make vm-test     # Fedora 45, Ubuntu 26.04, Linux 6.1, and no BPF LSM
-    make system-test # complete Fedora (SELinux), Ubuntu (AppArmor), Debian and Arch;
+    make vm-test     # the kernels of Fedora 45, Ubuntu 26.04, Debian 12 (6.1) and
+                     # Rocky Linux 10, and one without BPF LSM
+    make system-test # complete systems: Fedora on an encrypted disk, Ubuntu 26.04 and 24.04,
+                     # Debian, Arch, Rocky Linux and openSUSE Tumbleweed;
                      # not on a laptop: CI runs them after a push
     make fuzz-smoke  # 60 s per target
     make program     # the program as it ships, in dist/

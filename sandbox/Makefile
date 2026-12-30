@@ -8,8 +8,10 @@ BOX   := vm/box fedora
 .PHONY: check images fetch program fmt fmt-fix clippy test deny audit vm-test system-test fuzz-smoke
 check: fmt clippy test deny audit vm-test system-test fuzz-smoke
 
+# Some of them: make images IMAGES="static fedora"
+IMAGES := static fedora ubuntu k61 el10 system
 images:
-	. vm/limits && for i in static fedora ubuntu k61 system; do \
+	. vm/limits && for i in $(IMAGES); do \
 	  podman build $$limits -t thrianta-sbx-dev:$$i -f vm/Containerfile.$$i vm || exit 1; done
 
 fetch:
@@ -39,7 +41,7 @@ audit:
 vm-test:
 	vm/test $(IMAGES)
 
-# Complete systems with systemd: Fedora (SELinux), Ubuntu (AppArmor), Debian, Arch.
+# Complete systems with systemd: the seven of Tier 1 (DST-01).
 # In CI or on a desktop, not on a laptop.
 system-test:
 	vm/system

@@ -4,7 +4,7 @@ use crate::{
     USER,
     daemon::{Daemon, finish, sandboxes, wait_for},
     isolate::{GRANT, HOME, PROJECT, agent, command, forget_states, plant, states, stdout, tree},
-    run, text, user_command,
+    run, text, user_command, with_xfs,
 };
 use std::{
     fs,
@@ -22,6 +22,9 @@ pub const TESTS: &[(&str, fn())] = &[
     }),
     ("lch08_a_project_on_btrfs", || {
         every_change("/run/t/btrfs/home", "reflink", false);
+    }),
+    ("lch08_a_project_on_xfs", || {
+        with_xfs(|| every_change("/run/t/xfs/home", "reflink", false));
     }),
     ("lch08_a_btrfs_subvolume", || {
         every_change("/run/t/btrfs/home", "btrfs", true);

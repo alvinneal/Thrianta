@@ -4,6 +4,7 @@ Version 0.16 · 30 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
 
 **Changes in 0.16** (reasons: `docs/DECISIONS.md`)
 - POL-08 to POL-10: what an added rule can and cannot do. EVT-02: event class `policy.changed`.
+- TST-02: Red Hat's kernel is tested as well. TST-05: how images are pinned that change every few days.
 - DMN-03: the sources of the rules are kept, and read before the kernel is touched. E22 is about upgrades too. E51.
 
 **Changes in 0.15** (decided by the owner; reasons: `docs/DECISIONS.md`)
@@ -688,9 +689,9 @@ Everything in this list is hostile until validated: workspace file names and con
 
 ### 10.1 Environments
 - **TST-01** Unit tests: `cargo test`, no privileges.
-- **TST-02** Privileged tests (BPF load, cgroups, namespaces) run only inside a virtme-ng VM (`make vm-test`), never directly on the developer's host. The VM uses the host kernel image by default plus a pinned Fedora and Ubuntu kernel in CI. On a developer's machine, all of them together MUST have a hard limit of memory (`vm/limits`).
+- **TST-02** Privileged tests (BPF load, cgroups, namespaces) run only inside a virtme-ng VM (`make vm-test`), never directly on the developer's host. The kernels are those of Fedora, Ubuntu, the oldest supported one (6.1), and Red Hat's, which has a low number and many later changes. A test may be left out only where the kernel lacks what it is about, and the suite MUST say so. On a developer's machine, all of them together MUST have a hard limit of memory (`vm/limits`).
 
-- **TST-05** Complete systems (`make system-test`): the systems of DST-01, from their official images, pinned by checksum. The software is installed with `packaging/install.sh` and used by an ordinary user after a normal login. Every phase adds its features to these tests, and they MUST pass before the phase is done. They fail if SELinux or AppArmor refused anything to our programs or their agents, and first prove that such a refusal would be seen. They run in CI and on desktops, not on laptops.
+- **TST-05** Complete systems (`make system-test`): the systems of DST-01, from their official images, pinned by checksum, or by the key of the project where images change every few days (Tumbleweed). The software is installed with `packaging/install.sh` and used by an ordinary user after a normal login. Every phase adds its features to these tests, and they MUST pass before the phase is done. They fail if SELinux or AppArmor refused anything to our programs or their agents, and first prove that such a refusal would be seen. They run in CI and on desktops, not on laptops.
 
 ### 10.2 Escape suite (`tests/escape/`)
 Each test runs a hostile action inside a sandbox and asserts that the action failed **and** that the expected event was recorded.

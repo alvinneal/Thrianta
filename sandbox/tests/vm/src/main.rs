@@ -107,6 +107,10 @@ fn main() -> ExitCode {
         if !wanted {
             continue;
         }
+        if name.contains("btrfs") && !has_btrfs() {
+            println!("SKIP {name}: this kernel has no btrfs");
+            continue;
+        }
         let start = std::time::Instant::now();
         let ok = std::panic::catch_unwind(test).is_ok();
         if !ok {
@@ -139,17 +143,48 @@ fn prepare(cli: &str) {
         run("mount", &["-t", "bpf", "bpf", "/sys/fs/bpf"]);
     }
     // Built in on some kernels, where modprobe also succeeds.
-    run("modprobe", &["-a", "loop", "overlay", "btrfs", "ext4"]);
-    for kind in ["ext4", "btrfs"] {
-        let (img, dir) = (format!("/run/t/{kind}.img"), format!("/run/t/{kind}"));
-        fs::File::create(&img).unwrap().set_len(256 << 20).unwrap();
-        run(&format!("mkfs.{kind}"), &["-q", &img]);
-        fs::create_dir(&dir).unwrap();
-        run("mount", &["-o", "loop", &img, &dir]);
-        fs::create_dir(format!("{dir}/home")).unwrap();
-        run("chown", &["1000:1000", &format!("{dir}/home")]);
+    run("modprobe", &["-a", "loop", "overlay", "ext4", "xfs"]);
+    let _ = Command::new("modprobe").arg("btrfs").status();
+    file_system("ext4", 256);
+    if has_btrfs() {
+        file_system("btrfs", 256);
     }
+    fs::create_dir(daemon::OTHER_HOME).unwrap();
+    run("chown", &["1000:1000", daemon::OTHER_HOME]);
     network::start_proxy_host();
+}
+
+/// Red Hat's kernels come without it, so there is nothing to test. No other may lack it.
+fn has_btrfs() -> bool {
+    let all = fs::read_to_string("/proc/filesystems").unwrap();
+    let has = all.split_whitespace().any(|w| w == "btrfs");
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    assert!(has || kernel.contains(".el"), "{kernel} without btrfs");
+    has
+}
+
+/// Not for all tests, as the log of an xfs alone takes 64 MB of memory. mkfs.xfs makes
+/// nothing below 300 MB.
+fn with_xfs(test: impl FnOnce()) {
+    file_system("xfs", 400);
+    test();
+    run("umount", &["/run/t/xfs"]);
+    fs::remove_dir("/run/t/xfs").unwrap();
+    fs::remove_file("/run/t/xfs.img").unwrap();
+}
+
+/// Makes one, and mounts it on /run/t/KIND, with a home for the user.
+fn file_system(kind: &str, size_mb: u64) {
+    let (img, dir) = (format!("/run/t/{kind}.img"), format!("/run/t/{kind}"));
+    fs::File::create(&img)
+        .unwrap()
+        .set_len(size_mb << 20)
+        .unwrap();
+    run(&format!("mkfs.{kind}"), &["-q", &img]);
+    fs::create_dir(&dir).unwrap();
+    run("mount", &["-o", "loop", &img, &dir]);
+    fs::create_dir(format!("{dir}/home")).unwrap();
+    run("chown", &["1000:1000", &format!("{dir}/home")]);
 }
 
 fn mounted(path: &str) -> bool {
@@ -261,9 +296,9 @@ fn doc01_doctor_as_user() {
     );
 }
 
-/// Spec §13, risk 3: the overlay's writable layer on ext4 and btrfs.
+/// Spec §13, risk 3: the overlay's writable layer on ext4, btrfs and xfs.
 fn doc02_state_dir_file_systems() {
-    for (kind, word) in [("ext4", "ext4"), ("btrfs", "btrfs")] {
+    let test = |kind: &str| {
         let r = json(&as_user(kind, &["doctor", "--json"]));
         assert_eq!(
             check(&r, "overlay_in_userns")["status"],
@@ -274,13 +309,18 @@ fn doc02_state_dir_file_systems() {
             check(&r, "project_file_system")["detail"]
                 .as_str()
                 .unwrap()
-                .starts_with(word)
+                .starts_with(kind)
         );
         let left: Vec<_> = fs::read_dir(format!("/run/t/{kind}/home"))
             .unwrap()
             .collect();
         assert!(left.is_empty(), "doctor left files behind: {left:?}");
+    };
+    test("ext4");
+    if has_btrfs() {
+        test("btrfs");
     }
+    with_xfs(|| test("xfs"));
 }
 
 /// Without `bpf` in the `lsm=` list, programs load and attach without any
