@@ -197,7 +197,12 @@ pub fn audit() -> Vec<Event> {
     files.sort();
     let text: String = files
         .iter()
-        .map(|f| fs::read_to_string(f).unwrap())
+        .map(|f| {
+            // The daemon may be writing the last line just now.
+            let mut text = fs::read_to_string(f).unwrap();
+            text.truncate(text.rfind('\n').map_or(0, |i| i + 1));
+            text
+        })
         .collect();
     text.lines()
         .map(|l| {

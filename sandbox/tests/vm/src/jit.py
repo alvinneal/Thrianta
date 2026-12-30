@@ -136,7 +136,10 @@ def role(name, other):
     r[f"{name} starts another"] = started(PLAIN)
     r[f"{name} starts a script in exec.jit, for another"] = child(lambda: os.execv(SCRIPT, [SCRIPT]))
     r[f"{name} has the loader run one in exec.jit"] = started(LOADER, JIT)
-    p = subprocess.Popen([JIT, "-I", "-c", "input()"], stdin=subprocess.PIPE)
+    p = subprocess.Popen([JIT, "-I", "-c", "print(flush=True); input()"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    # Until it runs, it can still share the memory of this process, and everybody may
+    # write to their own: the kernel does not ask then (mm_access).
+    p.stdout.readline()
     r[f"{name} writes to one in exec.jit"] = write_to(p.pid)
     p.communicate(b"\n")
 
