@@ -69,3 +69,14 @@ Only a user can approve: a timeout has no form that approves (SEC-15).
 
 ## 2026-12-30 The fuzzer is in the crate (§10.3) `decided-alone`
 `crates/thrianta-ibac/fuzz`, as `/fuzz` belongs to the sandbox. IR-5 asks for it to run in CI.
+
+## 2026-12-30 Cedar is an optional part of the crate (IBAC-02, IBAC-73) `decided-alone`
+The feature `policy`, on by default, has the decider and `thrianta-policy`. The judge's process will use the crate
+without it: it needs the types and the parser, and should not contain a policy engine that it has no use for.
+- It also makes the fuzzer usable on a laptop. With Cedar, it did not compile in 17 minutes and took up to 3 GB of
+  the 3.8 GB that all containers share, which slowed the sandbox's builds as well. Without, it takes 17 s.
+- For the same reason, only one build with Cedar runs at a time.
+
+## 2026-12-30 Where the documents are
+The specification is `/docs/IBAC_ENGINE_SPEC.md`, committed on `sandbox`. This log and `INTERFACE_REQUESTS.md` are
+in `/sandbox/docs`, next to the sandbox's own.

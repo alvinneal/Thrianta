@@ -90,7 +90,8 @@ what is in it, and `thrianta-ibac` can go on depending on it. As `Value` sorts i
 
 ## IR-5 CI and fuzzing (§10.3)
 Status: open. Not urgent.
-- `vm/fuzz` runs only `/src/fuzz`. Please also run `crates/thrianta-ibac/fuzz`, target `judge_output`.
+- `vm/fuzz` runs only `/src/fuzz`. Please also run `sh crates/thrianta-ibac/fuzz/run SECONDS` in `vm/box`. It
+  compiles in about 20 s, as it does without Cedar.
 - `.github/workflows/sandbox.yml` runs on pushes to `main`, `dev` and `sandbox`. A push of `ibac` starts nothing.
 
 ## IR-6 `Tighten` for hosts (IBAC-69)
@@ -98,3 +99,18 @@ Status: open. Needed for I3 at the earliest.
 A judge can suggest rules for a path, a host or an event class. `Tighten` has only paths. For hosts, `AddDenyHost`
 and `AddAskHost` with a `HostRule` would do, with the property of IR-1. For event classes nothing is needed: the
 engine keeps those rules itself, as they only matter for what it decides.
+
+## IR-7 What `thrianta-judge` needs from packages (IBAC-73, IBAC-02, DST-01 to DST-03, PKG-01)
+Status: draft. Final in I3, when the process exists. Nothing to do before.
+- **Program:** a role of the one static file (PKG-01), as the proxy is. So `thrianta-cli` gets a line that starts it.
+  The code is in `crates/thrianta-judge`.
+- **User:** `DynamicUser=yes` with `User=thrianta-judge`. systemd makes the user when the service starts and removes it
+  when it stops, so a package has none to create or leave behind.
+- **Socket:** started by systemd, `/run/thrianta-judge.sock`, `SocketUser=root`, `SocketMode=0600`. Only the daemon can
+  connect. The judge connects to nothing of ours.
+- **Directories:** none that it can write. It reads `/etc/thrianta/judge.toml`, which belongs to root. `ProtectHome=yes`,
+  `ProtectSystem=strict`, `PrivateTmp=yes`, `PrivateDevices=yes`, no capabilities, `NoNewPrivileges=yes`.
+- **Network:** `IPAddressDeny=any` and `IPAddressAllow=localhost`, for a model server on the same machine, the default. For
+  another endpoint, the user has to add its address in a drop-in. That is one more explicit step, which IBAC-60 asks for.
+- **To test on every Tier 1 system:** it reaches a stub server on localhost and nothing else, also with SELinux
+  enforcing; and after the package is removed there is no user, socket or file.

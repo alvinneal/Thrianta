@@ -7,13 +7,14 @@
 use crate::digest::Digest;
 use serde::{Deserialize, Serialize};
 use thrianta_common::{bytes::RawBytes, grant::HostRule};
+#[cfg(feature = "policy")]
 use thrianta_policy as policy;
 
 /// Longer paths are cut to one byte more, which no policy allows. So a record has
 /// a limit, and the decision about it stays the same.
 const MAX_PATH: usize = 4096;
 
-/// As [`policy::FileAction`].
+/// As `FileAction` in `thrianta-policy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FileAction {
@@ -25,7 +26,7 @@ pub enum FileAction {
     Chmod,
 }
 
-/// As [`policy::ChangeKind`].
+/// As `ChangeKind` in `thrianta-policy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeKind {
@@ -82,6 +83,7 @@ impl Request {
     }
 
     /// The question for layer 1.
+    #[cfg(feature = "policy")]
     #[must_use]
     pub fn as_policy(&self) -> policy::Request<'_> {
         match self {

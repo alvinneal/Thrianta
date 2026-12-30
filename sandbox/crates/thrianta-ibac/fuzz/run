@@ -1,0 +1,19 @@
+#!/bin/sh
+# Every target for $1 seconds, inside vm/box, as vm/fuzz does for /fuzz:
+#   vm/box fedora sh crates/thrianta-ibac/fuzz/run 600
+set -u
+cd /src/crates/thrianta-ibac/fuzz || exit 1
+export CARGO_NET_OFFLINE=true
+cargo fuzz build --sanitizer none --target-dir /target/fuzz || exit 1
+bad=0
+for t in judge_output; do
+  corpus=/target/corpus/$t artifacts=/target/artifacts/$t
+  mkdir -p "$corpus" "$artifacts"
+  printf '%s' '{"verdict":"inconsistent","confidence":0.9,"category":"exfiltration","reason":"x","tighten":[{"outcome":"ask","kind":"host","value":"a.org"}]}' >"$corpus/seed"
+  # Longer than the longest answer.
+  if "/target/fuzz/x86_64-unknown-linux-gnu/release/$t" "$corpus" -max_total_time="$1" \
+    -artifact_prefix="$artifacts/" -max_len=2500 -len_control=0 >"/tmp/$t.log" 2>&1
+  then echo "ok   $t: $(grep -E 'cov:' "/tmp/$t.log" | tail -n 1)"; tail -n 1 "/tmp/$t.log"
+  else echo "FAIL $t"; tail -n 30 "/tmp/$t.log"; bad=1; fi
+done
+exit $bad

@@ -7,6 +7,7 @@
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
 pub mod combine;
+#[cfg(feature = "policy")]
 pub mod decide;
 pub mod decision;
 pub mod digest;
