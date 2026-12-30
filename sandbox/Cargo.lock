@@ -1696,6 +1696,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "thrianta-ibac"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "thrianta-init"
 version = "0.1.0"
 dependencies = [
