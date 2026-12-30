@@ -138,3 +138,6 @@ It has to belong to the user or root, not be writable by others, and not be foun
 
 ### Names of the public registries — not verified
 Written down as I know them, not looked up or tried: npm, yarn, crates.io, PyPI, the Go proxy, Maven Central, the Gradle plugins, NuGet. A wrong one makes an install fail and allows nothing that the ceiling does not have.
+
+### Code without a manifest of its kind — `decided-alone` (IBAC-21)
+Counts to the nearest package around it, whatever its language. As a project of its own, one shell script in a crate opened all of `crates/`, and brought in the hosts of PyPI. Seen when `policy synth` ran on this repository.

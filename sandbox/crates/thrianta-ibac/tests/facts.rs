@@ -135,6 +135,34 @@ fn ibac21_a_cargo_workspace_and_go_modules() {
     assert_eq!(f.containers, set(&["crates"]));
 }
 
+/// A script in a Rust crate makes no Python project, and does not open what is around
+/// the crate.
+#[test]
+fn ibac21_scripts_belong_to_the_package_around_them() {
+    let p = Project::new();
+    p.file("Cargo.toml", "[workspace]\nmembers = ['crates/*']\n")
+        .file("crates/a/Cargo.toml", "")
+        .file("crates/a/src/lib.rs", "")
+        .file("crates/a/tools/x.py", "")
+        .file("crates/a/build.sh", "")
+        .file("ci/x.sh", "");
+    let f = facts(&p);
+    let found: Vec<_> = packages(&f)
+        .iter()
+        .map(|p| (p.ecosystem, p.dir.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(Ecosystem::Rust, ""), (Ecosystem::Rust, "crates/a")]
+    );
+    assert_eq!(packages(&f)[0].sources, set(&["ci"]));
+    assert_eq!(
+        packages(&f)[1].sources,
+        set(&["crates/a/src", "crates/a/tools"])
+    );
+    assert_eq!(packages(&f)[1].loose, set(&["crates/a/build.sh"]));
+}
+
 /// What a project says about itself does not make its CI, its hooks or its hidden
 /// files a part of its code.
 #[test]

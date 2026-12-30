@@ -309,15 +309,24 @@ pub(super) fn packages(
             .iter()
             .filter(|c| c.endings.iter().any(|e| path.ends_with(e)))
         {
-            // Of the nearest package around it, or of the project.
-            let nearest = above(path).find(|d| listed.contains_key(&(c.kind, (*d).to_owned())));
-            let dir = nearest.unwrap_or_default().to_owned();
+            // Of the nearest package of its kind around it; or, for a script in a
+            // project of another kind, of the nearest one there is; or of the project.
+            let mut own = above(path).map(|d| (c.kind, d.to_owned()));
+            let own = own.find(|key| listed.contains_key(key));
+            let other = || {
+                let kinds = |d: &str| ALL.each_ref().map(|c| (c.kind, d.to_owned()));
+                let real = |p: &Package| !p.manifests.is_empty();
+                let mut all = above(path).flat_map(kinds);
+                all.find(|key| listed.get(key).is_some_and(real))
+            };
+            let nearest = own.or_else(other);
             // Tests alone make no package.
             if nearest.is_none() && in_test(path).is_some() {
                 continue;
             }
-            let entry = listed.entry((c.kind, dir.clone()));
-            let p = entry.or_insert_with(|| package(c.kind, &dir));
+            let (kind, dir) = nearest.unwrap_or((c.kind, String::new()));
+            let entry = listed.entry((kind, dir.clone()));
+            let p = entry.or_insert_with(|| package(kind, &dir));
             let Some(rest) = below(path, &dir) else {
                 continue;
             };
