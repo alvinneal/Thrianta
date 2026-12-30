@@ -1,11 +1,13 @@
 //! The deterministic decider (IBAC-50).
 //!
-//! Layer 1 is the grant's own policy in `thrianta-policy`. Layer 2, the rule packs,
-//! comes in phase I2 and can only add an ask or a denial.
+//! Layer 1 is the grant's own policy in `thrianta-policy`. Layer 2, the rule packs, can
+//! only add an ask or a denial.
 
 use crate::{
-    decision::{Decision, Outcome, Reason, Tightening},
+    decision::{Decision, Outcome, Reason},
     request::Request,
+    rules::{Finding, Rules, Task},
+    session::Session,
 };
 use thrianta_policy::{Engine, Policy, PolicyError, Verdict};
 
@@ -13,13 +15,11 @@ pub struct Decider {
     engine: Engine,
 }
 
-/// What layer 2 found. It has no way to allow anything.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Finding {
-    pub outcome: Tightening,
-    pub rule: String,
-    /// Already escaped (SEC-14).
-    pub text: String,
+/// A grant, compiled, and what rules know about its task.
+#[derive(Debug, Clone)]
+pub struct InForce {
+    pub policy: Policy,
+    pub task: Task,
 }
 
 impl Decider {
@@ -34,9 +34,22 @@ impl Decider {
         &self.engine
     }
 
-    /// D0
+    /// D0. A pure function (INV-2).
     #[must_use]
-    pub fn decide(&self, request: &Request, grant: &Policy, findings: Vec<Finding>) -> Decision {
+    pub fn decide(
+        &self,
+        request: &Request,
+        session: &Session,
+        force: &InForce,
+        rules: &Rules,
+        now_ns: u64,
+    ) -> Decision {
+        let findings = rules.check(request, session, &force.task, now_ns);
+        self.with(request, &force.policy, findings)
+    }
+
+    #[must_use]
+    pub fn with(&self, request: &Request, grant: &Policy, findings: Vec<Finding>) -> Decision {
         let added = findings.into_iter().map(|f| Reason {
             outcome: f.outcome.into(),
             rule: f.rule,

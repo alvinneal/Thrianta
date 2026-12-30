@@ -24,6 +24,9 @@ pub mod intent;
 pub mod judge;
 pub mod profile;
 pub mod request;
+pub mod rules;
+#[cfg(feature = "policy")]
+pub mod run;
 pub mod session;
 pub mod synth;
 pub mod trace;

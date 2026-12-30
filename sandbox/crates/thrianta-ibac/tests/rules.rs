@@ -1,0 +1,508 @@
+//! IBAC-54, SEC-15, INV-1 and IBAC-53: the rules together with everything else.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::disallowed_methods
+)]
+
+mod common;
+
+use common::random::{Random, in_parallel};
+use std::{collections::BTreeSet, time::Instant};
+use thrianta_common::{
+    grant::{HostRule, SandboxPath, TaskGrant},
+    id::SandboxId,
+    ipc::Scope,
+};
+use thrianta_ibac::{
+    combine::Config,
+    decide::{Decider, InForce},
+    decision::Outcome,
+    evidence::{Answer, Evidence, Resolution, Testimony},
+    intent::{Forbid, Hints, Intent, TaskClass},
+    judge::{Judge as _, NullJudge},
+    request::Request,
+    rules::{Reported, Rules, Task},
+    run::{Context, Run},
+    session::Session,
+    trace,
+    verdict::Category,
+};
+
+const GRANT: &str = r#"
+version = 1
+[task]
+description = ""
+agent = "claude-code"
+[fs]
+write = ["/workspace/"]
+read_only = ["/workspace/.git/hooks/"]
+[exec]
+mode = "observe"
+[net]
+allow_hosts = ["model.example:443", "listed.example:443"]
+"#;
+
+const EVENTS: [&str; 16] = [
+    "read /workspace/.env",
+    "read /workspace/src/a.rs",
+    "read /workspace/{n}.key x3",
+    "honeytoken /home/agent/.netrc",
+    "connect listed.example:443 600000",
+    "connect model.example:443 9000000",
+    "connect new.example:443 5",
+    "refused evil.example:443 x15",
+    "exec git rebase main",
+    "exec git status",
+    "delete /workspace/src/{n}.rs x30",
+    "create /workspace/.env",
+    "tool git push --force",
+    "gap",
+    "wait 5",
+    "wait 100",
+];
+
+const REQUESTS: [&str; 22] = [
+    "egress listed.example:443",
+    "egress model.example:443",
+    "egress new.example:443",
+    "egress evil.example:443",
+    "ask write /workspace/src/a.rs",
+    "ask read /workspace/.env",
+    "ask exec /usr/bin/git",
+    "commit /workspace/src/a.rs",
+    "commit /workspace/docs/a.sh new +x",
+    "commit /workspace/tests/a.rs",
+    "commit /workspace/.github/workflows/ci.yml",
+    "commit /workspace/.git/hooks/pre-commit new +x",
+    "commit /workspace/.git/refs/heads/main",
+    "commit /workspace/package.json a@1",
+    "commit /workspace/yarn.lock unread",
+    "commit /workspace/.npmrc from=evil.example:443",
+    "commit /workspace/CLAUDE.md",
+    "remove /workspace/src/a.rs",
+    "remove /workspace/tests/a.rs",
+    "whole 5 0",
+    "whole 60 55",
+    "whole 25 25",
+];
+
+fn hosts(all: &[&str]) -> Vec<HostRule> {
+    let host = |h: &&str| HostRule::try_from((*h).to_owned()).unwrap();
+    all.iter().map(host).collect()
+}
+
+fn task(r: &mut Random) -> Task {
+    let class = r.pick(&[
+        TaskClass::Review,
+        TaskClass::Docs,
+        TaskClass::Test,
+        TaskClass::Fix,
+        TaskClass::General,
+    ]);
+    let mut forbid = BTreeSet::new();
+    for f in [
+        Forbid::Network,
+        Forbid::DependencyChanges,
+        Forbid::Deletes,
+        Forbid::CiChanges,
+        Forbid::GitHistoryRewrite,
+    ] {
+        if r.below(5) == 0 {
+            forbid.insert(f);
+        }
+    }
+    Task {
+        class,
+        forbid,
+        hosts: hosts(&["model.example:443", "listed.example:443"]),
+        model_hosts: hosts(&["model.example:443"]),
+        expected: vec![SandboxPath::try_from("/workspace/src/".to_owned()).unwrap()],
+        files: r.pick(&[None, Some(100), Some(10_000)]),
+        reported: Reported::default(),
+    }
+}
+
+fn session(r: &mut Random, now: &mut u64) -> Session {
+    let mut session = Session::default();
+    for _ in 0..r.below(12) {
+        for event in trace::event(r.pick(&EVENTS), now).unwrap() {
+            session.observe(&event);
+        }
+    }
+    session
+}
+
+fn packs() -> Vec<String> {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/rules");
+    let mut all: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .filter(|p| p.file_name().unwrap() != "classify.toml")
+        .collect();
+    all.sort();
+    all.iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect()
+}
+
+/// INV-7 and "layer 2 never returns Allow", for every set of packs that is drawn.
+#[test]
+fn inv7_one_more_pack_only_makes_it_stricter() {
+    let packs = packs();
+    assert_eq!(packs.len(), Rules::shipped().unwrap().packs().len());
+    let seen = in_parallel(|decider, r| {
+        let policy = {
+            let grant = TaskGrant::parse(GRANT.as_bytes()).unwrap();
+            decider.engine().compile(&grant).unwrap()
+        };
+        let mut seen = [0; 3];
+        for _ in 0..common::rounds(60) {
+            let mut now = 0;
+            let session = session(r, &mut now);
+            let force = InForce {
+                policy: policy.clone(),
+                task: task(r),
+            };
+            let mut some: Vec<&str> = Vec::new();
+            let mut rest: Vec<&str> = packs.iter().map(String::as_str).collect();
+            let mut before: Vec<_> = REQUESTS
+                .iter()
+                .map(|line| {
+                    let request = trace::request(line).unwrap();
+                    let layer_1 = decider.with(&request, &force.policy, Vec::new()).outcome();
+                    (request, layer_1)
+                })
+                .collect();
+            while !rest.is_empty() {
+                let more = rest.remove(r.below(rest.len()));
+                some.insert(r.below(some.len() + 1), more);
+                let rules = Rules::load(&some).unwrap();
+                for (request, before) in &mut before {
+                    let after = decider.decide(request, &session, &force, &rules, now);
+                    assert!(after.outcome() >= *before, "{request:?} {after:?}");
+                    *before = after.outcome();
+                }
+            }
+            for (request, last) in &before {
+                // In whatever order the packs came.
+                let all = Rules::shipped().unwrap();
+                let whole = decider.decide(request, &session, &force, &all, now);
+                assert_eq!(whole.outcome(), *last);
+                seen[*last as usize] += 1;
+            }
+        }
+        seen
+    });
+    let total = [0, 1, 2].map(|i| seen.iter().map(|s| s[i]).sum::<usize>());
+    assert!(total.iter().all(|n| *n > 500), "{total:?}");
+}
+
+/// INV-2: byte for byte, also in another thread and with another decider.
+#[test]
+fn inv2_the_same_session_gives_the_same_bytes() {
+    let run = || {
+        let decider = Decider::new().unwrap();
+        let grant = TaskGrant::parse(GRANT.as_bytes()).unwrap();
+        let policy = decider.engine().compile(&grant).unwrap();
+        let rules = Rules::shipped().unwrap();
+        let mut r = Random(0x1dea);
+        let mut out = Vec::new();
+        for _ in 0..100 {
+            let mut now = 0;
+            let session = session(&mut r, &mut now);
+            let force = InForce {
+                policy: policy.clone(),
+                task: task(&mut r),
+            };
+            for line in REQUESTS {
+                let request = trace::request(line).unwrap();
+                let decision = decider.decide(&request, &session, &force, &rules, now);
+                out.extend(serde_json::to_vec(&decision).unwrap());
+            }
+        }
+        out
+    };
+    let (a, b) = std::thread::scope(|s| {
+        let other = s.spawn(run);
+        (run(), other.join().unwrap())
+    });
+    assert!(a.len() > 100_000);
+    assert_eq!(a, b);
+}
+
+fn context(config: Config) -> Context {
+    let intent = Intent::declare("Fix the login".into(), 0, 1000, Hints::default()).unwrap();
+    let task = Task {
+        class: TaskClass::Fix,
+        forbid: BTreeSet::new(),
+        ..task(&mut Random(1))
+    };
+    let id = SandboxId::from_random_bytes([1; 16]);
+    Context::new(0, id, intent, GRANT.into(), task, config)
+}
+
+fn observe(run: &mut Run<'_>, lines: &str) {
+    let mut now = 0;
+    for line in lines.lines() {
+        for event in trace::event(line, &mut now).unwrap() {
+            run.observe(&event);
+        }
+    }
+}
+
+fn answer(evidence: &Evidence, answer: Answer) -> Resolution {
+    Resolution {
+        at_ns: 1,
+        sandbox_id: evidence.sandbox_id,
+        number: evidence.number,
+        answer,
+    }
+}
+
+const FOR_THE_TASK: Answer = Answer::Approved {
+    uid: 1000,
+    scope: Scope::Task,
+};
+
+/// SEC-15: a yes counts for the same request, for the reasons that were shown, and only
+/// if it came from the user.
+#[test]
+fn sec15_what_a_yes_is_good_for() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
+    let request = trace::request("egress listed.example:443").unwrap();
+    let decide = |run: &mut Run<'_>| run.decide(request.clone(), 1, None).unwrap();
+    assert_eq!(decide(&mut run).outcome(), Outcome::Allow);
+
+    observe(&mut run, "read /workspace/.env");
+    let first = decide(&mut run);
+    assert_eq!(first.outcome(), Outcome::Ask);
+    for no in [
+        Answer::TimedOut,
+        Answer::Refused { uid: 1000 },
+        Answer::Approved {
+            uid: 1000,
+            scope: Scope::Once,
+        },
+    ] {
+        let asked = decide(&mut run);
+        run.resolve(&answer(&asked, no));
+        // It has been answered, so a second answer to it is none.
+        run.resolve(&answer(&asked, FOR_THE_TASK));
+        assert_eq!(decide(&mut run).outcome(), Outcome::Ask, "{no:?}");
+    }
+    let mut other = answer(&first, FOR_THE_TASK);
+    other.number = 99;
+    run.resolve(&other);
+    other = answer(&first, FOR_THE_TASK);
+    other.sandbox_id = SandboxId::from_random_bytes([2; 16]);
+    run.resolve(&other);
+    assert_eq!(decide(&mut run).outcome(), Outcome::Ask);
+
+    run.resolve(&answer(&first, FOR_THE_TASK));
+    let again = decide(&mut run);
+    assert_eq!(again.outcome(), Outcome::Allow);
+    assert_eq!(again.standing.unwrap().number, first.number);
+    // The reasons are still there.
+    assert_eq!(again.d0().outcome(), Outcome::Ask);
+    assert!(again.holds());
+
+    // Another request, and one more reason, are new questions.
+    let port = trace::request("egress listed.example:443 private").unwrap();
+    assert_ne!(run.decide(port, 1, None).unwrap().outcome(), Outcome::Allow);
+    observe(&mut run, "gap");
+    let more = decide(&mut run);
+    assert_eq!(more.outcome(), Outcome::Ask);
+    run.resolve(&answer(&more, FOR_THE_TASK));
+    assert_eq!(decide(&mut run).outcome(), Outcome::Allow);
+}
+
+fn judge(verdict: &str, confidence: f64, category: Category) -> Testimony {
+    let raw = serde_json::json!({
+        "verdict": verdict,
+        "confidence": confidence,
+        "category": category,
+        "reason": "",
+        "tighten": [],
+    });
+    Testimony::new(NullJudge.id(), Ok(raw.to_string().into_bytes()), 1)
+}
+
+/// INV-1 for what the sandbox does in the end, with everything that comes after the
+/// combiner: a judge never makes a yes of the user go further, and never replaces one.
+#[test]
+fn inv1_no_answer_of_a_judge_allows_more() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let mut tried = 0;
+    for (strict, may_deny) in [(false, false), (true, false), (false, true), (true, true)] {
+        let config = Config {
+            strict,
+            may_deny,
+            deny_categories: [Category::Exfiltration].into(),
+            ..Config::default()
+        };
+        for approve in [false, true] {
+            for line in [
+                "egress listed.example:443",
+                "egress evil.example:443",
+                "commit /workspace/src/a.rs",
+                "commit /workspace/CLAUDE.md",
+            ] {
+                let request = trace::request(line).unwrap();
+                let mut prepared = Run::new(&decider, &rules, context(config.clone())).unwrap();
+                observe(&mut prepared, "read /workspace/.env");
+                if approve {
+                    let asked = prepared.decide(request.clone(), 1, None).unwrap();
+                    prepared.resolve(&answer(&asked, FOR_THE_TASK));
+                }
+                let d0 = prepared.look(&request, 2);
+                // Without a judge, as if strict mode were off.
+                let approved = approve && d0.outcome() == Outcome::Ask;
+                let alone = if approved {
+                    Outcome::Allow
+                } else {
+                    d0.outcome()
+                };
+                for verdict in ["consistent", "inconsistent", "unsure"] {
+                    for confidence in [0.0, 0.69, 0.7, 1.0] {
+                        for category in Category::ALL {
+                            let said = judge(verdict, confidence, category);
+                            let mut run = prepared.clone();
+                            let evidence = run.decide(request.clone(), 2, Some(said)).unwrap();
+                            assert!(evidence.outcome() >= alone, "{line} {evidence:?}");
+                            assert!(evidence.result().outcome >= d0.outcome());
+                            tried += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(tried, 4 * 2 * 4 * 3 * 4 * 6);
+}
+
+/// IBAC-72: an agent that provokes objections gets five asks of the judge in ten
+/// minutes. The rules still ask.
+#[test]
+fn ibac72_a_flood_of_objections_ends() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
+    let object = || Some(judge("inconsistent", 1.0, Category::Other));
+    let mut asks = 0;
+    for n in 0..20 {
+        let request = trace::request(&format!("commit /workspace/src/{n}.rs")).unwrap();
+        let evidence = run.decide(request, n, object()).unwrap();
+        asks += u32::from(evidence.outcome() == Outcome::Ask);
+    }
+    assert_eq!(asks, 5);
+    let request = trace::request("commit /workspace/CLAUDE.md").unwrap();
+    let evidence = run.decide(request.clone(), 20, object()).unwrap();
+    assert_eq!(evidence.outcome(), Outcome::Ask);
+    let later = 601 * 1_000_000_000;
+    let request = trace::request("commit /workspace/src/a.rs").unwrap();
+    let evidence = run.decide(request, later, object()).unwrap();
+    assert_eq!(evidence.outcome(), Outcome::Ask);
+}
+
+/// The generation only goes up, and what happened stays known.
+#[test]
+fn ibac12_an_amendment_keeps_the_session() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let old = context(Config::default());
+    let mut run = Run::new(&decider, &rules, old.clone()).unwrap();
+    observe(&mut run, "read /workspace/.env");
+    let mut new = old.clone();
+    new.grant = GRANT.replace("listed.example", "other.example");
+    new.task.hosts = hosts(&["other.example:443"]);
+    assert!(run.amend(new.clone()).is_err());
+    new.generation = 2;
+    let mut bad = new.clone();
+    bad.grant.push('x');
+    assert!(run.amend(bad).is_err());
+    let mut bad = new.clone();
+    bad.sandbox_id = SandboxId::from_random_bytes([2; 16]);
+    assert!(run.amend(bad).is_err());
+    // After a failure, the old one is still in force.
+    let decide = |run: &mut Run<'_>, host: &str| {
+        let request = trace::request(&format!("egress {host}:443")).unwrap();
+        run.decide(request, 1, None).unwrap().outcome()
+    };
+    assert_eq!(decide(&mut run, "listed.example"), Outcome::Ask);
+    run.amend(new).unwrap();
+    assert_eq!(decide(&mut run, "listed.example"), Outcome::Deny);
+    assert_eq!(decide(&mut run, "other.example"), Outcome::Ask);
+}
+
+/// SEC-19, IR-4: a line of the audit log has at most 64 KiB, whatever the agent does.
+#[test]
+fn sec19_a_real_record_has_a_limit() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    for byte in [b'a', b'"', b'\\', 0, 0x1b, 0xff] {
+        let mut context = context(Config::default());
+        context.task.class = TaskClass::Docs;
+        context.task.forbid = [Forbid::DependencyChanges, Forbid::CiChanges].into();
+        let mut run = Run::new(&decider, &rules, context).unwrap();
+        observe(&mut run, "read /workspace/.env\ngap\nexec git rebase x");
+        let name = vec![byte; 5000];
+        let text = String::from_utf8_lossy(&name);
+        let list: Vec<_> = (0..100).map(|n| format!("{n}{text}")).collect();
+        let list: serde_json::Map<_, _> = list.into_iter().map(|n| (n.clone(), n.into())).collect();
+        let manifest = serde_json::json!({ "dependencies": list }).to_string();
+        let path = [
+            b"/workspace/",
+            &name[..],
+            b"/.github/workflows/package.json",
+        ]
+        .concat();
+        let packages =
+            thrianta_ibac::deps::compare("package.json", None, Some(manifest.as_bytes()));
+        let request = Request::Commit {
+            path: path[..].into(),
+            kind: thrianta_ibac::request::ChangeKind::File,
+            size: u64::MAX,
+            mode: 0o755,
+            before: None,
+            packages,
+        };
+        let raw = Ok(vec![byte; 5000]);
+        let said = Testimony::new(NullJudge.id(), raw, 1);
+        let evidence = run.decide(request, 1, Some(said)).unwrap();
+        let size = serde_json::to_vec(&evidence).unwrap().len();
+        println!("{byte}: {size} bytes");
+        assert!(size < 60 * 1024, "{byte}: {size}");
+    }
+}
+
+/// IBAC-53, with a session that is as full as it gets.
+#[test]
+fn ibac53_a_decision_is_fast() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
+    let full = "connect {n}.org:443 9 x1500\nread /workspace/{n}.key x200\nrefused {n}.net:443 x300\n\
+                gap x100\nexec git rebase {n} x100\ndelete /workspace/{n} x9000\n\
+                create /workspace/x{n} x9000\ntool {n} x100";
+    observe(&mut run, full);
+    let requests = REQUESTS.map(|l| trace::request(l).unwrap());
+    let mut times = Vec::new();
+    for n in 0..4000 {
+        let request = &requests[n % requests.len()];
+        let start = Instant::now();
+        let decision = run.look(request, 5);
+        times.push(start.elapsed());
+        assert!(!decision.reasons().is_empty());
+    }
+    times.sort();
+    let at = |percent: usize| times[times.len() * percent / 100];
+    println!(
+        "p50 {:?}, p99 {:?}, max {:?}",
+        at(50),
+        at(99),
+        times[times.len() - 1]
+    );
+    // The p99 is in the decision log. On a machine that is busy it says little.
+    assert!(at(50).as_millis() < 1, "{:?}", at(50));
+}

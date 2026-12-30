@@ -2,15 +2,16 @@
 //! again (INV-4).
 
 use crate::{
-    combine::{Budget, Config, Final, combine},
-    decision::Decision,
+    combine::{Budget, Config, Final, Influence, combine},
+    decision::{Decision, Outcome},
     digest::Digest,
     intent::TaskClass,
     judge::{JudgeError, JudgeId, JudgeOutput, MAX_OUTPUT, parse},
     request::Request,
+    rules::Version,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use thrianta_common::{bytes::RawBytes, id::SandboxId, ipc::Scope};
 
 pub const EVIDENCE_VERSION: u16 = 1;
@@ -32,10 +33,14 @@ pub struct Basis {
     pub class: TaskClass,
     /// Of the text of the grant.
     pub grant: Digest,
+    /// Of [`crate::rules::Task`].
+    pub task: Digest,
     /// BPF-03: goes up with each change of the rules while the sandbox runs.
-    pub generation: u64,
-    /// Names and versions.
-    pub rule_packs: BTreeMap<String, u32>,
+    pub generation: u32,
+    pub rule_packs: BTreeMap<String, Version>,
+    /// How many events were known. If a log has fewer of them, the decision cannot be
+    /// made again.
+    pub events: u64,
     pub combine: Config,
     pub budget: Budget,
 }
@@ -102,9 +107,11 @@ impl Testimony {
 pub struct Evidence {
     #[serde(deserialize_with = "version")]
     v: u16,
+    /// Counts from 1 in each sandbox.
+    pub number: u64,
     pub at_ns: u64,
     pub sandbox_id: SandboxId,
-    /// Of `request`. The answer to an ask names it.
+    /// Of `request`.
     request_hash: Digest,
     /// In full: a hash would not do to make the decision again.
     request: Request,
@@ -112,11 +119,27 @@ pub struct Evidence {
     d0: Decision,
     judge: Option<Testimony>,
     result: Final,
+    /// Nobody has to be asked again.
+    pub standing: Option<Standing>,
 }
+
+/// SEC-15: the user has said yes to this before, for as long as the task runs: to the
+/// same request, and to all of the reasons to ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Standing {
+    pub uid: u32,
+    /// Of the decision that the user was asked about.
+    pub number: u64,
+}
+
+/// Stands for a judge among the reasons to ask.
+const JUDGE: &str = "judge";
 
 impl Evidence {
     /// Puts D0 and the answer together. There is no other way to a final decision.
     pub fn new(
+        number: u64,
         at_ns: u64,
         sandbox_id: SandboxId,
         request: Request,
@@ -127,6 +150,7 @@ impl Evidence {
         let request = request.bounded();
         Ok(Self {
             v: EVIDENCE_VERSION,
+            number,
             at_ns,
             sandbox_id,
             request_hash: request.digest()?,
@@ -135,7 +159,32 @@ impl Evidence {
             basis,
             d0,
             judge,
+            standing: None,
         })
+    }
+
+    /// What the sandbox does.
+    #[must_use]
+    pub fn outcome(&self) -> Outcome {
+        match self.result.outcome {
+            Outcome::Ask if self.standing.is_some() => Outcome::Allow,
+            other => other,
+        }
+    }
+
+    /// Why the user is asked. Empty if nobody is.
+    #[must_use]
+    pub fn asks(&self) -> BTreeSet<String> {
+        if self.result.outcome != Outcome::Ask {
+            return BTreeSet::new();
+        }
+        let judged = match self.result.influence {
+            Influence::Escalated(_) | Influence::Doubt | Influence::Muted => Some(JUDGE.to_owned()),
+            Influence::None | Influence::Advice => None,
+        };
+        let asks = self.d0.outcome() == Outcome::Ask;
+        let rules = self.d0.rule_ids().filter(|_| asks).map(String::from);
+        rules.chain(judged).collect()
     }
 
     #[must_use]
@@ -163,7 +212,7 @@ impl Evidence {
         self.result
     }
 
-    /// Whether the record agrees with itself. Replay (phase I2) also makes D0 again.
+    /// Whether the record agrees with itself. [`crate::replay`] also makes D0 again.
     #[must_use]
     pub fn holds(&self) -> bool {
         self.result == result(&self.d0, self.judge.as_ref(), &self.basis)
@@ -185,8 +234,8 @@ fn result(d0: &Decision, judge: Option<&Testimony>, basis: &Basis) -> Final {
 pub struct Resolution {
     pub at_ns: u64,
     pub sandbox_id: SandboxId,
-    /// As in [`Evidence::request_hash`].
-    pub request_hash: Digest,
+    /// Of the decision.
+    pub number: u64,
     pub answer: Answer,
 }
 
@@ -203,8 +252,7 @@ pub enum Answer {
 mod tests {
     use super::*;
     use crate::{
-        combine::Influence,
-        decision::{Outcome, Reason, Tightening},
+        decision::{Reason, Tightening},
         judge::{Judge as _, NullJudge},
     };
 
@@ -215,8 +263,10 @@ mod tests {
             intent: Digest::of("intent", b"x"),
             class: TaskClass::Fix,
             grant: Digest::of("grant", b"x"),
+            task: Digest::of("task", b"x"),
             generation: 1,
-            rule_packs: [("flow".to_owned(), 1)].into(),
+            rule_packs: BTreeMap::new(),
+            events: 1,
             combine: Config::default(),
             budget: Budget::Left,
         };
@@ -227,7 +277,7 @@ mod tests {
         }]);
         let judge = Testimony::new(NullJudge.id(), reply, 7);
         let id = SandboxId::from_random_bytes([1; 16]);
-        Evidence::new(5, id, request, basis, d0, Some(judge)).unwrap()
+        Evidence::new(1, 5, id, request, basis, d0, Some(judge)).unwrap()
     }
 
     fn exec(path: &[u8]) -> Request {

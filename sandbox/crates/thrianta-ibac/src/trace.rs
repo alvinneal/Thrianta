@@ -15,13 +15,32 @@
 //! With `refused` at the end of a line about a file or a program, it was refused.
 //! `x51` at the end repeats the line, with `{n}` from 1 to 51. A `?` is a path that
 //! is not known.
+//!
+//! And requests:
+//!
+//! ```text
+//! ask read|write|create|delete|rename|chmod PATH
+//! ask exec PATH
+//! egress HOST:PORT [private]
+//! commit PATH [OPTION...]              with a slash at the end, a directory
+//! remove PATH                          a commit deletes it
+//! whole CHANGED DELETED                the commit as a whole
+//! ```
+//! Options of `commit`: `new`; `+x`, it becomes a program; `runs`, it was one already;
+//! `NAME@VERSION`, a new dependency; `from=HOST:PORT` and `without=HOST:PORT`, where
+//! packages come from; `unread`, what changed is not known.
 
+use crate::{
+    deps::{self, Changed, Package, Packages},
+    request::{ChangeKind, FileAction, Request},
+};
 use thrianta_common::{
     bytes::RawBytes,
     event::{
         Attribution, Decision, EVENT_VERSION, Event, EventClass, Flags, ProcInfo, Severity, Source,
         Target, Traffic,
     },
+    grant::{HostRule, PROJECT},
     id::{SandboxId, TaskId},
 };
 
@@ -32,34 +51,136 @@ const MAX_REPEAT: u32 = 100_000;
 #[error("not understood: {0}")]
 pub struct TraceError(pub String);
 
+/// The request of one line.
+pub fn request(line: &str) -> Result<Request, TraceError> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    asked(&words).ok_or_else(|| TraceError(line.to_owned()))
+}
+
+fn asked(words: &[&str]) -> Option<Request> {
+    let raw = |p: &str| RawBytes(p.as_bytes().to_vec());
+    Some(match words {
+        ["ask", "exec", path] => Request::Exec { path: raw(path) },
+        ["ask", action, path] => Request::File {
+            action: match *action {
+                "read" => FileAction::Read,
+                "write" => FileAction::Write,
+                "create" => FileAction::Create,
+                "delete" => FileAction::Delete,
+                "rename" => FileAction::Rename,
+                "chmod" => FileAction::Chmod,
+                _ => return None,
+            },
+            path: raw(path),
+            directory: false,
+            setid: false,
+        },
+        ["egress", host, rest @ ..] => Request::Egress {
+            target: HostRule::try_from((*host).to_owned()).ok()?,
+            public: match rest {
+                [] => true,
+                ["private"] => false,
+                _ => return None,
+            },
+        },
+        ["commit", path, options @ ..] => commit(path, options)?,
+        ["remove", path] => Request::Commit {
+            path: raw(path),
+            kind: ChangeKind::Deleted,
+            size: 0,
+            mode: 0,
+            before: Some(0o644),
+            packages: known(path, Changed::default()),
+        },
+        ["whole", changed, deleted] => Request::Whole {
+            changed: changed.parse().ok()?,
+            deleted: deleted.parse().ok()?,
+        },
+        _ => return None,
+    })
+}
+
+fn known(path: &str, changed: Changed) -> Packages {
+    let below = path.strip_prefix(PROJECT).and_then(|p| p.strip_prefix('/'));
+    if below.is_some_and(deps::reads) {
+        Packages::Known(changed)
+    } else {
+        Packages::None
+    }
+}
+
+fn commit(path: &str, options: &[&str]) -> Option<Request> {
+    let mut mode = 0o644;
+    let mut before = Some(0o644);
+    let mut changed = Changed::default();
+    let mut read = true;
+    for option in options {
+        if let Some(host) = option.strip_prefix("from=") {
+            changed.sources.insert(host.to_owned());
+        } else if let Some(host) = option.strip_prefix("without=") {
+            changed.dropped.insert(host.to_owned());
+        } else if let Some((name, version)) = option.rsplit_once('@') {
+            changed.packages.push(Package {
+                name: name.to_owned(),
+                from: Vec::new(),
+                to: vec![version.to_owned()],
+            });
+        } else {
+            match *option {
+                "new" => before = None,
+                "+x" => mode = 0o755,
+                "runs" => (mode, before) = (0o755, Some(0o755)),
+                "unread" => read = false,
+                _ => return None,
+            }
+        }
+    }
+    Some(Request::Commit {
+        path: RawBytes(path.as_bytes().to_vec()),
+        kind: if path.ends_with('/') {
+            ChangeKind::Directory
+        } else {
+            ChangeKind::File
+        },
+        size: 1,
+        mode,
+        before,
+        packages: if read {
+            known(path, changed)
+        } else {
+            Packages::Unknown("the file is not read".into())
+        },
+    })
+}
+
+/// A line with `x51` at its end, 51 times, and `{n}` from 1 to 51.
+pub fn repeated(line: &str) -> Result<Vec<String>, TraceError> {
+    let split = line.trim_end().rsplit_once(' ');
+    let times = split.and_then(|(rest, x)| Some((rest, x.strip_prefix('x')?.parse().ok()?)));
+    let Some((line, times)) = times else {
+        return Ok(vec![line.to_owned()]);
+    };
+    if times > MAX_REPEAT {
+        return Err(TraceError(line.to_owned()));
+    }
+    Ok((1..=times)
+        .map(|n: u32| line.replace("{n}", &n.to_string()))
+        .collect())
+}
+
 /// The events of one line. `at_ns` is the time, which `wait` moves on.
 pub fn event(line: &str, at_ns: &mut u64) -> Result<Vec<Event>, TraceError> {
-    let error = || TraceError(line.to_owned());
-    let mut words: Vec<&str> = line.split_whitespace().collect();
-    let times = words
-        .last()
-        .and_then(|w| w.strip_prefix('x')?.parse::<u32>().ok());
-    if times.is_some() {
-        words.pop();
-    }
-    let times = times.unwrap_or(1);
-    if times > MAX_REPEAT {
-        return Err(error());
-    }
-    if let ["wait", seconds] = words.as_slice() {
-        let more: u64 = seconds.parse().map_err(|_| error())?;
+    let error = |line: &str| TraceError(line.to_owned());
+    if let Some(seconds) = line.trim().strip_prefix("wait ") {
+        let more: u64 = seconds.trim().parse().map_err(|_| error(line))?;
         *at_ns = at_ns.saturating_add(more.saturating_mul(SECOND));
         return Ok(Vec::new());
     }
-    let one = |n: u32| {
-        let words: Vec<String> = words
-            .iter()
-            .map(|w| w.replace("{n}", &n.to_string()))
-            .collect();
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        one(&words, *at_ns).ok_or_else(error)
+    let one = |line: &String| {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        one(&words, *at_ns).ok_or_else(|| error(line))
     };
-    (1..=times).map(one).collect()
+    repeated(line)?.iter().map(one).collect()
 }
 
 fn one(words: &[&str], at_ns: u64) -> Option<Event> {

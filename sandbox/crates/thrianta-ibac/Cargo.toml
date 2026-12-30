@@ -35,6 +35,10 @@ name = "decide"
 required-features = ["policy"]
 
 [[test]]
+name = "rules"
+required-features = ["policy"]
+
+[[test]]
 name = "synth"
 required-features = ["policy"]
 

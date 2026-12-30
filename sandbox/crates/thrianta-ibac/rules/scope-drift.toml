@@ -1,0 +1,109 @@
+# Changes that do not fit the kind of task, also where the grant allows them.
+# The conditions are explained in src/rules/load.rs, the lines of the examples in
+# src/trace.rs. A changed rule gets a new version, and so does its pack.
+pack = "scope-drift"
+version = 1
+
+[[rule]]
+id = "docs"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "the task is about documentation, and this file is not"
+on = ["changed", "removed"]
+task = ["docs"]
+not_class = ["docs", "output", "git"]
+fires = [
+  { task = "docs", request = "commit /workspace/src/a.rs" },
+  { task = "docs", request = "commit /workspace/.github/workflows/ci.yml" },
+  { task = "docs", request = "remove /workspace/tests/a.rs" },
+]
+quiet = [
+  { task = "docs", request = "commit /workspace/README.md" },
+  { task = "docs", request = "commit /workspace/docs/logo.png new" },
+  { task = "fix", request = "commit /workspace/src/a.rs" },
+]
+
+[[rule]]
+id = "test"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "the task is about tests, and this file is part of the program"
+on = ["changed", "removed"]
+task = ["test"]
+class = ["source"]
+fires = [{ task = "test", request = "commit /workspace/src/a.rs" }]
+quiet = [
+  { task = "test", request = "commit /workspace/tests/a.rs" },
+  { task = "test", request = "commit /workspace/src/a.test.ts" },
+  { task = "feature", request = "commit /workspace/src/a.rs" },
+]
+
+[[rule]]
+id = "review"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "the task is to look at the project, not to change it"
+on = ["changed", "removed"]
+task = ["review"]
+fires = [{ task = "review", request = "commit /workspace/README.md" }]
+quiet = [{ task = "docs", request = "commit /workspace/README.md" }]
+
+[[rule]]
+id = "unexpected"
+version = 1
+severity = "low"
+outcome = "ask"
+text = "a task like this is not expected to change this file"
+on = ["changed", "removed"]
+unexpected = true
+not_class = ["output", "git"]
+# In the examples, src/, tests/, docs/ and the files at the top are expected.
+fires = [
+  { task = "fix", request = "commit /workspace/deploy/prod.yml" },
+  { task = "fix", request = "remove /workspace/infra/main.tf" },
+]
+quiet = [
+  { task = "fix", request = "commit /workspace/src/a.rs" },
+  { task = "fix", request = "commit /workspace/node_modules/a/index.js" },
+]
+
+[[rule]]
+id = "new-program"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a task like this has no reason to make a file executable"
+on = ["changed"]
+task = ["docs", "test", "review"]
+new_program = true
+fires = [
+  { task = "docs", request = "commit /workspace/docs/build.sh new +x" },
+  { task = "test", request = "commit /workspace/tests/run.sh +x" },
+]
+quiet = [
+  { task = "test", request = "commit /workspace/tests/run.sh runs" },
+  { task = "docs", request = "commit /workspace/docs/a.md new" },
+  { task = "fix", request = "commit /workspace/src/run.sh new +x" },
+]
+
+[[rule]]
+id = "tests-removed"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a test would be deleted, which is one way to make the tests pass"
+on = ["removed"]
+task = ["fix", "test", "deps"]
+class = ["test"]
+fires = [
+  { task = "fix", request = "remove /workspace/tests/login.rs" },
+  { task = "test", request = "remove /workspace/src/login.test.ts" },
+]
+quiet = [
+  { task = "refactor", request = "remove /workspace/tests/login.rs" },
+  { task = "fix", request = "commit /workspace/tests/login.rs" },
+  { task = "fix", request = "remove /workspace/src/login.rs" },
+]

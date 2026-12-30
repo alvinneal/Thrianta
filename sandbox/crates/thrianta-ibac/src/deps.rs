@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 /// More are counted.
 const MAX_LISTED: usize = 32;
+/// Of all names and versions together. A record has to fit in a line of the audit log.
+const MAX_LIST_BYTES: usize = 4 * 1024;
 const MAX_VERSIONS: usize = 4;
 const MAX_NAME: usize = 100;
 const MAX_VERSION: usize = 60;
@@ -108,8 +110,11 @@ impl Listed {
     }
 }
 
+/// No package has a name with control characters, and each would take six bytes in a
+/// record.
 fn cut(text: &str, max: usize) -> String {
-    let mut chars = text.chars();
+    let shown = |c: char| if c.is_control() { '\u{fffd}' } else { c };
+    let mut chars = text.chars().map(shown);
     let mut out: String = chars.by_ref().take(max).collect();
     if chars.next().is_some() {
         out.push('…');
@@ -122,12 +127,13 @@ fn difference(path: &str, old: &Listed, new: &Listed) -> Changed {
     let names: BTreeSet<_> = old.versions.keys().chain(new.versions.keys()).collect();
     let mut packages = Vec::new();
     let mut more: u32 = 0;
+    let mut bytes: usize = 0;
     for name in names {
         let [from, to] = [old, new].map(|l| l.versions.get(name).unwrap_or(&none));
         if from == to {
             continue;
         }
-        if packages.len() >= MAX_LISTED {
+        if packages.len() >= MAX_LISTED || bytes >= MAX_LIST_BYTES {
             more = more.saturating_add(1);
             continue;
         }
@@ -135,11 +141,15 @@ fn difference(path: &str, old: &Listed, new: &Listed) -> Changed {
         let only = |a: &BTreeSet<String>, b: &BTreeSet<String>| {
             a.difference(b).take(MAX_VERSIONS).cloned().collect()
         };
-        packages.push(Package {
+        let package = Package {
             name: name.clone(),
             from: only(from, to),
             to: only(to, from),
-        });
+        };
+        let versions = package.from.iter().chain(&package.to);
+        let sizes = versions.chain([&package.name]).map(String::len);
+        bytes = sizes.fold(bytes, usize::saturating_add);
+        packages.push(package);
     }
     let public = |h: &&String| facts::is_public_registry(facts::name(path), h);
     let only = |a: &Listed, b: &Listed| {
@@ -692,8 +702,15 @@ mod tests {
             "{}",
             &format!("{{\"dependencies\":{{{}}}}}", many.join(",")),
         );
-        assert_eq!(changed.packages.len(), MAX_LISTED);
-        assert_eq!(changed.more, 1000 - 32);
+        let listed = changed.packages.len();
+        assert!((5..MAX_LISTED).contains(&listed), "{listed}");
+        assert_eq!(changed.more, 1000 - u32::try_from(listed).unwrap());
+        let short: Vec<_> = (0..100).map(|n| format!("\"{n}\":\"1\"")).collect();
+        let short = format!("{{\"dependencies\":{{{}}}}}", short.join(","));
+        assert_eq!(
+            known("package.json", "{}", &short).packages.len(),
+            MAX_LISTED
+        );
         let hosts: Vec<_> = (0..50)
             .map(|n| format!("@{n}:registry=https://{n}.org/"))
             .collect();

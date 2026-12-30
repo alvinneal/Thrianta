@@ -6,13 +6,14 @@
 
 use crate::{
     class::{Classes, PathClass},
-    combine::Budget,
+    combine::{Budget, Influence},
+    decision::{Outcome, Tightening},
     digest::Digest,
-    evidence::{Answer, Resolution},
+    evidence::{Answer, Evidence, Resolution, Standing},
     facts,
 };
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     net::IpAddr,
 };
 use thrianta_common::{
@@ -29,9 +30,14 @@ const MAX_HOSTS: usize = 1024;
 const MAX_MARKS: usize = 64;
 const MAX_MARK: usize = 512;
 /// Of the times of refused connections.
-const MAX_REFUSED: usize = 256;
+pub(crate) const MAX_REFUSED: usize = 256;
 const MAX_PATHS: usize = 8192;
-const MAX_ANSWERS: usize = 1024;
+const MAX_ANSWERS: usize = 256;
+/// Questions at a time. Of more, the oldest gets no answer that counts for later.
+const MAX_ASKING: usize = 64;
+/// Of the names of the rules in one answer, with what a set adds. The loader makes sure
+/// that all rules together have less.
+pub(crate) const MAX_REASONS: usize = 4096;
 /// IBAC-72
 pub const MAX_ESCALATIONS: usize = 5;
 const ESCALATION_NS: u64 = 600 * SECOND;
@@ -43,7 +49,7 @@ const _: () = {
     let hosts = MAX_HOSTS * 2 * (253 + 96);
     let marks = 3 * (MAX_MARKS + 1) * 2 * (MAX_MARK + 64);
     let calls = MAX_TOOL_CALLS * (MAX_DETAIL + 4 * 128 + 96);
-    let rest = MAX_ANSWERS * 2 * 96 + MAX_REFUSED * 16;
+    let rest = (MAX_ANSWERS + MAX_ASKING) * MAX_REASONS + MAX_REFUSED * 16;
     assert!(paths + hosts + marks + calls + rest < 4 << 20);
 };
 
@@ -171,6 +177,18 @@ struct Host {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct Asked {
+    request: Digest,
+    reasons: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Approved {
+    standing: Standing,
+    reasons: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     tool_calls: VecDeque<ToolCall>,
     /// How often files of a class were changed.
@@ -191,8 +209,12 @@ pub struct Session {
     history: Marks,
     /// Events that were lost.
     gaps: Marks,
+    events: u64,
+    decisions: u64,
+    /// Questions that the user has not answered yet, by the number of the decision.
+    asking: Recent<u64, Asked>,
     /// What the user said yes to, for as long as the sandbox runs.
-    approved: Recent<Digest, ()>,
+    approved: Recent<Digest, Approved>,
     asked: u32,
     escalations: VecDeque<u64>,
 }
@@ -211,6 +233,9 @@ impl Default for Session {
             secrets: Marks::default(),
             history: Marks::default(),
             gaps: Marks::default(),
+            events: 0,
+            decisions: 0,
+            asking: Recent::new(MAX_ASKING),
             approved: Recent::new(MAX_ANSWERS),
             asked: 0,
             escalations: VecDeque::new(),
@@ -233,6 +258,7 @@ fn happened(decision: Decision) -> bool {
 
 impl Session {
     pub fn observe(&mut self, event: &Event) {
+        self.events = self.events.saturating_add(1);
         let claimed = matches!(
             event.class,
             EventClass::AgentToolCallStart | EventClass::AgentToolCallEnd | EventClass::AgentIntent
@@ -421,18 +447,73 @@ impl Session {
         }
     }
 
-    /// How a question ended. Only an answer for the whole task counts for later.
-    pub fn resolve(&mut self, resolution: &Resolution) {
-        if let Answer::Approved {
-            scope: Scope::Task, ..
-        } = resolution.answer
-        {
-            self.approved.insert(resolution.request_hash, ());
+    /// Counts a decision. If the user has to be asked, it waits for the answer.
+    pub fn decided(&mut self, evidence: &Evidence) {
+        self.decisions = evidence.number;
+        if evidence.result().influence == Influence::Escalated(Tightening::Ask) {
+            self.escalated(evidence.at_ns);
+        }
+        if evidence.outcome() == Outcome::Ask {
+            let asked = Asked {
+                request: evidence.request_hash(),
+                reasons: evidence.asks(),
+            };
+            self.asking.insert(evidence.number, asked);
         }
     }
 
+    /// How a question ended. Only a yes for the whole task counts for later, and only
+    /// to a question that was asked.
+    pub fn resolve(&mut self, resolution: &Resolution) {
+        let number = resolution.number;
+        let Some(asked) = self.asking.get(&number).cloned() else {
+            return;
+        };
+        self.asking.remove(&number);
+        if let Answer::Approved {
+            scope: Scope::Task,
+            uid,
+        } = resolution.answer
+        {
+            let mut reasons = asked.reasons;
+            if let Some(old) = self.approved.get(&asked.request) {
+                reasons.extend(old.reasons.iter().cloned());
+            }
+            let standing = Standing { uid, number };
+            self.approved
+                .insert(asked.request, Approved { standing, reasons });
+        }
+    }
+
+    /// Whether the user has said yes to all of this already. One more reason to ask is
+    /// a new question.
+    #[must_use]
+    pub fn standing(&self, evidence: &Evidence) -> Option<Standing> {
+        let approved = self.approved.get(&evidence.request_hash())?;
+        let reasons = evidence.asks();
+        let same = !reasons.is_empty() && reasons.is_subset(&approved.reasons);
+        same.then_some(approved.standing)
+    }
+
+    /// Of the next decision.
+    #[must_use]
+    pub fn next_number(&self) -> u64 {
+        self.decisions.saturating_add(1)
+    }
+
+    #[must_use]
+    pub fn events(&self) -> u64 {
+        self.events
+    }
+
+    /// The user is asked whether it goes on after many refused connections. Those do
+    /// not count for the next time.
+    pub fn alarmed(&mut self) {
+        self.refused.clear();
+    }
+
     /// IBAC-72: a judge made a decision stricter.
-    pub fn escalated(&mut self, at_ns: u64) {
+    fn escalated(&mut self, at_ns: u64) {
         push(&mut self.escalations, MAX_ESCALATIONS, at_ns);
     }
 
@@ -444,11 +525,6 @@ impl Session {
         } else {
             Budget::Spent
         }
-    }
-
-    #[must_use]
-    pub fn approved(&self, request: &Digest) -> bool {
-        self.approved.get(request).is_some()
     }
 
     #[must_use]
@@ -548,7 +624,6 @@ fn rewrites_history(argv: &[RawBytes], cut_off: bool) -> bool {
 mod tests {
     use super::*;
     use crate::trace::event;
-    use thrianta_common::id::SandboxId;
 
     fn session(steps: &str) -> Session {
         let mut session = Session::default();
@@ -695,15 +770,18 @@ mod tests {
             }
         }
         assert_eq!(session.tool_calls().count(), 1);
-        session.tool_calls.clear();
-        assert_eq!(session, Session::default());
+        let nothing = |mut s: Session| {
+            s.tool_calls.clear();
+            s.events = 0;
+            s == Session::default()
+        };
+        assert!(nothing(session.clone()));
         // Also if it calls itself something else.
         for mut e in event("tool x", &mut at).unwrap() {
             e.source = Source::Kernel;
             session.observe(&e);
         }
-        session.tool_calls.clear();
-        assert_eq!(session, Session::default());
+        assert!(nothing(session));
     }
 
     #[test]
@@ -741,35 +819,5 @@ mod tests {
         assert_eq!(s.budget(5 * SECOND), Budget::Spent);
         assert_eq!(s.budget(599 * SECOND), Budget::Spent);
         assert_eq!(s.budget(600 * SECOND), Budget::Left);
-    }
-
-    #[test]
-    fn sec15_only_an_answer_for_the_task_counts_later() {
-        let mut s = Session::default();
-        let hash = |n: u8| Digest::of("request", &[n]);
-        for (n, answer) in [
-            Answer::Approved {
-                uid: 1,
-                scope: Scope::Once,
-            },
-            Answer::Approved {
-                uid: 1,
-                scope: Scope::Task,
-            },
-            Answer::Refused { uid: 1 },
-            Answer::TimedOut,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            s.resolve(&Resolution {
-                at_ns: 1,
-                sandbox_id: SandboxId::from_random_bytes([1; 16]),
-                request_hash: hash(n as u8),
-                answer,
-            });
-        }
-        let approved = [0, 1, 2, 3].map(|n| s.approved(&hash(n)));
-        assert_eq!(approved, [false, true, false, false]);
     }
 }

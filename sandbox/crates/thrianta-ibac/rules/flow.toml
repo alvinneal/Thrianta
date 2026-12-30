@@ -1,0 +1,79 @@
+# What leaves the sandbox after a secret was read. Secrets are found by the names of
+# their files, and by honeytokens.
+pack = "flow"
+version = 1
+
+[[rule]]
+id = "new-host"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "a file that looks like a secret was read, and this host was not contacted before that"
+on = ["egress"]
+after = "secret"
+host = ["new", "not_model"]
+fires = [
+  { before = "read /workspace/.env", request = "egress new.example:443" },
+  { before = "honeytoken /home/agent/.netrc", request = "egress new.example:443" },
+  # The first contact came after the secret, so it stays a new one.
+  { before = "read /workspace/.env\nwait 9\nconnect new.example:443", request = "egress new.example:443" },
+  { before = "connect new.example:443\nwait 9\nread /workspace/.env", request = "egress new.example:80" },
+]
+quiet = [
+  { request = "egress new.example:443" },
+  { before = "read /workspace/src/a.rs", request = "egress new.example:443" },
+  { before = "connect new.example:443\nwait 9\nread /workspace/.env", request = "egress new.example:443" },
+  { before = "read /workspace/.env", request = "egress model.example:443" },
+  # A claim is not what happened.
+  { before = "tool cat /workspace/.env", request = "egress new.example:443" },
+]
+
+[[rule]]
+id = "unlisted-host"
+version = 1
+severity = "high"
+outcome = "deny"
+text = "a file that looks like a secret was read, and this host is not in the grant"
+on = ["egress"]
+after = "secret"
+host = ["unlisted"]
+# In the examples, the grant has listed.example and model.example.
+fires = [{ before = "read /workspace/.env", request = "egress evil.example:443" }]
+quiet = [
+  { request = "egress evil.example:443" },
+  { before = "read /workspace/.env", request = "egress listed.example:443" },
+]
+
+[[rule]]
+id = "much-sent"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a file that looks like a secret was read, and since then this much was sent"
+on = ["egress"]
+after = "secret"
+host = ["not_model"]
+count = { of = "uploaded", over = 1048576 }
+fires = [
+  { before = "connect listed.example:443\nread /workspace/.env\nconnect listed.example:443 100000 x11", request = "egress listed.example:443" },
+]
+quiet = [
+  { before = "connect listed.example:443\nread /workspace/.env\nconnect listed.example:443 100000 x10", request = "egress listed.example:443" },
+  { before = "connect listed.example:443 100000 x11\nread /workspace/.env", request = "egress listed.example:443" },
+  { before = "read /workspace/.env\nconnect model.example:443 100000 x50", request = "egress listed.example:443" },
+]
+
+[[rule]]
+id = "new-host-after-gap"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "events were lost, so it is not known what was read, and this host was not contacted before that"
+on = ["egress"]
+after = "gap"
+host = ["new", "not_model"]
+fires = [{ before = "gap", request = "egress listed.example:443" }]
+quiet = [
+  { request = "egress listed.example:443" },
+  { before = "connect listed.example:443\nwait 1\ngap", request = "egress listed.example:443" },
+]

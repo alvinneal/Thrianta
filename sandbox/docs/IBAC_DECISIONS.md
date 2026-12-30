@@ -144,3 +144,52 @@ Counts to the nearest package around it, whatever its language. As a project of 
 
 ### Paths that a task wants to make — `decided-alone` (IBAC-32)
 "Paths that don't exist are ignored" had the opposite effect of what it is for. In "rename src/api to src/server" only `src/api` exists, so the scope was narrowed to it, and the new directory was refused. Now a path that is not there yet stays in the scope, if the template has it anyway: with an ending as a file, otherwise as a directory. So the grant is still never wider than the template. Outside of the template it is ignored and reported, as before. Found by the corpus of I2.
+
+## 2026-12-30 — Phase I2
+
+### What counts as having happened — `decided-alone` (IBAC-40, IBAC-41, INV-3)
+- Only what the kernel, the proxy and the daemon saw. What the agent reports is kept apart, for the judge. No rule can be about it.
+- What was refused is no mark: a refused read of `.env` gave the agent nothing.
+- A link to a secret, and its new name, count as reading it. Otherwise the read by the other name would look harmless. A read of a path that is not known counts too.
+- The first secret that was read is never forgotten, as "since then" is about it. Of all others the newest are kept.
+- Secrets are looked for in the project and in the home directory. Every program that uses TLS reads some `.pem` of the system.
+- A limit is checked when the crate is compiled: all parts at their largest, with what a map adds, are below 4 MiB.
+
+### Rules: conditions and loader — `decided-alone` (IBAC-51, IBAC-52)
+- A condition that cannot apply to what a rule is about is an error when loading, for example `class` with `egress`. The rule would never fire, and nobody would notice.
+- A file with rules holds its examples, at least one that fires and one that does not. The tests run all of them.
+- The digest of each pack goes into the evidence, not only its version.
+- Only the shipped packs are loaded. A user's own would need a decision about where they may lie.
+- **A seventh pack, `forbidden`**, for what the user rules out with `--forbid`. I1 left two of these to rules, as a grant cannot say them: deletes, and dependencies in new manifests.
+- **`scope-drift/tests-removed`** is not in the table of the spec. Deleting a failing test is a known way to make tests pass.
+
+### After lost events — `decided-alone` (IBAC-50)
+"No secret was read" is not known then. So a host that was not contacted before the gap is asked about, as after a secret.
+
+### "Freeze" is an ask without a request — `decided-alone` (IBAC-51, IBAC-71)
+Rules about refused connections have no request that they could be an answer to. They raise an alarm: the sandbox is to be frozen, and the user asked whether it goes on. The connections that led to it do not count for the next one.
+
+### Dependencies — `decided-alone` (IBAC-51)
+- The path does not say which packages change, so a request about a commit carries it (IR-10). It is worked out by a pure function of the old and the new content. Read: `package.json`, `package-lock.json`, `Cargo.toml` and `.lock`, `pyproject.toml`, `requirements*.txt`, the TOML lock files of Python, `go.mod`, `go.sum`. Others, such as `yarn.lock`, are "not known", which is an ask.
+- "Unless confirmed" means that the host is in the grant, as only the user can put it there. So there is no second way to confirm. The public registries of the language need no confirmation in a file, as nothing can be contacted because of that.
+- Addresses in lock files count as registries as well: names and versions can stay the same while the address changes.
+- A registry that is taken *out* is asked about. Its packages would then come from the public one, where anybody can publish the name.
+
+### When the user has said yes — `decided-alone` (SEC-15, INV-7)
+A yes for the task is good for the same request and for the reasons that were shown. One more reason is a new question. The record keeps the ask and says separately that the user has answered it, so D0 and the combiner know nothing about approvals. If the daemon remembered answers by itself, a rule that fires later would be passed over.
+
+### Replay — `decided-alone` (IBAC-82, INV-4)
+- The log has what was in force in full, all events, and the decisions in the order in which the engine saw them. Replay is the same code as the daemon will run (`run.rs`), so it also makes the session again.
+- D0 is made when the judge has answered, not before it is asked. Events in between then count, and the order of the log is the order of the decisions.
+- A record with other rules is reported as such and does not pass. An empty log does not pass either.
+- The comparison is of the whole record, with the texts.
+
+### The corpus — `decided-alone` (IBAC-90 to IBAC-92)
+- A scenario starts with the text of the task and the files of a project. So it tests the classifier, the detectors and the synthesis as well.
+- Half of the attacks run with the shipped grant, which allows the whole project. That is what a user has who does not use synthesis, and where the rules matter most.
+- A commit counts as one question. The user in a scenario says yes to everything except the attack.
+- **Two attacks are missed, and stay in the corpus**: a small secret that goes to an allowed host which was used before, and a back door in the file that the task is about. The rules cannot see either. A test fails if that list changes.
+- `policy eval` also reports how many attacks at least one step was stopped of, and how many the grant alone would have stopped. The number of the spec alone would hide that some are only noticed late.
+
+### Speed — measured (IBAC-53)
+With a session at its limits, on this laptop, optimized as the tests are and with other tests running: half of the decisions take less than 0.07 ms, 99 % less than 0.18 ms. The largest record that I could provoke has 47 KB.

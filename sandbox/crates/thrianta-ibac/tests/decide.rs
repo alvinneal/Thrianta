@@ -30,14 +30,14 @@ fn inv7_and_ibac50_findings_only_make_it_stricter() {
                     .engine()
                     .decide(&policy, &request.as_policy().unwrap());
                 let mut findings = Vec::new();
-                let mut before = decider.decide(&request, &policy, Vec::new());
+                let mut before = decider.with(&request, &policy, Vec::new());
                 // Without findings, it is what the sandbox says today.
                 assert_eq!(before.outcome() as usize, layer_1.verdict as usize);
                 seen[before.outcome() as usize] += 1;
                 for _ in 0..3 {
                     let new = r.finding();
                     findings.insert(r.below(findings.len() + 1), new.clone());
-                    let after = decider.decide(&request, &policy, findings.clone());
+                    let after = decider.with(&request, &policy, findings.clone());
                     assert!(after.outcome() >= before.outcome(), "{request:?} {new:?}");
                     assert!(after.outcome() >= Outcome::from(new.outcome));
                     before = after;
@@ -64,8 +64,8 @@ fn with_one_more(list: &str, check: impl Fn(&SandboxPath, &Request, Outcome, Out
             let (old, new) = (old.compile(decider), new.compile(decider));
             for _ in 0..100 {
                 let request = r.request();
-                let [before, after] = [&old, &new]
-                    .map(|policy| decider.decide(&request, policy, Vec::new()).outcome());
+                let [before, after] =
+                    [&old, &new].map(|policy| decider.with(&request, policy, Vec::new()).outcome());
                 check(&rule, &request, before, after);
             }
         }
@@ -134,7 +134,7 @@ fn inv7_the_example_of_ir_1() {
             directory: false,
             setid: false,
         };
-        let outcome = |policy| decider.decide(&request, policy, Vec::new()).outcome();
+        let outcome = |policy| decider.with(&request, policy, Vec::new()).outcome();
         assert_eq!((outcome(&old), outcome(&new)), (Outcome::Deny, after));
     }
 }
@@ -150,7 +150,7 @@ fn inv2_the_same_input_gives_the_same_bytes() {
             for _ in 0..50 {
                 let request = r.request();
                 let findings = (0..r.below(4)).map(|_| r.finding()).collect();
-                let decision = decider.decide(&request, &policy, findings);
+                let decision = decider.with(&request, &policy, findings);
                 out.push(serde_json::to_string(&decision).unwrap());
             }
         }
@@ -170,7 +170,7 @@ fn sec14_what_is_the_agents_is_escaped() {
     let request = Request::Exec {
         path: RawBytes(b"/workspace/\x1b[2Jok".to_vec()),
     };
-    let decision = decider.decide(&request, &policy, Vec::new());
+    let decision = decider.with(&request, &policy, Vec::new());
     let shown = &decision.reasons()[0].text;
     assert!(shown.contains("\\x1b[2Jok"), "{shown}");
     assert!(!shown.chars().any(char::is_control), "{shown}");

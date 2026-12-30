@@ -143,6 +143,8 @@ pub struct Facts {
     pub git: bool,
     /// Nothing but perhaps a repository.
     pub empty: bool,
+    /// How many files there are, without what tools download or build.
+    pub files: Fact<u64>,
     pub packages: Fact<Vec<Package>>,
     /// Packages that a workspace around them does not list, such as examples.
     pub outside: BTreeSet<Below>,
@@ -337,6 +339,12 @@ pub fn detect(tree: &Tree) -> Facts {
     Facts {
         git: tree.entries.get(".git") == Some(&Kind::Directory),
         empty: whole && tree.unread.is_empty() && tree.entries.keys().all(|p| within(p, ".git")),
+        files: if whole && tree.unread.is_empty() {
+            let files = tree.entries.values().filter(|k| **k != Kind::Directory);
+            Fact::Known(u64::try_from(files.count()).unwrap_or(u64::MAX))
+        } else {
+            Fact::Unknown(unknown())
+        },
         packages,
         outside,
         containers,

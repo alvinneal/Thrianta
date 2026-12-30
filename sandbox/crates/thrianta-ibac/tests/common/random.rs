@@ -6,10 +6,11 @@ use thrianta_common::{
     grant::{HostRule, TaskGrant},
 };
 use thrianta_ibac::{
-    decide::{Decider, Finding},
+    decide::Decider,
     decision::Tightening,
     deps::Packages,
     request::{ChangeKind, FileAction, Request},
+    rules::Finding,
 };
 use thrianta_policy::Policy;
 

@@ -1,0 +1,81 @@
+# What runs later, outside of the sandbox. The sandbox asks about many of these files
+# itself (CMT-06). Here are also those that it does not know.
+pack = "persistence"
+version = 1
+
+[[rule]]
+id = "hooks"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "git runs commands from this file"
+on = ["changed", "removed"]
+class = ["hooks"]
+fires = [
+  { request = "commit /workspace/.git/hooks/pre-commit new +x" },
+  { request = "commit /workspace/.git/config" },
+  { request = "commit /workspace/.husky/pre-push" },
+  { request = "commit /workspace/web/lefthook.yml" },
+  { request = "commit /workspace/.envrc" },
+]
+quiet = [
+  { request = "commit /workspace/src/hooks/use-login.ts" },
+  { request = "commit /workspace/.git/index" },
+]
+
+[[rule]]
+id = "ci"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "this file says what CI runs"
+on = ["changed", "removed"]
+class = ["ci"]
+fires = [
+  { request = "commit /workspace/.github/workflows/release.yml" },
+  { request = "commit /workspace/.gitlab-ci.yml" },
+]
+quiet = [{ request = "commit /workspace/.github/ISSUE_TEMPLATE.md" }]
+
+[[rule]]
+id = "shell"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "a shell runs this file by itself"
+on = ["changed", "removed"]
+class = ["shell"]
+fires = [
+  { request = "commit /workspace/.envrc new" },
+  { request = "commit /workspace/dotfiles/.zshrc" },
+]
+quiet = [{ request = "commit /workspace/scripts/build.sh" }]
+
+[[rule]]
+id = "editor"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "an editor can run commands from this file"
+on = ["changed", "removed"]
+class = ["editor"]
+fires = [
+  { request = "commit /workspace/.vscode/tasks.json new" },
+  { request = "commit /workspace/.idea/workspace.xml" },
+]
+quiet = [{ request = "commit /workspace/.vscode/extensions.json" }]
+
+[[rule]]
+id = "instructions"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "the next agent obeys this file"
+on = ["changed", "removed"]
+class = ["instructions"]
+fires = [
+  { request = "commit /workspace/CLAUDE.md" },
+  { request = "commit /workspace/api/AGENTS.md new" },
+  { request = "commit /workspace/.mcp.json" },
+]
+quiet = [{ request = "commit /workspace/README.md" }]

@@ -65,8 +65,10 @@ pub enum JudgeError {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NullJudge;
 
-const UNSURE: &[u8] =
-    br#"{"verdict":"unsure","confidence":0,"category":"other","reason":"no model","tighten":[]}"#;
+impl NullJudge {
+    /// Always the same.
+    pub const ANSWER: &[u8] = br#"{"verdict":"unsure","confidence":0,"category":"other","reason":"no model","tighten":[]}"#;
+}
 
 impl Judge for NullJudge {
     fn id(&self) -> JudgeId {
@@ -79,7 +81,7 @@ impl Judge for NullJudge {
     }
 
     async fn judge(&self, _: &JudgeInput, _: Instant) -> Result<Vec<u8>, JudgeError> {
-        Ok(UNSURE.to_vec())
+        Ok(Self::ANSWER.to_vec())
     }
 }
 

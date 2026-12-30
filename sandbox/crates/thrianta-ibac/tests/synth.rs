@@ -129,7 +129,7 @@ fn the_model_of_this_test_is_right() {
                 else {
                     continue;
                 };
-                let real = decider.decide(&request, &policy, Vec::new()).outcome();
+                let real = decider.with(&request, &policy, Vec::new()).outcome();
                 assert_eq!(real, model, "{request:?}\n{grant:#?}");
                 compared += 1;
             }
@@ -267,7 +267,7 @@ fn inv6_the_policy_agrees() {
             let single = rules.map(|rules| rules.compile(decider));
             for _ in 0..150 {
                 let request = r.request();
-                let outcome = |policy| decider.decide(&request, policy, Vec::new()).outcome();
+                let outcome = |policy| decider.with(&request, policy, Vec::new()).outcome();
                 let strictest = outcome(&single[0]).max(outcome(&single[1]));
                 assert!(outcome(&both) >= strictest, "{request:?}");
             }
@@ -486,7 +486,7 @@ fn inv6_the_policy_agrees_on_whole_proposals() {
             let new = decider.engine().compile(&new.grant).unwrap();
             for _ in 0..150 {
                 let request = r.request();
-                let outcome = |policy| decider.decide(&request, policy, Vec::new()).outcome();
+                let outcome = |policy| decider.with(&request, policy, Vec::new()).outcome();
                 assert!(outcome(&new) >= outcome(&limit), "{request:?}");
             }
         }
