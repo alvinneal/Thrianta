@@ -105,7 +105,9 @@ The files count, not the names: a copy of `git` is another program, and a link t
 interpreter in the list, too. A listed program in the project must be one that the agent
 cannot change, for example by `read_only`.
 
-**Strict** is a list without `allow_workspace`. You have to choose it yourself:
+**Strict** is a list without `allow_workspace`. It works, but it is **not ready for daily
+use**: every single command has to be listed by hand. Ready-made lists, such as one for
+the usual shell commands, come before the end of phase 3. You have to choose it yourself:
 
     [exec]
     mode = "allowlist"
@@ -116,10 +118,14 @@ The list then blocks native code that the agent compiles or downloads: it cannot
 started, and listed programs load it neither as a library nor as a compiled module, unless
 you list that file and the agent cannot change it. Libraries of the system load as always.
 Listed programs also cannot make code in memory. Compilers at run time have to, such as
-Node, Java and Python's `cffi` callbacks, so they need to be in `jit` as well. If one is
+Node, Java and Python's `cffi` callbacks, so they need to be in `jit` as well. This can
+differ between distributions: on Arch, Python also needs it for `ctypes`. If one is
 refused and then fails, the end of the run names it. `grep -P`, `git grep -P` and `rg -P`
-work without it. The right belongs to the program and not to what it starts: another
-program that `node` starts needs its own entry. Debuggers and `strace` do not work.
+work without it. The right belongs to the program and not to what it starts: `node`
+started by `node` has it, and any other program needs its own entry. Debuggers and
+`strace` do not work. The agent and every command that it is to use have to be in
+`allow`. Whether an agent also needs `jit` can change with its version. If it does, it
+fails, and the end of the run says so.
 
 **The list does not limit what a listed program does.** Listed interpreters and programs
 in `jit` can still run any code they are given. Some in `jit` can also be given native
@@ -225,6 +231,7 @@ nothing uses sudo.
     vm/overhead      # the cost in time; about four minutes, not part of `make check`
     vm/agent --fake  # the real Claude Code in a sandbox, with a fake API: no key, no cost
     vm/agent --fake codex
+    vm/agent --fake claude --strict  # only listed programs, and exec.jit for Node
     vm/agent --local # with a model in Ollama on this machine: no key, no cost
     vm/agent         # with the real API; asks for a key, which it never stores
     vm/agent codex   # the same with Codex. All of these also take --interactive

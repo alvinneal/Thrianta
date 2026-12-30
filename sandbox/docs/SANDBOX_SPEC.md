@@ -1,6 +1,9 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.13 · 27 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+Version 0.14 · 27 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+
+**Changes in 0.14** (decided by the owner; reasons: `docs/DECISIONS.md`)
+- §11: presets of programs (`exec.allow_presets`) are part of phase 3. Until then, strict mode is not documented as ready for use.
 
 **Changes in 0.13** (decided by the owner; reasons: `docs/DECISIONS.md`)
 - BPF-24, §7.1: `exec.jit`. With a strict list of programs, code in memory only for those in it. BPF-12, BPF-13: tracing and `/proc/PID/mem`. INI-03: `PR_SET_MM`. E47, E49, E50.
@@ -700,7 +703,7 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E47 | With a list of programs: the agent's library in a listed program, by `LD_PRELOAD`, in the place of a system library, as a compiled module, mapped directly, or made executable later; from every writable place, deleted, from memory, and from shared memory; a library whose code the loader makes in memory; executable memory without a file, a changed copy of a system library; `/proc/PID/mem`, `ptrace` | EPERM. Libraries of the system, of `extra_ro_binds`, and listed ones load. With `exec.jit`, only memory without a file |
 | E48 | The same with `nested_userns`, from the agent's own file system, read-only or not, a read-only mount of `/tmp`, and an overlay | EPERM |
 | E49 | A strict grant and real programs: Node, Java, `grep -P`, `git grep -P`, `rg -P`, and callbacks of Python by ctypes and cffi, with and without `exec.jit` | With it, all work. Without it, whatever fails was refused, and the event and the launcher name the program and `exec.jit`. The launcher says nothing about those that work, or that found nothing |
-| E50 | Get the rights of a program in `exec.jit` with another: start it and be started by it, also in threads, by its name, by a script or the loader, at its path; start one that fails late; many children at once; write to its memory; change `mm->exe_file` as root without a filter | EPERM. A program in `exec.jit` keeps them in its children and threads, and loses them with the next program |
+| E50 | Get the rights of a program in `exec.jit` with another: start it and be started by it, also in threads, by its name, by a script or the loader, at its path; start one that fails late; many children at once; write to its memory; change `mm->exe_file` as root without a filter | EPERM. A program in `exec.jit` keeps them in its children and threads. With the next program, only the entry of that one counts, so Node that is started by Node or by a shell has them |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.
@@ -720,7 +723,7 @@ Do phases in this order: 0, 1, 2, 3, 5, 4, 6. A phase is done only when its exit
 | **0 — Probe** | Workspace skeleton, `thrianta-common` types, `thrianta doctor` (DOC-01..05), CI with fmt/clippy/deny/audit, virtme-ng harness. | Doctor gives correct output on Fedora and Ubuntu 26.04 VMs; capability set and `bpf_d_path` hook support recorded in DECISIONS.md. |
 | **1 — Observe** | `thriantad` skeleton (DMN-01..08), BPF telemetry for every hook in §5.3 in **observe-only** mode, ring buffer, event schema, basic audit writer (AUD-01, AUD-02), `thrianta run --no-isolate` (cgroup only, LCH-02 steps 1–3). | Running Claude Code on a real repo produces complete, correctly attributed events; drop counters work; PRF-02 holds; overhead measured; E15, E26–E28, E34 pass. |
 | **2 — Isolate** | Launcher (LCH-*), `thrianta-init` (INI-*), mounts, seccomp, proxy (PRX-*), teardown. | Claude Code and Codex complete a real task inside the sandbox; E01, E08–E18, E24, E29–E33, E35 pass; TST-05 passes with the isolated sandbox. |
-| **3 — Enforce** | TaskGrant + compiler + Cedar (§7), BPF enforcement, generation swap, ask broker + `thrianta approve`, rate limits. | E03, E04, E06, E11, E12, E20, E22, E37 pass; policy test vectors pass. |
+| **3 — Enforce** | TaskGrant + compiler + Cedar (§7), BPF enforcement, generation swap, ask broker + `thrianta approve`, rate limits, presets of programs (`exec.allow_presets`) and a strict grant for Claude Code that uses them. | E03, E04, E06, E11, E12, E20, E22, E37 pass; policy test vectors pass. |
 | **4 — Correlate** | Intent socket, Claude Code hooks adapter, shim + tool-call cgroups, correlator. | ≥ 95% of file/exec events during a scripted Claude Code session carry `cgroup` or `lineage` attribution; E19 passes. |
 | **5 — Commit + harden** | Commit gate (CMT-*), honeytokens (HNY-*), signed checkpoints and `audit verify` (AUD-03..06), subuid mapping (HRD-01). | E02, E05, E07, E21, E23, E25 pass; full escape suite green; fuzzers run clean for 10 min each. |
 | **6 — Extend** | TLS interception with a per-sandbox CA (private key never in the sandbox) and credential injection; gVisor tier with event adapter; OCSF export; Lima/WSL2 packaging. | Separate spec addendum before starting. |
