@@ -1,0 +1,9 @@
+$ policy synth --task Build a todo app
+Task class: feature (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/             project: the project is empty
+  fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443   the model of claude-code
+

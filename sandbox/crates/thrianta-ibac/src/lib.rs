@@ -7,6 +7,8 @@
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
 pub mod classify;
+#[cfg(feature = "host")]
+pub mod cli;
 pub mod combine;
 #[cfg(feature = "policy")]
 pub mod decide;
@@ -14,8 +16,11 @@ pub mod decision;
 pub mod digest;
 pub mod evidence;
 pub mod facts;
+#[cfg(feature = "host")]
+pub mod files;
 pub mod intent;
 pub mod judge;
 pub mod profile;
 pub mod request;
+pub mod synth;
 pub mod verdict;

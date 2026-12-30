@@ -32,7 +32,8 @@ fuzz_target!(|data: &[u8]| {
     tree.files = files;
     let facts = detect(&tree);
     assert_eq!(facts, detect(&tree));
-    let runs = facts.runs.known().unwrap();
+    let mut runs = facts.ci.known().unwrap().clone();
+    runs.extend(facts.hooks.known().unwrap().iter().cloned());
     for package in facts.packages.known().unwrap() {
         let code = package.sources.iter().chain(&package.loose);
         for path in code.chain(&package.manifests).chain(&package.tests) {

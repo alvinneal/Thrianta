@@ -94,6 +94,15 @@ impl<T> Fact<T> {
             Self::Unknown(_) => None,
         }
     }
+
+    /// Why it is unknown.
+    #[must_use]
+    pub fn why(&self) -> Option<&str> {
+        match self {
+            Self::Known(_) => None,
+            Self::Unknown(why) => Some(why),
+        }
+    }
 }
 
 /// A directory with a manifest, or the project itself for code without one.
@@ -129,14 +138,19 @@ pub struct NamedHost {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Facts {
+    /// There is a repository here, and not in another place that `.git` names.
+    pub git: bool,
+    /// Nothing but perhaps a repository.
+    pub empty: bool,
     pub packages: Fact<Vec<Package>>,
     /// Packages that a workspace around them does not list, such as examples.
     pub outside: BTreeSet<Below>,
     /// Directories that hold packages and nothing else, such as `packages`.
     pub containers: BTreeSet<Below>,
     pub docs: Fact<Docs>,
-    /// What runs somewhere because it is in the project: CI and git hooks.
-    pub runs: Fact<BTreeSet<Below>>,
+    pub ci: Fact<BTreeSet<Below>>,
+    /// Files and directories that git runs something from.
+    pub hooks: Fact<BTreeSet<Below>>,
     /// Each `package.json` that sets up git hooks, or cannot be read.
     pub hook_sections: BTreeSet<Below>,
     pub hosts: Fact<BTreeSet<NamedHost>>,
@@ -197,6 +211,12 @@ pub(crate) fn parent(path: &str) -> Option<&str> {
     Some(path.rsplit_once('/').map_or("", |(dir, _)| dir))
 }
 
+/// `dir` itself and what is in it.
+pub(crate) fn within(path: &str, dir: &str) -> bool {
+    let rest = path.strip_prefix(dir);
+    dir.is_empty() || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 fn below(path: &str, dir: &str) -> Option<Below> {
     if dir.is_empty() {
         return Some(path.to_owned());
@@ -223,8 +243,8 @@ fn hidden(path: &str) -> bool {
     path.split('/').any(|n| n.starts_with('.'))
 }
 
-/// CI files that CMT-06 does not list.
-const CI: [&str; 12] = [
+/// What CI systems read.
+pub(crate) const CI: [&str; 12] = [
     ".github/workflows",
     ".github/actions",
     ".gitlab-ci.yml",
@@ -275,71 +295,69 @@ const DOC_ENDINGS: [&str; 4] = [".md", ".rst", ".mdx", ".adoc"];
 pub fn detect(tree: &Tree) -> Facts {
     let unknown = || "the project has more files than are looked at".to_owned();
     let whole = !tree.cut;
-    let runs = runs(tree);
-    let (packages, outside) = ecosystem::packages(tree, runs.known());
-    let containers = containers(tree, &packages);
-    let is = |list: &[&str]| -> BTreeSet<Below> {
-        let ends = |path: &str, entry: &str| {
-            path == entry
-                || path
-                    .strip_suffix(entry)
-                    .is_some_and(|start| start.ends_with('/'))
-        };
-        let found = tree.entries.keys();
-        found
-            .filter(|p| list.iter().any(|entry| ends(p, entry)))
-            .cloned()
-            .collect()
+    let ci = if whole {
+        Fact::Known(ending(tree, &CI))
+    } else {
+        Fact::Unknown(unknown())
     };
+    let hooks = if whole {
+        hooks(tree)
+    } else {
+        Fact::Unknown(unknown())
+    };
+    let runs = ci.known().into_iter().chain(hooks.known()).flatten();
+    let runs: BTreeSet<&str> = runs.map(String::as_str).collect();
+    let (packages, outside) = match ecosystem::packages(tree, &runs) {
+        Ok((packages, outside)) if whole => (Fact::Known(packages), outside),
+        Ok(_) => (Fact::Unknown(unknown()), BTreeSet::new()),
+        Err(why) => (Fact::Unknown(why), BTreeSet::new()),
+    };
+    let containers = containers(tree, packages.known());
     let named_hosts = registry::hosts(tree);
     Facts {
-        packages: if whole {
-            Fact::Known(packages)
-        } else {
-            Fact::Unknown(unknown())
-        },
-        outside: if whole { outside } else { BTreeSet::new() },
+        git: tree.entries.get(".git") == Some(&Kind::Directory),
+        empty: whole && tree.unread.is_empty() && tree.entries.keys().all(|p| within(p, ".git")),
+        packages,
+        outside,
         containers,
         docs: if whole {
             Fact::Known(docs(tree))
         } else {
             Fact::Unknown(unknown())
         },
-        runs,
+        ci,
+        hooks,
         hook_sections: hook_sections(tree),
         hosts: match (whole, named_hosts) {
             (true, Ok(hosts)) => Fact::Known(hosts),
-            (true, Err(file)) => Fact::Unknown(format!("{file} cannot be read")),
+            (true, Err(why)) => Fact::Unknown(why),
             (false, _) => Fact::Unknown(unknown()),
         },
-        instructions: is(&INSTRUCTIONS),
+        instructions: ending(tree, &INSTRUCTIONS),
         named: tree.named.clone(),
         unread: tree.unread.clone(),
     }
 }
 
-fn runs(tree: &Tree) -> Fact<BTreeSet<Below>> {
-    let known = CI.iter().chain(&HOOKS);
-    let mut found: BTreeSet<Below> = tree
-        .entries
-        .keys()
-        .filter(|path| {
-            known.clone().any(|entry| {
-                path.strip_suffix(entry)
-                    .is_some_and(|start| start.is_empty() || start.ends_with('/'))
-            })
-        })
+/// In every directory.
+fn ending(tree: &Tree, list: &[&str]) -> BTreeSet<Below> {
+    let is = |path: &str, entry: &str| {
+        let start = path.strip_suffix(entry);
+        start.is_some_and(|start| start.is_empty() || start.ends_with('/'))
+    };
+    let found = tree.entries.keys();
+    found
+        .filter(|p| list.iter().any(|entry| is(p, entry)))
         .cloned()
-        .collect();
-    if tree.cut {
-        return Fact::Unknown("the project has more files than are looked at".into());
-    }
-    match tree.files.get(".git/config") {
+        .collect()
+}
+
+fn hooks(tree: &Tree) -> Fact<BTreeSet<Below>> {
+    let mut found = ending(tree, &HOOKS);
+    match tree.files.get(".git/config").map(Content::text) {
         None => {}
-        Some(config) => match config.text() {
-            Some(text) => found.extend(hooks_path(text)),
-            None => return Fact::Unknown(".git/config cannot be read".into()),
-        },
+        Some(Some(config)) => found.extend(hooks_path(config)),
+        Some(None) => return Fact::Unknown(".git/config cannot be read".into()),
     }
     Fact::Known(found)
 }
@@ -416,8 +434,9 @@ fn docs(tree: &Tree) -> Docs {
 
 /// Where every directory is a package, so that one entry of a grant can stand for
 /// all of them.
-fn containers(tree: &Tree, packages: &[Package]) -> BTreeSet<Below> {
-    let dirs: BTreeSet<&str> = packages.iter().map(|p| p.dir.as_str()).collect();
+fn containers(tree: &Tree, packages: Option<&Vec<Package>>) -> BTreeSet<Below> {
+    let dirs = packages.into_iter().flatten();
+    let dirs: BTreeSet<&str> = dirs.map(|p| p.dir.as_str()).collect();
     let mut count: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for (path, _) in tree.entries.iter().filter(|(_, k)| **k == Kind::Directory) {
         if let Some(parent) = parent(path).filter(|p| !p.is_empty() && !hidden(p)) {

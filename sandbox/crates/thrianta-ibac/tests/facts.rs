@@ -67,7 +67,8 @@ fn ibac21_a_node_project() {
     let docs = f.docs.known().unwrap();
     assert_eq!(docs.dirs, set(&["docs"]));
     assert_eq!(docs.files, set(&["CLAUDE.md", "README.md"]));
-    assert_eq!(f.runs, Fact::Known(set(&[".github/workflows"])));
+    assert_eq!(f.ci, Fact::Known(set(&[".github/workflows"])));
+    assert!(!f.git && !f.empty);
     assert_eq!(f.instructions, set(&["CLAUDE.md"]));
     assert_eq!(f.hosts, Fact::Known(BTreeSet::new()));
 }
@@ -151,8 +152,9 @@ fn inv3_what_runs_is_never_code() {
         panic!("{f:?}")
     };
     assert_eq!(package.sources, set(&["ci"]));
-    let runs = set(&[".github/workflows", ".husky", "tools/hooks"]);
-    assert_eq!(f.runs, Fact::Known(runs));
+    assert_eq!(f.ci, Fact::Known(set(&[".github/workflows"])));
+    assert_eq!(f.hooks, Fact::Known(set(&[".husky", "tools/hooks"])));
+    assert!(f.git);
     assert_eq!(f.hook_sections, set(&["package.json"]));
 }
 
@@ -246,7 +248,7 @@ fn ibac20_too_many_files_are_unknown_not_guessed() {
     assert_eq!(tree.named["src/deep/x.js"], Some(Kind::File));
     let f = detect(&tree);
     assert!(f.packages.known().is_none() && f.docs.known().is_none());
-    assert!(f.hosts.known().is_none() && f.runs.known().is_none());
+    assert!(f.hosts.known().is_none() && f.ci.known().is_none() && f.hooks.known().is_none());
 
     // In a directory that is not looked into, they do not matter.
     std::fs::rename(p.path().join("many"), p.path().join("node_modules")).unwrap();

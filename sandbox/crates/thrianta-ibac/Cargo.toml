@@ -26,9 +26,21 @@ toml.workspace = true
 thrianta-common.workspace = true
 thrianta-policy = { workspace = true, optional = true }
 
+[[example]]
+name = "policy"
+required-features = ["host"]
+
 [[test]]
 name = "decide"
 required-features = ["policy"]
+
+[[test]]
+name = "synth"
+required-features = ["policy"]
+
+[[test]]
+name = "review"
+required-features = ["host"]
 
 [[test]]
 name = "facts"

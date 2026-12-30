@@ -23,8 +23,15 @@ struct Convention {
     manifests: &'static [&'static str],
     locks: &'static [&'static str],
     endings: &'static [&'static str],
-    /// The public registry.
-    registry: &'static [&'static str],
+    /// Made in the directory of a package when it is installed, built or tested.
+    outputs: &'static [&'static str],
+    /// Packages that belong to a workspace use its outputs.
+    shared_outputs: bool,
+    vendor: &'static [&'static str],
+    /// Where the first code of a new package goes.
+    first: &'static [&'static str],
+    /// The public registries. Some only if there is a file with such a start.
+    registries: &'static [(&'static str, &'static str)],
 }
 
 const ALL: [Convention; 7] = [
@@ -44,14 +51,26 @@ const ALL: [Convention; 7] = [
             ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte",
             ".astro", ".css", ".scss", ".less", ".html",
         ],
-        registry: &["registry.npmjs.org:443", "registry.yarnpkg.com:443"],
+        outputs: &["node_modules"],
+        // pnpm makes one in every package.
+        shared_outputs: false,
+        vendor: &["node_modules"],
+        first: &["src"],
+        registries: &[
+            ("registry.npmjs.org:443", ""),
+            ("registry.yarnpkg.com:443", "yarn.lock"),
+        ],
     },
     Convention {
         kind: Ecosystem::Rust,
         manifests: &["Cargo.toml"],
         locks: &["Cargo.lock"],
         endings: &[".rs"],
-        registry: &["index.crates.io:443", "static.crates.io:443"],
+        outputs: &["target"],
+        shared_outputs: true,
+        vendor: &["vendor"],
+        first: &["src"],
+        registries: &[("index.crates.io:443", ""), ("static.crates.io:443", "")],
     },
     Convention {
         kind: Ecosystem::Python,
@@ -64,28 +83,47 @@ const ALL: [Convention; 7] = [
         ],
         locks: &["poetry.lock", "uv.lock", "pdm.lock", "Pipfile.lock"],
         endings: &[".py", ".pyi"],
-        registry: &["pypi.org:443", "files.pythonhosted.org:443"],
+        outputs: &[".venv"],
+        shared_outputs: true,
+        vendor: &[],
+        first: &["src"],
+        registries: &[("pypi.org:443", ""), ("files.pythonhosted.org:443", "")],
     },
     Convention {
         kind: Ecosystem::Go,
         manifests: &["go.mod"],
         locks: &["go.sum", "go.work", "go.work.sum"],
         endings: &[".go"],
-        registry: &["proxy.golang.org:443", "sum.golang.org:443"],
+        outputs: &[],
+        shared_outputs: true,
+        vendor: &["vendor"],
+        first: &["cmd", "internal"],
+        registries: &[("proxy.golang.org:443", ""), ("sum.golang.org:443", "")],
     },
     Convention {
         kind: Ecosystem::Java,
         manifests: &["pom.xml", "build.gradle", "build.gradle.kts"],
         locks: &["gradle.lockfile", "settings.gradle", "settings.gradle.kts"],
         endings: &[".java", ".kt", ".kts", ".groovy", ".scala"],
-        registry: &["repo.maven.apache.org:443", "plugins.gradle.org:443"],
+        outputs: &["target", "build", ".gradle"],
+        shared_outputs: false,
+        vendor: &[],
+        first: &["src"],
+        registries: &[
+            ("repo.maven.apache.org:443", ""),
+            ("plugins.gradle.org:443", "build.gradle"),
+        ],
     },
     Convention {
         kind: Ecosystem::Dotnet,
         manifests: &["*.csproj", "*.fsproj"],
         locks: &["packages.lock.json", "Directory.Packages.props"],
         endings: &[".cs", ".fs", ".razor"],
-        registry: &["api.nuget.org:443"],
+        outputs: &["bin", "obj"],
+        shared_outputs: false,
+        vendor: &[],
+        first: &["src"],
+        registries: &[("api.nuget.org:443", "")],
     },
     Convention {
         kind: Ecosystem::Other,
@@ -96,7 +134,11 @@ const ALL: [Convention; 7] = [
             ".erl", ".lua", ".pl", ".r", ".jl", ".hs", ".ml", ".zig", ".nim", ".dart", ".sh",
             ".sql",
         ],
-        registry: &[],
+        outputs: &[],
+        shared_outputs: true,
+        vendor: &[],
+        first: &[],
+        registries: &[],
     },
 ];
 
@@ -106,8 +148,56 @@ impl Ecosystem {
     }
 
     #[must_use]
-    pub fn registry(self) -> &'static [&'static str] {
-        self.convention().map_or(&[], |c| c.registry)
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Node => "Node",
+            Self::Rust => "Rust",
+            Self::Python => "Python",
+            Self::Go => "Go",
+            Self::Java => "Java",
+            Self::Dotnet => ".NET",
+            Self::Other => "other code",
+        }
+    }
+}
+
+impl Package {
+    /// What installing, building and testing write to.
+    pub(crate) fn outputs(&self) -> Vec<Below> {
+        match self.ecosystem.convention() {
+            Some(c) if !(self.member && c.shared_outputs) && !self.manifests.is_empty() => {
+                c.outputs.iter().map(|n| join(&self.dir, n)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn registries(&self) -> impl Iterator<Item = &'static str> {
+        let all = self
+            .ecosystem
+            .convention()
+            .map_or(&[][..], |c| c.registries);
+        let has = |start: &str| self.manifests.iter().any(|m| name(m).starts_with(start));
+        let ours = all
+            .iter()
+            .filter(move |(_, with)| with.is_empty() || has(with));
+        ours.map(|(host, _)| *host)
+    }
+
+    pub(crate) fn has_code(&self) -> bool {
+        !self.sources.is_empty() || !self.loose.is_empty()
+    }
+
+    /// Where its first code goes.
+    pub(crate) fn first(&self) -> Vec<Below> {
+        let dirs = self.ecosystem.convention().map_or(&[][..], |c| c.first);
+        dirs.iter().map(|n| join(&self.dir, n)).collect()
+    }
+
+    /// Where copies of dependencies are kept.
+    pub(crate) fn vendor(&self) -> Vec<Below> {
+        let dirs = self.ecosystem.convention().map_or(&[][..], |c| c.vendor);
+        dirs.iter().map(|n| join(&self.dir, n)).collect()
     }
 }
 
@@ -156,6 +246,9 @@ fn in_test(path: &str) -> Option<&str> {
     down(path).find(|p| is_test_dir(name(p)))
 }
 
+/// More are no project that anyone could review.
+const MAX_PACKAGES: usize = 512;
+
 /// All packages, and the directories of those that a workspace does not list.
 ///
 /// Nothing hidden and nothing in a test directory is a package or code: the first
@@ -163,9 +256,9 @@ fn in_test(path: &str) -> Option<&str> {
 /// of the project either.
 pub(super) fn packages(
     tree: &Tree,
-    runs: Option<&BTreeSet<Below>>,
-) -> (Vec<Package>, BTreeSet<Below>) {
-    let is_run = |path: &str| runs.is_some_and(|r| down(path).any(|p| r.contains(p)));
+    runs: &BTreeSet<&str>,
+) -> Result<(Vec<Package>, BTreeSet<Below>), String> {
+    let is_run = |path: &str| down(path).any(|p| runs.contains(p));
     let ours = |path: &str| !hidden(path) && !is_run(path);
 
     let mut found: BTreeMap<(Ecosystem, &str), Package> = BTreeMap::new();
@@ -199,7 +292,10 @@ pub(super) fn packages(
             }
         }
     }
-    let outside = workspace::apply(tree, &mut found);
+    if found.len() > MAX_PACKAGES {
+        return Err(format!("the project has more than {MAX_PACKAGES} packages"));
+    }
+    let outside = workspace::apply(tree, &mut found)?;
 
     let mut listed: BTreeMap<(Ecosystem, String), Package> = found
         .into_iter()
@@ -229,10 +325,12 @@ pub(super) fn packages(
                 continue;
             }
             let tested = in_test(&rest).is_some();
-            if is_test_file(name(path)) && !tested {
+            let test = is_test_file(name(path)) && !tested;
+            if test {
                 p.test_files.insert(path.clone());
             }
             match rest.split_once('/') {
+                None if test => {}
                 None => {
                     p.loose.insert(path.clone());
                 }
@@ -256,7 +354,7 @@ pub(super) fn packages(
             }
         }
     }
-    (listed.into_values().collect(), outside)
+    Ok((listed.into_values().collect(), outside))
 }
 
 /// The directories around it, the nearest first, and the project last.

@@ -3,7 +3,7 @@
 //! An unknown one is the usual sign of dependency confusion. These files can hold
 //! passwords, so only the name of the host leaves this module.
 
-use super::{Below, Content, NamedHost, Tree, as_rule};
+use super::{Content, NamedHost, Tree, as_rule};
 use std::collections::BTreeSet;
 
 pub(super) fn reads(path: &str, name: &str) -> bool {
@@ -29,21 +29,26 @@ fn format(path: &str, name: &str) -> Option<Format> {
     }
 }
 
-/// `Err` names a file that could not be read.
-pub(super) fn hosts(tree: &Tree) -> Result<BTreeSet<NamedHost>, Below> {
+/// With more, nobody finds the one that matters.
+const MAX_HOSTS: usize = 64;
+
+pub(super) fn hosts(tree: &Tree) -> Result<BTreeSet<NamedHost>, String> {
     let mut found = BTreeSet::new();
     for (path, content) in &tree.files {
         let Some(addresses) = format(path, super::name(path)) else {
             continue;
         };
         let Content::Read(raw) = content else {
-            return Err(path.clone());
+            return Err(format!("{path} cannot be read"));
         };
         for address in addresses(&String::from_utf8_lossy(raw)) {
             found.insert(NamedHost {
                 host: host(address),
                 file: path.clone(),
             });
+            if found.len() > MAX_HOSTS {
+                return Err(format!("the project names more than {MAX_HOSTS} hosts"));
+            }
         }
     }
     Ok(found)

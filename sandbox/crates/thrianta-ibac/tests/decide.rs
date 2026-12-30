@@ -7,148 +7,16 @@
     clippy::indexing_slicing
 )]
 
+mod common;
+
+use common::random::{NAMES, Random, Rules, in_parallel};
 use std::{collections::BTreeSet, sync::Mutex, thread};
-use thrianta_common::{
-    bytes::RawBytes,
-    grant::{HostRule, SandboxPath, TaskGrant},
-};
+use thrianta_common::{bytes::RawBytes, grant::SandboxPath};
 use thrianta_ibac::{
-    decide::{Decider, Finding},
-    decision::{Outcome, Tightening},
-    request::{ChangeKind, FileAction, Request},
+    decide::Decider,
+    decision::Outcome,
+    request::{FileAction, Request},
 };
-use thrianta_policy::Policy;
-
-/// xorshift64*, always from the same start.
-struct Random(u64);
-
-impl Random {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        (self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) as usize % n
-    }
-
-    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
-        from[self.below(from.len())]
-    }
-
-    /// Few names, so that rules and requests meet often.
-    fn path(&mut self, tops: &[&str]) -> String {
-        let mut path = self.pick(tops).to_owned();
-        for _ in 0..self.below(4) {
-            path += "/";
-            path += self.pick(&["a", "b", "ab", ".git", "package.json"]);
-        }
-        path
-    }
-
-    fn rules(&mut self) -> Vec<String> {
-        let one = |r: &mut Self| format!("{}{}", r.path(&["/workspace"]), r.pick(&["", "/"]));
-        (0..self.below(3)).map(|_| one(self)).collect()
-    }
-
-    fn request(&mut self) -> Request {
-        let path = self.path(&[
-            "/workspace",
-            "/workspace",
-            "/workspace",
-            "/tmp",
-            "/usr",
-            "x",
-        ]);
-        let path = RawBytes(path.into_bytes());
-        use FileAction::*;
-        match self.below(8) {
-            0 => Request::Exec { path },
-            1 => Request::Egress {
-                target: HostRule::try_from(self.pick(&HOSTS).to_owned()).unwrap(),
-                public: self.below(2) == 0,
-            },
-            2 | 3 => Request::Commit {
-                path,
-                kind: self.pick(&[
-                    ChangeKind::File,
-                    ChangeKind::Directory,
-                    ChangeKind::Symlink,
-                    ChangeKind::Deleted,
-                ]),
-                size: 1,
-                mode: 0o644,
-            },
-            _ => Request::File {
-                action: self.pick(&[Read, Write, Create, Delete, Rename, Chmod]),
-                path,
-                directory: self.below(2) == 0,
-                setid: self.below(8) == 0,
-            },
-        }
-    }
-
-    fn finding(&mut self) -> Finding {
-        Finding {
-            outcome: self.pick(&[Tightening::Ask, Tightening::Deny]),
-            rule: self.pick(&["flow", "volume", "scope-drift"]).into(),
-            text: String::new(),
-        }
-    }
-}
-
-const HOSTS: [&str; 5] = [
-    "a.org:443",
-    "x.a.org:443",
-    "*.a.org:443",
-    "10.0.0.1:80",
-    "b.org:80",
-];
-
-/// The rules of a grant, before they are written down.
-#[derive(Clone)]
-struct Rules {
-    /// read, write, ask, read_only, deny
-    fs: [Vec<String>; 5],
-    hosts: Vec<&'static str>,
-}
-
-const NAMES: [&str; 5] = ["read", "write", "ask", "read_only", "deny"];
-
-impl Rules {
-    fn random(r: &mut Random) -> Self {
-        let mut fs = [(); 5].map(|()| r.rules());
-        // Mostly as in real grants, or almost everything is refused.
-        if r.below(4) > 0 {
-            fs[0].push("/workspace/".into());
-        }
-        if r.below(2) > 0 {
-            fs[1].push("/workspace/".into());
-        }
-        let hosts = (0..r.below(3)).map(|_| r.pick(&HOSTS)).collect();
-        Self { fs, hosts }
-    }
-
-    fn compile(&self, decider: &Decider) -> Policy {
-        let mut text = "version = 1\n[task]\ndescription = ''\nagent = 'a'\n[fs]\n".to_owned();
-        for (name, list) in NAMES.iter().zip(&self.fs) {
-            text += &format!("{name} = {list:?}\n");
-        }
-        text += &format!("[net]\nallow_hosts = {:?}\n", self.hosts);
-        let grant = TaskGrant::parse(text.as_bytes()).unwrap_or_else(|e| panic!("{e}\n{text}"));
-        decider.engine().compile(&grant).unwrap()
-    }
-}
-
-/// Cedar is slow without optimization, so the work is shared by four threads. Each
-/// has its own start.
-fn in_parallel<T: Send>(work: impl Fn(&Decider, &mut Random) -> T + Sync) -> Vec<T> {
-    let decider = &Decider::new().unwrap();
-    let work = &work;
-    thread::scope(|scope| {
-        let all = [0x5eed, 0xace, 0xbee, 0xcafe]
-            .map(|start| scope.spawn(move || work(decider, &mut Random(start))));
-        all.map(|t| t.join().unwrap()).into()
-    })
-}
 
 #[test]
 fn inv7_and_ibac50_findings_only_make_it_stricter() {
@@ -248,7 +116,7 @@ fn inv7_the_example_of_ir_1() {
     let decider = Decider::new().unwrap();
     let mut rules = Rules {
         fs: [(); 5].map(|()| Vec::new()),
-        hosts: Vec::new(),
+        ..Rules::default()
     };
     rules.fs[0] = vec!["/workspace/src/".into()];
     let old = rules.compile(&decider);

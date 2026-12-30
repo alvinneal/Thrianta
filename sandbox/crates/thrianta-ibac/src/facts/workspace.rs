@@ -16,6 +16,8 @@ pub(super) fn reads(name: &str) -> bool {
 
 /// More patterns than this are no workspace that is understood.
 const MAX_PATTERNS: usize = 256;
+const MAX_PATTERN: usize = 512;
+const MAX_COMPARED: usize = 200_000;
 
 #[derive(Default)]
 struct Members {
@@ -31,7 +33,7 @@ struct Members {
 pub(super) fn apply(
     tree: &Tree,
     found: &mut BTreeMap<(Ecosystem, &str), Package>,
-) -> BTreeSet<Below> {
+) -> Result<BTreeSet<Below>, String> {
     let mut roots = Vec::new();
     for (kind, dir) in found.keys() {
         let declared = match kind {
@@ -45,6 +47,14 @@ pub(super) fn apply(
     // `go.work` need not have a module next to it.
     if !found.contains_key(&(Ecosystem::Go, "")) {
         roots.extend(go(tree, "").map(|members| (Ecosystem::Go, String::new(), members)));
+    }
+    // Workspaces in each other can ask for each package again and again.
+    let patterns = roots
+        .iter()
+        .map(|(_, _, m)| m.patterns.len().saturating_add(m.not.len()));
+    let patterns = patterns.fold(0usize, usize::saturating_add);
+    if patterns.saturating_mul(found.len()) > MAX_COMPARED {
+        return Err("the project has too many workspaces in each other".into());
     }
     let mut outside = BTreeSet::new();
     for (kind, root, members) in roots {
@@ -62,12 +72,14 @@ pub(super) fn apply(
     }
     // One of another ecosystem in the same place still counts.
     outside.retain(|dir| !found.keys().any(|(_, d)| d == dir));
-    outside
+    Ok(outside)
 }
 
 fn cleaned<'a>(patterns: impl IntoIterator<Item = &'a str>) -> Members {
     let mut members = Members::default();
-    for p in patterns.into_iter().take(MAX_PATTERNS) {
+    let patterns = patterns.into_iter().take(MAX_PATTERNS);
+    // What is left out as too long names no member.
+    for p in patterns.filter(|p| p.len() <= MAX_PATTERN) {
         let (list, p) = match p.strip_prefix('!') {
             Some(p) => (&mut members.not, p),
             None => (&mut members.patterns, p),

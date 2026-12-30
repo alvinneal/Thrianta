@@ -114,3 +114,23 @@ Status: draft. Final in I3, when the process exists. Nothing to do before.
   another endpoint, the user has to add its address in a drop-in. That is one more explicit step, which IBAC-60 asks for.
 - **To test on every Tier 1 system:** it reaches a stub server on localhost and nothing else, also with SELinux
   enforcing; and after the package is removed there is no user, socket or file.
+
+## IR-8 `policy` and `run --task` in `thrianta-sandbox` (IBAC-10, IBAC-36)
+Status: open. `policy synth` works today as a library function. `run --task` can wait until I4.
+- **`policy …`:** `["policy", ..] => thrianta_ibac::cli::main(rest, &mut stdout, &mut stderr)`. It returns an
+  `ExitCode`, escapes everything that comes from the project, and prints its own usage. Until then:
+  `cargo run -p thrianta-ibac --example policy -- synth …`.
+- **`run --task TEXT`:** `files::grant` for the ceiling, `facts::scan` and `facts::detect` for the project,
+  `synth::synthesize`, then `Proposal::review` and a question. `Proposal::accept` takes the hosts that the user says
+  yes to. `synth::render` gives the text for `Task { grant, .. }`. With `--yes`: `accept_unflagged`.
+- **Where the default grant is:** `policy synth` needs `--grant FILE`. If the packages install
+  `packaging/grants/*.toml` in a fixed place, it can find them by the name of the agent.
+- **To check on your side:** `--forbid ci_changes` lists places that may not exist yet, such as
+  `/workspace/.circleci`, as `read_only`. Cedar refuses to make them. Does the kernel (BPF-16)?
+
+## IR-9 `extra_sensitive` in every directory (CMT-06)
+Status: open. Not urgent.
+Entries of `commit.extra_sensitive` count from the top of the project, those of the built-in list in every directory. So
+`Cargo.toml`, `go.mod` or `CLAUDE.md` that the agent makes in a new directory is not asked about. **Proposed:** an entry
+that starts with `**/` counts everywhere. Or add the common manifests and lock files, `CLAUDE.md` and `AGENTS.md` to
+the built-in list, which I would prefer: the next agent obeys them without a word.

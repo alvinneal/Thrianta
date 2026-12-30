@@ -99,3 +99,42 @@ in `/sandbox/docs`, next to the sandbox's own.
 
 ### `toml` in `thrianta-ibac` — `decided-alone`
 A dependency of the workspace already. For `Cargo.toml` and the word lists. YAML is not parsed: of `pnpm-workspace.yaml` only the list that pnpm itself writes is understood, and everything else names no members.
+
+### Classifier: sums of weights, in a file — `decided-alone` (IBAC-30)
+`rules/classify.toml` has phrases with a weight of 1 to 3. The highest sum counts, and the stricter class if two are equal. Only whole words are compared. `forbid = dependency_changes` rules out `deps`; the other prohibitions do not change the class, only the grant. The digest of the file goes into the evidence.
+
+### Two grants together — `decided-alone` (IBAC-33, INV-6)
+To unite `ask`, `read_only` and `deny` and to intersect the rest is wrong: an `ask` of one grant would ask where the other refuses (see IR-1). So an entry counts only where the other grant allows as much, and otherwise becomes the next stricter one: `ask`, `read_only`, `deny`. It is never dropped, as it also protects the directories above it. `tests/synth.rs` compares with both grants for every path of up to three names, and with Cedar for a sample. Of six deliberate mistakes five are found; the sixth changes no decision. The template goes through the same function, as a third grant.
+
+### Which hosts are granted, offered or refused — `decided-alone` (IBAC-22, IBAC-33, IBAC-34, IBAC-36)
+Taken literally, IBAC-33 gives no task a package registry, as the shipped default grants name only the host of the model. The rule stays as it is, and what is missing is shown:
+- in the default and the ceiling, and needed by the template: granted;
+- in the ceiling file, and not in the default: **offered**. A person or `--yes` takes it;
+- named only by a file of the project, or by an MCP server: offered and **flagged**, also if the default has it. `--yes` never takes it;
+- not in the ceiling: refused, and shown with the reason. Without a ceiling file the default is the ceiling, so then there are no offers from templates.
+
+### Templates: where they differ from the table in IBAC-31 — `decided-alone`
+- **`.git/`** is writable for every class but `review`, or the agent could not commit in the sandbox. `.git/config` and `.git/hooks/` stay as in the default grant, and CMT-06 asks before anything of it reaches the project. `forbid = git_history_rewrite` makes all of it read-only.
+- **What building makes** (`node_modules`, `target`, `.venv`, `bin`, `obj`, `build`) is writable where tests are run, also at the top of a workspace if only a member of it is named.
+- **Manifests** are writable for `fix`, `refactor` and `feature`, and asked about at the commit, as the table says ("flagged").
+- **`docs` and `test`** cannot write code at all, instead of "flagged": stricter, and there is no way to say it at present.
+- **`*.md` at any depth** cannot be said in a grant, which has places and no patterns. The files that are there are listed, up to the limit.
+- **A new project:** an empty one is writable as a whole. A package without code gets the usual place for it (`src/`). If no code is known, nothing is writable and the review says what to do. A project that hides its code gets less, not more (INV-3).
+- **More than 32 entries:** for `fix`, `refactor` and `feature`, whole packages and then directories of packages take the place of what is in them. What CI or git runs in them stays read-only. What still does not fit is left out and shown.
+
+### Paths — `decided-alone` (IBAC-32)
+- A path in the text of the task only takes away from the template. If nothing of the template is in it, it is reported and the template stays: "fix the crash described in docs/bug.md" is not about changing `docs/bug.md`.
+- A path with `--path` is what the user says may change, so it counts also where the template has nothing, within the default and the ceiling. Not for `review`.
+- Only words with a slash or a dot count as paths.
+
+### Limits on what a project can make of the review — `decided-alone` (IBAC-20)
+The scan had limits and what comes after it had none: with 9,000 manifests it took 11 s, and one `.npmrc` made 30,000 lines, which hide the host that matters. So more than 512 packages, 64 hosts or 200,000 comparisons of workspace patterns are `unknown`, and what does not fit is counted instead of listed. A test runs nine such projects.
+
+### The review and `policy synth` — `decided-alone` (IBAC-36)
+A library function with arguments and two writers, and an example program, as `thrianta-cli` is not my crate (IR-8). It writes nothing. The grant is TOML that is parsed again and has to be equal, so what is shown is what is enforced.
+
+### The ceiling file — `decided-alone` (IBAC-34)
+It has to belong to the user or root, not be writable by others, and not be found in or through the project (as LCH-11). A symlink to it is fine. A missing file is no ceiling; a file that cannot be read or is wrong is always an error.
+
+### Names of the public registries — not verified
+Written down as I know them, not looked up or tried: npm, yarn, crates.io, PyPI, the Go proxy, Maven Central, the Gradle plugins, NuGet. A wrong one makes an install fail and allows nothing that the ceiling does not have.

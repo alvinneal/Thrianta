@@ -1,12 +1,27 @@
 //! A project in a temporary directory, which goes away with it.
 
-#![allow(dead_code, clippy::disallowed_methods)]
+#![allow(
+    dead_code,
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::disallowed_methods
+)]
+
+pub mod random;
 
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
 };
+
+/// More rounds than usual, for a longer run: `IBAC_ROUNDS=20 cargo test`.
+pub fn rounds(usual: usize) -> usize {
+    let times = std::env::var("IBAC_ROUNDS").ok();
+    usual * times.map_or(1, |t| t.parse::<usize>().unwrap())
+}
 
 pub struct Project(PathBuf);
 
@@ -33,6 +48,12 @@ impl Project {
 
     pub fn dir(&self, path: &str) -> &Self {
         fs::create_dir_all(self.0.join(path)).unwrap();
+        self
+    }
+
+    pub fn mode(&self, path: &str, mode: u32) -> &Self {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(self.0.join(path), fs::Permissions::from_mode(mode)).unwrap();
         self
     }
 
