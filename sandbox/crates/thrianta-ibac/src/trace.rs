@@ -272,6 +272,7 @@ fn one(words: &[&str], at_ns: u64) -> Option<Event> {
             Decision::Allow
         },
         rule_id: None,
+        ibac: None,
         severity: Severity::Info,
         flags: Flags::default(),
     })

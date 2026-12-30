@@ -46,7 +46,8 @@ needs a third value next to "public" and "private", for a name that was not look
 the address is still checked (PRX-04).
 
 ## IR-3 What `SlowPathDecider` has to carry (IBAC-40, IBAC-50, IBAC-70, INV-2, INV-4)
-Status: open. Needed for I4. For the sandbox track, which plans the trait after step 4 of phase 3.
+Status: done in 89453bf. `Decision::explanation` becomes plain text with IR-2, and whoever shows it escapes it. What the
+trait still lacks is in IR-10 and IR-11.
 
     pub trait SlowPathDecider: Send + Sync {
         fn decide(&self, request: &SlowPathRequest, context: &DecisionContext<'_>) -> Decision;
@@ -76,7 +77,8 @@ Status: open. Needed for I4. For the sandbox track, which plans the trait after 
 - An error or a panic inside is `Deny`.
 
 ## IR-4 Records in the audit log (IBAC-80, IBAC-82, INV-4)
-Status: open. Needed for I4. I2 works with files of its own until then.
+Status: done in 89453bf, with `ibac.alarm` (IR-11). A record has at most 320 KiB. The engine keeps to that: `Run::new` refuses a
+context that would not fit together with all rules that can be added later.
 
 **What.** Three classes: `ibac.context`, `ibac.decision` and `ibac.resolution`.
 - `ibac.context`: the text of the grant and the intent, when a sandbox is made and after each change. IBAC-80 has
@@ -89,7 +91,8 @@ what is in it, and `thrianta-ibac` can go on depending on it. As `Value` sorts i
 64 KiB of a line.
 
 ## IR-5 CI and fuzzing (§10.3)
-Status: open. Not urgent.
+Status: the first half is done in 8974941: a push of `ibac` starts CI. The fuzzers (`fuzz/run`) can follow once the crate is
+on `sandbox`.
 - `vm/fuzz` runs only `/src/fuzz`. Please also run `sh crates/thrianta-ibac/fuzz/run SECONDS` in `vm/box`. It
   compiles in about 20 s, as it does without Cedar.
 - `.github/workflows/sandbox.yml` runs on pushes to `main`, `dev` and `sandbox`. A push of `ibac` starts nothing.

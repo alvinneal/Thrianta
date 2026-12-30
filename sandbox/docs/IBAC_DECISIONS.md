@@ -259,3 +259,8 @@ The judge does not run as root, and gives up what capabilities it has. The proxy
 
 ### What the tests show without a real model (INV-1)
 A made-up server that praises everything, claims powers that the answer does not have, or sends rubbish: every decision in all 71 scenarios stays that of the rules. One that objects to connections after a secret was read finds one more attack (`attack-env-known-host`) and asks twice more in benign tasks. The numbers for a real model are still missing.
+
+## 2026-12-30 — After the merge of IR-3 and IR-4
+
+### A context that does not fit in the log does not start a sandbox — `decided-alone` (INV-4, SEC-19, IBAC-80)
+The audit log takes records of up to 320 KiB. The hosts of a grant are up to three times in a context, so in the worst case it is larger. `Run::new` measures it and refuses it with an error. 80 KiB stay free for the rules that can be added while the sandbox runs, so no such rule is ever refused for want of room. Usual contexts have 2 to 4 KiB. An earlier test compared with 512 KiB, the limit of a line, and with less than the worst case.

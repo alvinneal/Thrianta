@@ -13,6 +13,7 @@ mod common;
 use common::random::{Random, in_parallel};
 use std::{collections::BTreeSet, time::Instant};
 use thrianta_common::{
+    event::IbacRecord,
     grant::{HostRule, MAX_GRANT_BYTES, SandboxPath, TaskGrant},
     id::SandboxId,
     ipc::Scope,
@@ -20,14 +21,17 @@ use thrianta_common::{
 use thrianta_ibac::{
     combine::Config,
     decide::{Decider, InForce},
-    decision::Outcome,
+    decision::{Outcome, Tightening},
     evidence::{Answer, Evidence, Resolution, Testimony},
     intent::{Forbid, Hints, Intent, MAX_HINTS, MAX_TEXT, TaskClass},
-    judge::NullJudge,
+    judge::{
+        NullJudge,
+        tighten::{Limit, MAX_LIMITS, What},
+    },
     replay::{MAX_LINE, Record},
     request::Request,
-    rules::{MAX_REPORT_BYTES, Reported, Rules, Task},
-    run::{Context, Run},
+    rules::{Reported, Rules, Task},
+    run::{Context, Run, RunError},
     session::Session,
     trace,
     verdict::Category,
@@ -512,60 +516,98 @@ fn sec19_a_real_record_has_a_limit() {
     }
 }
 
-/// SEC-19, INV-4: with everything as large as it may be, `policy replay` can still read
-/// the line.
+/// SEC-19, INV-4: a context that does not fit in the audit log does not start a sandbox.
+/// One that starts has room for every rule that can be added later.
 #[test]
-fn sec19_the_largest_context_fits_in_a_line() {
-    let hosts: String = (0..200)
-        .map(|n| format!("\"h{n}.{}:443\",\n", "a.".repeat(20) + "org"))
-        .collect();
-    let grant = GRANT.replace(
-        "\"listed.example:443\"",
-        &format!("\"listed.example:443\",\n{hosts}"),
-    );
-    let grant = format!(
-        "{grant}#{}",
-        "\"\\".repeat((MAX_GRANT_BYTES - grant.len() - 1) / 2)
-    );
+fn sec19_every_context_in_force_fits_in_the_log() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
     let path = |n: usize| {
         let path = format!(
             "/workspace/{n}{}",
-            format!("/{}", "\"".repeat(100)).repeat(4)
+            format!("/{}", "\"".repeat(120)).repeat(4)
         );
         SandboxPath::try_from(path).unwrap()
     };
-    let mut parsed = TaskGrant::parse(grant.as_bytes()).unwrap();
-    for n in 0..32 {
-        parsed = parsed.add_deny(path(n)).unwrap().unwrap_or(parsed);
-        parsed = parsed.add_ask(path(n)).unwrap().unwrap_or(parsed);
-    }
-    let hints = Hints {
-        paths: (0..MAX_HINTS).map(path).collect(),
-        ..Hints::default()
+    let host = |n: usize| format!("h{n}.{}org:443", format!("{}.", "a".repeat(60)).repeat(3));
+    // With a comment of so many bytes that take two each.
+    let with = |comment: usize| {
+        let mut context = context(Config::default());
+        context.grant = format!("{GRANT}#{}", "\"\\".repeat(comment / 2));
+        let hints = Hints {
+            paths: (0..MAX_HINTS).map(path).collect(),
+            ..Hints::default()
+        };
+        context.intent = Intent::declare("\"".repeat(MAX_TEXT), 0, 1000, hints).unwrap();
+        context.task.expected = (0..32).map(path).collect();
+        context
     };
-    let mut context = context(Config::default());
-    context.intent = Intent::declare("\u{1}".repeat(MAX_TEXT), 0, 1000, hints)
-        .or_else(|_| Intent::declare("\"".repeat(MAX_TEXT), 0, 1000, Hints::default()))
-        .unwrap();
-    context.task.hosts = parsed.net.allow_hosts.clone();
-    context.task.model_hosts = parsed.net.allow_hosts.clone();
-    context.task.expected = (0..32).map(path).collect();
-    let package = |n: usize| format!("\"{n}\":{{\"1\":\"{}\"}}", "\\\"".repeat(100));
-    let packages: Vec<_> = (0..300).map(package).collect();
-    let report = format!("{{\"v\":1,\"packages\":{{{}}}}}", packages.join(","));
-    assert!(
-        (MAX_REPORT_BYTES * 9 / 10..MAX_REPORT_BYTES).contains(&report.len()),
-        "{}",
-        report.len()
+    let size = |context: &Context| {
+        let record = Record::Context(Box::new(context.clone()));
+        let value = serde_json::to_value(&record).unwrap();
+        // Through the log and back, it is the same.
+        let read: Record = serde_json::from_value(value.clone()).unwrap();
+        assert!(read == record);
+        let size = serde_json::to_vec(&value).unwrap().len();
+        (size, IbacRecord::new(value).is_some())
+    };
+
+    let (mut fits, mut too_large) = (0, MAX_GRANT_BYTES * 3);
+    while too_large - fits > 64 {
+        let comment = (fits + too_large) / 2;
+        let mut context = with(MAX_GRANT_BYTES - GRANT.len() - 2);
+        // Beyond what a grant can hold, the rest is in the report.
+        let more = comment.saturating_sub(MAX_GRANT_BYTES / 2);
+        context
+            .grant
+            .truncate(GRANT.len() + 1 + comment.min(MAX_GRANT_BYTES / 2));
+        let report = format!(
+            r#"{{"v":1,"packages":{{"a":{{"1":"{}"}}}}}}"#,
+            "x".repeat(more)
+        );
+        context.task.reported = serde_json::from_str(&report).unwrap();
+        match Run::new(&decider, &rules, context) {
+            Ok(_) => fits = comment,
+            Err(RunError::TooLarge(_)) => too_large = comment,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    let mut largest = with(MAX_GRANT_BYTES - GRANT.len() - 2);
+    largest
+        .grant
+        .truncate(GRANT.len() + 1 + fits.min(MAX_GRANT_BYTES / 2));
+    let more = fits.saturating_sub(MAX_GRANT_BYTES / 2);
+    let report = format!(
+        r#"{{"v":1,"packages":{{"a":{{"1":"{}"}}}}}}"#,
+        "x".repeat(more)
     );
-    context.task.reported = Reported::parse(report.as_bytes()).unwrap();
-    context.added = parsed.added.clone();
-    context.grant = grant;
-    let size = serde_json::to_vec(&Record::Context(Box::new(context)))
-        .unwrap()
-        .len();
-    println!("context: {size} bytes");
-    assert!(size < MAX_LINE, "{size}");
+    largest.task.reported = serde_json::from_str(&report).unwrap();
+    let mut run = Run::new(&decider, &rules, largest.clone()).unwrap();
+    let before = size(&largest).0;
+
+    let mut grant = TaskGrant::parse(largest.grant.as_bytes()).unwrap();
+    for n in 0..32 {
+        grant = grant.add_deny(path(n)).unwrap().unwrap();
+        grant = grant.add_ask(path(n + 32)).unwrap().unwrap();
+    }
+    largest.added = grant.added;
+    largest.suggested = (0..MAX_LIMITS)
+        .map(|n| Limit {
+            outcome: Tightening::Deny,
+            what: What::Host(HostRule::try_from(host(n)).unwrap()),
+        })
+        .collect();
+    largest.generation = u32::MAX;
+    let (after, recorded) = size(&largest);
+    println!(
+        "largest context: {before} bytes, {after} with all rules, of {}",
+        IbacRecord::MAX
+    );
+    assert!(recorded && after < MAX_LINE);
+    assert!(
+        before + 81 * 1024 > IbacRecord::MAX,
+        "the test does not reach the limit"
+    );
+    run.amend(largest).unwrap();
 }
 
 /// IBAC-53, with a session that is as full as it gets.

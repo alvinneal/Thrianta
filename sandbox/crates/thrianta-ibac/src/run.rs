@@ -20,13 +20,17 @@ use crate::{
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use thrianta_common::{
-    event::Event,
+    event::{Event, IbacRecord},
     grant::{Added, GrantError, TaskGrant},
     id::SandboxId,
 };
 use thrianta_policy::PolicyError;
 
 pub const CONTEXT_VERSION: u16 = 1;
+
+/// What is left free in the record of a context when a sandbox starts: enough for every
+/// rule that can be added later. So no rule is ever refused for want of room.
+const ROOM: usize = 80 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
@@ -36,6 +40,8 @@ pub enum RunError {
     Policy(#[from] PolicyError),
     #[error("the record cannot be written: {0}")]
     Record(#[from] serde_json::Error),
+    #[error("the grant, the task and the report about packages are too large together: {0} bytes")]
+    TooLarge(usize),
     #[error("it is about another sandbox")]
     OtherSandbox,
     #[error("the rules have generation {now}, and this is {new}")]
@@ -101,6 +107,16 @@ impl Context {
         TaskGrant::parse_with(self.grant.as_bytes(), self.added.clone())
     }
 
+    /// SEC-19, INV-4: a context that does not fit in the log could not be replayed.
+    fn check_size(&self) -> Result<(), RunError> {
+        let later = serde_json::to_vec(&(&self.added, &self.suggested))?.len();
+        let size = serde_json::to_vec(self)?.len().saturating_sub(later);
+        if size > IbacRecord::MAX.saturating_sub(ROOM) {
+            return Err(RunError::TooLarge(size));
+        }
+        Ok(())
+    }
+
     /// Adds a rule. `None` if it is there already, or there is no room for it.
     fn with(&self, limit: &Limit) -> Option<Self> {
         let mut new = self.clone();
@@ -156,6 +172,7 @@ pub struct Run<'a> {
 impl<'a> Run<'a> {
     /// Slow, as the grant is compiled and checked (POL-05).
     pub fn new(decider: &'a Decider, rules: &'a Rules, context: Context) -> Result<Self, RunError> {
+        context.check_size()?;
         let grant = context.grant()?;
         Ok(Self {
             decider,
