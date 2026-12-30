@@ -1635,3 +1635,18 @@ Seven systems, for everything from now on and for what is already built. The lis
 - **Left for later:** the calls that need asks (`observe` with its alarm, the change of a policy, the user's answer) come with
   the asks, where something can call and test them. The changed packages of a commit come with phase 5.
 - `serde` is now named in `thrianta-policy`. It is no new code for the daemon, which has it from `thrianta-common`.
+
+## 2026-12-30 E16 is explained: page tables of refused processes (closes the two entries of 2026-12-25)
+It happened again, on Linux 7.0, and this time the report was there: "the agent exited; 6000 new processes refused at
+the process limit; 6 processes killed at the memory limit". The sandbox had reached both limits, and both held.
+- **What filled the memory** (`vm/experiments/fork_bomb.py`, eight runs of 6 s on Linux 7.0, 150 processes): the processes
+  themselves have 23 MB. The kernel prepares a process completely, with its page tables, before it looks at the limit
+  for processes. When it refuses, it frees them, but later. At about 13,000 refusals a second, 490 to 1000 MB waited to
+  be freed, most of it page tables. All of it counts as memory of the sandbox.
+- **So the limit for memory is what protects the machine from this,** and not the one for processes alone. Every sandbox has both.
+- **It was a fault of the test.** It read a file of the sandbox after the sandbox had ended. "It was not the memory limit", in
+  the first entry, was wrong: that was measured when the kernel kept up.
+- **The test now has two bombs.** One at full speed, which only `kill` or the limit for memory may end, and the log has to say
+  which. One that waits for half a second after each refusal, which has to stay at the limit until `kill`. The checks are
+  those from before: never more than 150 processes, and others can start processes all the time.
+- More memory for the test would not have helped: with 1000 MB, two of the eight runs reached the limit.

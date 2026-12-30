@@ -489,12 +489,16 @@ def limits():
     p = start("import os\nprint('ready', flush=True)\nwhile True:\n try: os.fork()\n except OSError: pass")
     check("a fork bomb starts", p.stdout.readline() == "ready\n")
     id = sandboxes().split()[0]
-    refused = lambda: int(root("cat", f"/sys/fs/cgroup/thrianta.slice/sbx-{id}/pids.events")[1].split()[1])
-    check("it is stopped at its limit", wait(lambda: refused() > 100), refused())
+    # The limit for memory can end it as well, before this does: see tests/vm/src/limits.rs.
+    def at_limit():
+        code, out = root("cat", f"/sys/fs/cgroup/thrianta.slice/sbx-{id}/pids.events")
+        return p.poll() is not None or code == 0 and int(out.split()[1]) > 100
+    check("it is stopped at its limit", wait(at_limit))
     begun = time.monotonic()
     for _ in range(20): sh("true")
     check("the system still works", time.monotonic() - begun < 10 and sh("systemctl", "is-active", "thriantad")[1] == "active")
-    check("and it can be ended", sh("thrianta-sandbox", "kill", id)[0] == 0 and p.wait(20) == 137)
+    killed = sh("thrianta-sandbox", "kill", id)[0] == 0
+    check("and it can be ended", p.wait(20) == 137 and wait(lambda: killed or "memory limit" in end()), end())
     p.communicate()
     check("the log says why", wait(lambda: "process limit" in end()), end())
     code, out = sh(*run, """

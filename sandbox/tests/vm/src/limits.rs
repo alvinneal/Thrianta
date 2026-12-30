@@ -42,50 +42,54 @@ fn last_end() -> String {
     ends.next_back().map(path_of).unwrap_or_default()
 }
 
+/// At full speed, the bomb tries again faster than the kernel frees what it had prepared for
+/// the processes that it refused, mostly page tables. They count as memory of the sandbox
+/// (vm/experiments/fork_bomb.py). So the limit for memory can stop such a bomb as well, and
+/// nothing else may. One that waits after each refusal stays at the limit until it is killed.
 fn fork_bomb() {
     let d = Daemon::start();
-    plant();
+    for after_refusal in ["pass", "time.sleep(0.5)"] {
+        plant();
+        one_fork_bomb(after_refusal, after_refusal == "pass");
+        forget_states();
+    }
+    finish(d);
+}
+
+fn one_fork_bomb(after_refusal: &str, may_end: bool) {
     let grant = grant("pids = 150\nmemory_mb = 400\n");
-    let bomb = "import os, signal\n\
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)\n\
-        while True:\n\
-        \x20try: os.fork()\n\
-        \x20except OSError: pass";
+    let bomb = format!(
+        "import os, signal, time\n\
+         signal.signal(signal.SIGTERM, signal.SIG_IGN)\n\
+         while True:\n\
+         \x20try: os.fork()\n\
+         \x20except OSError: {after_refusal}"
+    );
     let said = format!("{HOME}/said");
-    let c = command(&["run", "--grant", &grant, "--", "python3", "-I", "-c", bomb])
+    let mut c = command(&["run", "--grant", &grant, "--", "python3", "-I", "-c", &bomb])
         .stderr(fs::File::create(&said).unwrap())
         .spawn()
         .unwrap();
-    let c = std::cell::RefCell::new(c);
     wait_for(|| !sandboxes().is_empty());
     let id = sandboxes().remove(0);
     let cgroup = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}");
-    let read = |file: &str| {
-        fs::read_to_string(format!("{cgroup}/{file}")).unwrap_or_else(|e| {
-            // It happened once that the sandbox had ended by itself here, and this
-            // did not say why (DECISIONS, 2026-12-25).
-            let launcher = ending(&mut c.borrow_mut());
-            let said = fs::read_to_string(&said).unwrap();
-            panic!(
-                "{file}: {e}. The launcher: {launcher}. The daemon: {}. Printed: {said}",
-                last_end()
-            )
-        })
+    // `None` once the sandbox has ended.
+    let read = |file: &str| fs::read_to_string(format!("{cgroup}/{file}")).ok();
+    let refused = || -> Option<u64> {
+        let text = read("pids.events")?;
+        Some(text.trim().trim_start_matches("max ").parse().unwrap())
     };
-    let number = |file: &str| -> u64 {
-        let text = read(file);
-        text.trim().trim_start_matches("max ").parse().unwrap()
-    };
-    let processes = || read("cgroup.threads").lines().count();
+    let processes = || read("cgroup.threads").map(|t| t.lines().count());
     // It is at the limit, and stays there.
-    wait_for(|| number("pids.events") > 100);
+    wait_for(|| refused().is_none_or(|n| n > 100));
     // Others can still start processes, and do not wait long for it.
     let begun = Instant::now();
     for _ in 0..50 {
         run("true", &[]);
         // Not `pids.current`: the kernel adds a process there before it looks at
         // the limit, and takes it away again.
-        assert!(processes() <= 150);
+        let n = processes();
+        assert!(n.is_none_or(|n| n <= 150), "{n:?}");
     }
     assert!(
         begun.elapsed() < Duration::from_secs(10),
@@ -93,12 +97,17 @@ fn fork_bomb() {
         begun.elapsed()
     );
     let o = command(&["kill", &id]).output().unwrap();
-    assert!(o.status.success(), "{}", text(&o));
-    assert_eq!(c.borrow_mut().wait().unwrap().code(), Some(137));
+    let launcher = ending(&mut c);
     wait_for(|| sandboxes().is_empty());
-    assert!(last_end().contains("process limit"), "{}", last_end());
-    forget_states();
-    finish(d);
+    let (why, said) = (last_end(), fs::read_to_string(&said).unwrap());
+    let all = format!("{}. {launcher}. {why}. Printed: {said}", text(&o));
+    println!("bomb ({after_refusal}): {why}");
+    assert_eq!(launcher, "exit status: 137", "{all}");
+    assert!(why.contains("process limit"), "{all}");
+    let by_memory = may_end && why.contains("memory limit");
+    let by_kill = o.status.success() && why.starts_with("killed on request");
+    assert!(by_kill || by_memory, "{all}");
+    assert!(may_end || !why.contains("memory limit"), "{all}");
 }
 
 /// A sandbox that has used up its processor time must still end at once.
