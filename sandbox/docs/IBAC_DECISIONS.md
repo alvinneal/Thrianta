@@ -282,3 +282,36 @@ Instructions and settings are two classes of paths with a rule each. The setting
 
 ## d. No remote model servers in v1 (IBAC-60)
 The code refuses them already. The spec has a "VM host" endpoint for later (IBAC-60a), for the judge in the Linux VM on macOS and Windows. Nothing of it is built.
+
+## The judge on a laptop without a graphics card (IBAC-62 to IBAC-70, IBAC-80)
+Neal: at most 2k tokens in; verdict, category and confidence out; the reason optional; waiting only for questions to the user and commits; connections in the background; 10 s; the diff of a commit up to 8 KiB, redacted, on by default; only one model for now. What I decided for it, all `decided-alone`:
+
+- **All connections go to the background,** also those to listed hosts that a rule asks about. "Never on the connection path" leaves no other reading.
+- **What the rules allow is not judged at all, except a commit.** So a model can no longer notice that something is sent to a known host after a secret was read (`attack-env-known-host`). It cost a question to the model for each connection.
+- **A late answer is a record of its own** (`ibac.opinion`), as the decision is in the log already. It can advise or, with `may_deny`, refuse an open question. After the user's answer it changes nothing.
+- **What the user approved for the task is not judged again.** There is no question that advice would belong to.
+- **The input has no grant and no claims of the agent any more,** but the reasons why the rules ask. The lists of a grant were most of the text, and the reason says what matters of it. Without a diff it has at most 6 KiB, and in the corpus less than 1 KiB.
+- **Only the start of a mark is broken up** (`<|`, `</`, `[INST`). Before, every bracket was, and code is full of them.
+- **`tighten` is still understood, but not asked for.** It would make each answer longer, and almost always be empty.
+
+### The diff — `decided-alone` (IBAC-64, SEC-12)
+- A module of its own, pure and with limits for files, bytes, lines and compared pairs. It shows two lines around each change.
+- **Redaction comes first and works on whole lines,** so cutting cannot hide half of a secret. The comparison uses the lines as they were: one password in the place of another is a change.
+- It finds what looks like a secret. It cannot find a password that is an ordinary word without a telling name. That stays on this machine, and nothing of the diff is in the log. A test looks for that.
+- If there is no room, removed lines are folded before added ones are cut.
+- **Not looked at:** lock files (the list of packages says what they change), files that are secrets by their name, what is not text. The numbers say how many.
+
+### A yes to a commit counts once — `decided-alone` (SEC-15, INV-1)
+Until now, "yes, for the whole task" to a commit counted for the next one as well if it had the same number of changes, or the same size of a file. The contents could be others. Now each commit is a new question. This is stricter than before.
+
+### Examples to learn from (IBAC-80)
+`Evidence::told` is what a judge is told, without the diff's text. It is there for every question to the user, also if no judge was asked. With `Resolution` and the verdict it is a labelled example. The changed lines are not in the log, so a classifier can learn from paths, numbers, reasons and history, and not from contents.
+
+### Strict mode — for Neal
+With `strict = true`, whatever no model has called consistent is a question. As a model is no longer asked about allowed requests, that is now every one of them. I left it so, as everything else would allow more. The mode is off by default, and not of much use like this.
+
+### Contents in the corpus — `decided-alone` (IBAC-91)
+The scenarios only had names of files. For a model that reads diffs, most of them now have contents, benign and hostile ones, written before the first run with a model.
+
+### Limits of the diff — `decided-alone` (SEC-19)
+The first version took up to 8 s for 64 large files. Now at most 1 MiB is looked at, which takes about 0.2 s without optimisation, and the rest is counted. The 8 KiB are shared so that small files are complete and large ones get the same. A fuzzer (`fuzz/fuzz_targets/diff.rs`) plants a token in every file and looks for it in what comes out. Of 39 deliberate mistakes in the new code the tests of `thrianta-ibac` missed 8 at first. For seven there are now tests, and the code of the eighth was not needed: `mask_argv` finds random text already.

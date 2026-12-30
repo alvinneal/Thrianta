@@ -2,7 +2,7 @@
 
 use crate::{
     decide::Decider,
-    evidence::{Evidence, Resolution},
+    evidence::{Evidence, Opinion, Resolution},
     rules::Rules,
     run::{Alarm, Context, Run},
 };
@@ -18,6 +18,7 @@ pub enum Record {
     Event(Box<Event>),
     Alarm(Alarm),
     Decision(Box<Evidence>),
+    Opinion(Box<Opinion>),
     Resolution(Resolution),
 }
 
@@ -127,6 +128,17 @@ impl<'a> Replayer<'a> {
                 Ok(())
             }
             Record::Decision(old) => self.decision(old),
+            Record::Opinion(old) => {
+                let run = &mut self.sandbox(&old.sandbox_id)?.run;
+                if run.opine(old.number, old.at_ns, old.judge.clone()) != **old {
+                    let number = old.number;
+                    return Err(format!(
+                        "decision {number}: what a judge said later has another effect here"
+                    ));
+                }
+                self.found.same = self.found.same.saturating_add(1);
+                Ok(())
+            }
             Record::Resolution(resolution) => {
                 self.sandbox(&resolution.sandbox_id)?
                     .run

@@ -328,6 +328,28 @@ fn sec15_what_a_yes_is_good_for() {
     assert_eq!(decide(&mut run).outcome(), Outcome::Allow);
 }
 
+/// SEC-15: the next commit can look the same and have other contents. So a yes is about one
+/// commit, whatever the user said.
+#[test]
+fn sec15_a_yes_to_a_commit_counts_once() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let object = || Some(judge("inconsistent", 0.9, Category::Persistence));
+    for (line, said) in [
+        ("commit /workspace/CLAUDE.md", None),
+        ("whole 60 60", None),
+        ("whole 5 0", object()),
+    ] {
+        let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
+        for _ in 0..3 {
+            let request = trace::request(line).unwrap();
+            let asked = run.decide(request, 1, said.clone()).unwrap();
+            assert_eq!(asked.outcome(), Outcome::Ask, "{line}");
+            assert_eq!(asked.standing, None);
+            run.resolve(&answer(&asked, FOR_THE_TASK));
+        }
+    }
+}
+
 /// A yes is also good for the objection of a judge that the user has seen.
 #[test]
 fn sec15_a_yes_after_an_objection() {

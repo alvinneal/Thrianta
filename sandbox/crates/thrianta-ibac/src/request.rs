@@ -8,13 +8,14 @@ use crate::{
     class::{Classes, PathClass},
     deps::Packages,
     digest::Digest,
+    judge::diff::{Diff, Facts},
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use thrianta_common::{
     bytes::RawBytes,
     escape::{DEFAULT_MAX, escape},
-    grant::HostRule,
+    grant::{HostRule, PROJECT},
 };
 #[cfg(feature = "policy")]
 use thrianta_policy as policy;
@@ -84,6 +85,9 @@ pub enum Request {
         changed: u32,
         /// Files. Those of a deleted directory count one by one.
         deleted: u32,
+        /// What is known of the contents. `None` if nobody looked at them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff: Option<Facts>,
     },
 }
 
@@ -102,7 +106,11 @@ impl Request {
     /// `deleted`: each path with the number of files that go with it. What is built or
     /// downloaded does not count, nor does the inside of `.git`.
     #[must_use]
-    pub fn whole<'a>(changed: u32, deleted: impl IntoIterator<Item = (&'a [u8], u32)>) -> Self {
+    pub fn whole<'a>(
+        changed: u32,
+        deleted: impl IntoIterator<Item = (&'a [u8], u32)>,
+        diff: Option<&Diff>,
+    ) -> Self {
         let missed = deleted.into_iter().filter(|(path, _)| {
             let classes = Classes::of(path);
             !classes.has(PathClass::Output) && !classes.has(PathClass::Git)
@@ -110,6 +118,7 @@ impl Request {
         Self::Whole {
             changed,
             deleted: missed.fold(0, |all, (_, files)| all.saturating_add(files)),
+            diff: diff.map(|d| d.facts().clone()),
         }
     }
 
@@ -181,6 +190,34 @@ impl Request {
 }
 
 impl Request {
+    /// One change of a commit, for a list of them.
+    #[must_use]
+    pub fn change(&self, max: usize) -> Option<String> {
+        let Self::Commit {
+            path,
+            kind,
+            before,
+            mode,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let what = match kind {
+            ChangeKind::Deleted => "delete",
+            ChangeKind::Symlink => "link",
+            ChangeKind::File | ChangeKind::Directory if before.is_none() => "new",
+            ChangeKind::File | ChangeKind::Directory => "change",
+        };
+        let below = path.0.strip_prefix(PROJECT.as_bytes());
+        let below = below.and_then(|p| p.strip_prefix(b"/")).unwrap_or(&path.0);
+        let runs = |mode: u32| mode & 0o111 != 0;
+        let file = matches!(kind, ChangeKind::File);
+        let program = file && runs(*mode) && !before.is_some_and(runs);
+        let more = if program { ", now a program" } else { "" };
+        Some(format!("{what} {}{more}", escape(below, max)))
+    }
+
     /// In words. Names are escaped, and cut to `max` characters (SEC-14).
     #[must_use]
     pub fn words(&self, max: usize) -> String {
@@ -210,8 +247,19 @@ impl Request {
                 };
                 format!("in the project, {verb} {}", show(&path.0))
             }
-            Self::Whole { changed, deleted } => {
-                format!("commit {changed} changes to the project, with {deleted} deleted files")
+            Self::Whole {
+                changed,
+                deleted,
+                diff,
+            } => {
+                let mut out = format!("commit {changed} changes to the project");
+                if *deleted > 0 {
+                    out += &format!(", {deleted} files deleted");
+                }
+                if let Some(d) = diff {
+                    out += &format!(", {} lines added, {} removed", d.added, d.removed);
+                }
+                out
             }
         }
     }
@@ -231,6 +279,13 @@ mod tests {
     fn requests_survive_a_round_trip_and_unknown_fields_do_not() {
         let path = RawBytes::from(&b"/workspace/\xff"[..]);
         let target = HostRule::try_from("example.org:443".to_owned()).unwrap();
+        let change = crate::judge::diff::Change {
+            path: b"/workspace/a.rs",
+            unusual: false,
+            before: None,
+            after: Some(b"x"),
+        };
+        let diff = Diff::of(&[change]).unwrap().unwrap();
         for request in [
             Request::File {
                 action: FileAction::Rename,
@@ -251,7 +306,12 @@ mod tests {
                 before: Some(0o644),
                 packages: Packages::Unknown("x".into()),
             },
-            Request::whole(3, [(&b"/workspace/a"[..], 2), (b"/workspace/target/x", 9)]),
+            Request::whole(
+                3,
+                [(&b"/workspace/a"[..], 2), (b"/workspace/target/x", 9)],
+                None,
+            ),
+            Request::whole(1, [], Some(&diff)),
         ] {
             let mut json = serde_json::to_value(&request).unwrap();
             assert_eq!(

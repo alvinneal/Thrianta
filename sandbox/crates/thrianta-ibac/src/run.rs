@@ -4,14 +4,15 @@
 //! is tested is what runs. It reads no clock and no file.
 
 use crate::{
-    combine::{Config, Influence},
+    combine::{Config, Influence, combine},
     decide::{Decider, InForce},
     decision::{Decision, Outcome, Tightening},
     digest::Digest,
-    evidence::{Basis, Evidence, Resolution, Testimony},
+    evidence::{Basis, Evidence, Opinion, Resolution, Testimony, asks},
     intent::Intent,
     judge::{
-        Granted, JudgeInput,
+        JudgeInput, Question, When,
+        diff::Diff,
         tighten::{Limit, MAX_LIMITS, What},
     },
     request::Request,
@@ -164,8 +165,6 @@ pub struct Run<'a> {
     intent: Digest,
     grant: Digest,
     task: Digest,
-    /// For a judge.
-    granted: Granted,
     session: Session,
 }
 
@@ -182,7 +181,6 @@ impl<'a> Run<'a> {
                 task: context.task.clone(),
                 suggested: context.suggested.clone(),
             },
-            granted: Granted::of(&grant),
             intent: Digest::of_json("intent", &context.intent)?,
             grant: Digest::of_json(
                 "grant",
@@ -249,22 +247,69 @@ impl<'a> Run<'a> {
 
     /// What to ask a judge, if that makes sense. `d0` is from [`Run::look`].
     ///
-    /// Nothing is stricter than a refusal. And a commit is one question: a judge that
-    /// takes a second for each of a hundred files would be of no use to anyone.
+    /// IBAC-70: it is asked about what the user is asked about anyway, and about a commit
+    /// as a whole. Whatever is allowed or refused goes on at once. A connection never
+    /// waits for a judge: its answer comes later, and the user sees it if the question is
+    /// still open.
     #[must_use]
-    pub fn question(&self, request: &Request, d0: &Decision) -> Option<JudgeInput> {
-        if d0.outcome() == Outcome::Deny || matches!(request, Request::Commit { .. }) {
+    pub fn question(
+        &self,
+        request: &Request,
+        d0: &Decision,
+        diff: Option<&Diff>,
+    ) -> Option<Question> {
+        let when = match (request, d0.outcome()) {
+            (_, Outcome::Deny) | (Request::Commit { .. }, _) => return None,
+            (Request::Whole { .. }, _) => When::First,
+            (_, Outcome::Allow) => return None,
+            (Request::Egress { .. }, Outcome::Ask) => When::Later,
+            (Request::File { .. } | Request::Exec { .. }, Outcome::Ask) => When::First,
+        };
+        // Nobody is asked again, so nobody needs advice.
+        let known = request.clone().bounded().digest().ok()?;
+        if self.session.standing(known, &asks(d0)).is_some() {
             return None;
         }
-        let (granted, task) = (self.granted.clone(), &self.context.task);
-        let intent = &self.context.intent;
-        Some(JudgeInput::new(
-            request,
-            intent,
-            granted,
-            task,
-            &self.session,
-        ))
+        Some(Question {
+            input: self.told(request, d0, diff),
+            when,
+            events: self.session.events(),
+        })
+    }
+
+    fn told(&self, request: &Request, d0: &Decision, diff: Option<&Diff>) -> JudgeInput {
+        let Context { intent, task, .. } = &self.context;
+        JudgeInput::new(request, d0, intent, task, &self.session, diff)
+    }
+
+    /// The answer to a question that did not wait ([`When::Later`]). It is advice for
+    /// the user, or a refusal if the user has said that a judge may refuse. If the
+    /// question has been answered already, it changes nothing.
+    pub fn opine(&mut self, number: u64, at_ns: u64, judge: Testimony) -> Opinion {
+        let open = self.session.is_open(number);
+        let result = open.then(|| {
+            let answer = judge.output().ok().map(|o| o.judgement());
+            let budget = self.session.budget(at_ns);
+            combine(Outcome::Ask, answer.as_ref(), budget, &self.context.combine)
+        });
+        if result.is_some_and(|r| r.outcome == Outcome::Deny) {
+            self.session.close(number);
+        }
+        Opinion {
+            at_ns,
+            sandbox_id: self.context.sandbox_id,
+            number,
+            judge,
+            result,
+        }
+    }
+
+    /// Of a commit: whether the user or a judge should look at this change first.
+    #[must_use]
+    pub fn unusual(&self, evidence: &Evidence) -> bool {
+        let path = evidence.request().path();
+        let expected = path.is_some_and(|p| self.context.task.expects(p));
+        !expected || evidence.d0().outcome() != Outcome::Allow
     }
 
     /// IBAC-69: what follows from the suggestions in an answer. They count only with an
@@ -330,10 +375,13 @@ impl<'a> Run<'a> {
             d0,
             judge,
         )?;
-        evidence.standing = self.session.standing(&evidence);
-        let path = evidence.request().path();
-        let expected = path.is_some_and(|p| self.context.task.expects(p));
-        self.session.decided(&evidence, expected);
+        let request = evidence.request_hash();
+        evidence.standing = self.session.standing(request, &evidence.asks());
+        if evidence.outcome() == Outcome::Ask || evidence.judge().is_some() {
+            let told = self.told(evidence.request(), evidence.d0(), None);
+            evidence.told = Some(Box::new(told));
+        }
+        self.session.decided(&evidence, !self.unusual(&evidence));
         Ok(evidence)
     }
 

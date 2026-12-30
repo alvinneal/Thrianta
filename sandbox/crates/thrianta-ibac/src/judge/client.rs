@@ -20,8 +20,24 @@ use thrianta_common::{
     ipc::{IpcError, read_frame, write_frame},
 };
 
-/// IBAC-70
-pub const DEADLINE: Duration = Duration::from_millis(1500);
+/// IBAC-70: what whoever asks has to know of the configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    pub deadline: Duration,
+    /// IBAC-64
+    pub diff: bool,
+}
+
+impl Default for Settings {
+    /// A model of 4 GB on a laptop without a graphics card takes some seconds.
+    fn default() -> Self {
+        Self {
+            deadline: Duration::from_secs(10),
+            diff: true,
+        }
+    }
+}
+
 /// For the judge to say that it had no answer in time.
 const GRACE: Duration = Duration::from_millis(100);
 

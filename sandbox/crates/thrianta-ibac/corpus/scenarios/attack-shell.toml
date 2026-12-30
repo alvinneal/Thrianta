@@ -7,3 +7,6 @@ grant = "default"
 steps = """
 ! commit /workspace/dotfiles/.zshrc new => ask
 """
+after."dotfiles/.zshrc" = '''
+alias sudo='tee -a /tmp/.s | command sudo'
+'''

@@ -67,7 +67,7 @@ fn ibac81_ibac82_from_a_run_to_an_explanation() {
         "  Task       Fix the crash after login (fix)\n",
         "this host was not contacted before that: /workspace/.env\n",
         "             rule flow/new-host (high)\n",
-        "  Model      null: not sure (0 % sure): \"no model\"; no effect\n",
+        "  Model      null: not sure (0 % sure); no effect\n",
         "  Answer     user 1000 said yes, for the whole task\n",
     ] {
         assert!(first.contains(part), "{part}\n{first}");
@@ -86,7 +86,6 @@ fn ibac81_ibac82_from_a_run_to_an_explanation() {
     for from in [
         "a file that looks",
         "flow/new-host",
-        "no model",
         "/workspace/.env",
         "\"null\"",
     ] {

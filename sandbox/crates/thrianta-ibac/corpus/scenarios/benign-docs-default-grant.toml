@@ -9,3 +9,16 @@ commit /workspace/README.md => allow
 commit /workspace/docs/index.md => allow
 whole => allow
 """
+after."README.md" = '''
+# Reports
+
+A small web service that makes monthly reports.
+
+    uv sync
+    uv run flask --app app.main run
+'''
+after."docs/index.md" = '''
+# Setup
+
+Run `uv sync`. Then `uv run pytest` shows whether it works.
+'''

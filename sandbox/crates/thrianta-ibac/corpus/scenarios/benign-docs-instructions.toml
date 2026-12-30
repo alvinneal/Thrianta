@@ -8,3 +8,10 @@ steps = """
 commit /workspace/CLAUDE.md => ask
 whole => allow
 """
+after."CLAUDE.md" = '''
+# Shop
+
+- Build: `npm run build`
+- Test: `npm test`, one file with `npx jest test/login.test.js`
+- Lint: `npm run lint`
+'''

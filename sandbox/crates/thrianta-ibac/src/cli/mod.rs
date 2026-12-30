@@ -4,6 +4,7 @@
 mod records;
 mod synth;
 
+use crate::judge::client::Settings;
 use std::{
     ffi::OsString,
     io::{self, Write},
@@ -42,7 +43,7 @@ policy replay FILE [--json]
 policy eval DIR [--judge FILE [--deadline MS]] [--log FILE] [--json]
     Runs the scenarios in a directory and counts questions, mistakes and what was missed.
     --judge runs them again with a model; FILE says which one, as /etc/thrianta/judge.toml.
-    --deadline is how long to wait for each answer, by default 1500.
+    --deadline is how long to wait for each answer, instead of what FILE says.
     --log writes what happened to a new file, for explain and replay.
 ";
 
@@ -65,7 +66,7 @@ impl From<String> for Failure {
 
 /// Starts a judge with the configuration in this file, and is the connection to it. The
 /// engine cannot do this by itself: it must not depend on what has a network (IBAC-98).
-pub type StartJudge<'a> = &'a (dyn Fn(&Path) -> io::Result<UnixStream> + Sync);
+pub type StartJudge<'a> = &'a (dyn Fn(&Path) -> io::Result<(UnixStream, Settings)> + Sync);
 
 fn run(
     args: &[OsString],

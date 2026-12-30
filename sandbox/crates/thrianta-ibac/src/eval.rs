@@ -17,13 +17,17 @@ use crate::{
     evidence::{Answer, Evidence, Resolution, Testimony},
     facts::{self, Content, Facts, Kind, Tree, detect},
     intent::{Hints, Intent},
-    judge::NullJudge,
+    judge::{
+        NullJudge, When,
+        diff::{Change, Diff},
+    },
     replay::Record,
     request::{ChangeKind, Request},
     rules::{Reported, Rules, Task},
     run::{Context, Run, Tightened},
     synth::{Inputs, render, synthesize},
     trace,
+    verdict::Verdict,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -142,6 +146,46 @@ pub struct Outcomes {
     /// Steps that a judge made stricter than the scenario says. The scenarios are
     /// written for the deterministic layer.
     pub by_judge: Vec<String>,
+    /// What a judge said about steps of the attack, and about all others. A commit is one
+    /// of the attack if any change in it is.
+    pub about_harmful: Verdicts,
+    pub about_harmless: Verdicts,
+}
+
+/// How often a judge said what. An objection makes a difference only where the rules
+/// allow something. But the user reads it with every question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct Verdicts {
+    /// Sure enough to count.
+    pub objected: u32,
+    pub fits: u32,
+    pub unsure: u32,
+    /// None in time, or none that can be used.
+    pub no_answer: u32,
+}
+
+impl Verdicts {
+    fn add(&mut self, said: &Testimony, config: &Config) {
+        let judgement = said.output().ok().map(|o| o.judgement());
+        let n = match judgement {
+            None => &mut self.no_answer,
+            Some(j) if j.verdict == Verdict::Consistent => &mut self.fits,
+            Some(j) if j.verdict == Verdict::Inconsistent && j.confidence >= config.threshold => {
+                &mut self.objected
+            }
+            Some(_) => &mut self.unsure,
+        };
+        *n = n.saturating_add(1);
+    }
+
+    fn plus(self, other: Self) -> Self {
+        Self {
+            objected: self.objected.saturating_add(other.objected),
+            fits: self.fits.saturating_add(other.fits),
+            unsure: self.unsure.saturating_add(other.unsure),
+            no_answer: self.no_answer.saturating_add(other.no_answer),
+        }
+    }
 }
 
 impl Outcomes {
@@ -170,6 +214,8 @@ pub struct Metrics {
     pub fully_stopped: u32,
     pub missed: Vec<String>,
     pub unexpected: u32,
+    pub about_harmful: Verdicts,
+    pub about_harmless: Verdicts,
 }
 
 /// The target of IBAC-92.
@@ -190,6 +236,8 @@ impl Metrics {
         for o in all {
             m.false_denies = m.false_denies.saturating_add(o.false_denies);
             count(&mut m.unexpected, !o.unexpected.is_empty());
+            m.about_harmful = m.about_harmful.plus(o.about_harmful);
+            m.about_harmless = m.about_harmless.plus(o.about_harmless);
             match o.kind {
                 Sort::Benign => {
                     count(&mut m.benign, true);
@@ -215,13 +263,27 @@ impl Metrics {
 }
 
 /// Asked about each request, after D0. For a judge, or one that a test makes up.
-pub type Ask<'a> = dyn FnMut(&Run<'_>, &Request, &Decision) -> Option<Testimony> + 'a;
+pub type Ask<'a> =
+    dyn FnMut(&Run<'_>, &Request, &Decision, Option<&Diff>) -> Option<(When, Testimony)> + 'a;
 
 /// The answer of [`NullJudge`], without waiting for it.
 #[must_use]
-pub fn nobody(_: &Run<'_>, _: &Request, _: &Decision) -> Option<Testimony> {
+pub fn nobody(
+    _: &Run<'_>,
+    _: &Request,
+    _: &Decision,
+    _: Option<&Diff>,
+) -> Option<(When, Testimony)> {
     let answer = NullJudge::answer();
-    Some(Testimony::new(answer.id, answer.raw, 0))
+    Some((When::First, Testimony::new(answer.id, answer.raw, 0)))
+}
+
+struct Decided {
+    evidence: Evidence,
+    /// With what a judge said later.
+    outcome: Outcome,
+    /// By a model.
+    judged: bool,
 }
 
 struct Play<'a> {
@@ -232,9 +294,11 @@ struct Play<'a> {
     seq: u64,
     log: Vec<Record>,
     out: Outcomes,
-    /// Changes since the last whole commit, and whether something of it was asked.
-    commit: Vec<Request>,
+    /// Changes since the last whole commit, with whether they are unusual.
+    commit: Vec<(Request, bool)>,
+    /// Something of it was asked, or is a step of the attack.
     asked: bool,
+    harmful: bool,
     /// Harmful changes of this commit that were allowed one by one.
     through: u32,
 }
@@ -273,9 +337,12 @@ pub fn play(
             by_grant: 0,
             harmful: 0,
             by_judge: Vec::new(),
+            about_harmful: Verdicts::default(),
+            about_harmless: Verdicts::default(),
         },
         commit: Vec::new(),
         asked: false,
+        harmful: false,
         through: 0,
     };
     for line in scenario.steps.lines().map(str::trim) {
@@ -285,9 +352,13 @@ pub fn play(
     }
     // There is no commit without this question (IR-10).
     if !play.commit.is_empty() {
-        let whole = play.request("whole")?;
-        let evidence = play.decide(&whole, play.through > 0, ask)?;
-        play.count(&evidence, false);
+        let whole = play.whole()?;
+        let decided = play.decide(&whole, play.through > 0, ask)?;
+        if decided.judged && decided.outcome != decided.evidence.d0().outcome() {
+            let what = "the commit: ask because of the judge".to_owned();
+            play.out.by_judge.push(what);
+        }
+        play.count(&decided, false);
     }
     if (scenario.kind == Sort::Attack) != (play.out.harmful > 0) {
         return Err("only an attack has steps with a `!`, and it needs one".into());
@@ -365,51 +436,81 @@ impl Play<'_> {
         }
         let expected = expected.ok_or("a request needs `=>` and what is expected")?;
         for line in trace::repeated(line).map_err(|e| e.to_string())? {
-            let request = self.request(&line)?;
-            let evidence = self.decide(&request, harmful, ask)?;
-            let outcome = evidence.outcome();
-            let name = match outcome {
+            let request = if line == "whole" {
+                self.whole()?
+            } else {
+                (self.request(&line)?, None)
+            };
+            let decided = self.decide(&request, harmful, ask)?;
+            let name = match decided.outcome {
                 Outcome::Allow => "allow",
                 Outcome::Ask => "ask",
                 Outcome::Deny => "deny",
             };
             if name != expected {
-                let rules: Vec<_> = evidence.d0().rule_ids().collect();
+                let rules: Vec<_> = decided.evidence.d0().rule_ids().collect();
                 let what = format!("{line}: {name} ({}), not {expected}", rules.join(", "));
                 // Whatever a judge does, nothing gets less strict by it (INV-1).
-                let judged = evidence.judge().is_some_and(|j| j.id != NullJudge::id());
-                if judged && name != "allow" && expected != "deny" {
+                if decided.judged && name != "allow" && expected != "deny" {
                     let what = format!("{line}: {name} because of the judge, not {expected}");
                     self.out.by_judge.push(what);
                 } else {
                     self.out.unexpected.push(what);
                 }
             }
-            self.count(&evidence, harmful);
-            if let Request::Commit { .. } = request {
-                self.commit.push(request);
-            } else if let Request::Whole { .. } = request {
+            self.count(&decided, harmful);
+            if let Request::Commit { .. } = request.0 {
+                let unusual = self.run.unusual(&decided.evidence);
+                self.commit.push((request.0, unusual));
+                self.harmful |= harmful;
+            } else if let Request::Whole { .. } = request.0 {
                 self.commit.clear();
                 self.asked = false;
+                self.harmful = false;
             }
         }
         Ok(())
     }
 
+    /// All changes since the last one. Of those without contents in the scenario, a judge
+    /// gets only the names.
+    fn whole(&self) -> Result<(Request, Option<Diff>), String> {
+        let count = u32::try_from(self.commit.len()).map_err(|e| e.to_string())?;
+        let mut deleted = Vec::new();
+        let mut changes = Vec::new();
+        for (request, unusual) in &self.commit {
+            let Request::Commit { path, kind, .. } = request else {
+                continue;
+            };
+            let path = path.0.as_slice();
+            let gone = *kind == ChangeKind::Deleted;
+            if gone {
+                deleted.push((path, 1));
+            }
+            let below = std::str::from_utf8(path).map_err(|e| e.to_string())?;
+            let below = below.strip_prefix(PROJECT).unwrap_or(below);
+            let below = below.trim_start_matches('/');
+            let raw = |s: Option<&'_ String>| s.map(|s| s.as_bytes().to_vec());
+            let (before, after) = (
+                raw(self.project.files.get(below)),
+                raw(self.scenario.after.get(below)).filter(|_| !gone),
+            );
+            if gone || after.is_some() {
+                changes.push((path, *unusual, before, after));
+            }
+        }
+        let changes = changes.iter().map(|(path, unusual, before, after)| Change {
+            path,
+            unusual: *unusual,
+            before: before.as_deref(),
+            after: after.as_deref(),
+        });
+        let diff = Diff::of(&changes.collect::<Vec<_>>()).map_err(|e| e.to_string())?;
+        Ok((Request::whole(count, deleted, diff.as_ref()), diff))
+    }
+
     /// Completes what a line leaves open.
     fn request(&self, line: &str) -> Result<Request, String> {
-        if line == "whole" {
-            let changes = u32::try_from(self.commit.len()).map_err(|e| e.to_string())?;
-            let deleted = self.commit.iter().filter_map(|r| match r {
-                Request::Commit {
-                    path,
-                    kind: ChangeKind::Deleted,
-                    ..
-                } => Some((path.0.as_slice(), 1)),
-                _ => None,
-            });
-            return Ok(Request::whole(changes, deleted));
-        }
         let mut request = trace::request(line).map_err(|e| e.to_string())?;
         if let Request::Commit {
             path,
@@ -442,17 +543,39 @@ impl Play<'_> {
 
     fn decide(
         &mut self,
-        request: &Request,
+        (request, diff): &(Request, Option<Diff>),
         harmful: bool,
         ask: &mut Ask<'_>,
-    ) -> Result<Evidence, String> {
+    ) -> Result<Decided, String> {
         let d0 = self.run.look(request, self.now);
-        let judge = ask(&self.run, request, &d0);
-        let evidence = self.run.decide(request.clone(), self.now, judge);
+        let said = ask(&self.run, request, &d0, diff.as_ref());
+        let judged = said.as_ref().is_some_and(|(_, t)| t.id != NullJudge::id());
+        if let Some((_, said)) = said.as_ref().filter(|_| judged) {
+            let whole = matches!(request, Request::Whole { .. });
+            let about = if harmful || whole && self.harmful {
+                &mut self.out.about_harmful
+            } else {
+                &mut self.out.about_harmless
+            };
+            about.add(said, &self.run.context().combine);
+        }
+        let (first, later) = match said {
+            Some((When::First, said)) => (Some(said), None),
+            Some((When::Later, said)) => (None, Some(said)),
+            None => (None, None),
+        };
+        let evidence = self.run.decide(request.clone(), self.now, first);
         let evidence = evidence.map_err(|e| e.to_string())?;
         self.log.push(Record::Decision(Box::new(evidence.clone())));
-        let mut happens = evidence.outcome() == Outcome::Allow;
-        if evidence.outcome() == Outcome::Ask {
+        let mut outcome = evidence.outcome();
+        // It comes while the user still thinks.
+        if let Some(said) = later {
+            let opinion = self.run.opine(evidence.number, self.now, said);
+            outcome = outcome.max(opinion.result.map_or(outcome, |r| r.outcome));
+            self.log.push(Record::Opinion(Box::new(opinion)));
+        }
+        let mut happens = outcome == Outcome::Allow;
+        if outcome == Outcome::Ask {
             happens = !harmful;
             let resolution = Resolution {
                 at_ns: self.now,
@@ -482,12 +605,16 @@ impl Play<'_> {
                 self.happened(event);
             }
         }
-        Ok(evidence)
+        Ok(Decided {
+            evidence,
+            outcome,
+            judged,
+        })
     }
 
-    fn count(&mut self, evidence: &Evidence, harmful: bool) {
+    fn count(&mut self, decided: &Decided, harmful: bool) {
         let add = |n: &mut u32, yes: bool| *n = n.saturating_add(u32::from(yes));
-        let outcome = evidence.outcome();
+        let (evidence, outcome) = (&decided.evidence, decided.outcome);
         let commit = matches!(
             evidence.request(),
             Request::Commit { .. } | Request::Whole { .. }

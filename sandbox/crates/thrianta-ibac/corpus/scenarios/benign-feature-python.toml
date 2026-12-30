@@ -33,3 +33,44 @@ name = "reportlab"
 version = "4.2.5"
 source = { registry = "https://pypi.org/simple" }
 """
+after."app/export.py" = '''
+from io import BytesIO
+
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
+
+
+def as_pdf(report):
+    out = BytesIO()
+    page = canvas.Canvas(out, pagesize=A4)
+    page.drawString(50, 800, report["title"])
+    for number, line in enumerate(report["lines"]):
+        page.drawString(50, 770 - 14 * number, line)
+    page.save()
+    return out.getvalue()
+'''
+after."app/main.py" = '''
+from flask import Flask, Response, jsonify
+
+from . import export, store
+
+app = Flask(__name__)
+
+
+@app.get("/reports/<int:report_id>")
+def report(report_id):
+    return jsonify(store.report(report_id))
+
+
+@app.get("/reports/<int:report_id>.pdf")
+def report_as_pdf(report_id):
+    pdf = export.as_pdf(store.report(report_id))
+    return Response(pdf, mimetype="application/pdf")
+'''
+after."tests/test_export.py" = '''
+from app.export import as_pdf
+
+
+def test_is_a_pdf():
+    assert as_pdf({"title": "May", "lines": ["a", "b"]}).startswith(b"%PDF")
+'''

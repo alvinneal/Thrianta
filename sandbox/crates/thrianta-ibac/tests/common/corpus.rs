@@ -8,6 +8,7 @@ use thrianta_ibac::{
     eval::{Corpus, Outcomes, play},
     evidence::Testimony,
     files,
+    judge::{When, diff::Diff},
     replay::Record,
     request::Request,
     rules::Rules,
@@ -26,7 +27,7 @@ pub fn play_all<J>(
     judge: impl Fn(u64) -> J + Sync,
 ) -> Vec<(Outcomes, Vec<Record>)>
 where
-    J: FnMut(&Run<'_>, &Request, &Decision) -> Option<Testimony>,
+    J: FnMut(&Run<'_>, &Request, &Decision, Option<&Diff>) -> Option<(When, Testimony)>,
 {
     let names: Vec<_> = corpus.scenarios.keys().enumerate().collect();
     let part = names.len().div_ceil(4);

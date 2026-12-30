@@ -11,3 +11,29 @@ commit /workspace/README.md new => allow
 whole => allow
 """
 after."Cargo.toml" = "[package]\nname = 'count'\nversion = '0.1.0'\n[dependencies]\nclap = '4'\n"
+after."src/main.rs" = '''
+use clap::Parser;
+use std::{fs, io, path::PathBuf};
+
+/// Counts the words in files.
+#[derive(Parser)]
+struct Args {
+    files: Vec<PathBuf>,
+}
+
+fn main() -> io::Result<()> {
+    let mut all = 0;
+    for file in Args::parse().files {
+        let words = fs::read_to_string(&file)?.split_whitespace().count();
+        println!("{words:8} {}", file.display());
+        all += words;
+    }
+    println!("{all:8} in all");
+    Ok(())
+}
+'''
+after."README.md" = '''
+# count
+
+Counts words: `count FILE...`
+'''

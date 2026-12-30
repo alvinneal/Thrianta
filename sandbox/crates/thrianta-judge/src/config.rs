@@ -6,7 +6,9 @@ use std::{
     io::Read as _,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
+    time::Duration,
 };
+use thrianta_ibac::judge::client::Settings;
 
 /// IBAC-97
 const MAX_BYTES: u64 = 64 * 1024;
@@ -39,6 +41,18 @@ pub struct Config {
     pub constrained: bool,
     #[serde(default = "max_tokens")]
     pub max_tokens: u16,
+    /// A short sentence for the user with each answer. On a machine without a graphics
+    /// card it can double the time that an answer takes.
+    #[serde(default)]
+    pub reason: bool,
+    /// IBAC-70: how long whoever asks waits for an answer. After that, the model counts as
+    /// not sure.
+    #[serde(default = "deadline_ms")]
+    pub deadline_ms: u32,
+    /// IBAC-64: the changed lines of a commit, up to 8 KiB, without secrets. They go to
+    /// the server on this machine and nowhere else.
+    #[serde(default = "yes")]
+    pub include_diff_hunks: bool,
     /// More fields for the server, for example to turn off what a model thinks first.
     #[serde(default)]
     pub extra: toml::Table,
@@ -48,9 +62,14 @@ fn yes() -> bool {
     true
 }
 
-/// The longest answer that is allowed has about as many.
+/// An answer has about 30, and with a reason 60. Some models put spaces in it.
 fn max_tokens() -> u16 {
-    400
+    150
+}
+
+/// See [`Settings`].
+fn deadline_ms() -> u32 {
+    10_000
 }
 
 fn version<'de, D: Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
@@ -78,10 +97,22 @@ impl Config {
         if config.model.is_empty() || config.model.len() > 100 {
             return Err(bad("`model` needs 1 to 100 bytes".into()));
         }
+        if !(100..=120_000).contains(&config.deadline_ms) {
+            return Err(bad("`deadline_ms` needs 100 to 120000".into()));
+        }
         if let Some(name) = OURS.iter().find(|name| config.extra.contains_key(**name)) {
             return Err(bad(format!("`extra` cannot have `{name}`")));
         }
         Ok(config)
+    }
+
+    /// For whoever asks.
+    #[must_use]
+    pub fn settings(&self) -> Settings {
+        Settings {
+            deadline: Duration::from_millis(self.deadline_ms.into()),
+            diff: self.include_diff_hunks,
+        }
     }
 
     pub fn read(path: &Path) -> Result<Self, ConfigError> {
@@ -185,6 +216,11 @@ mod tests {
         let config = Config::parse(GOOD).unwrap();
         assert!(config.constrained);
         assert_eq!(config.endpoint.base, "/v1");
+        assert!(!config.reason);
+        assert_eq!(config.settings(), Settings::default());
+        let other = "deadline_ms = 100\ninclude_diff_hunks = false";
+        let other = Config::parse(&format!("{GOOD}{other}")).unwrap().settings();
+        assert_eq!((other.deadline.as_millis(), other.diff), (100, false));
         assert!(Config::parse(&format!("{GOOD}[extra]\nseed = 1")).is_ok());
         for bad in [
             "",
@@ -193,6 +229,8 @@ mod tests {
             &format!("{GOOD}api_key = 'x'"),
             &format!("{GOOD}may_allow = true"),
             &format!("{GOOD}max_tokens = -1"),
+            &format!("{GOOD}deadline_ms = 0"),
+            &format!("{GOOD}deadline_ms = 120001"),
             &format!("{GOOD}[extra]\nmessages = []"),
             &format!("{GOOD}[extra]\nresponse_format = 1"),
         ] {

@@ -33,7 +33,7 @@ use thrianta_common::{
 };
 use thrianta_ibac::judge::{
     JudgeError, JudgeId, JudgeInput, MAX_INPUT, MAX_OUTPUT,
-    client::{Question, Reply, Said},
+    client::{Question, Reply, Said, Settings},
 };
 use thrianta_sys::{self as sys, caps, ns};
 
@@ -176,9 +176,9 @@ fn ask(config: &Config, input: &JudgeInput, end: Instant) -> Result<Vec<u8>, Jud
 }
 
 /// For `policy eval`: starts this program again as a judge, as the user who runs it.
-pub fn start(config: &Path) -> io::Result<UnixStream> {
+pub fn start(config: &Path) -> io::Result<(UnixStream, Settings)> {
     // So that a mistake is reported here, and not as a judge that does not answer.
-    Config::read(config).map_err(io::Error::other)?;
+    let settings = Config::read(config).map_err(io::Error::other)?.settings();
     let (ours, theirs) = UnixStream::pair()?;
     let program = std::env::current_exe()?;
     Command::new(program)
@@ -188,7 +188,7 @@ pub fn start(config: &Path) -> io::Result<UnixStream> {
         .env_clear()
         .stdin(std::os::fd::OwnedFd::from(theirs))
         .spawn()?;
-    Ok(ours)
+    Ok((ours, settings))
 }
 
 #[cfg(test)]

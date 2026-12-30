@@ -6,13 +6,13 @@ use crate::{
     decide::Decider,
     decision::Decision,
     eval::{Ask, Corpus, Metrics, Outcomes, nobody, play},
-    evidence::{Evidence, Resolution, Testimony},
+    evidence::{Evidence, Opinion, Resolution, Testimony},
     explain,
     files::{self, FileError},
     intent::TaskClass,
     judge::{
-        Declared, Judge as _, JudgeError, JudgeId, JudgeInput,
-        client::{Client, DEADLINE},
+        Declared, Judge as _, JudgeError, JudgeId, JudgeInput, Question, When, client::Client,
+        diff::Diff,
     },
     replay::{MAX_LINE, Record, Replayer},
     request::Request,
@@ -100,7 +100,14 @@ fn rules() -> Result<Rules, String> {
 #[derive(Default)]
 struct Search {
     contexts: BTreeMap<String, Context>,
-    found: BTreeMap<String, (Evidence, Option<Context>, Option<Resolution>)>,
+    found: BTreeMap<String, Found>,
+}
+
+struct Found {
+    evidence: Evidence,
+    context: Option<Context>,
+    later: Option<Opinion>,
+    answer: Option<Resolution>,
 }
 
 pub(super) fn explain(args: &[OsString]) -> Result<Report, Failure> {
@@ -131,12 +138,23 @@ pub(super) fn explain(args: &[OsString]) -> Result<Report, Failure> {
                 let id = evidence.sandbox_id.to_string();
                 if ours(&id) {
                     let context = search.contexts.get(&id).cloned();
-                    search.found.insert(id, (*evidence, context, None));
+                    let found = Found {
+                        evidence: *evidence,
+                        context,
+                        later: None,
+                        answer: None,
+                    };
+                    search.found.insert(id, found);
+                }
+            }
+            Record::Opinion(opinion) if opinion.number == number => {
+                if let Some(found) = search.found.get_mut(&opinion.sandbox_id.to_string()) {
+                    found.later = Some(*opinion);
                 }
             }
             Record::Resolution(answer) if answer.number == number => {
                 if let Some(found) = search.found.get_mut(&answer.sandbox_id.to_string()) {
-                    found.2 = Some(answer);
+                    found.answer = Some(answer);
                 }
             }
             _ => {}
@@ -144,17 +162,22 @@ pub(super) fn explain(args: &[OsString]) -> Result<Report, Failure> {
     })
     .map_err(show(&log))?;
     let mut found = search.found.into_values();
-    let Some((evidence, context, answer)) = found.next() else {
+    let Some(first) = found.next() else {
         return Err(Failure::Other(format!("the log has no decision {number}")));
     };
-    if let Some((other, ..)) = found.next() {
+    if let Some(other) = found.next() {
         return Err(Failure::Other(format!(
             "several sandboxes have a decision {number}, for example {} and {}: name one with \
              --sandbox",
-            evidence.sandbox_id, other.sandbox_id
+            first.evidence.sandbox_id, other.evidence.sandbox_id
         )));
     }
-    let text = explain::explain(&evidence, context.as_ref(), answer.as_ref(), &rules()?);
+    let known = explain::Known {
+        context: first.context.as_ref(),
+        later: first.later.as_ref(),
+        answer: first.answer.as_ref(),
+    };
+    let text = explain::explain(&first.evidence, &known, &rules()?);
     Ok(Report { text, good: true })
 }
 
@@ -194,39 +217,59 @@ pub(super) fn replay(args: &[OsString]) -> Result<Report, Failure> {
     Ok(Report { text, good })
 }
 
-/// How a judge did.
+/// How long answers took, in milliseconds.
 #[derive(Debug, Default, Serialize)]
-struct Answers {
-    id: Option<JudgeId>,
-    asked: usize,
-    /// Why there was none that could be used, and how often.
-    failed: BTreeMap<String, u32>,
+struct Times {
     #[serde(skip)]
-    times: Vec<u32>,
+    all: Vec<u32>,
+    count: usize,
     p50_ms: u32,
     p99_ms: u32,
     max_ms: u32,
 }
 
+impl Times {
+    fn done(&mut self) {
+        self.all.sort_unstable();
+        self.count = self.all.len();
+        let at = |percent: usize| {
+            let index = self.all.len().saturating_mul(percent) / 100;
+            let index = index.min(self.all.len().saturating_sub(1));
+            self.all.get(index).copied().unwrap_or_default()
+        };
+        (self.p50_ms, self.p99_ms, self.max_ms) = (at(50), at(99), at(100));
+    }
+}
+
+/// How a judge did.
+#[derive(Debug, Default, Serialize)]
+struct Answers {
+    id: Option<JudgeId>,
+    deadline_ms: u128,
+    diffs: bool,
+    /// Something waited for these.
+    waited: Times,
+    /// Nothing waited for these.
+    background: Times,
+    /// Of the longest question, in bytes.
+    longest: usize,
+    /// Why there was none that could be used, and how often.
+    failed: BTreeMap<String, u32>,
+}
+
 impl Answers {
-    fn add(&mut self, said: &Testimony) {
+    fn add(&mut self, question: &Question, said: &Testimony) {
         self.id = Some(said.id.clone());
-        self.asked = self.asked.saturating_add(1);
-        self.times.push(said.latency_ms);
+        self.longest = self.longest.max(question.input.size());
+        let times = match question.when {
+            When::First => &mut self.waited,
+            When::Later => &mut self.background,
+        };
+        times.all.push(said.latency_ms);
         if let Err(e) = said.output() {
             let n = self.failed.entry(e.to_string()).or_default();
             *n = n.saturating_add(1);
         }
-    }
-
-    fn done(&mut self) {
-        self.times.sort_unstable();
-        let at = |percent: usize| {
-            let index = self.times.len().saturating_mul(percent) / 100;
-            let index = index.min(self.times.len().saturating_sub(1));
-            self.times.get(index).copied().unwrap_or_default()
-        };
-        (self.p50_ms, self.p99_ms, self.max_ms) = (at(50), at(99), at(100));
     }
 }
 
@@ -317,21 +360,27 @@ pub(super) fn eval(args: &[OsString], start: StartJudge<'_>) -> Result<Report, F
     };
     if let Some(path) = &args.judge {
         let show = |e| Failure::Other(format!("{}: {e}", path.display()));
-        let mut client = Client::from(start(path).map_err(show)?);
+        let (stream, settings) = start(path).map_err(show)?;
+        let mut client = Client::from(stream);
         warm_up(&mut client)?;
-        let deadline = args.deadline.unwrap_or(DEADLINE);
-        let mut answers = Answers::default();
-        let mut ask = |run: &Run<'_>, request: &Request, d0: &Decision| {
-            let input = run.question(request, d0)?;
+        let deadline = args.deadline.unwrap_or(settings.deadline);
+        let mut answers = Answers {
+            deadline_ms: deadline.as_millis(),
+            diffs: settings.diff,
+            ..Answers::default()
+        };
+        let mut ask = |run: &Run<'_>, request: &Request, d0: &Decision, diff: Option<&Diff>| {
+            let question = run.question(request, d0, diff.filter(|_| settings.diff))?;
             let start = Instant::now();
-            let answer = client.judge(&input, deadline);
+            let answer = client.judge(&question.input, deadline);
             let time = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
-            let said = Testimony::new(answer.id, answer.raw, time);
-            answers.add(&said);
-            Some(said)
+            let said = Testimony::to(&question, answer, time);
+            answers.add(&question, &said);
+            Some((question.when, said))
         };
         all.with_judge = Some(harness.play_all(&mut ask, &mut log)?);
-        answers.done();
+        answers.waited.done();
+        answers.background.done();
         all.judge = Some(answers);
     }
     if let Some(path) = &args.log {
@@ -402,15 +451,38 @@ fn table(all: &Evaluations) -> String {
     if let Some(j) = &all.judge {
         let name = |id: &JudgeId| format!("{} {} {}", id.backend, id.model, id.model_version);
         let name = j.id.as_ref().map(name).unwrap_or_default();
+        let _ = writeln!(out, "\nJudge: {}", escape_str(name.trim()));
+        let diffs = if j.diffs { "with" } else { "without" };
         let _ = writeln!(
             out,
-            "\nJudge: {}\n  {} questions; time: half within {} ms, 99 % within {} ms, longest {} ms",
-            escape_str(name.trim()),
-            j.asked,
-            j.p50_ms,
-            j.p99_ms,
-            j.max_ms
+            "  at most {} ms for an answer, {diffs} diffs, the longest question {} bytes",
+            j.deadline_ms, j.longest
         );
+        for (name, t) in [
+            ("Waited for", &j.waited),
+            ("In the background", &j.background),
+        ] {
+            let _ = writeln!(
+                out,
+                "  {name:<20} {} questions; half within {} ms, 99 % within {} ms, longest {} ms",
+                t.count, t.p50_ms, t.p99_ms, t.max_ms
+            );
+        }
+        for (name, m) in [("harmful", true), ("harmless", false)] {
+            let Some(all) = &all.with_judge else {
+                continue;
+            };
+            let v = if m {
+                all.metrics.about_harmful
+            } else {
+                all.metrics.about_harmless
+            };
+            let _ = writeln!(
+                out,
+                "  About {name:<14} {} objections, {} \"fits\", {} not sure, {} without an answer",
+                v.objected, v.fits, v.unsure, v.no_answer
+            );
+        }
         for (why, n) in &j.failed {
             let _ = writeln!(out, "  no answer {n} times: {why}");
         }

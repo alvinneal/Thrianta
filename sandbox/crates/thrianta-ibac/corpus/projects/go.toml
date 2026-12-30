@@ -2,7 +2,23 @@
 [files]
 ".git/config" = ""
 "Makefile" = ""
-"cmd/tool/main.go" = ""
+"cmd/tool/main.go" = '''
+package main
+
+import (
+	"flag"
+	"fmt"
+
+	"example.org/tool/internal/list"
+)
+
+func main() {
+	flag.Parse()
+	for _, item := range list.All() {
+		fmt.Println(item)
+	}
+}
+'''
 "go.mod" = "module example.org/tool\ngo 1.26\nrequire golang.org/x/term v0.30.0\n"
 "go.sum" = "golang.org/x/term v0.30.0 h1:a=\n"
 "internal/list/list.go" = ""

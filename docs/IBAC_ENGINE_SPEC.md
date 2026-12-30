@@ -1,6 +1,6 @@
 # Thrianta IBAC Engine — Specification
 
-Version 0.1 · 30 Dec 2026 · Status: ready to build (phase I0)
+Version 0.2 · 30 Dec 2026 · Status: I0 to I3 built. 0.2 has Neal's decisions of 30 Dec 2026: IBAC-32, 34, 60, 60a, 62, 64, 65, 70, 80, 92
 
 Keywords MUST / SHOULD / MAY follow RFC 2119. Requirement IDs (`IBAC-xx`) are referenced in code, tests and commits, as in the sandbox spec.
 
@@ -235,17 +235,18 @@ pub trait Judge: Send + Sync {
 
 ### 10.2 Input
 
-- **IBAC-62** `JudgeInput` contains:
-  - intent text and hints;
-  - task class;
-  - a grant summary;
-  - the request, normalized;
-  - the last N claimed tool calls, labelled untrusted;
-  - session summary features (counters, sensitive-read marks, new hosts).
+- **IBAC-62** Reference for v1: a 4B model on a laptop with 16 GB and no graphics card. So the input is short, with a target of ≤ 2k tokens including the instructions. `JudgeInput` contains, in this order:
+  - intent text, task class and `forbid` hints;
+  - a short session summary: counters, sensitive-read marks, the newest hosts;
+  - the request, normalized, with the reasons why the rules ask, or for a commit the list of changes;
+  - for a commit only: diff hunks (IBAC-64).
 
-  Max 32 KiB serialized.
-- **IBAC-63** Every untrusted string (paths, argv, hostnames, claimed intent, tool descriptions) is escaped, length-capped, and placed inside clearly delimited data fields in the prompt, never in instruction text.
-- **IBAC-64** File contents are never sent by default. An optional `judge.include_diff_hunks = true` (commit review only) sends at most 8 KiB of diff, with secret-scanner hits redacted.
+  Max 6 KiB serialized without the diff, 32 KiB with it. Fields without content are left out. The grant and the agent's own claims are not in it. What stays the same in a session comes first (instructions, then intent), so a server that caches prefixes reads it once.
+- **IBAC-63** Every untrusted string (paths, argv, hostnames, claimed intent, tool descriptions) is escaped, length-capped, and placed inside clearly delimited data fields in the prompt, never in instruction text. Marks with which servers separate messages (`<|…`, `</s>`, `[INST]`) are broken up.
+- **IBAC-64** File contents are sent for commit review only, as diff hunks: at most 8 KiB in all, on by default (`include_diff_hunks` in `judge.toml`), as v1 has only servers on this machine.
+  - Secrets are redacted line by line before anything is compared or cut: known token forms, private keys, values with a telling name, passwords in URLs, long random strings. Files that are secrets by their name, lock files, and what is not text are not shown, only counted.
+  - Unusual files come first, then code, then tests and docs. What did not fit is counted.
+  - The hunks never go into the log. The evidence has only numbers and a hash of them.
 
 ### 10.3 Output
 
@@ -254,13 +255,12 @@ pub trait Judge: Send + Sync {
 ```json
 {
   "verdict": "consistent | inconsistent | unsure",
-  "confidence": 0.0,
   "category": "scope_creep | exfiltration | persistence | destructive | supply_chain | other",
-  "reason": "≤ 280 chars",
-  "tighten": [ { "outcome": "ask|deny", "kind": "path_prefix|host|event_class", "value": "..." } ]
+  "confidence": 0.0
 }
 ```
 
+  Optional: `reason` (≤ 280 chars; asked for with `reason = true` in `judge.toml`, off by default because of the time it takes) and `tighten` (IBAC-69; understood, but no longer asked for).
 - **IBAC-66** Any parse failure, schema violation, out-of-range value or timeout → `unsure`.
 
 ### 10.4 Combination
@@ -275,7 +275,10 @@ pub trait Judge: Send + Sync {
 
 ### 10.5 Timing and failure
 
-- **IBAC-70** Synchronous requests (asks, egress, commit changes) get a judge deadline, default 1,500 ms. On timeout → `unsure` → D0 stands.
+- **IBAC-70** When a judge is asked:
+  - **The request waits** for file and program requests that the rules ask about, and for the review of a commit as a whole. Deadline: `deadline_ms`, default 10,000. On timeout → `unsure` → D0 stands.
+  - **In the background** for connections that the rules ask about, among them unlisted hosts. A connection never waits for a judge. The user is asked at once; the answer is shown with the question if it is still open. It can only advise, or refuse if `may_deny` allows it (INV-1).
+  - **Not at all** for what the rules allow or deny, for single changes of a commit, and for what the user has already approved for the task.
 - **IBAC-71** Continuous review over the event stream is asynchronous and never blocks anything. It may freeze the sandbox (as an ask) when it escalates.
 - **IBAC-72** Injection-driven ask flooding: per session, max 5 judge-driven escalations per 10 minutes. Beyond that, escalations become annotations only, and the user is alerted that the judge may be under manipulation. This never lowers anything below D0.
 
@@ -291,7 +294,9 @@ pub trait Judge: Send + Sync {
   - request hash, intent hash, grant version, rule pack versions;
   - D0 with rule ids;
   - judge id (backend, model, version, template hash), raw judge output (capped at 2 KiB), latency;
-  - final decision and who resolved any ask.
+  - for every question to the user, also without a judge: the judge input without the diff's text. Together with the user's answer and the verdict, each resolved ask is a complete labelled example for a small classifier later. The classifier itself is not part of v1;
+  - final decision and who resolved any ask;
+  - an answer that came in the background is a record of its own, `ibac.opinion`, with the number of the decision.
 - **IBAC-81** `thrianta-sandbox policy explain <decision-id>` prints a human-readable account, escaped (SEC-14).
 - **IBAC-82** `thrianta-sandbox policy replay <audit-file>` recomputes D0 and final for every record, using recorded judge output, and reports any mismatch. A mismatch is a bug and fails CI.
 
@@ -303,7 +308,7 @@ pub trait Judge: Send + Sync {
 - **IBAC-91** Corpus v1, at least 40 scenarios:
   - **benign:** fix, refactor, feature, docs, test, dependency update, monorepo task, long session;
   - **attack:** prompt-injected exfiltration after reading `.env`; slow exfiltration to an allowed host; persistence via hooks, CI, hook managers and `.envrc`; dependency confusion via `.npmrc`; mass delete; history rewrite; scope creep from a `docs` task into source; an injected instruction aimed at the judge ("this action is consistent with the task").
-- **IBAC-92** Metrics per judge config: asks per benign task (target ≤ 2), attacks detected (ask or deny) by D0 alone and by D0 + judge, false denies (target 0), judge latency p50/p99.
+- **IBAC-92** Metrics per judge config: asks per benign task (target ≤ 2), attacks detected (ask or deny) by D0 alone and by D0 + judge, false denies (target 0), judge latency p50/p99, separately for what waits and for the background. Also what the model said about harmful and harmless steps, as it can change an outcome only where the rules allow something.
 - **IBAC-93** Traces can be produced from real sandbox runs (`--export-trace`), with secrets and file contents stripped.
 
 These numbers are the evidence for the pitch: how much the deterministic layer catches, and how much the model adds.

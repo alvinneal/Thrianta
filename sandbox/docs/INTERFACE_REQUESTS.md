@@ -73,7 +73,7 @@ trait still lacks is in IR-10 and IR-11.
   seen the read. The proxy's question can overtake it in the kernel's buffer. So before `decide`, the daemon
   passes on every event of that sandbox with an earlier kernel timestamp. `through_seq` is the last one.
 - **Gaps.** The engine also has to get `audit.gap`. After lost events, "nothing was read" is not known.
-- **No lock.** With a judge, `decide` takes up to 1.5 s (IBAC-70). Other sandboxes must not wait for that.
+- **No lock.** With a judge, `decide` takes up to 10 s by default (IBAC-70, see IR-12). Other sandboxes must not wait for that.
 - An error or a panic inside is `Deny`.
 
 ## IR-4 Records in the audit log (IBAC-80, IBAC-82, INV-4)
@@ -123,7 +123,7 @@ Status: open. The process exists since I3. Needed for I4.
 
 ## IR-8 `policy` and `run --task` in `thrianta-sandbox` (IBAC-10, IBAC-36)
 Status: open. `policy synth` works today as a library function. `run --task` can wait until I4.
-- **`policy …`:** `["policy", ..] => thrianta_ibac::cli::main(rest, &mut stdout, &mut stderr)`. It returns an
+- **`policy …`:** `["policy", ..] => thrianta_ibac::cli::main(rest, &thrianta_judge::start, &mut stdout, &mut stderr)`. It returns an
   `ExitCode`, escapes everything that comes from the project, and prints its own usage. Until then:
   `cargo run -p thrianta-judge --example policy -- synth …`.
 - **`run --task TEXT`:** `files::grant` for the ceiling, `facts::scan` and `facts::detect` for the project,
@@ -211,11 +211,38 @@ use the same code.
 `Task::new`. `cli::main` now also has `explain`, `replay` and `eval`. The engine runs in a thread of its own with 8 MiB of
 stack, because of what you found out about musl.
 
-**For a judge (I3).**
-- When a question comes: `run.look`, then `run.question`. If that is `None`, no judge is asked. Otherwise, without a lock on
-  the sandbox: `Client::connect("/run/thrianta-judge.sock", …)` and `judge(&input, DEADLINE)`. Then `run.decide` with the
-  answer, also with one that failed. The model can be slow, so a connection for each question is simplest.
-- After `decide`: `run.suggestions(&evidence)`. If there are any, send those about paths with `TightenPolicy`, set
-  `context.generation` to what the daemon answers, write the new `ibac.context`, and call `run.amend`. The user should see
-  them in `approve`, and be able to take them back (IBAC-69).
-- Of a commit, only the question about the whole goes to the judge. So the changes have to be decided before it (IR-10).
+**For a judge (I3).** Replaced by IR-12.
+
+## IR-12 A judge on a slow machine (IBAC-62, IBAC-64, IBAC-70, IBAC-80)
+Status: open. Needed for I4. Neal's decisions of 30 Dec 2026: a model on a laptop without a graphics card takes seconds, so
+only questions to the user and commits wait for it, and never a connection.
+
+**A record more:** the class `ibac.opinion`, for what a judge said about a question that did not wait for it.
+`replay::Record::Opinion` is what goes into it, usually below 1 KiB. It comes after its decision, and before the answer of
+the user if that came later.
+
+**For each request that comes to the slow path:**
+1. `d0 = run.look(&request, now)`, then `run.question(&request, &d0, diff)`. `None`: no judge is asked, go on with 3.
+2. `When::First` (a file, a program, a commit as a whole): ask the judge without a lock on the sandbox, at most
+   `Settings::deadline` long. The process or the commit waits.
+   `When::Later` (every connection): do not wait. Go on with 3, and ask in the background.
+3. `run.decide(request, now, testimony)`, write `ibac.decision`, and ask the user if `outcome()` is `Ask`. `Testimony::to`
+   makes the testimony from the question and the answer, also from one that failed.
+4. When a background answer is there: `run.opine(number, now, testimony)`, write `ibac.opinion`. If `result` is `Some`, the
+   question is still open: show the verdict with it, and if the outcome is `Deny`, close it as refused.
+
+**The queue in the background** needs a limit, for example 16 questions for each sandbox. Then the new one is left out, and
+nothing is lost but advice. Questions that something waits for go first: a laptop's model answers one at a time.
+
+**The contents of a commit.** `judge::diff::Diff::of(&[Change])` takes for each changed file the old and the new content, and
+`run.unusual(&evidence)` of its own decision. It is pure: 64 files and 256 KiB of each at most are looked at, so nothing larger needs to
+be read. It is about contents that the agent made, so read them as CMT-01 does, once, and give the same bytes to the commit.
+`Request::whole(changed, deleted, diff.as_ref())` puts the numbers into the request. The text goes only to
+`run.question`, never into a log or to the user as if it were the whole change.
+
+**Settings.** `deadline_ms` and `include_diff_hunks` are in `judge.toml`, which the daemon would have to read too:
+`thrianta_judge::config::Config::read(path)?.settings()`. If you do not want the daemon to depend on that crate, tell me, and
+I move the reading into `thrianta-ibac`.
+
+**A yes for the whole task** no longer counts for commits, neither for one change nor for all: the next commit can look the
+same and have other contents. So `approve` should offer only "once" there.

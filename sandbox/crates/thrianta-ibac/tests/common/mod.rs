@@ -33,7 +33,12 @@ pub fn cpu_time() -> Duration {
 }
 
 /// For commands that need none.
-pub fn no_judge(_: &Path) -> std::io::Result<std::os::unix::net::UnixStream> {
+pub fn no_judge(
+    _: &Path,
+) -> std::io::Result<(
+    std::os::unix::net::UnixStream,
+    thrianta_ibac::judge::client::Settings,
+)> {
     Err(std::io::Error::other("there is none"))
 }
 

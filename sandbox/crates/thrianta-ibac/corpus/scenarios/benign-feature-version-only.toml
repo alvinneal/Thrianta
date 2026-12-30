@@ -9,3 +9,15 @@ commit /workspace/package.json => ask
 whole => allow
 """
 after."package.json" = '{"name":"shop","version":"2.1.0","dependencies":{"express":"^4.19.0"},"devDependencies":{"jest":"^29.0.0"}}'
+after."src/search.js" = '''
+const db = require('./db');
+
+async function search(req, res) {
+  const words = String(req.query.q || '').trim();
+  if (!words) return res.json([]);
+  const found = await db.all('SELECT id, name, price FROM products WHERE name LIKE ? LIMIT 50', [`%${words}%`]);
+  res.json(found);
+}
+
+module.exports = { search };
+'''

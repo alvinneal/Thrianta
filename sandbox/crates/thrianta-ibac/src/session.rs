@@ -48,7 +48,7 @@ const MAX_TIGHTENED: usize = 5;
 /// Of a commit, in each list.
 const MAX_CHANGES: usize = 16;
 /// In characters.
-const MAX_CHANGE: usize = 160;
+const MAX_CHANGE: usize = 120;
 pub const SECOND: u64 = 1_000_000_000;
 
 /// IBAC-40: at most 4 MiB, with generous amounts for what a map adds to an entry.
@@ -190,7 +190,9 @@ struct Host {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Asked {
-    request: Digest,
+    /// `None` for a commit: a yes is about what is in it now, and the next one with
+    /// other contents can look the same here.
+    request: Option<Digest>,
     reasons: BTreeSet<String>,
 }
 
@@ -493,32 +495,35 @@ impl Session {
     }
 
     /// Counts a decision. If the user has to be asked, it waits for the answer.
-    /// `expected`: whether the task is expected to change this file.
-    pub fn decided(&mut self, evidence: &Evidence, expected: bool) {
+    /// `usual`: this change of a commit is nothing to look at.
+    pub fn decided(&mut self, evidence: &Evidence, usual: bool) {
         self.decisions = evidence.number;
-        self.changed(evidence, expected);
+        self.changed(evidence, usual);
         if evidence.result().influence == Influence::Escalated(Tightening::Ask) {
             self.escalated(evidence.at_ns);
         }
         if evidence.outcome() == Outcome::Ask {
+            let commit = matches!(
+                evidence.request(),
+                Request::Commit { .. } | Request::Whole { .. }
+            );
             let asked = Asked {
-                request: evidence.request_hash(),
+                request: (!commit).then(|| evidence.request_hash()),
                 reasons: evidence.asks(),
             };
             self.asking.insert(evidence.number, asked);
         }
     }
 
-    fn changed(&mut self, evidence: &Evidence, expected: bool) {
+    fn changed(&mut self, evidence: &Evidence, usual: bool) {
         match evidence.request() {
             Request::Commit { packages, .. } => {
-                let usual = expected && evidence.d0().outcome() == Outcome::Allow;
                 let list = if usual {
                     &mut self.commit.others
                 } else {
                     &mut self.commit.unusual
                 };
-                list.add(evidence.request().words(MAX_CHANGE));
+                list.add(evidence.request().change(MAX_CHANGE).unwrap_or_default());
                 for text in packages.words() {
                     self.commit
                         .packages
@@ -553,29 +558,42 @@ impl Session {
             return;
         };
         self.asking.remove(&number);
-        if let Answer::Approved {
-            scope: Scope::Task,
-            uid,
-        } = resolution.answer
+        if let (
+            Some(request),
+            Answer::Approved {
+                scope: Scope::Task,
+                uid,
+            },
+        ) = (asked.request, resolution.answer)
         {
             let mut reasons = asked.reasons;
-            if let Some(old) = self.approved.get(&asked.request) {
+            if let Some(old) = self.approved.get(&request) {
                 reasons.extend(old.reasons.iter().cloned());
             }
             let standing = Standing { uid, number };
             self.approved
-                .insert(asked.request, Approved { standing, reasons });
+                .insert(request, Approved { standing, reasons });
         }
     }
 
     /// Whether the user has said yes to all of this already. One more reason to ask is
     /// a new question.
     #[must_use]
-    pub fn standing(&self, evidence: &Evidence) -> Option<Standing> {
-        let approved = self.approved.get(&evidence.request_hash())?;
-        let reasons = evidence.asks();
+    pub fn standing(&self, request: Digest, reasons: &BTreeSet<String>) -> Option<Standing> {
+        let approved = self.approved.get(&request)?;
         let same = !reasons.is_empty() && reasons.is_subset(&approved.reasons);
         same.then_some(approved.standing)
+    }
+
+    /// Whether the user still has to answer this one.
+    #[must_use]
+    pub fn is_open(&self, number: u64) -> bool {
+        self.asking.get(&number).is_some()
+    }
+
+    /// The question is answered without the user: it was refused.
+    pub fn close(&mut self, number: u64) {
+        self.asking.remove(&number);
     }
 
     /// Of the next decision.

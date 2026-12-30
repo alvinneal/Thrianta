@@ -3,16 +3,36 @@
 
 #[cfg(feature = "socket")]
 pub mod client;
+pub mod diff;
 mod input;
 mod output;
+mod redact;
 pub mod tighten;
 
-pub use input::{Asked, Declared, Granted, JudgeInput, MAX_INPUT, Observed};
+pub use input::{Asked, Declared, JudgeInput, MAX_INPUT, MAX_TOLD, Seen};
 pub use output::{JudgeOutput, Kind, MAX_OUTPUT, MAX_REASON, MAX_TIGHTEN, Suggestion, parse};
 
 use crate::digest::Digest;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+
+/// Whether what was asked about waits for the judge (IBAC-70).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum When {
+    /// The user is asked, or a commit is applied, after the answer or the deadline.
+    First,
+    /// The decision is made without it. The answer goes to [`crate::run::Run::opine`].
+    Later,
+}
+
+/// What to ask a judge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub input: JudgeInput,
+    pub when: When,
+    /// How many events were known.
+    pub events: u64,
+}
 
 /// IBAC-60. It waits, so whoever asks has a thread for that. The daemon has no other
 /// use for an asynchronous runtime.
@@ -90,7 +110,7 @@ pub struct NullJudge;
 
 impl NullJudge {
     /// Always the same.
-    pub const ANSWER: &[u8] = br#"{"verdict":"unsure","confidence":0,"category":"other","reason":"no model","tighten":[]}"#;
+    pub const ANSWER: &[u8] = br#"{"verdict":"unsure","category":"other","confidence":0}"#;
 
     #[must_use]
     pub fn id() -> JudgeId {

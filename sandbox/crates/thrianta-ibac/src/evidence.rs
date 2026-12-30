@@ -6,7 +6,9 @@ use crate::{
     decision::{Decision, Outcome},
     digest::Digest,
     intent::TaskClass,
-    judge::{JudgeError, JudgeId, JudgeOutput, MAX_OUTPUT, parse},
+    judge::{
+        Answer as Said, JudgeError, JudgeId, JudgeInput, JudgeOutput, MAX_OUTPUT, Question, parse,
+    },
     request::Request,
     rules::Version,
 };
@@ -52,6 +54,10 @@ pub struct Testimony {
     pub id: JudgeId,
     reply: Reply,
     pub latency_ms: u32,
+    /// How many events were known when it was asked. If [`Basis::events`] is more, it did
+    /// not know the last ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +89,15 @@ impl Testimony {
             id: id.bounded(),
             reply,
             latency_ms,
+            events: None,
+        }
+    }
+
+    #[must_use]
+    pub fn to(question: &Question, answer: Said, latency_ms: u32) -> Self {
+        Self {
+            events: Some(question.events),
+            ..Self::new(answer.id, answer.raw, latency_ms)
         }
     }
 
@@ -118,6 +133,11 @@ pub struct Evidence {
     pub basis: Basis,
     d0: Decision,
     judge: Option<Testimony>,
+    /// What a judge is told about it, without the lines of a diff. With the answer of the
+    /// user it is an example to learn from, so it is there whenever the user is asked,
+    /// also without a judge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<Box<JudgeInput>>,
     result: Final,
     /// Nobody has to be asked again.
     pub standing: Option<Standing>,
@@ -159,6 +179,7 @@ impl Evidence {
             basis,
             d0,
             judge,
+            told: None,
             standing: None,
         })
     }
@@ -182,9 +203,7 @@ impl Evidence {
             Influence::Escalated(_) | Influence::Doubt | Influence::Muted => Some(JUDGE.to_owned()),
             Influence::None | Influence::Advice => None,
         };
-        let asks = self.d0.outcome() == Outcome::Ask;
-        let rules = self.d0.rule_ids().filter(|_| asks).map(String::from);
-        rules.chain(judged).collect()
+        asks(&self.d0).into_iter().chain(judged).collect()
     }
 
     #[must_use]
@@ -223,9 +242,30 @@ impl Evidence {
     }
 }
 
+/// The rules that ask the user. Empty if nobody is asked.
+#[must_use]
+pub fn asks(d0: &Decision) -> BTreeSet<String> {
+    let asks = d0.outcome() == Outcome::Ask;
+    d0.rule_ids().filter(|_| asks).map(String::from).collect()
+}
+
 fn result(d0: &Decision, judge: Option<&Testimony>, basis: &Basis) -> Final {
     let answer = judge.and_then(|j| j.output().ok()).map(|o| o.judgement());
     combine(d0.outcome(), answer.as_ref(), basis.budget, &basis.combine)
+}
+
+/// What a judge said about a question to the user that did not wait for it (IBAC-70). A
+/// record of its own, as the decision is written already. From [`crate::run::Run::opine`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Opinion {
+    pub at_ns: u64,
+    pub sandbox_id: SandboxId,
+    /// Of the decision.
+    pub number: u64,
+    pub judge: Testimony,
+    /// Never less than an ask. `None`: the question had been answered already.
+    pub result: Option<Final>,
 }
 
 /// How an ask ended. A record of its own, as the log is only appended to.

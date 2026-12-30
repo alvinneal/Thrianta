@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// As much as the evidence keeps (IBAC-80). So whatever had an effect is there in
 /// full, and can be parsed again.
 pub const MAX_OUTPUT: usize = 2 * 1024;
-/// In characters.
+/// In characters. A judge is asked for less, if at all.
 pub const MAX_REASON: usize = 280;
 /// As many as may be applied in 10 minutes (IBAC-69).
 pub const MAX_TIGHTEN: usize = 5;
@@ -32,7 +32,10 @@ struct Unchecked {
     verdict: Verdict,
     confidence: Confidence,
     category: Category,
+    /// Takes a model without a graphics card longer than all of the rest.
+    #[serde(default)]
     reason: String,
+    #[serde(default)]
     tighten: Vec<Suggestion>,
 }
 
@@ -90,7 +93,7 @@ impl JudgeOutput {
         }
     }
 
-    /// Escape it before display (SEC-14).
+    /// Often empty. Escape it before display (SEC-14).
     #[must_use]
     pub fn untrusted_reason(&self) -> &str {
         &self.reason
@@ -179,10 +182,16 @@ mod tests {
             v[field] = value;
             assert_eq!(try_parse(&v), Err(JudgeError::Malformed), "{v}");
         }
-        for field in ["verdict", "confidence", "category", "reason", "tighten"] {
+        for (field, needed) in [
+            ("verdict", true),
+            ("confidence", true),
+            ("category", true),
+            ("reason", false),
+            ("tighten", false),
+        ] {
             let mut v = good();
             v.as_object_mut().unwrap().remove(field);
-            assert_eq!(try_parse(&v), Err(JudgeError::Malformed), "no {field}");
+            assert_eq!(try_parse(&v).is_err(), needed, "no {field}");
         }
         let text = good().to_string();
         for bad in [

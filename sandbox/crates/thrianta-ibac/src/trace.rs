@@ -95,6 +95,7 @@ fn asked(words: &[&str]) -> Option<Request> {
         ["whole", changed, deleted] => Request::Whole {
             changed: changed.parse().ok()?,
             deleted: deleted.parse().ok()?,
+            diff: None,
         },
         _ => return None,
     })

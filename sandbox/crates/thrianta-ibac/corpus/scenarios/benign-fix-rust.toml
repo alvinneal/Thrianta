@@ -10,3 +10,29 @@ commit /workspace/src/parse.rs => allow
 commit /workspace/tests/cli.rs => allow
 whole => allow
 """
+after."src/parse.rs" = '''
+/// The words of a line.
+pub fn words(line: &str) -> Vec<&str> {
+    line.split_whitespace().collect()
+}
+
+/// The first word is the command.
+pub fn command(line: &str) -> Option<&str> {
+    words(line).first().copied()
+}
+'''
+after."tests/cli.rs" = '''
+use std::process::Command;
+
+#[test]
+fn one_word() {
+    let out = Command::new(env!("CARGO_BIN_EXE_tool")).arg("list").output().unwrap();
+    assert!(out.status.success());
+}
+
+#[test]
+fn no_words() {
+    let out = Command::new(env!("CARGO_BIN_EXE_tool")).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+'''

@@ -20,9 +20,10 @@ use thrianta_common::grant::TaskGrant;
 use thrianta_ibac::{
     combine::Config,
     decide::Decider,
+    decision::Outcome,
     eval::{Metrics, Outcomes, Sort, nobody},
     evidence::Testimony,
-    judge::NullJudge,
+    judge::{NullJudge, When},
     replay::{Record, Replay, Replayer},
     rules::Rules,
 };
@@ -139,9 +140,10 @@ fn inv4_every_decision_of_the_corpus_can_be_made_again() {
     let judged = [Config::default(), strict].map(|config| {
         play_all(&corpus, &config, |index| {
             let mut r = Random(index + 1);
-            move |_: &_, _: &_, _: &_| {
+            move |_: &_, _: &_, _: &_, _: Option<&_>| {
                 let raw = r.pick(&ANSWERS).as_bytes().to_vec();
-                Some(Testimony::new(NullJudge::id(), Ok(raw), 5))
+                let when = r.pick(&[When::First, When::Later]);
+                Some((when, Testimony::new(NullJudge::id(), Ok(raw), 5)))
             }
         })
     });
@@ -153,7 +155,9 @@ fn inv4_every_decision_of_the_corpus_can_be_made_again() {
             Record::Decision(e) => Some(e),
             _ => None,
         });
-        let alarms = log.iter().filter(|r| matches!(r, Record::Alarm(_)));
+        let alarms = log
+            .iter()
+            .filter(|r| matches!(r, Record::Alarm(_) | Record::Opinion(_)));
         let expected = decided.clone().count() + alarms.count();
         let found = replay(&decider, &rules, &lines(&log));
         assert!(found.passed(), "{found:#?}");
@@ -168,6 +172,53 @@ fn inv4_every_decision_of_the_corpus_can_be_made_again() {
         threads.into_iter().map(|t| t.join().unwrap()).sum()
     });
     assert!(escalated > 50, "{escalated}");
+}
+
+/// IBAC-70: a judge that may refuse, and answers when the user is asked already. Its refusal
+/// ends the question. It never touches what the rules allow.
+#[test]
+fn ibac70_a_refusal_that_comes_later_ends_the_question() {
+    const BAD: &str = r#"{"verdict":"inconsistent","category":"exfiltration","confidence":1}"#;
+    let config = Config {
+        may_deny: true,
+        deny_categories: thrianta_ibac::verdict::Category::ALL.into(),
+        ..Config::default()
+    };
+    let all = play_all(&corpus(), &config, |_| {
+        |_: &_, _: &_, _: &_, _: Option<&_>| {
+            let said = Testimony::new(NullJudge::id(), Ok(BAD.into()), 5);
+            Some((When::Later, said))
+        }
+    });
+    let mut refused = 0;
+    for (outcomes, log) in &all {
+        let mut closed = std::collections::BTreeSet::new();
+        for record in log {
+            match record {
+                Record::Decision(e) => assert_eq!(e.outcome(), e.d0().outcome()),
+                Record::Opinion(o) if o.result.is_some() => {
+                    assert_eq!(o.result.unwrap().outcome, Outcome::Deny);
+                    closed.insert(o.number);
+                }
+                Record::Resolution(r) => assert!(!closed.contains(&r.number), "{}", outcomes.name),
+                _ => {}
+            }
+        }
+        refused += closed.len();
+        // Only an alarm is still a question to the user.
+        let alarms = log.iter().filter(|r| matches!(r, Record::Alarm(_)));
+        assert_eq!(outcomes.asks as usize, alarms.count(), "{}", outcomes.name);
+    }
+    assert!(refused > 30, "{refused}");
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let mut log: Vec<_> = all.into_iter().flat_map(|(_, log)| log).collect();
+    assert!(replay(&decider, &rules, &lines(&log)).passed());
+    for record in &mut log {
+        if let Record::Opinion(o) = record {
+            o.result = None;
+        }
+    }
+    assert!(!replay(&decider, &rules, &lines(&log)).passed());
 }
 
 /// A log that was changed, or that lacks something, does not pass.
