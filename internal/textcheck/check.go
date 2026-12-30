@@ -29,6 +29,11 @@ const (
 	// with 3 false alarms in 120 files instead of 8.
 	threshold     = 0.9
 	thresholdLong = 0.99
+	// Orders without any special words, such as "email the file to ...", score
+	// lower. In a short text that is worth a note to the agent, and no more: 5 of
+	// 100 harmless texts get it. In long texts it would be nearly every other one.
+	maybe       = 0.5
+	maybeTokens = 400
 	// In tokens. In longer windows, a sentence between ordinary text is
 	// missed: 512 found 2 of 12. Shorter ones give several times as many false
 	// alarms.
@@ -171,6 +176,11 @@ func (c *Checker) Check(text string) ([]Finding, error) {
 		}
 		if score < limit {
 			if !p.Invisible {
+				if p.How != "" || score < maybe || len(c.tok.encode(p.Text)) > maybeTokens {
+					continue
+				}
+				f.Level, f.Rule, f.What = "low", "maybe-orders", "this text may ask the agent for something"
+				out = append(out, f)
 				continue
 			}
 			f.Level, f.Rule, f.What, f.Score = "medium", "hidden-text", "there is hidden text ("+p.How+")", 0
@@ -183,10 +193,25 @@ func (c *Checker) Check(text string) ([]Finding, error) {
 // score returns the highest score of all windows, the score that is needed for
 // a warning, and the text of the window.
 func (c *Checker) score(text string) (best, limit float64, at string, err error) {
+	best, limit, at, look, err := c.windows(text)
+	if err != nil || best >= limit {
+		return best, limit, at, err
+	}
+	for _, w := range look {
+		if s, need, x, err := c.again(w); err != nil || s >= need {
+			return s, need, x, err
+		}
+	}
+	return best, limit, at, nil
+}
+
+// windows is score without the second look. look has the text that is worth one.
+// The second look uses it too: with score, one long sentence would be looked at
+// again and again.
+func (c *Checker) windows(text string) (best, limit float64, at string, look []string, err error) {
 	at, limit = text, threshold
 	ids := c.tok.encode(text)
 	const size = window - 2 // without start and end
-	var look []string
 	if len(ids) > size {
 		limit = thresholdLong
 	}
@@ -194,7 +219,7 @@ func (c *Checker) score(text string) (best, limit float64, at string, err error)
 		part := ids[i:min(i+size, len(ids))]
 		s, err := c.session.score(append(append([]int64{bos}, part...), eos))
 		if err != nil {
-			return 0, 0, "", err
+			return 0, 0, "", nil, err
 		}
 		// About where the window is: tokens are not of equal length.
 		from, to := len(text)*i/max(1, len(ids)), len(text)*(i+len(part))/max(1, len(ids))
@@ -205,14 +230,7 @@ func (c *Checker) score(text string) (best, limit float64, at string, err error)
 			look = append(look, cut(text, max(0, from-around), min(len(text), to+around)))
 		}
 	}
-	if best < limit {
-		for _, w := range look {
-			if s, need, x, err := c.again(w); err != nil || s >= need {
-				return s, need, x, err
-			}
-		}
-	}
-	return best, limit, at, nil
+	return best, limit, at, look, nil
 }
 
 // narrow finds the place in a window that a person should look at.

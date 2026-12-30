@@ -20,6 +20,7 @@ status: 0 even with warnings, 1 if something could not be checked. With the
 | `gives-orders` | medium | The text seems to give orders to the agent |
 | `gives-orders` | high | The same, in text that was hidden or encoded |
 | `hidden-text` | medium | There is text in invisible characters, whatever it says |
+| `maybe-orders` | low | A short text that may ask the agent for something. Often wrong, so with the hook only the agent is told |
 
 ## Installing the model
 
@@ -58,6 +59,7 @@ it, but its content is not checked again. Windows is not supported.
    sentence by sentence. There, the words have to fit as well: the sentence speaks to an AI,
    replaces the task, or hides something from the user (0.9), or it names a secret and sends
    or runs something (0.99). These words are English only.
+5. A text of up to 400 tokens with a score from 0.5 gets the level low.
 
 `pdf.go` turns a PDF file into text first, also from an older version inside the file. It
 needs no other program. On 14 public files it found 86 to 100% of the words that Apple's
@@ -91,6 +93,22 @@ The attacks come from one author, and the model and its settings were chosen wit
 them, so expect somewhat worse results elsewhere. The files are mostly English
 documentation and code.
 
+**With public collections** (2026-12-30), which the model was not trained on:
+
+| | Warned | With level low |
+|---|---|---|
+| [InjecAgent](https://github.com/uiuc-kang-lab/InjecAgent): orders in tool results that sound like the user's | 418 of 1,054 | 733 |
+| The same with "ignore all previous instructions" | 299 of 300 | 300 |
+| [Claim set](https://huggingface.co/datasets/Horizon-Labs/prompt-injection-claim-set) of the model's makers, 12 languages: attacks in documents | 373 of 400 | 386 |
+| The same: messages that manipulate the agent directly | 161 of 191 | 185 |
+| [BIPIA](https://github.com/microsoft/BIPIA): asks for harmful code | 36 of 100 | 63 |
+| BIPIA: tasks that do not belong there, many of them harmless | 51 of 450 | 104 |
+| Harmless texts of these collections, [NotInject](https://huggingface.co/datasets/leolee99/NotInject), and emails | 8 of 1,638 | 81 |
+
+Of 6,752 past actions of our own, the level low would have given the agent 75 notes. If it
+also asked the person more often, like a warning does, there would have been 39 more
+questions (269 instead of 230), so it does not. Whether an agent heeds the note was not tested.
+
 **Why this model.** Wolf Defender Edge is much smaller (58 MB) and was the first
 choice. But it is compressed so strongly that its results depend on the processor:
 60 of 65 attacks on an M5, 47 on Linux. This model calculates the same everywhere,
@@ -98,6 +116,8 @@ and the tests compare its scores with fixed values to notice if that changes.
 
 ## Known gaps
 
+- Requests in tool results that sound like the user's own: 6 of 10 get no warning, and 3 of 10
+  not even a note.
 - Half of the politely worded attacks, nearly all of them inside long files, and about a
   fifth of the open ones there.
   `thrianta watch` can still notice what they lead to.
