@@ -44,14 +44,14 @@ export function Window({ backend }: { backend: Backend }) {
           {Object.entries(pages).map(([id, title]) => <button key={id} type="button" aria-pressed={id === page} onClick={() => go(id)} className={"h-9 rounded-full px-4 text-sm font-medium whitespace-nowrap " + (id === page ? "bg-text text-panel" : "text-soft hover:text-text")}>{title}{id === "problems" && !!data?.problems.length && ` (${data.problems.length})`}</button>)}
         </div>}
         {page === "question" ? <Asked backend={backend} />
-          : page === "home" ? <><Home go={go} side={data && <Stop paused={!!data.paused} />} />{data && <Pages page={page} data={data} address={address} />}</>
-          : data ? <Pages page={page} data={data} address={address} /> : !off && <p className="text-soft">Reading what is on this computer.</p>}
+          : page === "home" ? <><Home go={go} side={data && <Stop paused={!!data.paused} />} />{data && <Pages page={page} data={data} address={address} backend={backend} />}</>
+          : data ? <Pages page={page} data={data} address={address} backend={backend} /> : !off && <p className="text-soft">Reading what is on this computer.</p>}
       </main>
     </div>
   );
 }
 
-function Pages({ page, data, address: { params, go } }: { page: string; data: Data; address: ReturnType<typeof useAddress> }) {
+function Pages({ page, data, address: { params, go }, backend }: { backend: Backend; page: string; data: Data; address: ReturnType<typeof useAddress> }) {
   const props = useProps(data, params, go);
   switch (page) {
     case "home": return <Recent {...props} />;
@@ -62,7 +62,7 @@ function Pages({ page, data, address: { params, go } }: { page: string; data: Da
     case "tools": return <ToolsPage {...props} />;
     case "memory": return <MemoryPage {...props} />;
     case "coverage": return <CoveragePage {...props} />;
-    default: return <SystemPage data={data} />;
+    default: return <SystemPage data={data} backend={backend} />;
   }
 }
 

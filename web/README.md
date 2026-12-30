@@ -28,6 +28,8 @@ src-tauri/target/debug/thrianta-app --sample   # plays an agent, only in a debug
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
+`npm run package` makes the app and a disk image for the Mac it runs on, with `thrianta` and `thrianta-textcheck` inside (`src-tauri/package.sh`, needs Go too). They are in `src-tauri/target/release/bundle`. It is not signed with a certificate of Apple, so another Mac refuses to open it at first.
+
 - `app/link.ts`: all that the windows get from the backend and send to it
 - `app/island.tsx`, `app/window.tsx`: the two windows. `app/answers.tsx`: the buttons for a question, the same in both
 - `app/screens.tsx`: what is on Home below the question, and System. Discover, Evidence and Policies are the pages of the dashboard in `src`
@@ -35,6 +37,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - `src-tauri/src/desk.rs`: the questions, and what counts as an answer. No answer is a denial
 - `src-tauri/src/listen.rs`: takes the questions of the hook (`internal/cli/hookapp.go`)
 - `src-tauri/src/engine.rs`: starts `thrianta dashboard --app`, from beside the app or `~/.local/bin`, and asks it for the data through a pipe. There is no port and no address
+- `src-tauri/src/login.rs`: starts the app at the login, if the person wants it
 - `src-tauri/src/main.rs`: the windows, the menu bar and what the windows may ask for. `mac.rs`: the notch
 
 New task, Live session and Review are not in the app yet. They need the sandbox, which is for Linux.

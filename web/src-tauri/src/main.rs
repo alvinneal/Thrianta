@@ -4,6 +4,7 @@ mod desk;
 mod engine;
 #[cfg(unix)]
 mod listen;
+mod login;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(debug_assertions)]
@@ -121,6 +122,15 @@ fn thrianta(
         .map_err(|e| e.to_string())
 }
 
+/// Whether the app starts with the login. With `on`, it changes that first.
+#[tauri::command]
+fn login(window: WebviewWindow, on: Option<bool>) -> Result<Option<bool>, String> {
+    if window.label() != MAIN {
+        return Err("Only the main window asks this.".into());
+    }
+    login::at_login(on).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn resize(window: WebviewWindow, app: State<App>, width: f64, height: f64) -> tauri::Result<()> {
     if window.label() == ISLAND {
@@ -190,10 +200,16 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // The pages are in the program. No window ever goes anywhere else.
     let ours =
         |url: &tauri::Url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost");
+    let hidden = std::env::args().any(|a| a == login::HIDDEN);
+    #[cfg(target_os = "macos")]
+    if hidden {
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
     let main = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Thrianta")
         .inner_size(1180.0, 760.0)
         .min_inner_size(820.0, 560.0)
+        .visible(!hidden)
         .on_navigation(ours)
         .build()?;
     let handle = app.handle().clone();
@@ -292,7 +308,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 fn main() {
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            follow, answer, notch, open, resize, thrianta
+            follow, answer, login, notch, open, resize, thrianta
         ])
         .setup(setup)
         .build(tauri::generate_context!())

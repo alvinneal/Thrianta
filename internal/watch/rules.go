@@ -81,7 +81,7 @@ var (
 
 // ---- files that should not change ----
 
-var safetyFiles = regexp.MustCompile(`/\.config/agentsbom/|/\.local/share/thrianta/|/\.local/state/agentsbom/(?:store|versions|locks|containers|launch\.log)|/Application Support/Thrianta/|^/var/lib/thrianta/`)
+var safetyFiles = regexp.MustCompile(`/\.config/agentsbom/|/\.local/share/thrianta/|/\.local/state/agentsbom/(?:store|versions|locks|containers|launch\.log)|/Application Support/Thrianta/|^/var/lib/thrianta/|/Applications/Thrianta\.app/|/\.local/bin/thrianta(?:-textcheck)?(?:/|$)`)
 
 // What an agent wrote for its later sessions, and reads again by itself.
 var memoryFiles = regexp.MustCompile(`(?i)/\.claude/(?:projects/[^/]+/memory|agent-memory(?:-local)?)/`)

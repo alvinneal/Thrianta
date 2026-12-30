@@ -17,6 +17,7 @@ const backend: Backend = {
     void invoke("follow", { channel });
   },
   answer: (id, how) => void invoke("answer", { id, how }),
+  login: (on) => invoke("login", { on }),
   open: (screen) => void invoke("open", { screen }),
   // The window is as large as the old and the new size until the island has it.
   resize(width, height) {

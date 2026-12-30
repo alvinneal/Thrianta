@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "targets": ["app", "dmg"],
+    "externalBin": ["bin/thrianta", "bin/thrianta-textcheck"],
+    "macOS": { "signingIdentity": "-", "hardenedRuntime": false }
+  }
+}

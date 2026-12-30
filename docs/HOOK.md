@@ -26,6 +26,17 @@ It needs Claude Code 2.1.332 or later. To remove it, take the lines out again. I
 With `thrianta hook --app --settings`, the desktop app asks you instead of the terminal, in
 the island or its window. The app is in `web/src-tauri`, and this is new and only for Claude Code.
 
+On a Mac, `npm run package` in `web` makes a disk image with the app, `thrianta` and
+`thrianta-textcheck` in it. Drag the app to Applications, and make `thrianta` a link to the one
+inside, so that a new version of the app replaces all three:
+
+    mkdir -p ~/.local/bin
+    ln -sf /Applications/Thrianta.app/Contents/MacOS/thrianta ~/.local/bin/thrianta
+
+Then set the hook up as above. The model of the text check is not in it: see
+[TEXTCHECK.md](TEXTCHECK.md). In **System**, the app can start when you log in. Before you delete
+the app, take the hook out of the settings, or Claude Code blocks what the hook would check.
+
 - **Allow** only takes the question of Thrianta away. Claude Code then decides as if Thrianta
   had said nothing, so it may ask you itself. So a program that pretends to be the app cannot
   give an agent more than your settings for Claude Code do. It could take questions away.

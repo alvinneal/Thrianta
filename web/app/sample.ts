@@ -51,6 +51,8 @@ export class Sample implements Backend {
     if (how !== "late") this.answers.push([id, how]);
   }
   answer(id: string, how: Answer) { this.done(id, how); }
+  private starts = false;
+  async login(on = this.starts) { return (this.starts = on); }
   open(s: Screen) { show(s); }
   resize(w: number, h: number) { this.size = [w, h]; }
 

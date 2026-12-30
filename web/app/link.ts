@@ -21,6 +21,8 @@ export type Backend = {
   answer(id: string, how: Answer): void;
   open(screen: Screen): void; // brings the main window to the front
   resize(width: number, height: number): void; // of the island
+  // Whether the app starts with the login, after a change if there is one. Null if it cannot.
+  login(on?: boolean): Promise<boolean | null>;
 };
 
 export const waitFor = 120_000; // a question that nobody answers is denied

@@ -7,7 +7,8 @@
     "build": "tsc --noEmit && vite build",
     "app": "vite -c vite.app.config.js",
     "app:build": "tsc --noEmit && vite build -c vite.app.config.js",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "package": "sh src-tauri/package.sh"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.3.2",

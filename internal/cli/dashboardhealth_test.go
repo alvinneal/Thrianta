@@ -41,8 +41,18 @@ func TestDashboardForTheApp(t *testing.T) {
 		t.Error(m)
 	}
 	os.MkdirAll(filepath.Join(home, ".claude"), 0o700)
+	bin := t.TempDir()
+	touch := func(f string) {
+		t.Helper()
+		os.MkdirAll(filepath.Dir(f), 0o700)
+		if err := os.WriteFile(f, nil, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	touch(filepath.Join(bin, "thrianta"))
+	command, _ := json.Marshal(filepath.Join(bin, "thrianta"))
 	settings := func(args string) {
-		s := `{"hooks":{"PreToolUse":[{"hooks":[{"command":"/x/other","args":[]},{"command":"/x/thrianta","args":[` + args + `]}]}]}}`
+		s := `{"hooks":{"PreToolUse":[{"hooks":[{"command":"/x/other","args":[]},{"command":` + string(command) + `,"args":[` + args + `]}]}]}}`
 		if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(s), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -53,6 +63,16 @@ func TestDashboardForTheApp(t *testing.T) {
 	}
 	settings(`"hook","--app"`)
 	if m := states(); m["Questions in this app"] != "good" {
+		t.Error(m)
+	}
+
+	for _, f := range []string{filepath.Join(bin, "thrianta-textcheck"), filepath.Join(data, "textcheck", "model.onnx"), filepath.Join(data, "textcheck", "tokenizer.json")} {
+		if m := states(); m["Text check"] != "fix" {
+			t.Error("before", f, m)
+		}
+		touch(f)
+	}
+	if m := states(); m["Text check"] != "good" {
 		t.Error(m)
 	}
 
