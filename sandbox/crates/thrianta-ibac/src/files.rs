@@ -4,7 +4,10 @@
 // Reading files is what this is for.
 #![allow(clippy::disallowed_methods)]
 
-use crate::eval::{Corpus, Project, Scenario};
+use crate::{
+    eval::{Corpus, Project, Scenario},
+    rules::{MAX_REPORT_BYTES, Reported},
+};
 use rustix::{
     fs::{self, CWD, FileType, Mode, OFlags},
     io::Errno,
@@ -38,6 +41,8 @@ pub enum FileError {
     TooLarge(usize),
     #[error("{0}")]
     Grant(#[from] GrantError),
+    #[error("{0}")]
+    Report(String),
 }
 
 impl From<Errno> for FileError {
@@ -118,6 +123,13 @@ pub fn grant(path: &Path, project: &Path) -> Result<Option<TaskGrant>, FileError
     let raw = trusted(path, project, MAX_GRANT_BYTES)?;
     Ok(raw.map(|raw| TaskGrant::parse(&raw)).transpose()?)
 }
+
+/// IBAC-24, for `--supply-chain`. The user named the file, so there has to be one.
+pub fn supply_chain(path: &Path, project: &Path) -> Result<Reported, FileError> {
+    let raw = trusted(path, project, MAX_REPORT_BYTES)?.ok_or(Errno::NOENT)?;
+    Reported::parse(&raw).map_err(FileError::Report)
+}
+
 /// A log, line by line. One that is too long is passed on cut, which nobody can parse.
 pub fn lines(path: &Path, max: usize, mut each: impl FnMut(&[u8])) -> Result<(), FileError> {
     let mut file = BufReader::new(regular(path)?);

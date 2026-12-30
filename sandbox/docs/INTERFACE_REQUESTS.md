@@ -180,5 +180,6 @@ use the same code.
 - `policy explain` and `policy replay` read a file with one record of `replay::Record` in each line. When the form of the
   audit log is decided, I adapt them.
 
-**For IR-8.** `cli::main` now also has `explain`, `replay` and `eval`. The engine runs in a thread of its own with 8 MiB of
+**For IR-8.** `files::supply_chain` reads the file for `--supply-chain` (IBAC-24), up to 64 KiB; it goes into
+`Task::new`. `cli::main` now also has `explain`, `replay` and `eval`. The engine runs in a thread of its own with 8 MiB of
 stack, because of what you found out about musl.

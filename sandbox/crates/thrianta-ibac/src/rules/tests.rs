@@ -171,6 +171,35 @@ fn ibac51_a_rule_about_a_path() {
     }
 }
 
+/// Also a condition that no shipped rule uses.
+#[test]
+fn ibac51_a_rule_about_the_last_minute() {
+    let more = "on = ['egress']\nafter = 'secret'\nwithin = 60";
+    let rules = Rules::load(&[&format!("{RULE}{more}")]).unwrap();
+    for (wait, expected) in [("wait 1", 1), ("wait 59", 1), ("wait 62", 0)] {
+        let vector = Vector {
+            task: TaskClass::Fix,
+            forbid: Default::default(),
+            before: format!("read /workspace/.env\n{wait}"),
+            request: Some("egress a.example:443".into()),
+        };
+        assert_eq!(run(&rules, &vector).len(), expected, "{wait}");
+    }
+}
+
+/// INV-3: what the agent only says cannot stop the sandbox either.
+#[test]
+fn inv3_a_claim_raises_no_alarm() {
+    let rules = Rules::shipped().unwrap();
+    let mut session = Session::default();
+    let refused = trace::event("refused a.example:443 x30", &mut 0).unwrap();
+    refused.iter().for_each(|e| session.observe(e));
+    let mut last = refused.last().unwrap().clone();
+    assert_eq!(rules.alarms(&last, &session).len(), 1);
+    last.source = Source::AgentReported;
+    assert_eq!(rules.alarms(&last, &session), []);
+}
+
 /// SEC-14, SEC-19: names of files, programs and packages are the agent's.
 #[test]
 fn sec14_what_is_shown_is_escaped_and_short() {

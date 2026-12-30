@@ -12,7 +12,7 @@ mod common;
 
 use common::Project;
 use std::{ffi::OsString, fs, path::Path, process::ExitCode};
-use thrianta_ibac::files;
+use thrianta_ibac::{files, rules::MAX_REPORT_BYTES};
 
 const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/corpus");
 
@@ -199,6 +199,30 @@ fn wrong_arguments_and_files() {
         &["eval", &none],
     ] {
         assert_eq!(policy(args).0, 1, "{args:?}");
+    }
+}
+
+#[test]
+fn ibac24_a_report_about_packages() {
+    let (home, project) = (Project::new(), Project::new());
+    let good = r#"{"v":1,"packages":{"left-pad":{"1.0.0":"EXAMPLE-1"}}}"#;
+    let read = |dir: &Project| files::supply_chain(&dir.path().join("r.json"), project.path());
+    assert!(read(&home).is_err(), "there is none");
+    home.file("r.json", good);
+    assert!(read(&home).is_ok());
+    // The agent could have written this one.
+    project.file("r.json", good);
+    assert!(read(&project).is_err());
+    let large = format!("{good}{}", " ".repeat(MAX_REPORT_BYTES));
+    for bad in [
+        "",
+        "{}",
+        &good.replace("1,", "2,"),
+        &good.replace("\"v", "\"x\":1,\"v"),
+        &large,
+    ] {
+        home.file("r.json", bad);
+        assert!(read(&home).is_err(), "{}", bad.len());
     }
 }
 

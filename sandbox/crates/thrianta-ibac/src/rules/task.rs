@@ -53,7 +53,9 @@ impl Task {
     }
 }
 
-pub const MAX_REPORT_BYTES: usize = 1024 * 1024;
+/// Only packages with something to say about them are in it. It is part of the record
+/// of a [`Context`](crate::run::Context), which has to fit in a line of the log.
+pub const MAX_REPORT_BYTES: usize = 64 * 1024;
 
 fn version<'de, D: Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
     match u16::deserialize(d)? {
