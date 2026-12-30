@@ -11,78 +11,12 @@
 #ifndef THRIANTA_RULES_H
 #define THRIANTA_RULES_H
 
-/* No name in a rule is longer, so a longer one is in no rule. */
-#define RULE_NAME_ROOM 128
+#include "state.h"
+
 #define MAX_RULE_DEPTH 32
 #define MAX_DEPTH 64
 
-/* That name only, or with everything in it. */
-#define M_READ (1u << 0)
-#define M_READ_ALL (1u << 1)
-#define M_WRITE (1u << 2)
-#define M_WRITE_ALL (1u << 3)
-/* Always with everything in it. */
-#define M_ASK (1u << 4)
-#define M_READ_ONLY (1u << 5)
-#define M_DENY (1u << 6)
-/* Something below has an `ask` rule, or one that refuses. */
-#define M_ABOVE_ASK (1u << 7)
-#define M_ABOVE_REFUSAL (1u << 8)
-/* On the top only: everything may be read. */
-#define M_OPEN (1u << 9)
-#define M_INHERITED (M_READ_ALL | M_WRITE_ALL | M_ASK | M_READ_ONLY | M_DENY)
-
-/* Which programs may be started. In the same map, so that they change together with
- * the rules for files: in the directory PROGRAMS, which the tree does not have, a
- * program's name is its device and inode number. The marks under the empty name: */
-#define PROGRAMS (~0u)
-#define M_ANY_PROGRAM (1u << 0)		/* all of them */
-#define M_WRITABLE_PROGRAMS (1u << 1)	/* also where the agent can write */
-#define WHY_PROJECT_PROGRAM 255		/* never leaves the kernel */
-/* The marks of a program: */
-#define M_JIT (1u << 0)			/* may make code in memory */
-
-/* `in` is the number of the directory, 0 for the top. The marks of the top itself
- * are under the empty name. */
-struct rule_key {
-	__u32 in;
-	char name[RULE_NAME_ROOM];
-};
-
-struct rule {
-	__u32 number;
-	__u32 marks;
-};
-
-/* The rules of one sandbox. Never changed: new rules are a new map (BPF-03). Only
- * sizes, no types: Linux 6.1 takes no map without types in the place of one with. */
-struct rules {
-	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, 1);
-	__uint(key_size, sizeof(struct rule_key));
-	__uint(value_size, sizeof(struct rule));
-};
-
-/* Key: cgroup id of the sandbox. Only the daemon writes here, and one update puts
- * all new rules in force at once. Without an entry, the sandbox is still being set
- * up, and no program can be started in it. */
-struct {
-	__uint(type, BPF_MAP_TYPE_HASH_OF_MAPS);
-	__uint(max_entries, MAX_SANDBOXES);
-	__type(key, __u64);
-	__array(values, struct rules);
-} thr_rules SEC(".maps");
-
-/* The device number of each sandbox's project. Written once, before the rules. */
-struct {
-	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, MAX_SANDBOXES);
-	__type(key, __u64);
-	__type(value, __u32);
-} thr_projects SEC(".maps");
-
-_Static_assert(sizeof(struct rule_key) == 132, "rule_key");
-_Static_assert(sizeof(struct rule) == 8, "rule");
+#define WHY_PROJECT_PROGRAM 255	/* never leaves the kernel */
 
 enum action { READ, WRITE, CREATE, DELETE, RENAME, CHMOD };
 /* What else there is to know about it. */
@@ -186,6 +120,8 @@ static __always_inline __u32 judge(__u32 marks, __u32 action, __u32 more)
 		return DECIDED(V_DENY, WHY_NOTHING);
 	if (above && action == RENAME)
 		return DECIDED(V_ASK, WHY_ABOVE_ASK);
+	if (marks & M_ADDED_ASK)
+		return DECIDED(V_ASK, WHY_ADDED_ASK);
 	return DECIDED(V_ALLOW, WHY_WRITE);
 }
 

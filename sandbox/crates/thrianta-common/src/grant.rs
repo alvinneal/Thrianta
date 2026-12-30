@@ -63,6 +63,20 @@ pub struct TaskGrant {
     pub commit: Commit,
     #[serde(default)]
     pub options: Options,
+    #[serde(skip)]
+    pub added: Added,
+}
+
+/// POL-08: rules that were added while the sandbox runs. They are no part of a grant
+/// file. There is no kind that allows something (POL-09).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Added {
+    /// What the grant allows to change here is asked about. Nothing else becomes
+    /// possible by this, unlike with `fs.ask`.
+    pub ask: Vec<SandboxPath>,
+    /// As in `fs.deny`.
+    pub deny: Vec<SandboxPath>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -507,14 +521,47 @@ fn check_hostname(h: &str) -> Result<(), &'static str> {
 impl TaskGrant {
     /// Parses and validates a grant file. Any doubt is an error (SEC: fail closed).
     pub fn parse(raw: &[u8]) -> Result<Self, GrantError> {
+        Self::parse_with(raw, Added::default())
+    }
+
+    /// The grant of a sandbox that runs already.
+    pub fn parse_with(raw: &[u8], added: Added) -> Result<Self, GrantError> {
         if raw.len() > MAX_GRANT_BYTES {
             return Err(GrantError::TooLarge);
         }
         let text = std::str::from_utf8(raw).map_err(|_| GrantError::NotUtf8)?;
-        let grant: Self =
+        let mut grant: Self =
             toml::from_str(text).map_err(|e| GrantError::Syntax(e.message().to_owned()))?;
+        grant.added = added;
         grant.validate()?;
         Ok(grant)
+    }
+
+    /// POL-08. `None` if this is refused already.
+    pub fn add_deny(&self, path: SandboxPath) -> Result<Option<Self>, GrantError> {
+        let known = self.fs.deny.iter().chain(&self.added.deny);
+        self.add(known, path, |added| &mut added.deny)
+    }
+
+    /// POL-08. `None` if this is asked about already.
+    pub fn add_ask(&self, path: SandboxPath) -> Result<Option<Self>, GrantError> {
+        let known = self.fs.ask.iter().chain(&self.added.ask);
+        self.add(known, path, |added| &mut added.ask)
+    }
+
+    fn add<'a>(
+        &self,
+        mut known: impl Iterator<Item = &'a SandboxPath>,
+        path: SandboxPath,
+        list: impl FnOnce(&mut Added) -> &mut Vec<SandboxPath>,
+    ) -> Result<Option<Self>, GrantError> {
+        if known.any(|rule| rule.guards(&path.0)) {
+            return Ok(None);
+        }
+        let mut new = self.clone();
+        list(&mut new.added).push(path);
+        new.validate()?;
+        Ok(Some(new))
     }
 
     fn validate(&self) -> Result<(), GrantError> {
@@ -529,7 +576,11 @@ impl TaskGrant {
         if agent.is_empty() || agent.len() > 64 || !agent.bytes().all(agent_ok) {
             return bad("task.agent", "use 1 to 64 of a-z, 0-9 and -");
         }
-        for (field, list) in self.fs.rules() {
+        let added = [
+            ("added asks", &self.added.ask),
+            ("added refusals", &self.added.deny),
+        ];
+        for (field, list) in self.fs.rules().into_iter().chain(added) {
             if list.len() > MAX_PREFIXES {
                 return bad(field, "more than 32 entries");
             }

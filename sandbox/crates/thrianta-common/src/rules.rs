@@ -1,5 +1,5 @@
 //! The rules of a grant for files and programs, in the form that the kernel
-//! holds (`thrianta-bpf/bpf/rules.h`; change both together).
+//! holds (`thrianta-bpf/bpf/state.h`; change both together).
 //!
 //! For files, a tree of names, from the top of the project's file system down. The kernel
 //! goes from the top towards a file, name by name, for as long as the tree has
@@ -25,8 +25,10 @@ pub mod mark {
     pub const ABOVE_REFUSAL: u32 = 1 << 8;
     /// On the top only: everything may be read, so the kernel need not look.
     pub const OPEN: u32 = 1 << 9;
+    /// POL-08: turns "allowed" into "ask", and changes no other answer.
+    pub const ADDED_ASK: u32 = 1 << 10;
     /// Marks that a file gets from the directories it is in.
-    pub const INHERITED: u32 = READ_ALL | WRITE_ALL | ASK | READ_ONLY | DENY;
+    pub const INHERITED: u32 = READ_ALL | WRITE_ALL | ASK | READ_ONLY | DENY | ADDED_ASK;
 }
 
 /// Room for a name in a key, with at least one zero after it.

@@ -28,11 +28,13 @@ pub enum PolicyError {
     #[error("the grant cannot be compiled: {0}")]
     Grant(String),
     /// POL-05
-    #[error("kernel and Cedar disagree about {request}: {kernel:?} and {cedar:?}")]
+    #[error("kernel and Cedar disagree about {request}: {kernel:?} and {cedar:?} ({rule})")]
     Disagree {
         request: String,
         kernel: Verdict,
         cedar: Verdict,
+        /// The rule that Cedar decided by.
+        rule: String,
     },
 }
 

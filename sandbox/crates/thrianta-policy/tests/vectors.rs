@@ -10,7 +10,7 @@
 
 use serde::Deserialize;
 use std::time::Instant;
-use thrianta_common::grant::{HostRule, TaskGrant};
+use thrianta_common::grant::{HostRule, SandboxPath, TaskGrant};
 use thrianta_policy::{ChangeKind, Engine, FileAction, Request, Verdict};
 
 #[derive(Deserialize)]
@@ -225,6 +225,89 @@ fn pol05_both_forms_agree_on_random_grants() {
         }
     }
     assert!(seen.iter().all(|n| *n > 500), "{seen:?}");
+}
+
+/// POL-08, POL-09: whatever is added, no answer becomes less strict, and both forms still
+/// agree. Also after several additions.
+#[test]
+fn pol09_what_is_added_never_allows_more() {
+    let mut state: u64 = 0x7e57;
+    let mut random = |n: usize| {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        (state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) as usize % n
+    };
+    const NAMES: [&str; 3] = ["a", "b", ".git"];
+    let path = |random: &mut dyn FnMut(usize) -> usize| {
+        let names = (0..random(4)).map(|_| format!("/{}", NAMES[random(3)]));
+        format!("/workspace{}", names.collect::<String>())
+    };
+    let engine = Engine::new().unwrap();
+    let (mut stricter, mut asks) = (0, 0);
+    for _ in 0..60 {
+        let list = |random: &mut dyn FnMut(usize) -> usize| {
+            let entries =
+                (0..random(3)).map(|_| format!("'{}{}'", path(random), ["", "/"][random(2)]));
+            entries.collect::<Vec<_>>().join(", ")
+        };
+        let [read, write, more, ask, read_only, deny] = [(); 6].map(|()| list(&mut random));
+        let text = format!(
+            "{TASK}[fs]\nread = [{read}]\nwrite = [{write}, {more}]\nask = [{ask}]\nread_only = [{read_only}]\ndeny = [{deny}]\n"
+        )
+        .replace("[, ", "[");
+        let mut grant = TaskGrant::parse(text.as_bytes()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let mut before = engine.compile(&grant).unwrap();
+        for _ in 0..3 {
+            let rule = format!("{}{}", path(&mut random), ["", "/"][random(2)]);
+            let rule = SandboxPath::try_from(rule).unwrap();
+            let deny = random(3) == 0;
+            let new = if deny {
+                grant.add_deny(rule)
+            } else {
+                grant.add_ask(rule)
+            };
+            let Some(new) = new.unwrap() else { continue };
+            let after = engine.compile(&new).unwrap();
+            for _ in 0..200 {
+                use FileAction::*;
+                let path = path(&mut random);
+                let path = path.as_bytes();
+                let request = match random(8) {
+                    0 => Request::Commit {
+                        path,
+                        kind: ChangeKind::File,
+                        size: 1,
+                        mode: 0o644,
+                    },
+                    1 => Request::Exec { path },
+                    2 => Request::Socket { path },
+                    _ => Request::File {
+                        action: [Read, Write, Create, Delete, Rename, Chmod][random(6)],
+                        path,
+                        directory: random(2) == 0,
+                        setid: random(8) == 0,
+                    },
+                };
+                let [old, new_answer] =
+                    [&before, &after].map(|p| engine.decide(p, &request).verdict);
+                assert!(
+                    new_answer >= old,
+                    "{request}: {old:?}, then {new_answer:?}\n{text}{:?}",
+                    new.added
+                );
+                let kernel = after.kernel.decide(&request);
+                assert!(
+                    kernel.is_none_or(|k| k == new_answer),
+                    "{request}: {kernel:?}, {new_answer:?}"
+                );
+                stricter += u32::from(new_answer > old);
+                asks += u32::from(new_answer == Verdict::Ask && old == Verdict::Allow);
+            }
+            (grant, before) = (new, after);
+        }
+    }
+    assert!(stricter > 500 && asks > 200, "{stricter} {asks}");
 }
 
 /// SEC-19: the largest grant there can be, with the longest names. The daemon

@@ -9,6 +9,17 @@ permit (
 )
 when { resource in principal.task.ask };
 
+// POL-08: added while the sandbox runs. Only for what the grant allows, so a refusal
+// stays one.
+@id("fs.ask (added)")
+permit (
+  principal,
+  action in [Action::"file_write", Action::"file_create", Action::"file_delete", Action::"file_rename",
+             Action::"file_chmod", Action::"commit_change"],
+  resource
+)
+when { resource in principal.task.added_ask && resource in principal.task.write };
+
 // BPF-07: moving a directory with something in it that is asked about.
 @id("above fs.ask")
 permit (principal, action == Action::"file_rename", resource)

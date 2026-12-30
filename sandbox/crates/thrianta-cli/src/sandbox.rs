@@ -1,13 +1,13 @@
-//! `run`, `ls`, `events`, `kill`, `resume`, `diff` and `discard`.
+//! `run`, `ls`, `events`, `kill`, `tighten`, `resume`, `diff` and `discard`.
 
 use crate::print;
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, process::ExitCode};
 use thrianta_common::{
     escape::{ascii_json, escape, escape_str},
-    grant::MAX_UPPER_MB,
-    ipc::{Request, Response},
+    grant::{MAX_UPPER_MB, SandboxPath},
+    ipc::{Request, Response, Tighten},
 };
-use thrianta_run::{Client, Snapshot, Task, What, read_grant, run_observed};
+use thrianta_run::{Client, Snapshot, Task, Tightener, What, read_grant, run_observed};
 
 const DEFAULT_GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"unnamed\"\n";
 
@@ -121,6 +121,25 @@ pub fn kill(id: &str) -> Result<ExitCode, String> {
         Response::Done {} => Ok(ExitCode::SUCCESS),
         _ => Err("unexpected answer from the daemon".into()),
     }
+}
+
+/// POL-08
+pub fn tighten(
+    id: &str,
+    path: &str,
+    change: fn(SandboxPath) -> Tighten,
+) -> Result<ExitCode, String> {
+    let sandbox_id = id.parse().map_err(|_| "that is not a sandbox id")?;
+    let path = SandboxPath::try_from(path.to_owned())?;
+    if path.below_project().is_none() {
+        return Err("name a place in /workspace, as the agent sees it".into());
+    }
+    let mut to = Tightener::connect().map_err(|e| e.to_string())?;
+    let n = to
+        .tighten(sandbox_id, change(path))
+        .map_err(|e| e.to_string())?;
+    print(&format!("version {n} of its rules is in force\n"));
+    Ok(ExitCode::SUCCESS)
 }
 
 /// DMN-18

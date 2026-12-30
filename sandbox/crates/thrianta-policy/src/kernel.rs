@@ -5,7 +5,7 @@ use crate::{
     read_only_binds,
 };
 use thrianta_common::{
-    grant::{ExecMode, Fs, SandboxPath, TaskGrant},
+    grant::{Added, ExecMode, Fs, SandboxPath, TaskGrant},
     rules::{FileRules, mark},
 };
 
@@ -29,7 +29,7 @@ pub struct Programs {
     read_only_binds: Vec<String>,
 }
 
-fn files(fs: &Fs) -> Option<FileRules> {
+fn files(fs: &Fs, added: &Added) -> Option<FileRules> {
     let mut files = FileRules::default();
     let lists = [
         (&fs.read, mark::READ, mark::READ_ALL, 0),
@@ -42,6 +42,13 @@ fn files(fs: &Fs) -> Option<FileRules> {
             mark::ABOVE_REFUSAL,
         ),
         (&fs.deny, mark::DENY, mark::DENY, mark::ABOVE_REFUSAL),
+        (&added.deny, mark::DENY, mark::DENY, mark::ABOVE_REFUSAL),
+        (
+            &added.ask,
+            mark::ADDED_ASK,
+            mark::ADDED_ASK,
+            mark::ABOVE_ASK,
+        ),
     ];
     for (rules, one, all, above) in lists {
         for rule in rules {
@@ -62,7 +69,7 @@ impl KernelRules {
     pub(crate) fn of(grant: &TaskGrant) -> Result<Self, PolicyError> {
         let exec = &grant.exec;
         // Refused when the grant was parsed, so this never happens.
-        let files = files(&grant.fs)
+        let files = files(&grant.fs, &grant.added)
             .ok_or_else(|| PolicyError::Grant("a file rule outside of the project".into()))?;
         Ok(Self {
             files,
@@ -177,7 +184,7 @@ fn judge(marks: u32, action: FileAction, directory: bool) -> Verdict {
     if !has(mark::WRITE_ALL) && !only_itself {
         return Verdict::Deny;
     }
-    if above && action == Rename {
+    if (above && action == Rename) || has(mark::ADDED_ASK) {
         return Verdict::Ask;
     }
     Verdict::Allow

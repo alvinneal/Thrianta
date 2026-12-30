@@ -227,6 +227,10 @@ pub enum Response {
         asks: Vec<AskId>,
     },
     Done {},
+    /// The rules are in force. The number goes up with every change (POL-10).
+    Tightened {
+        generation: u32,
+    },
     /// To `ReportUsage` and `ResumeSandbox`: how it is now.
     Disk {
         upper_mb: u32,

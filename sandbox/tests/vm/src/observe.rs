@@ -82,7 +82,7 @@ pub fn detail(t: &Target) -> String {
 pub fn bpf05_to_15_every_operation_is_reported() {
     fs::create_dir_all(format!("{SLICE}/sbx-t/tc-1")).unwrap();
     let slice = File::open(SLICE).unwrap();
-    let (o, start) = Observer::start(&slice, false).unwrap();
+    let (o, start) = load(&slice, false).unwrap();
     assert_eq!(start, Start::Loaded);
     let sbx = format!("{SLICE}/sbx-t");
     let id = fs::metadata(&sbx).unwrap().ino();
@@ -249,12 +249,14 @@ pub fn bpf05_to_15_every_operation_is_reported() {
             .iter()
             .any(|e| e.cgroup == inner && e.class == C::ProcExec)
     );
-    assert!(o.counters(id).unwrap().unwrap().lsm_ran);
+    // DOC-02: a proof that these programs run, and not those of another build.
+    let nothing = o.ran_during(|| ()).unwrap().1;
+    assert!(!nothing && o.ran_during(|| record(&o, &sbx, &["true"])).unwrap().1);
 
     // DMN-03: a new daemon finds the same programs and the same counters.
     let counters = o.counters(id).unwrap();
     drop(o);
-    let (o, start) = Observer::start(&slice, true).unwrap();
+    let (o, start) = load(&slice, true).unwrap();
     assert_eq!(
         (start, o.counters(id).unwrap()),
         (Start::Reattached, counters)
@@ -268,9 +270,9 @@ pub fn bpf05_to_15_every_operation_is_reported() {
         .unwrap()
         .path();
     fs::remove_file(pins.join("links/thr_file_open")).unwrap();
-    assert!(Observer::start(&slice, true).is_err());
+    assert!(load(&slice, true).is_err());
     drop(o);
-    assert_eq!(Observer::start(&slice, false).unwrap().1, Start::Loaded);
+    assert_eq!(load(&slice, false).unwrap().1, Start::Loaded);
 
     run("umount", &[&format!("{w}/merged")]);
     assert!(
@@ -282,6 +284,10 @@ pub fn bpf05_to_15_every_operation_is_reported() {
     for d in [format!("{sbx}/tc-1"), sbx, SLICE.into()] {
         fs::remove_dir(d).unwrap();
     }
+}
+
+fn load(slice: &File, live: bool) -> Result<(Observer, Start), thrianta_bpf::BpfError> {
+    Observer::start(slice, live, |_| Ok(()))
 }
 
 /// E44: BPF-09 to BPF-12 and BPF-14 without the other walls. This is root of the
@@ -298,7 +304,7 @@ fn rules_alone() {
     use thrianta_common::{event::Decision, rules::ProgramRules};
     fs::create_dir_all(format!("{SLICE}/sbx-r")).unwrap();
     let slice = File::open(SLICE).unwrap();
-    let (o, _) = Observer::start(&slice, false).unwrap();
+    let (o, _) = load(&slice, false).unwrap();
     let sbx = format!("{SLICE}/sbx-r");
     let id = fs::metadata(&sbx).unwrap().ino();
     o.add(id, true).unwrap();

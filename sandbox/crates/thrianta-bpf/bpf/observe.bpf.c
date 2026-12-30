@@ -12,7 +12,6 @@
 #include <bpf/bpf_core_read.h>
 #include <bpf/bpf_endian.h>
 
-#define MAX_SANDBOXES 256
 #include "rules.h"
 
 char LICENSE[] SEC("license") = "Dual BSD/GPL";
@@ -40,69 +39,7 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 #define EPERM 1
 #define PROC_SUPER_MAGIC 0x9fa0
 #define PTRACE_MODE_ATTACH 2
-#define BPF_F_NO_PREALLOC 1
 #define STORAGE_CREATE 1	/* BPF_LOCAL_STORAGE_GET_F_CREATE */
-
-/* sandbox.flags. Not set for `run --no-isolate`, where nothing is blocked. */
-#define ISOLATED 1
-
-struct sandbox {
-	__u64 emitted;
-	__u64 dropped;
-	__u64 window;
-	__u64 in_window;
-	__u64 lsm_ran;	/* set by file_open: proof that LSM programs run */
-	__u64 flags;	/* set by the daemon, never changed */
-};
-
-/* Key: cgroup id of the sandbox. Written only by the daemon. */
-struct {
-	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, MAX_SANDBOXES);
-	__type(key, __u64);
-	__type(value, struct sandbox);
-} thr_sandboxes SEC(".maps");
-
-struct {
-	__uint(type, BPF_MAP_TYPE_RINGBUF);
-	__uint(max_entries, 16 * 1024 * 1024);
-} thr_events SEC(".maps");
-
-struct seen {
-	__u64 sandbox;
-	__u64 a;
-	__u64 b;
-	__u64 c;
-	__u32 op;
-	__u32 d;
-};
-
-/* SEC-18: LRU, so a flood evicts old entries (more events, never fewer). */
-struct {
-	__uint(type, BPF_MAP_TYPE_LRU_HASH);
-	__uint(max_entries, 65536);
-	__type(key, struct seen);
-	__type(value, __u8);
-} thr_seen SEC(".maps");
-
-/*
- * BPF-24: what a task runs, as decided when it started that: from the file that was
- * executed, and not from what the process says about itself later. The kernel keeps
- * this with the task, and nothing but the two programs below writes to it. Only where
- * the grant is strict. A task without it may do less, never more.
- */
-struct running {
-	__u64 sandbox;
-	__u64 ino;	/* of the program */
-	__u64 jit;	/* it is in `exec.jit` */
-};
-
-struct {
-	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
-	__uint(map_flags, BPF_F_NO_PREALLOC);
-	__type(key, int);
-	__type(value, struct running);
-} thr_running SEC(".maps");
 
 /* BPF-01: NULL for every process outside a sandbox. */
 static __always_inline struct sandbox *current_sandbox(__u64 *id)
@@ -111,6 +48,15 @@ static __always_inline struct sandbox *current_sandbox(__u64 *id)
 	if (!*id)
 		return 0;
 	return bpf_map_lookup_elem(&thr_sandboxes, id);
+}
+
+/* DOC-02 */
+static __always_inline void called(void)
+{
+	__u32 first = 0, *ran = bpf_map_lookup_elem(&thr_ran, &first);
+
+	if (ran && !*ran)
+		*ran = 1;
 }
 
 static __always_inline int over_rate(struct sandbox *s)
@@ -519,8 +465,7 @@ SEC("lsm/file_open") int thr_file_open(__u64 *ctx)
 
 	if (!s)
 		return 0;
-	if (!s->lsm_ran)
-		s->lsm_ran = 1;
+	called();
 	inode = BPF_CORE_READ(f, f_inode);
 	/* O_RDONLY | O_TRUNC changes the file too. */
 	write = BPF_CORE_READ(f, f_mode) & FMODE_WRITE || BPF_CORE_READ(f, f_flags) & O_TRUNC;

@@ -7,7 +7,10 @@ Wants=thrianta-proxy.socket
 After=thrianta-proxy.socket
 
 [Service]
-Type=exec
+# Ready when it has taken over the running sandboxes, for each of which it compiles and
+# checks the grant again. `systemctl restart` waits for that, and fails if it fails.
+Type=notify
+TimeoutStartSec=5min
 # Creating this takes CAP_DAC_OVERRIDE, which the daemon does not get. "+" runs
 # the command outside the restrictions below.
 ExecStartPre=+/usr/bin/mkdir -p /sys/fs/cgroup/thrianta.slice

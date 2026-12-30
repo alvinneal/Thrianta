@@ -14,6 +14,7 @@ entity Task in [Agent] {
   ask: Set<Place>,
   read_only: Set<Place>,
   deny: Set<Place>,
+  added_ask: Set<Place>,
   hosts: Set<HostName>,
   private_hosts: Set<HostName>,
   any_program: Bool,

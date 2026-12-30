@@ -12,6 +12,7 @@ mod lockdown;
 mod network;
 mod observe;
 mod programs;
+mod upgrade;
 
 use libbpf_rs::MapCore as _;
 use serde_json::Value;
@@ -79,6 +80,7 @@ fn main() -> ExitCode {
             .chain(network::TESTS)
             .chain(disk::TESTS)
             .chain(limits::TESTS)
+            .chain(upgrade::TESTS)
             .copied()
             .collect()
     } else {

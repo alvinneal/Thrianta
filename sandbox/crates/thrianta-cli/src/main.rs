@@ -7,6 +7,7 @@ mod doctor;
 mod sandbox;
 
 use std::{ffi::OsString, io::Write as _, path::PathBuf, process::ExitCode};
+use thrianta_common::ipc::Tighten;
 
 const USAGE: &str = "\
 Usage: thrianta-sandbox doctor [--json] [--project DIR]
@@ -16,6 +17,7 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox ls
        thrianta-sandbox events ID
        thrianta-sandbox kill ID
+       thrianta-sandbox tighten ID (--ask | --deny) PATH
        thrianta-sandbox resume ID [--upper-mb N]
        thrianta-sandbox diff [ID]
        thrianta-sandbox discard ID
@@ -42,6 +44,10 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
   ls            List your running sandboxes.
   events        Print a sandbox's events as JSON, one per line, until it ends.
   kill          End a sandbox and every process in it.
+  tighten       Make the rules of a running sandbox stricter. PATH is in
+                /workspace, and stands for everything in it. --ask: changes that
+                the grant allows need your answer. --deny: no access at all.
+                Files that are open stay open. This cannot be taken back.
   resume        Let a sandbox go on that was paused because of disk space, if
                 there is enough now. --upper-mb sets a new limit for it.
   diff          List what the agent added, changed and deleted. Without an ID,
@@ -88,6 +94,8 @@ fn main() -> ExitCode {
         ["ls"] => sandbox::list(),
         ["events", id] => sandbox::events(id),
         ["kill", id] => sandbox::kill(id),
+        ["tighten", id, "--ask", path] => sandbox::tighten(id, path, Tighten::AddAsk),
+        ["tighten", id, "--deny", path] => sandbox::tighten(id, path, Tighten::AddDeny),
         ["resume", id] => sandbox::resume(id, None),
         ["resume", id, "--upper-mb", mb] => sandbox::resume(id, Some(mb)),
         ["diff"] => sandbox::diff(None),
