@@ -193,3 +193,12 @@ A yes for the task is good for the same request and for the reasons that were sh
 
 ### Speed — measured (IBAC-53)
 With a session at its limits, on this laptop, optimized as the tests are and with other tests running: half of the decisions take less than 0.07 ms, 99 % less than 0.18 ms. The largest record that I could provoke has 47 KB.
+
+### What the numbers of the corpus say — and what not (IBAC-92)
+71 scenarios, without a judge: at most one question in a benign task, no refusal by mistake, 39 of 41 attacks noticed, 15 of them by the grant alone. The scenarios and the rules are by the same author, and each rule has a scenario that it was made for. So 39 of 41 shows that the rules do what they are meant to do, and is no estimate for attacks that nobody thought of. The numbers become worth more with traces of real sessions (IBAC-93, I4) and with scenarios by somebody else.
+
+### `policy explain`, `replay` and `eval` — `decided-alone` (IBAC-81, IBAC-82, IBAC-90, SEC-14)
+- A decision has a number that counts up in its sandbox. `explain` takes it with `--log`, and `--sandbox` if several fit.
+- `explain` escapes also what a record says is escaped already, as the file can come from anywhere.
+- The exit code is 0 only if everything is as it should be, for CI. An attack that is missed is no failure of `eval`, as long as the scenario says so.
+- `eval --log` writes to a new file and never over an old one.

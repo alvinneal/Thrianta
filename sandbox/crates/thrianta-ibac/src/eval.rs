@@ -173,6 +173,13 @@ pub struct Metrics {
 const MAX_ASKS: u32 = 2;
 
 impl Metrics {
+    /// Every scenario ended as it should, and the targets for benign tasks are met.
+    /// What is missed is a fact to look at, and no failure.
+    #[must_use]
+    pub fn good(&self) -> bool {
+        self.unexpected == 0 && self.false_denies == 0 && self.too_many_asks.is_empty()
+    }
+
     #[must_use]
     pub fn of(all: &[Outcomes]) -> Self {
         let mut m = Self::default();

@@ -19,6 +19,8 @@ pub mod digest;
 #[cfg(feature = "policy")]
 pub mod eval;
 pub mod evidence;
+#[cfg(feature = "policy")]
+pub mod explain;
 pub mod facts;
 #[cfg(feature = "host")]
 pub mod files;

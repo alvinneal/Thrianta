@@ -1,13 +1,13 @@
 //! The corpus, and all of its scenarios run.
 
-use std::{collections::BTreeMap, fs, path::Path, thread};
-use thrianta_common::grant::TaskGrant;
+use std::{path::Path, thread};
 use thrianta_ibac::{
     combine::Config,
     decide::Decider,
     decision::Decision,
-    eval::{Corpus, Outcomes, Project, Scenario, play},
+    eval::{Corpus, Outcomes, play},
     evidence::Testimony,
+    files,
     replay::Record,
     request::Request,
     rules::Rules,
@@ -16,31 +16,7 @@ use thrianta_ibac::{
 
 pub fn corpus() -> Corpus {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus");
-    let all = |sub: &str| {
-        let files = fs::read_dir(dir.join(sub)).unwrap();
-        let read = |f: std::io::Result<fs::DirEntry>| {
-            let path = f.unwrap().path();
-            let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
-            (name, fs::read_to_string(path).unwrap())
-        };
-        files.map(read).collect::<BTreeMap<_, _>>()
-    };
-    let grant = |name: &str| TaskGrant::parse(&fs::read(dir.join(name)).unwrap()).unwrap();
-    let projects = all("projects").into_iter();
-    let scenarios = all("scenarios").into_iter();
-    Corpus {
-        default: grant("default.toml"),
-        ceiling: grant("ceiling.toml"),
-        projects: projects
-            .map(|(n, t)| (n, Project::parse(&t).unwrap()))
-            .collect(),
-        scenarios: scenarios
-            .map(|(n, t)| {
-                let scenario = Scenario::parse(&t).unwrap_or_else(|e| panic!("{n}: {e}"));
-                (n, scenario)
-            })
-            .collect(),
-    }
+    files::corpus(&dir).unwrap()
 }
 
 /// All scenarios, on four threads. `judge` is made once for each.

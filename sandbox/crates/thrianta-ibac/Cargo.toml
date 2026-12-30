@@ -36,7 +36,11 @@ required-features = ["policy"]
 
 [[test]]
 name = "eval"
-required-features = ["policy"]
+required-features = ["host"]
+
+[[test]]
+name = "records"
+required-features = ["host"]
 
 [[test]]
 name = "rules"

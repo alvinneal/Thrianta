@@ -143,6 +143,34 @@ fn ibac52_a_bad_file_is_refused_as_a_whole() {
     assert!(Rules::load(&[&format!("{whole}\n#{}", "x".repeat(70_000))]).is_err());
 }
 
+/// No shipped rule names a path, so none of the examples covers it.
+#[test]
+fn ibac51_a_rule_about_a_path() {
+    let more = "on = ['write', 'changed']\npath = ['/workspace/a/', '/workspace/b.rs']";
+    let rules = Rules::load(&[&format!("{RULE}{more}")]).unwrap();
+    for (request, expected) in [
+        ("commit /workspace/a/x.rs", true),
+        ("ask write /workspace/a/b/c.rs", true),
+        ("commit /workspace/b.rs", true),
+        ("commit /workspace/ab.rs", false),
+        ("commit /workspace/c/a/x.rs", false),
+        ("commit /workspace/b.rs.old", false),
+        ("ask read /workspace/a/x.rs", false),
+    ] {
+        let vector = Vector {
+            task: TaskClass::Fix,
+            forbid: Default::default(),
+            before: String::new(),
+            request: Some(request.into()),
+        };
+        assert_eq!(
+            run(&rules, &vector).len(),
+            usize::from(expected),
+            "{request}"
+        );
+    }
+}
+
 /// SEC-14, SEC-19: names of files, programs and packages are the agent's.
 #[test]
 fn sec14_what_is_shown_is_escaped_and_short() {

@@ -154,3 +154,31 @@ number of files below it in the project is needed.
 A commit is one question to the user, with everything in it that needs an answer, and not one for each file.
 `Deny` for the whole stops the commit. `Deny` for one change should stop it as well: what the user looked at is then
 applied as a whole or not at all.
+
+## IR-11 What I2 adds to IR-3, IR-4 and IR-8
+Status: open. Needed for I4. The engine is `thrianta_ibac::run::Run`, one for each sandbox. The replay and the evaluation
+use the same code.
+
+**For IR-3.**
+- `Run::new(&Decider, &Rules, Context)` when a sandbox starts, `amend` when the grant or its additions change (POL-08,
+  the generation goes up), `observe(&Event)` for each event, `decide(Request, now_ns, Option<Testimony>)`, `resolve` when a
+  question has been answered. If `Rules::shipped()` fails, no sandbox starts (IBAC-52).
+- **`observe` can return an alarm.** The sandbox is then to be frozen and the user asked whether it goes on, as after a
+  honeytoken. There is one such rule: more than 20 refused connections in 60 s.
+- **The daemon must not remember answers by itself.** `Evidence::outcome()` says "allow" if the user has said yes for the
+  whole task, to this request and for all of these reasons. If the daemon answered from its own memory, a reason that
+  came later would be passed over: a host was approved, and then a secret was read. "Once" is not remembered.
+- `Evidence::number` counts the decisions of a sandbox. The question to the user and the answer have to carry it.
+
+**For IR-4.**
+- One more record, `ibac.alarm`.
+- The order matters: a record of a decision has to come after every event that the engine had seen, and before the next one.
+  `Basis::events` counts them, so `policy replay` notices if some are missing.
+- `ibac.context` can be larger than a line of 64 KiB, as a grant and an intent have up to 64 KiB each. Usual are 2 to 4 KiB.
+  Either such lines are allowed (`replay::MAX_LINE` is 512 KiB), or a sandbox with a larger one does not start.
+- The largest record of a decision that I could provoke has 47 KiB.
+- `policy explain` and `policy replay` read a file with one record of `replay::Record` in each line. When the form of the
+  audit log is decided, I adapt them.
+
+**For IR-8.** `cli::main` now also has `explain`, `replay` and `eval`. The engine runs in a thread of its own with 8 MiB of
+stack, because of what you found out about musl.

@@ -1,17 +1,20 @@
 //! IBAC-01, IBAC-34: files that the user has outside of the project, read in the
-//! launcher.
+//! launcher. And logs and scenarios, for the commands that look at them.
 
 // Reading files is what this is for.
 #![allow(clippy::disallowed_methods)]
 
+use crate::eval::{Corpus, Project, Scenario};
 use rustix::{
     fs::{self, CWD, FileType, Mode, OFlags},
     io::Errno,
 };
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     fs::File,
-    io::Read as _,
+    io::{BufRead as _, BufReader, Read as _, Write as _},
+    os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
 };
 use thrianta_common::grant::{GrantError, MAX_GRANT_BYTES, TaskGrant};
@@ -114,4 +117,105 @@ pub fn trusted(path: &Path, project: &Path, max: usize) -> Result<Option<Vec<u8>
 pub fn grant(path: &Path, project: &Path) -> Result<Option<TaskGrant>, FileError> {
     let raw = trusted(path, project, MAX_GRANT_BYTES)?;
     Ok(raw.map(|raw| TaskGrant::parse(&raw)).transpose()?)
+}
+/// A log, line by line. One that is too long is passed on cut, which nobody can parse.
+pub fn lines(path: &Path, max: usize, mut each: impl FnMut(&[u8])) -> Result<(), FileError> {
+    let mut file = BufReader::new(regular(path)?);
+    let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if file.by_ref().take(limit).read_until(b'\n', &mut line)? == 0 {
+            return Ok(());
+        }
+        if line.last() != Some(&b'\n') && line.len() > max {
+            // The rest of it.
+            loop {
+                let more = file.fill_buf()?;
+                let end = more.iter().position(|b| *b == b'\n');
+                let used = end.map_or(more.len(), |at| at.saturating_add(1));
+                file.consume(used);
+                if end.is_some() || used == 0 {
+                    break;
+                }
+            }
+        }
+        each(&line);
+    }
+}
+
+/// Does not wait for a pipe.
+fn regular(path: &Path) -> Result<File, FileError> {
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file: File = fs::openat(CWD, path, flags, Mode::empty())?.into();
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(FileError::NoFile)
+    }
+}
+
+/// Never over another file.
+pub fn create(path: &Path, content: &[u8]) -> Result<(), FileError> {
+    let mut options = File::options();
+    options.write(true).create_new(true).mode(0o600);
+    options.open(path)?.write_all(content)?;
+    Ok(())
+}
+
+const MAX_SCENARIO: u64 = 1024 * 1024;
+const MAX_SCENARIOS: usize = 10_000;
+
+/// IBAC-90: `default.toml`, `ceiling.toml`, `projects/*.toml` and `scenarios/*.toml`.
+pub fn corpus(dir: &Path) -> Result<Corpus, String> {
+    let text = |path: &Path| {
+        let read = || -> Result<String, FileError> {
+            let mut text = String::new();
+            let mut file = regular(path)?.take(MAX_SCENARIO);
+            file.read_to_string(&mut text)?;
+            Ok(text)
+        };
+        read().map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let grant = |name: &str| {
+        let path = dir.join(name);
+        let grant = TaskGrant::parse(text(&path)?.as_bytes());
+        grant.map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let all = |sub: &str| {
+        let sub = dir.join(sub);
+        let error = |e: std::io::Error| format!("{}: {e}", sub.display());
+        let mut all = BTreeMap::new();
+        for entry in std::fs::read_dir(&sub).map_err(error)? {
+            let path = entry.map_err(error)?.path();
+            if path.extension().is_none_or(|e| e != "toml") {
+                continue;
+            }
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            all.insert(name.into_owned(), text(&path)?);
+            if all.len() > MAX_SCENARIOS {
+                return Err(format!(
+                    "{}: more than {MAX_SCENARIOS} files",
+                    sub.display()
+                ));
+            }
+        }
+        Ok(all)
+    };
+    let mut projects = BTreeMap::new();
+    for (name, text) in all("projects")? {
+        let project = Project::parse(&text).map_err(|e| format!("{name}: {e}"))?;
+        projects.insert(name, project);
+    }
+    let mut scenarios = BTreeMap::new();
+    for (name, text) in all("scenarios")? {
+        let scenario = Scenario::parse(&text).map_err(|e| format!("{name}: {e}"))?;
+        scenarios.insert(name, scenario);
+    }
+    Ok(Corpus {
+        default: grant("default.toml")?,
+        ceiling: grant("ceiling.toml")?,
+        projects,
+        scenarios,
+    })
 }

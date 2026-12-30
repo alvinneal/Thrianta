@@ -1,5 +1,4 @@
-//! `policy synth`: shows what a task would get, and starts nothing. The program of
-//! the sandbox calls [`main`] (IR-8 in `docs/INTERFACE_REQUESTS.md`).
+//! `policy synth` (IBAC-36): shows what a task would get.
 
 use crate::{
     classify::Words,
@@ -12,36 +11,15 @@ use crate::{
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     ffi::OsString,
-    io::Write,
     path::{Path, PathBuf},
-    process::ExitCode,
 };
 use thrianta_common::{
-    escape::{ascii_json, escape_str},
+    escape::ascii_json,
     grant::{HostRule, PROJECT, SandboxPath},
 };
 
-pub const USAGE: &str = "\
-policy synth --task TEXT --grant FILE [OPTION...]
-    Shows which grant a task would get. Starts nothing and writes nothing.
-
-    --task TEXT, --task-file FILE   what the agent is to do
-    --grant FILE                    the default grant of the agent
-    --project DIR                   default: this directory
-    --ceiling FILE                  default: ~/.config/thrianta/ceiling.toml
-    --agent-profile FILE            from thrianta's discovery
-    --class CLASS                   review, docs, test, fix, refactor, feature, deps, general
-    --path PATH                     may be changed; more than once
-    --host HOST:PORT                may be connected to; more than once
-    --forbid WHAT                   network, dependency_changes, deletes, ci_changes,
-                                    git_history_rewrite; more than once
-    --yes                           with the hosts that the ceiling allows, except those
-                                    that only a file of the project names
-    --toml, --json                  the grant alone, or everything, for programs
-";
-
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Args {
+pub(super) struct Args {
     task: Option<String>,
     task_file: Option<PathBuf>,
     grant: Option<PathBuf>,
@@ -73,7 +51,7 @@ fn in_project(path: &str) -> Option<SandboxPath> {
     inside.then_some(path)
 }
 
-fn parse(args: &[OsString]) -> Result<Args, String> {
+pub(super) fn parse(args: &[OsString]) -> Result<Args, String> {
     let mut all = Args::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -143,7 +121,7 @@ struct Report<'a> {
     changes: Vec<crate::synth::Change>,
 }
 
-fn synth(args: Args, home: Option<&Path>, now: u64) -> Result<String, String> {
+pub(super) fn synth(args: Args, home: Option<&Path>, now: u64) -> Result<String, String> {
     let show = |path: &Path, e: &FileError| format!("{}: {e}", path.display());
     let project = args.project.unwrap_or_else(|| ".".into());
     let must = |path: &Path, max| match files::trusted(path, &project, max) {
@@ -230,35 +208,5 @@ fn synth(args: Args, home: Option<&Path>, now: u64) -> Result<String, String> {
         Ok(toml)
     } else {
         Ok(proposal.review(&default))
-    }
-}
-
-/// The arguments after `policy`.
-// This is where time and environment become inputs.
-#[allow(clippy::disallowed_methods)]
-pub fn main(args: &[OsString], out: &mut impl Write, err: &mut impl Write) -> ExitCode {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    let now = now.map_or(0, |t| t.as_secs());
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let result = match args.split_first() {
-        Some((command, rest)) if command == "synth" => match parse(rest) {
-            Ok(args) => synth(args, home.as_deref(), now),
-            Err(e) => {
-                let _ = write!(err, "{}\n\n{USAGE}", escape_str(&e));
-                return ExitCode::from(2);
-            }
-        },
-        _ => {
-            let _ = err.write_all(USAGE.as_bytes());
-            return ExitCode::from(2);
-        }
-    };
-    match result {
-        Ok(text) if out.write_all(text.as_bytes()).is_ok() => ExitCode::SUCCESS,
-        Ok(_) => ExitCode::from(1),
-        Err(e) => {
-            let _ = writeln!(err, "thrianta-sandbox: {}", escape_str(&e));
-            ExitCode::from(1)
-        }
     }
 }

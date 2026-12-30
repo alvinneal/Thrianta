@@ -9,7 +9,7 @@
     clippy::disallowed_methods
 )]
 
-#[cfg(feature = "policy")]
+#[cfg(feature = "host")]
 pub mod corpus;
 pub mod random;
 
