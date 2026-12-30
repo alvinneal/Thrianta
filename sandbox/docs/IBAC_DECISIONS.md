@@ -141,3 +141,6 @@ Written down as I know them, not looked up or tried: npm, yarn, crates.io, PyPI,
 
 ### Code without a manifest of its kind — `decided-alone` (IBAC-21)
 Counts to the nearest package around it, whatever its language. As a project of its own, one shell script in a crate opened all of `crates/`, and brought in the hosts of PyPI. Seen when `policy synth` ran on this repository.
+
+### Paths that a task wants to make — `decided-alone` (IBAC-32)
+"Paths that don't exist are ignored" had the opposite effect of what it is for. In "rename src/api to src/server" only `src/api` exists, so the scope was narrowed to it, and the new directory was refused. Now a path that is not there yet stays in the scope, if the template has it anyway: with an ending as a file, otherwise as a directory. So the grant is still never wider than the template. Outside of the template it is ignored and reported, as before. Found by the corpus of I2.

@@ -36,13 +36,11 @@ The agent gets:
   fs.write               /workspace/node_modules/      made by installing, building and testing
   fs.write               /workspace/src/login.test.ts  project: a test of the project (Node)
   fs.write               /workspace/src/login.ts       project: code of the project (Node); you: the task names src/login.ts
+  fs.write               /workspace/src/missing.ts     you: the task names src/missing.ts, which is not there yet
   fs.write               /workspace/test/              project: tests of the project (Node)
   fs.ask                 /workspace/.git/config        limit: the default grant asks about it; limit: the ceiling asks about it
   fs.read_only           /workspace/.git/hooks/        limit: the default grant protects it; limit: the ceiling protects it
   net.allow_hosts        api.anthropic.com:443         the model of claude-code
-
-It does not get:
-  fs.write               /workspace/src/missing.ts  you: does not exist, so ignored
 
 Compared with the default grant:
   - fs.write /workspace/
@@ -50,6 +48,7 @@ Compared with the default grant:
   + fs.write /workspace/node_modules/
   + fs.write /workspace/src/login.test.ts
   + fs.write /workspace/src/login.ts
+  + fs.write /workspace/src/missing.ts
   + fs.write /workspace/test/
 
 $ policy synth --task Review the login code

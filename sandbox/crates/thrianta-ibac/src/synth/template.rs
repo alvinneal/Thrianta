@@ -277,8 +277,29 @@ impl Template {
                 why: vec![because(Source::Hint, "named with --path")],
             });
         }
+        // One that is to be made is no reason to take the rest away, and with the rest gone
+        // it could not be made. Only where the template has it anyway (IBAC-32).
+        let (made, ignored): (Vec<_>, Vec<_>) =
+            paths.new.into_iter().partition(|path| self.writes(path));
+        for path in ignored {
+            let path = region(&path, Form::Exact).path;
+            let why = "does not exist, so ignored";
+            self.note("fs.write", path, because(Source::Hint, why));
+        }
         if narrowed.is_empty() {
             return;
+        }
+        for path in made {
+            // A file has an ending.
+            let ending = crate::facts::name(&path)
+                .trim_start_matches('.')
+                .contains('.');
+            let form = if ending { Form::Exact } else { Form::Dir };
+            let why = format!("the task names {path}, which is not there yet");
+            narrowed.push(Entry {
+                region: region(&path, form),
+                why: vec![because(Source::Hint, why)],
+            });
         }
         let known = packages
             .iter()
@@ -500,38 +521,44 @@ impl Template {
     }
 }
 
-/// The paths that the user names and that exist.
+/// The paths that the user names. They exist, except those in `new`.
 struct Paths {
     /// With `--path`.
     explicit: Vec<(Below, Form)>,
     /// In the text.
     mentioned: Vec<(Below, Form)>,
+    /// Not there yet, as in "rename src/api to src/server".
+    new: BTreeSet<Below>,
 }
 
 impl Paths {
     fn of(intent: &Intent, facts: &Facts, template: &mut Template) -> Self {
+        let mut new = BTreeSet::new();
         let mut found = |path: Below, explicit: bool| {
             let why = match facts.named.get(&path).copied().flatten() {
                 _ if path.is_empty() => return Some((path, Form::Dir)),
                 Some(Kind::Directory) => return Some((path, Form::Dir)),
                 Some(Kind::File) => return Some((path, Form::Name)),
                 Some(Kind::Symlink | Kind::Other) => "neither a file nor a directory, so ignored",
-                None => "does not exist, so ignored",
+                None => {
+                    // Every "e.g." in a text would be one.
+                    if explicit || parent(&path).is_some_and(|p| !p.is_empty()) {
+                        new.insert(path);
+                    }
+                    return None;
+                }
             };
-            // Every "e.g." in a text would be one.
-            if explicit || parent(&path).is_some_and(|p| !p.is_empty()) {
-                let path = region(&path, Form::Exact).path;
-                template.note("fs.write", path, because(Source::Hint, why));
-            }
+            let path = region(&path, Form::Exact).path;
+            template.note("fs.write", path, because(Source::Hint, why));
             None
         };
+        let explicit = intent.hinted().filter_map(|p| found(p, true)).collect();
+        let mentioned = intent.mentioned().into_iter();
+        let mentioned = mentioned.filter_map(|p| found(p, false)).collect();
         Self {
-            explicit: intent.hinted().filter_map(|p| found(p, true)).collect(),
-            mentioned: intent
-                .mentioned()
-                .into_iter()
-                .filter_map(|p| found(p, false))
-                .collect(),
+            explicit,
+            mentioned,
+            new,
         }
     }
 }
