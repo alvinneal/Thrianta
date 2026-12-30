@@ -1,21 +1,19 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { useState } from "react";
+import { source } from "../src/data";
 import { Island, type Notch } from "./island";
-import { type Backend, type Screen, type View, follow } from "./link";
-import { Window } from "./window";
+import { type Backend, type Screen, type View, follow, show as open } from "./link";
 
 // The backend is src-tauri/src/main.rs.
 type Message = { view: View } | { open: Screen };
 const grown = 480; // milliseconds: a little longer than the island needs for a new size
 
-let onOpen: (s: Screen) => void = () => {};
 let size = [0, 0], timer = 0;
 const place = ([width, height]: number[]) => void invoke("resize", { width, height });
 
 const backend: Backend = {
   listen(show) {
     const channel = new Channel<Message>();
-    channel.onmessage = (m) => ("view" in m ? show(m.view) : onOpen(m.open));
+    channel.onmessage = (m) => ("view" in m ? show(m.view) : open(m.open));
     void invoke("follow", { channel });
   },
   answer: (id, how) => void invoke("answer", { id, how }),
@@ -28,15 +26,28 @@ const backend: Backend = {
   },
 };
 
-function Main() {
-  const [screen, setScreen] = useState<Screen>("home");
-  onOpen = setScreen;
-  return <div className="h-dvh"><Window backend={backend} screen={screen} go={setScreen} /></div>;
+// The program thrianta has the data: src-tauri/src/engine.rs.
+async function ask(what: string, more: object): Promise<{ text: string; tag: string; error: string }> {
+  try {
+    const r = await invoke<{ head: string; body: string }>("thrianta", { question: { ...more, what } });
+    return { text: r.body, ...JSON.parse(r.head) };
+  } catch (e) {
+    return { text: "", tag: "", error: String(e) };
+  }
 }
+source.get = async (old) => {
+  const { text, tag, error } = await ask("data", { tag: old });
+  return error ? { status: 500, text: error, tag } : { status: tag === old ? 304 : 200, text, tag };
+};
+source.change = async (what, body) => (await ask(what, body)).error;
 
 export async function start() {
   follow(backend);
-  if (location.hash !== "#island") return <Main />;
+  // The island does not load the pages: a fault in them must not stop a question.
+  if (location.hash !== "#island") {
+    const { Window } = await import("./window");
+    return <div className="h-dvh"><Window backend={backend} /></div>;
+  }
   document.documentElement.classList.add("island");
   return <Island backend={backend} notch={await invoke<Notch>("notch")} />;
 }

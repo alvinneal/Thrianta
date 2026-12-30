@@ -561,6 +561,9 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	}
 	if path.Base(p.argv[0]) == "thrianta" && (slices.Contains(p.argv, "resume") || slices.ContainsFunc(p.argv, func(a string) bool { return strings.HasPrefix(strings.TrimLeft(a, "-"), "accept") }) ||
 		slices.Contains(p.argv, "memory") && slices.Contains(p.argv, "confirm") ||
+		slices.Contains(p.argv, "dashboard") && slices.ContainsFunc(p.argv, func(a string) bool {
+			return strings.HasPrefix(a, "-") && strings.HasPrefix(strings.TrimLeft(a, "-"), "app")
+		}) || // what the desktop app starts
 		slices.Contains(p.argv, "tools") && slices.ContainsFunc(p.argv, func(a string) bool { return a == "allow" || a == "ask" || a == "block" || a == "reset" })) {
 		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents, their notes or tools are now", "only you should decide that")
 	}

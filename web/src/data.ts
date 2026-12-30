@@ -10,9 +10,10 @@ export type Change = { when: string; item: string; kind: string; mark: string; t
 export type Blind = { name: string; reason: string; partly: boolean };
 export type Tool = { name: string; server: string; tool: string; right: string; words: string; asks: boolean; uses: number; last: number };
 export type Note = { file: string; name: string; project: string; version: number; versions: number; confirmed: boolean; by: string; warn: string; changed: number; ends: number; text: string };
+export type Health = { name: string; state: "good" | "fix" | "off"; text: string; fix: string };
 export type Data = {
   made: number; paused: string; scan: string; older: number;
-  problems: Problem[]; checked: Problem[]; tools: Tool[]; notes: Note[]; actions: Action[]; nodes: Node[]; links: [string, string][]; changes: Change[]; blind: Blind[]; seen: Blind[];
+  problems: Problem[]; checked: Problem[]; tools: Tool[]; notes: Note[]; actions: Action[]; nodes: Node[]; links: [string, string][]; changes: Change[]; blind: Blind[]; seen: Blind[]; health: Health[];
 };
 
 // Others wrote the names and commands in the data. React only ever shows them
@@ -22,7 +23,7 @@ const visible = (s: string) => s.replace(unsafe, (c) => "\\u" + c.charCodeAt(0).
 
 function parse(text: string): Data {
   const d = JSON.parse(text, (_, v) => (typeof v === "string" ? visible(v) : v));
-  for (const k of ["problems", "actions", "nodes", "links", "changes", "blind", "seen", "tools", "notes"]) d[k] ??= [];
+  for (const k of ["problems", "actions", "nodes", "links", "changes", "blind", "seen", "tools", "notes", "health"]) d[k] ??= [];
   for (const p of d.problems) for (const k of ["happened", "do", "actions"]) p[k] ??= [];
   d.checked = d.problems.filter((p: Problem) => p.checked);
   d.problems = d.problems.filter((p: Problem) => !p.checked);
@@ -43,12 +44,24 @@ async function token(): Promise<string> {
 }
 const ready = token();
 
+// The desktop app puts its own in here: app/tauri.tsx.
+export const source = {
+  async get(tag: string): Promise<{ status: number; text: string; tag: string }> {
+    const r = await fetch("/api/data", { headers: { Authorization: "Bearer " + (await ready), "If-None-Match": tag } });
+    return { status: r.status, text: await r.text(), tag: r.headers.get("ETag") ?? "" };
+  },
+  async change(what: string, body: object): Promise<string> { // what went wrong
+    const r = await fetch("/api/" + what, { method: "POST", headers: { Authorization: "Bearer " + (await ready) }, body: JSON.stringify(body) });
+    return r.ok ? "" : await r.text();
+  },
+};
+
 // Changes something and loads the data again. It returns what went wrong.
 async function change(what: string, body: object, instead: string): Promise<string> {
   try {
-    const r = await fetch("/api/" + what, { method: "POST", headers: { Authorization: "Bearer " + (await ready) }, body: JSON.stringify(body) });
+    const error = await source.change(what, body);
     dispatchEvent(new Event("reload"));
-    return r.ok ? "" : visible(await r.text());
+    return visible(error);
   } catch {
     return "Thrianta does not answer. In a terminal, run: thrianta " + instead;
   }
@@ -69,12 +82,12 @@ export function useData(): State {
       clearTimeout(timer);
       let again = true;
       try {
-        const r = await fetch("/api/data", { headers: { Authorization: "Bearer " + (await ready), "If-None-Match": tag.current } });
+        const r = await source.get(tag.current);
         if (ended || mine !== newest) return;
         if (r.status === 401) { again = false; setState({ problem: "locked" }); }
         else if (r.status === 304) setState((s) => (s.problem ? { data: s.data } : s));
-        else if (!r.ok) { const message = visible(await r.text()); setState((s) => ({ data: s.data, problem: "failed", message })); }
-        else { const text = await r.text(); if (ended || mine !== newest) return; tag.current = r.headers.get("ETag") ?? ""; setState({ data: parse(text) }); }
+        else if (r.status !== 200) setState((s) => ({ data: s.data, problem: "failed", message: visible(r.text) }));
+        else { setState({ data: parse(r.text) }); tag.current = r.tag; }
       } catch {
         if (!ended && mine === newest) setState((s) => ({ data: s.data, problem: "stopped" }));
       }

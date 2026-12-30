@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -8,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -139,31 +142,74 @@ func (s *dashboardServer) serveChange(w http.ResponseWriter, r *http.Request) {
 	if !s.allowed(w, r) {
 		return
 	}
-	var in struct {
-		On               *bool
-		Key, Name, Right string
-	}
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in)
-	tool := r.URL.Path == "/api/tool"
-	if err != nil || !tool && in.On == nil || tool && in.Right != rightAsk && in.Right != rightBlock {
-		http.Error(w, "on is true or false, and right is ask or block", http.StatusBadRequest)
+	err := s.edit(strings.TrimPrefix(r.URL.Path, "/api/"), http.MaxBytesReader(w, r.Body, 1024))
+	if errors.Is(err, errEdit) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.change.Lock() // each one reads a file and writes it again
-	switch r.URL.Path {
-	case "/api/pause":
-		err = s.pause(*in.On)
-	case "/api/check":
-		err = s.check(in.Key, *in.On)
-	default:
-		err = s.tool(in.Name, in.Right)
-	}
-	s.change.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+var errEdit = errors.New("on is true or false, and right is ask or block")
+
+func (s *dashboardServer) edit(what string, body io.Reader) error {
+	var in struct {
+		On               *bool
+		Key, Name, Right string
+	}
+	if json.NewDecoder(body).Decode(&in) != nil {
+		return errEdit
+	}
+	s.change.Lock() // each one reads a file and writes it again
+	defer s.change.Unlock()
+	switch {
+	case what == "pause" && in.On != nil:
+		return s.pause(*in.On)
+	case what == "check" && in.On != nil:
+		return s.check(in.Key, *in.On)
+	case what == "tool" && (in.Right == rightAsk || in.Right == rightBlock):
+		return s.tool(in.Name, in.Right)
+	}
+	return errEdit
+}
+
+// serveApp does for the desktop app what the server does for the page. The app
+// starts this program and asks through its standard input, so there is no address
+// that another program could use. Each question is a line, and each answer two: a
+// head, and the data if they are new.
+func (s *dashboardServer) serveApp(in io.Reader, out io.Writer) error {
+	lines := bufio.NewScanner(in)
+	for lines.Scan() {
+		var q struct{ What, Tag string }
+		var head struct {
+			Tag   string `json:"tag"`
+			Error string `json:"error"`
+		}
+		var body []byte
+		err := json.Unmarshal(lines.Bytes(), &q)
+		if err == nil && q.What == "data" {
+			if body, head.Tag, err = s.data(); head.Tag == q.Tag {
+				body = nil
+			}
+		} else if err == nil {
+			err = s.edit(q.What, bytes.NewReader(lines.Bytes()))
+		}
+		if err != nil {
+			head.Error = err.Error()
+		}
+		b, err := json.Marshal(head)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(out, "%s\n%s\n", b, body); err != nil {
+			return err
+		}
+	}
+	return lines.Err()
 }
 
 func (s *dashboardServer) serveData(w http.ResponseWriter, r *http.Request) {
@@ -207,6 +253,9 @@ func (a *App) dashboardData(dir string) func() ([]byte, string, error) {
 				t += fmt.Sprintf("-%x-%x", st.Size(), st.ModTime().UnixNano())
 			}
 		}
+		if st, err := os.Stat(a.claudeSettings()); err == nil {
+			t += fmt.Sprintf("-%x-%x", st.Size(), st.ModTime().UnixNano())
+		}
 		t += `"`
 		if t == tag {
 			return body, tag, nil
@@ -226,6 +275,7 @@ func (a *App) dashboardData(dir string) func() ([]byte, string, error) {
 
 func (a *App) cmdDashboard(args []string) error {
 	fs := a.flags("dashboard")
+	app := fs.Bool("app", false, "answer the desktop app, which starts this")
 	noOpen := fs.Bool("no-open", false, "print the address and do not open the browser")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -246,12 +296,7 @@ func (a *App) cmdDashboard(args []string) error {
 	if a.json {
 		return a.printJSON(json.RawMessage(body))
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	defer ln.Close()
-	s := newDashboardServer(ln.Addr().String(), data)
+	s := newDashboardServer("", data)
 	s.pause = func(on bool) error { return a.setPaused(on, "") }
 	now := func() (*dashboard, error) {
 		b, _, err := data()
@@ -275,6 +320,19 @@ func (a *App) cmdDashboard(args []string) error {
 		}
 		return a.tighten(p, name, right)
 	}
+	if *app {
+		in := a.In
+		if in == nil {
+			in = os.Stdin
+		}
+		return s.serveApp(in, a.Out)
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	s.host = ln.Addr().String()
 	// The key is after the "#", which browsers do not send. It goes through a
 	// file, because every user can see the arguments of a program.
 	address := "http://" + s.host + "/#key=" + s.key

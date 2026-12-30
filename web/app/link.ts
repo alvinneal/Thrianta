@@ -13,6 +13,8 @@ export type Task = { text: string; agent: string; project: string; status: "runn
 export type View = { task: Task | null; questions: Question[] };
 export type Screen = "home" | "question";
 
+export const show = (s: Screen) => { location.hash = "#/" + s; };
+
 export type Backend = {
   listen(show: (v: View) => void): void;
   // With the id: an answer never goes to another question than the one that was shown.

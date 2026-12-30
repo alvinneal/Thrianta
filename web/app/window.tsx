@@ -1,37 +1,77 @@
-import { Bot, CircleHelp, FileText, House, type LucideIcon, ShieldCheck } from "lucide-react";
+import { Bot, CircleHelp, FileText, House, type LucideIcon, MonitorCog, Radar, ScrollText, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import type { ReactNode } from "react";
+import { ActivityPage } from "../src/activity";
+import { AgentsPage } from "../src/agents";
+import { MemoryPage, ToolsPage } from "../src/control";
+import { type Data, useAddress, useData } from "../src/data";
+import { ChangesPage, CoveragePage } from "../src/pages";
 import { Plate, Way } from "../src/parts";
+import { ProblemsPage } from "../src/problems";
+import { Stop, useProps } from "../src/shared";
 import { Badge, Button, Code, Heading, Panel } from "../src/ui";
 import { Answers } from "./answers";
 import { kinds } from "./island";
 import { type Backend, type Question, type Screen, clock, result, useNow, useView } from "./link";
 import { Rabbit } from "./rabbit";
+import { Recent, SystemPage } from "./screens";
 
-const screens: [Screen, string, LucideIcon][] = [["home", "Home", House], ["question", "Question", CircleHelp]];
+// The pages of the dashboard have their old names, because they link to each other.
+const screens: [name: string, icon: LucideIcon, pages: Record<string, string>][] = [
+  ["Home", House, { home: "Home" }], ["Question", CircleHelp, { question: "Question" }],
+  ["Discover", Radar, { agents: "Agents and access", changes: "Changes" }], ["Evidence", ScrollText, { activity: "Actions", problems: "Problems" }],
+  ["Policies", SlidersHorizontal, { tools: "Tools", memory: "Memory" }], ["System", MonitorCog, { system: "Protection", coverage: "Not checked" }],
+];
 
-export function Window({ backend, screen, go }: { backend: Backend; screen: Screen; go: (s: Screen) => void }) {
-  const { questions } = useView();
+export function Window({ backend }: { backend: Backend }) {
+  const { questions } = useView(), { data, problem, message } = useData(), address = useAddress(), { go } = address;
+  const [name, , pages] = screens.find(([, , p]) => address.page in p) ?? screens[0], page = address.page in pages ? address.page : "home";
+  const off = problem && (message ?? "Thrianta does not answer.");
   return (
     <div className="grid h-full grid-cols-[6rem_minmax(0,1fr)]">
-      <nav aria-label="Screens" className="flex flex-col items-center gap-3 border-r border-line bg-panel-2 py-4">
-        <Rabbit className="mb-1 size-7" />
-        {screens.map(([s, name, Icon]) => (
-          <button key={s} type="button" onClick={() => go(s)} aria-current={s === screen ? "page" : undefined} className={"relative grid w-20 justify-items-center gap-1 rounded-xl text-xs font-medium hover:text-text " + (s === screen ? "text-text" : "text-soft")}>
-            <span className={"grid size-9 place-items-center rounded-full " + (s === screen ? "bg-text text-panel" : "bg-raised")}><Icon className="size-[18px]" aria-hidden /></span>{name}
-            {s === "question" && questions.length > 0 && <span className="absolute -top-1 right-3 min-w-5 rounded-full bg-accent text-center font-bold text-page">{questions.length}</span>}
+      <nav aria-label="Screens" className="flex flex-col items-center gap-3 overflow-y-auto border-r border-line bg-panel-2 py-4">
+        <Rabbit className="mb-1 size-7 shrink-0" />
+        {screens.map(([s, Icon, p]) => (
+          <button key={s} type="button" onClick={() => go(Object.keys(p)[0])} aria-current={s === name ? "page" : undefined} className={"relative grid w-20 justify-items-center gap-1 rounded-xl text-xs font-medium hover:text-text " + (s === name ? "text-text" : "text-soft")}>
+            <span className={"grid size-9 place-items-center rounded-full " + (s === name ? "bg-text text-panel" : "bg-raised")}><Icon className="size-[18px]" aria-hidden /></span>{s}
+            {s === "Question" && questions.length > 0 && <span className="absolute -top-1 right-3 min-w-5 rounded-full bg-accent text-center font-bold text-page">{questions.length}</span>}
           </button>
         ))}
       </nav>
-      <main className="overflow-auto p-7">{screen === "home" ? <Home go={go} /> : <Asked backend={backend} />}</main>
+      <main key={page} className="overflow-auto p-7">
+        {off && <p role="alert" className="mb-5 rounded-2xl bg-failed-wash px-5 py-3 font-medium text-failed-text">{off} {data ? "What is below may be old." : "Questions still come up here."}</p>}
+        {data?.paused && <p role="status" className="mb-5 rounded-2xl bg-failed-wash px-5 py-3 font-medium text-failed-text">All agents are stopped since {data.paused}. Thrianta refuses every new action.</p>}
+        {Object.keys(pages).length > 1 && <div role="group" aria-label={name} className="surface mb-6 inline-flex gap-1 rounded-full p-1">
+          {Object.entries(pages).map(([id, title]) => <button key={id} type="button" aria-pressed={id === page} onClick={() => go(id)} className={"h-9 rounded-full px-4 text-sm font-medium whitespace-nowrap " + (id === page ? "bg-text text-panel" : "text-soft hover:text-text")}>{title}{id === "problems" && !!data?.problems.length && ` (${data.problems.length})`}</button>)}
+        </div>}
+        {page === "question" ? <Asked backend={backend} />
+          : page === "home" ? <><Home go={go} side={data && <Stop paused={!!data.paused} />} />{data && <Pages page={page} data={data} address={address} />}</>
+          : data ? <Pages page={page} data={data} address={address} /> : !off && <p className="text-soft">Reading what is on this computer.</p>}
+      </main>
     </div>
   );
 }
 
-function Home({ go }: { go: (s: Screen) => void }) {
+function Pages({ page, data, address: { params, go } }: { page: string; data: Data; address: ReturnType<typeof useAddress> }) {
+  const props = useProps(data, params, go);
+  switch (page) {
+    case "home": return <Recent {...props} />;
+    case "agents": return <AgentsPage {...props} />;
+    case "changes": return <ChangesPage {...props} />;
+    case "activity": return <ActivityPage {...props} />;
+    case "problems": return <ProblemsPage {...props} />;
+    case "tools": return <ToolsPage {...props} />;
+    case "memory": return <MemoryPage {...props} />;
+    case "coverage": return <CoveragePage {...props} />;
+    default: return <SystemPage data={data} />;
+  }
+}
+
+function Home({ go, side }: { go: (s: Screen) => void; side: ReactNode }) {
   const { task, questions: [q] } = useView(), now = useNow();
   return (
     <>
-      <Heading title="Home" about="What your agent does now, and what waits for you." />
-      {!task ? q ? <Waits q={q} go={go} /> : <Panel title="No open questions"><p className="text-soft">When Thrianta has a question about an agent, it is here and in the island.</p></Panel> : (
+      <div className="flex flex-wrap items-start justify-between gap-4"><Heading title="Home" about="What your agents do, and what waits for you." />{side}</div>
+      {!task ? q ? <Waits q={q} go={go} /> : <p className="surface rounded-2xl px-6 py-3 text-sm text-soft"><strong className="mr-2 font-semibold text-text">No open questions</strong>When Thrianta has one, it is here and in the island.</p> : (
         <Panel title={task.text} side={<div className="flex items-center gap-3"><Badge status={q ? "asked" : task.flagged ? "failed" : "normal"}>{q ? "Waiting for you" : { running: "Running", paused: "Paused", ready: "Ready to review" }[task.status]}</Badge>{task.status === "running" && <span className="text-sm text-soft">{clock(now - task.since)}</span>}</div>}>
           <div className="mb-4"><Way><Plate icon={Bot} name={task.agent} about="works on a copy" /><Plate icon={ShieldCheck} look="text-accent" name="Thrianta" about={`${task.allowed} things allowed`} /><Plate icon={FileText} name={task.project} about="unchanged until you apply" /></Way></div>
           {q ? (

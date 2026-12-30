@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod desk;
+mod engine;
 #[cfg(unix)]
 mod listen;
 #[cfg(target_os = "macos")]
@@ -49,6 +50,7 @@ enum Message {
 
 #[derive(Default)]
 struct App {
+    engine: engine::Engine,
     desk: Mutex<Desk>,
     windows: Mutex<HashMap<String, Channel<Message>>>,
     // ponytail: read once, so it is wrong if the main screen changes while the app runs
@@ -101,6 +103,22 @@ fn notch(app: State<App>) -> Option<Notch> {
 #[tauri::command]
 fn open(handle: AppHandle, screen: Screen) {
     show_main(&handle, Some(screen));
+}
+
+/// What the pages of the main window ask the program `thrianta`. It checks the
+/// question itself. Not on the main thread, as reading a long log takes time.
+#[tauri::command(async)]
+fn thrianta(
+    window: WebviewWindow,
+    app: State<App>,
+    question: serde_json::Value,
+) -> Result<engine::Reply, String> {
+    if window.label() != MAIN {
+        return Err("Only the main window asks this.".into());
+    }
+    app.engine
+        .ask(&question.to_string())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -274,7 +292,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 fn main() {
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            follow, answer, notch, open, resize
+            follow, answer, notch, open, resize, thrianta
         ])
         .setup(setup)
         .build(tauri::generate_context!())

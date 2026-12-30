@@ -30,9 +30,13 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 - `app/link.ts`: all that the windows get from the backend and send to it
 - `app/island.tsx`, `app/window.tsx`: the two windows. `app/answers.tsx`: the buttons for a question, the same in both
+- `app/screens.tsx`: what is on Home below the question, and System. Discover, Evidence and Policies are the pages of the dashboard in `src`
 - `app/tauri.tsx`: the link to the app. `app/desk.tsx`, `app/sample.ts`: the page for the browser
 - `src-tauri/src/desk.rs`: the questions, and what counts as an answer. No answer is a denial
 - `src-tauri/src/listen.rs`: takes the questions of the hook (`internal/cli/hookapp.go`)
+- `src-tauri/src/engine.rs`: starts `thrianta dashboard --app`, from beside the app or `~/.local/bin`, and asks it for the data through a pipe. There is no port and no address
 - `src-tauri/src/main.rs`: the windows, the menu bar and what the windows may ask for. `mac.rs`: the notch
+
+New task, Live session and Review are not in the app yet. They need the sandbox, which is for Linux.
 
 Not solved yet: on Linux with Wayland, a program cannot choose the place of its window, so the island needs another way there.

@@ -32,6 +32,8 @@ the island or its window. The app is in `web/src-tauri`, and this is new and onl
 - **Allow for this task** is about the same command, address or file, for the same reasons,
   until the session or the app ends. Anything else gives a new question.
 - **Deny** refuses the action. So does no answer in two minutes.
+- **Home** lists the questions of the last 24 hours that nobody answered. They stay denied, so tell
+  the agent to try again if you want one of them.
 - If the app does not run, or you quit it while it asks, the question is in the terminal.
 - `thrianta actions` says what you answered.
 
