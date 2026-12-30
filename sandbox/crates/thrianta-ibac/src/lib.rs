@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
+pub mod class;
 pub mod classify;
 #[cfg(feature = "host")]
 pub mod cli;
@@ -22,5 +23,7 @@ pub mod intent;
 pub mod judge;
 pub mod profile;
 pub mod request;
+pub mod session;
 pub mod synth;
+pub mod trace;
 pub mod verdict;

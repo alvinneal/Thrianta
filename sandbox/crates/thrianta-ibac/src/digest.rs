@@ -19,6 +19,12 @@ impl Digest {
         Self(hash.finalize().into())
     }
 
+    /// Its first 8 bytes, where many are kept and none is trusted.
+    #[must_use]
+    pub fn short(&self) -> u64 {
+        self.0.iter().take(8).fold(0, |n, b| n << 8 | u64::from(*b))
+    }
+
     /// Of the JSON form, which is the same for the same value: fields have a fixed
     /// order, and this crate uses no maps with a random one.
     pub fn of_json(kind: &'static str, value: &impl Serialize) -> Result<Self, serde_json::Error> {

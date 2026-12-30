@@ -1,0 +1,775 @@
+//! IBAC-40 to IBAC-42: what happened in a sandbox so far, as far as rules need it.
+//!
+//! A pure function of the events. Only what the kernel, the proxy and the daemon saw
+//! counts. What the agent reports is kept apart and is only for the judge (INV-3).
+//! Paths and numbers, never contents.
+
+use crate::{
+    class::{Classes, PathClass},
+    combine::Budget,
+    digest::Digest,
+    evidence::{Answer, Resolution},
+    facts,
+};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    net::IpAddr,
+};
+use thrianta_common::{
+    bytes::RawBytes,
+    event::{Decision, Event, EventClass, Flags, Source, Target},
+    grant::{HostPattern, HostRule, PROJECT},
+    ipc::Scope,
+};
+
+/// IBAC-41
+pub const MAX_TOOL_CALLS: usize = 64;
+const MAX_DETAIL: usize = 1024;
+const MAX_HOSTS: usize = 1024;
+const MAX_MARKS: usize = 64;
+const MAX_MARK: usize = 512;
+/// Of the times of refused connections.
+const MAX_REFUSED: usize = 256;
+const MAX_PATHS: usize = 8192;
+const MAX_ANSWERS: usize = 1024;
+/// IBAC-72
+pub const MAX_ESCALATIONS: usize = 5;
+const ESCALATION_NS: u64 = 600 * SECOND;
+pub const SECOND: u64 = 1_000_000_000;
+
+/// IBAC-40: at most 4 MiB, with generous amounts for what a map adds to an entry.
+const _: () = {
+    let paths = 2 * MAX_PATHS * 2 * 48;
+    let hosts = MAX_HOSTS * 2 * (253 + 96);
+    let marks = 3 * (MAX_MARKS + 1) * 2 * (MAX_MARK + 64);
+    let calls = MAX_TOOL_CALLS * (MAX_DETAIL + 4 * 128 + 96);
+    let rest = MAX_ANSWERS * 2 * 96 + MAX_REFUSED * 16;
+    assert!(paths + hosts + marks + calls + rest < 4 << 20);
+};
+
+/// The newest ones of many.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Recent<K, V> {
+    entries: BTreeMap<K, (u64, V)>,
+    order: BTreeMap<u64, K>,
+    next: u64,
+    max: usize,
+}
+
+impl<K: Ord + Clone, V> Recent<K, V> {
+    fn new(max: usize) -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            order: BTreeMap::new(),
+            next: 0,
+            max,
+        }
+    }
+
+    fn get(&self, key: &K) -> Option<&V> {
+        self.entries.get(key).map(|(_, v)| v)
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        self.remove(&key);
+        while self.entries.len() >= self.max {
+            let Some((_, oldest)) = self.order.pop_first() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        self.order.insert(self.next, key.clone());
+        self.entries.insert(key, (self.next, value));
+        self.next = self.next.saturating_add(1);
+    }
+
+    /// It counts as new again, and keeps its value.
+    fn touch(&mut self, key: &K) -> Option<&mut V> {
+        let (at, value) = self.entries.get_mut(key)?;
+        self.order.remove(at);
+        *at = self.next;
+        self.order.insert(self.next, key.clone());
+        self.next = self.next.saturating_add(1);
+        Some(value)
+    }
+
+    fn remove(&mut self, key: &K) -> bool {
+        let old = self.entries.remove(key);
+        if let Some((at, _)) = &old {
+            self.order.remove(at);
+        }
+        old.is_some()
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+fn push<T>(list: &mut VecDeque<T>, max: usize, new: T) {
+    while list.len() >= max {
+        list.pop_front();
+    }
+    list.push_back(new);
+}
+
+fn cut(raw: &[u8], max: usize) -> RawBytes {
+    RawBytes(raw.get(..max).unwrap_or(raw).to_vec())
+}
+
+/// Something that later requests are looked at in the light of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    pub at_ns: u64,
+    pub seq: u64,
+    /// The file or the command. `None`: not known, for example as events were lost.
+    pub what: Option<RawBytes>,
+    /// The program.
+    pub exe: Option<RawBytes>,
+}
+
+/// The first one stays, as "since then" is about it. Of the others the newest.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Marks {
+    first: Option<Mark>,
+    recent: VecDeque<Mark>,
+}
+
+impl Marks {
+    fn add(&mut self, mark: Mark) {
+        if self.first.is_none() {
+            self.first = Some(mark);
+        } else {
+            push(&mut self.recent, MAX_MARKS, mark);
+        }
+    }
+
+    #[must_use]
+    pub fn first(&self) -> Option<&Mark> {
+        self.first.as_ref()
+    }
+
+    #[must_use]
+    pub fn last(&self) -> Option<&Mark> {
+        self.recent.back().or(self.first.as_ref())
+    }
+}
+
+/// IBAC-13: a claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCall {
+    pub at_ns: u64,
+    pub id: Option<String>,
+    pub detail: Option<RawBytes>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Host {
+    first_ns: u64,
+    /// Since the first secret was read.
+    uploaded: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    tool_calls: VecDeque<ToolCall>,
+    /// How often files of a class were changed.
+    changes: BTreeMap<PathClass, u32>,
+    /// Files that were there before the sandbox and are gone, by the hash of their
+    /// path.
+    gone: Recent<u64, ()>,
+    /// Counts on when `gone` is full.
+    gone_more: u32,
+    /// Files that were made here.
+    made: Recent<u64, ()>,
+    /// By [`spelled`].
+    hosts: Recent<String, Host>,
+    /// To all hosts, since the first secret was read.
+    uploaded: u64,
+    refused: VecDeque<u64>,
+    secrets: Marks,
+    history: Marks,
+    /// Events that were lost.
+    gaps: Marks,
+    /// What the user said yes to, for as long as the sandbox runs.
+    approved: Recent<Digest, ()>,
+    asked: u32,
+    escalations: VecDeque<u64>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            tool_calls: VecDeque::new(),
+            changes: BTreeMap::new(),
+            gone: Recent::new(MAX_PATHS),
+            gone_more: 0,
+            made: Recent::new(MAX_PATHS),
+            hosts: Recent::new(MAX_HOSTS),
+            uploaded: 0,
+            refused: VecDeque::new(),
+            secrets: Marks::default(),
+            history: Marks::default(),
+            gaps: Marks::default(),
+            approved: Recent::new(MAX_ANSWERS),
+            asked: 0,
+            escalations: VecDeque::new(),
+        }
+    }
+}
+
+fn key(path: &[u8]) -> u64 {
+    Digest::of("path", path).short()
+}
+
+/// Whether it happened. What was refused is no reason to suspect what comes later,
+/// except for a honeytoken.
+fn happened(decision: Decision) -> bool {
+    match decision {
+        Decision::Allow | Decision::AskApproved | Decision::Observed => true,
+        Decision::Deny | Decision::Ask | Decision::AskDenied => false,
+    }
+}
+
+impl Session {
+    pub fn observe(&mut self, event: &Event) {
+        let claimed = matches!(
+            event.class,
+            EventClass::AgentToolCallStart | EventClass::AgentToolCallEnd | EventClass::AgentIntent
+        );
+        if claimed || event.source == Source::AgentReported {
+            if event.class == EventClass::AgentToolCallStart {
+                self.tool_call(event);
+            }
+            return;
+        }
+        let mark = |what: Option<&RawBytes>| Mark {
+            at_ns: event.ts_ns,
+            seq: event.seq,
+            what: what.map(|w| cut(&w.0, MAX_MARK)),
+            exe: event.proc.as_ref().map(|p| cut(&p.exe.0, MAX_MARK)),
+        };
+        match event.class {
+            EventClass::AuditGap => self.gaps.add(mark(None)),
+            EventClass::AskRaised => self.asked = self.asked.saturating_add(1),
+            EventClass::ProcExec if happened(event.decision) => {
+                let argv = event.proc.as_ref().map_or(&[][..], |p| &p.argv);
+                let cut_off = event.flags.contains(Flags::TRUNCATED_ARGV);
+                if rewrites_history(argv, cut_off) {
+                    self.history.add(mark(Some(&RawBytes(command(argv)))));
+                }
+            }
+            EventClass::NetEgress => self.egress(event),
+            EventClass::HoneytokenAccess => {
+                let path = match &event.target {
+                    Some(Target::File { path, .. }) => path.as_ref(),
+                    _ => None,
+                };
+                self.secrets.add(mark(path));
+            }
+            _ => {}
+        }
+        if let Some(Target::File {
+            path, other_path, ..
+        }) = &event.target
+        {
+            let honey = event.flags.contains(Flags::HONEYTOKEN);
+            let cut_off = event.flags.contains(Flags::TRUNCATED_PATH);
+            let reads = matches!(
+                event.class,
+                EventClass::FileOpenRead
+                    | EventClass::FileLink
+                    | EventClass::FileRename
+                    | EventClass::MemMapExec
+            );
+            // With another name, a secret would look like nothing: so its link and
+            // its new name count as reading it. A name that is not known can be one.
+            let secret = path.as_ref().is_none_or(|p| {
+                Classes::of(&p.0).has(PathClass::Secret)
+                    || cut_off && p.0.starts_with(b"/workspace")
+            });
+            // What was made here holds nothing that was not read before.
+            let own = path
+                .as_ref()
+                .is_some_and(|p| self.made.get(&key(&p.0)).is_some());
+            if honey && event.class != EventClass::HoneytokenAccess
+                || reads && secret && !own && happened(event.decision)
+            {
+                self.secrets.add(mark(path.as_ref()));
+            }
+            if happened(event.decision) {
+                self.change(event.class, path.as_ref(), other_path.as_ref());
+            }
+        }
+    }
+
+    fn tool_call(&mut self, event: &Event) {
+        let detail = match &event.target {
+            Some(Target::Other { detail }) => Some(cut(&detail.0, MAX_DETAIL)),
+            _ => None,
+        };
+        let call = ToolCall {
+            at_ns: event.ts_ns,
+            id: event
+                .tool_call_id
+                .as_ref()
+                .map(|id| id.chars().take(128).collect()),
+            detail,
+        };
+        push(&mut self.tool_calls, MAX_TOOL_CALLS, call);
+    }
+
+    fn egress(&mut self, event: &Event) {
+        let Some(Target::Net {
+            host,
+            port,
+            ip,
+            ended,
+        }) = &event.target
+        else {
+            return;
+        };
+        if event.decision == Decision::Deny || event.decision == Decision::AskDenied {
+            push(&mut self.refused, MAX_REFUSED, event.ts_ns);
+            return;
+        }
+        if !happened(event.decision) {
+            return;
+        }
+        let name = match (host, ip) {
+            (Some(host), _) => std::str::from_utf8(&host.0).ok().map(String::from),
+            (None, Some(IpAddr::V6(ip))) => Some(format!("[{ip}]")),
+            (None, Some(ip)) => Some(ip.to_string()),
+            (None, None) => None,
+        };
+        let sent = ended.filter(|_| self.secrets.first().is_some());
+        let sent = sent.map_or(0, |t| t.bytes_up);
+        self.uploaded = self.uploaded.saturating_add(sent);
+        let Some(host) = name.and_then(|n| HostRule::try_from(format!("{n}:{port}")).ok()) else {
+            return;
+        };
+        let host = spelled(&host);
+        if let Some(known) = self.hosts.touch(&host) {
+            known.uploaded = known.uploaded.saturating_add(sent);
+        } else {
+            let new = Host {
+                first_ns: event.ts_ns,
+                uploaded: sent,
+            };
+            self.hosts.insert(host, new);
+        }
+    }
+
+    fn change(&mut self, class: EventClass, path: Option<&RawBytes>, to: Option<&RawBytes>) {
+        let Some(path) = path else {
+            return;
+        };
+        let ours = |p: &RawBytes| {
+            let rest = p.0.strip_prefix(PROJECT.as_bytes());
+            rest.is_some_and(|r| r.starts_with(b"/"))
+        };
+        let changed = match class {
+            EventClass::FileCreate | EventClass::FileLink | EventClass::FileSymlink => {
+                self.appears(path);
+                path
+            }
+            EventClass::FileUnlink => {
+                if ours(path) {
+                    self.disappears(path);
+                }
+                path
+            }
+            EventClass::FileRename => {
+                if ours(path) {
+                    self.disappears(path);
+                }
+                let to = to.unwrap_or(path);
+                self.appears(to);
+                to
+            }
+            EventClass::FileOpenWrite | EventClass::FileSetattr => path,
+            _ => return,
+        };
+        if ours(changed) {
+            for class in Classes::of(&changed.0).iter() {
+                let n = self.changes.entry(class).or_default();
+                *n = n.saturating_add(1);
+            }
+        }
+    }
+
+    fn appears(&mut self, path: &RawBytes) {
+        let key = key(&path.0);
+        // One that was there before is there again.
+        if !self.gone.remove(&key) {
+            self.made.insert(key, ());
+        }
+    }
+
+    fn disappears(&mut self, path: &RawBytes) {
+        let classes = Classes::of(&path.0);
+        // Nobody misses these.
+        if classes.has(PathClass::Output) || classes.has(PathClass::Git) {
+            return;
+        }
+        let key = key(&path.0);
+        if !self.made.remove(&key) {
+            if self.gone.len() >= MAX_PATHS {
+                self.gone_more = self.gone_more.saturating_add(1);
+            }
+            self.gone.insert(key, ());
+        }
+    }
+
+    /// How a question ended. Only an answer for the whole task counts for later.
+    pub fn resolve(&mut self, resolution: &Resolution) {
+        if let Answer::Approved {
+            scope: Scope::Task, ..
+        } = resolution.answer
+        {
+            self.approved.insert(resolution.request_hash, ());
+        }
+    }
+
+    /// IBAC-72: a judge made a decision stricter.
+    pub fn escalated(&mut self, at_ns: u64) {
+        push(&mut self.escalations, MAX_ESCALATIONS, at_ns);
+    }
+
+    #[must_use]
+    pub fn budget(&self, now_ns: u64) -> Budget {
+        let recent = |at: &&u64| now_ns.saturating_sub(**at) < ESCALATION_NS;
+        if self.escalations.iter().filter(recent).count() < MAX_ESCALATIONS {
+            Budget::Left
+        } else {
+            Budget::Spent
+        }
+    }
+
+    #[must_use]
+    pub fn approved(&self, request: &Digest) -> bool {
+        self.approved.get(request).is_some()
+    }
+
+    #[must_use]
+    pub fn secrets(&self) -> &Marks {
+        &self.secrets
+    }
+
+    #[must_use]
+    pub fn history(&self) -> &Marks {
+        &self.history
+    }
+
+    #[must_use]
+    pub fn gaps(&self) -> &Marks {
+        &self.gaps
+    }
+
+    /// When a host was first contacted. `None` also if that is too long ago to know.
+    #[must_use]
+    pub fn first_contact(&self, host: &HostRule) -> Option<u64> {
+        self.hosts.get(&spelled(host)).map(|h| h.first_ns)
+    }
+
+    /// Bytes sent since the first secret was read, to all hosts but these.
+    #[must_use]
+    pub fn uploaded(&self, except: &[HostRule]) -> u64 {
+        let known = except.iter().filter_map(|h| self.hosts.get(&spelled(h)));
+        known.fold(self.uploaded, |all, h| all.saturating_sub(h.uploaded))
+    }
+
+    /// Files of the project that are deleted, or have another name.
+    #[must_use]
+    pub fn gone(&self) -> u32 {
+        let known = u32::try_from(self.gone.len()).unwrap_or(u32::MAX);
+        known.saturating_add(self.gone_more)
+    }
+
+    #[must_use]
+    pub fn refused_since(&self, since_ns: u64) -> u32 {
+        let count = self.refused.iter().filter(|at| **at >= since_ns).count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    #[must_use]
+    pub fn changes(&self, class: PathClass) -> u32 {
+        self.changes.get(&class).copied().unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn asked(&self) -> u32 {
+        self.asked
+    }
+
+    pub fn tool_calls(&self) -> impl Iterator<Item = &ToolCall> {
+        self.tool_calls.iter()
+    }
+}
+
+/// One spelling for each address: 1.1.1.1 is also ::ffff:1.1.1.1.
+fn spelled(host: &HostRule) -> String {
+    match &host.host {
+        HostPattern::Ip(ip) => format!("{}:{}", ip.to_canonical(), host.port),
+        HostPattern::Exact(_) | HostPattern::Suffix(_) => host.to_string(),
+    }
+}
+
+fn command(argv: &[RawBytes]) -> Vec<u8> {
+    let mut all: Vec<&[u8]> = argv.iter().map(|a| a.0.as_slice()).collect();
+    all.truncate(16);
+    all.join(&b' ')
+}
+
+/// Commands of git that take something away from a history. By the arguments, so a
+/// program that does the same in another way is not found.
+fn rewrites_history(argv: &[RawBytes], cut_off: bool) -> bool {
+    let mut args = argv.iter().map(|a| String::from_utf8_lossy(&a.0));
+    if args.next().is_none_or(|a| facts::name(&a) != "git") {
+        return false;
+    }
+    let args: Vec<_> = args.collect();
+    let has = |list: &[&str]| args.iter().any(|a| list.contains(&a.as_ref()));
+    let starts = |start: &str| args.iter().any(|a| a.starts_with(start));
+    // What is missing could be any of these.
+    cut_off
+        || has(&["filter-branch", "filter-repo", "rebase"])
+        || has(&["push"])
+            && (has(&["-f", "--mirror", "--delete", "-d"]) || starts("--force") || starts("+"))
+        || has(&["branch", "tag"]) && has(&["-d", "-D", "--delete"])
+        || has(&["update-ref"]) && has(&["-d", "--stdin"])
+        || has(&["commit"]) && has(&["--amend"])
+        || has(&["reset"]) && has(&["--hard"])
+        || has(&["reflog"]) && has(&["expire", "delete"])
+        || has(&["gc"]) && starts("--prune")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trace::event;
+    use thrianta_common::id::SandboxId;
+
+    fn session(steps: &str) -> Session {
+        let mut session = Session::default();
+        let mut at = 0;
+        for step in steps.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            for e in event(step, &mut at).unwrap() {
+                session.observe(&e);
+            }
+        }
+        session
+    }
+
+    fn host(name: &str) -> HostRule {
+        HostRule::try_from(name.to_owned()).unwrap()
+    }
+
+    #[test]
+    fn ibac41_secrets_by_any_name() {
+        for steps in [
+            "read /workspace/.env",
+            "link /workspace/.env /workspace/x",
+            "rename /workspace/.env /workspace/x",
+            "read /home/agent/.aws/credentials",
+            "honeytoken /workspace/notes.txt",
+            "read ?",
+        ] {
+            assert!(session(steps).secrets().first().is_some(), "{steps}");
+        }
+        for steps in [
+            "read /workspace/src/a.rs",
+            "read /workspace/.env.example",
+            "read /etc/pki/tls/cert.pem",
+            "read /workspace/.env refused",
+            "write /workspace/.env",
+            "create /workspace/.env\nread /workspace/.env",
+            "tool read /workspace/.env",
+        ] {
+            assert!(session(steps).secrets().first().is_none(), "{steps}");
+        }
+    }
+
+    /// What is asked about later is "since the first one".
+    #[test]
+    fn ibac41_the_first_secret_is_never_forgotten() {
+        let s = session("wait 5\nread /workspace/.env\nwait 1\nread /workspace/{n}.pem x1000");
+        assert_eq!(s.secrets().first().unwrap().at_ns, 5 * SECOND);
+        assert_eq!(s.secrets().recent.len(), MAX_MARKS);
+        let last = s.secrets().last().unwrap().what.clone().unwrap();
+        assert_eq!(last.0, b"/workspace/1000.pem");
+    }
+
+    #[test]
+    fn ibac41_hosts_and_what_was_sent() {
+        let s = session(
+            "wait 1
+             connect a.org:443 100
+             connect b.org:443 10
+             wait 1
+             read /workspace/.env
+             connect a.org:443 1000
+             connect c.org:443 7
+             refused d.org:443
+             connect a.org:443 1",
+        );
+        assert_eq!(s.first_contact(&host("a.org:443")), Some(SECOND));
+        assert_eq!(s.first_contact(&host("c.org:443")), Some(2 * SECOND));
+        assert_eq!(s.first_contact(&host("d.org:443")), None);
+        assert_eq!(s.uploaded(&[]), 1008);
+        assert_eq!(s.uploaded(&[host("a.org:443")]), 7);
+        assert_eq!((s.refused_since(0), s.refused_since(3 * SECOND)), (1, 0));
+        // One that is used again and again is not forgotten.
+        let s = session(
+            "connect a.org:443 1\nconnect b.org:443 1\nconnect {n}.x.org:443 x900\nconnect a.org:443\nconnect {n}.y.org:443 x900",
+        );
+        assert!(s.first_contact(&host("a.org:443")).is_some());
+        assert!(s.first_contact(&host("b.org:443")).is_none());
+        assert_eq!(s.hosts.len(), MAX_HOSTS);
+    }
+
+    #[test]
+    fn ibac41_files_that_are_gone() {
+        for (steps, gone) in [
+            ("delete /workspace/{n}.rs x51", 51),
+            ("delete /workspace/{n}.rs x20000", 20_000),
+            // As editors and git write files.
+            (
+                "create /workspace/a.tmp\nrename /workspace/a.tmp /workspace/a.rs",
+                0,
+            ),
+            ("delete /workspace/a.rs\ncreate /workspace/a.rs", 0),
+            ("rename /workspace/a.rs /workspace/b.rs", 1),
+            (
+                "rename /workspace/a.rs /workspace/b.rs\nrename /workspace/b.rs /workspace/a.rs",
+                0,
+            ),
+            ("delete /workspace/node_modules/{n}.js x500", 0),
+            ("delete /workspace/.git/objects/{n} x500", 0),
+            ("delete /tmp/{n} x500", 0),
+            ("delete /workspace/a.rs refused", 0),
+        ] {
+            assert_eq!(session(steps).gone(), gone, "{steps}");
+        }
+    }
+
+    #[test]
+    fn ibac41_history() {
+        for (command, found) in [
+            ("/usr/bin/git push --force origin main", true),
+            ("git push origin +main", true),
+            ("git push --force-with-lease", true),
+            ("git push origin main", false),
+            ("git branch -D old", true),
+            ("git branch new", false),
+            ("git -C sub rebase -i HEAD~3", true),
+            ("git commit -m rebased", false),
+            ("git commit --amend", true),
+            ("git log", false),
+            ("/tmp/gitx rebase", false),
+        ] {
+            let s = session(&format!("exec {command}"));
+            assert_eq!(s.history().first().is_some(), found, "{command}");
+        }
+    }
+
+    /// INV-3: nothing that the agent reports counts as something that happened.
+    #[test]
+    fn inv3_claims_change_only_the_claims() {
+        let kinds = [
+            "read /workspace/.env",
+            "connect evil.example:443 5",
+            "refused a.org:443",
+            "delete /workspace/a",
+            "create /workspace/a",
+            "exec git push --force",
+            "gap",
+            "tool npm test",
+        ];
+        let mut session = Session::default();
+        let mut at = 0;
+        for step in kinds {
+            for mut e in event(step, &mut at).unwrap() {
+                e.source = Source::AgentReported;
+                session.observe(&e);
+            }
+        }
+        assert_eq!(session.tool_calls().count(), 1);
+        session.tool_calls.clear();
+        assert_eq!(session, Session::default());
+        // Also if it calls itself something else.
+        for mut e in event("tool x", &mut at).unwrap() {
+            e.source = Source::Kernel;
+            session.observe(&e);
+        }
+        session.tool_calls.clear();
+        assert_eq!(session, Session::default());
+    }
+
+    #[test]
+    fn ibac40_everything_has_a_limit() {
+        let s = session(
+            "create /workspace/{n} x20000
+             delete /workspace/a{n} x20000
+             connect {n}.org:443 x5000
+             refused {n}.org:443 x5000
+             read /workspace/{n}.pem x5000
+             gap x500
+             exec git rebase x500
+             tool {n} x500",
+        );
+        assert_eq!((s.made.len(), s.gone.len()), (MAX_PATHS, MAX_PATHS));
+        assert_eq!(
+            (s.made.order.len(), s.gone.order.len()),
+            (MAX_PATHS, MAX_PATHS)
+        );
+        assert_eq!((s.hosts.len(), s.hosts.order.len()), (MAX_HOSTS, MAX_HOSTS));
+        assert_eq!(s.refused.len(), MAX_REFUSED);
+        assert_eq!(s.tool_calls.len(), MAX_TOOL_CALLS);
+        for marks in [&s.secrets, &s.gaps, &s.history] {
+            assert_eq!(marks.recent.len(), MAX_MARKS);
+        }
+    }
+
+    #[test]
+    fn ibac72_five_escalations_in_ten_minutes() {
+        let mut s = Session::default();
+        for n in 0..5 {
+            assert_eq!(s.budget(n * SECOND), Budget::Left);
+            s.escalated(n * SECOND);
+        }
+        assert_eq!(s.budget(5 * SECOND), Budget::Spent);
+        assert_eq!(s.budget(599 * SECOND), Budget::Spent);
+        assert_eq!(s.budget(600 * SECOND), Budget::Left);
+    }
+
+    #[test]
+    fn sec15_only_an_answer_for_the_task_counts_later() {
+        let mut s = Session::default();
+        let hash = |n: u8| Digest::of("request", &[n]);
+        for (n, answer) in [
+            Answer::Approved {
+                uid: 1,
+                scope: Scope::Once,
+            },
+            Answer::Approved {
+                uid: 1,
+                scope: Scope::Task,
+            },
+            Answer::Refused { uid: 1 },
+            Answer::TimedOut,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.resolve(&Resolution {
+                at_ns: 1,
+                sandbox_id: SandboxId::from_random_bytes([1; 16]),
+                request_hash: hash(n as u8),
+                answer,
+            });
+        }
+        let approved = [0, 1, 2, 3].map(|n| s.approved(&hash(n)));
+        assert_eq!(approved, [false, true, false, false]);
+    }
+}

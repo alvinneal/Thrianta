@@ -210,8 +210,23 @@ fn fits(name: &str, pattern: &str) -> bool {
     }
 }
 
-fn is_manifest(c: &Convention, name: &str) -> bool {
+fn manifest_of(c: &Convention, name: &str) -> bool {
     c.manifests.iter().any(|p| fits(name, p))
+}
+
+/// Of any ecosystem.
+pub(crate) fn is_manifest(name: &str) -> bool {
+    ALL.iter().any(|c| manifest_of(c, name))
+}
+
+pub(crate) fn is_lock(name: &str) -> bool {
+    ALL.iter().any(|c| c.locks.contains(&name))
+}
+
+pub(crate) fn is_code(name: &str) -> bool {
+    ALL.iter()
+        .flat_map(|c| c.endings)
+        .any(|e| name.ends_with(e))
 }
 
 pub(super) fn is_test_dir(name: &str) -> bool {
@@ -229,7 +244,7 @@ pub(super) fn is_test_dir(name: &str) -> bool {
     NAMES.contains(&name) || name.ends_with(".Tests") || name.ends_with(".Test")
 }
 
-fn is_test_file(name: &str) -> bool {
+pub(super) fn is_test_file(name: &str) -> bool {
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     name == "conftest.py"
         || stem.ends_with(".test")
@@ -278,7 +293,7 @@ pub(super) fn packages(
     };
     for path in files().filter(|p| in_test(p).is_none()) {
         let dir = parent(path).unwrap_or_default();
-        for c in ALL.iter().filter(|c| is_manifest(c, name(path))) {
+        for c in ALL.iter().filter(|c| manifest_of(c, name(path))) {
             let entry = found.entry((c.kind, dir));
             let entry = entry.or_insert_with(|| package(c.kind, dir));
             entry.manifests.insert(path.clone());
@@ -330,7 +345,7 @@ pub(super) fn packages(
             let Some(rest) = below(path, &dir) else {
                 continue;
             };
-            if is_manifest(c, name(path)) {
+            if manifest_of(c, name(path)) {
                 continue;
             }
             let tested = in_test(&rest).is_some();

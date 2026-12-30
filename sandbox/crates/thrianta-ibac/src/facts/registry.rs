@@ -10,6 +10,13 @@ pub(super) fn reads(path: &str, name: &str) -> bool {
     format(path, name).is_some()
 }
 
+/// Whether the file is only about that. The others hold many things.
+pub(super) fn is_about(path: &str, name: &str) -> bool {
+    let holds_more =
+        name == "pyproject.toml" || name.starts_with(".env") || name.starts_with("requirements");
+    reads(path, name) && !holds_more
+}
+
 type Format = fn(&str) -> Vec<&str>;
 
 /// How to find the addresses in a file.

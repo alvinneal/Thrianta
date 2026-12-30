@@ -12,6 +12,7 @@ mod scan;
 mod workspace;
 
 pub use ecosystem::Ecosystem;
+pub(crate) use ecosystem::{is_code, is_lock, is_manifest};
 #[cfg(feature = "host")]
 pub use scan::{Limits, scan};
 
@@ -200,6 +201,19 @@ pub fn reads(path: &str) -> bool {
     path == ".git/config" || workspace::reads(name) || registry::reads(path, name)
 }
 
+pub(crate) fn names_registries(path: &str) -> bool {
+    registry::is_about(path, name(path))
+}
+
+/// Of a path below the project.
+pub(crate) fn is_test(path: &str) -> bool {
+    down(path).any(|p| ecosystem::is_test_dir(name(p))) || ecosystem::is_test_file(name(path))
+}
+
+pub(crate) fn is_doc(path: &str) -> bool {
+    down(path).any(|p| DOC_DIRS.contains(&name(p))) || DOC_ENDINGS.iter().any(|e| path.ends_with(e))
+}
+
 pub(crate) fn name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -258,7 +272,7 @@ pub(crate) const CI: [&str; 12] = [
     "bitbucket-pipelines.yml",
     "appveyor.yml",
 ];
-const HOOKS: [&str; 16] = [
+pub(crate) const HOOKS: [&str; 16] = [
     ".git/hooks",
     ".husky",
     ".huskyrc",
@@ -276,7 +290,7 @@ const HOOKS: [&str; 16] = [
     ".overcommit.yml",
     ".envrc",
 ];
-const INSTRUCTIONS: [&str; 9] = [
+pub(crate) const INSTRUCTIONS: [&str; 9] = [
     "CLAUDE.md",
     "CLAUDE.local.md",
     "AGENTS.md",
