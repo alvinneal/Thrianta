@@ -1456,6 +1456,60 @@ limit of a container or VM, and not what is free now. A machine with 16 GB insta
 there, as firmware and graphics keep the rest, so the test VMs get about 3.8 GiB together.
 What is free (`MemAvailable`) only makes the limit lower, if less than 3 GB would be left.
 
+## 2026-12-27 `exec.jit`: Node starts Node, and Claude Code with a strict grant (BPF-24, E50)
+- **A program in `exec.jit` that starts another one in it:** both have it, as each start is judged by the
+  entry of the program that is started. E50 has real Node for this: Node by Node, up to four deep, with a
+  channel, through a shell that is not in `exec.jit` (as `npm run` does), a thread, and Java by
+  Node. What is only listed gets nothing from it: Python started by Node is refused.
+- **Claude Code with a strict grant** works (2.1.358, `vm/agent --fake claude --strict`, with the fake API):
+  it finds the fault, changes files, runs the test and commits, and runs Node, which runs Node.
+  - **It does not need `exec.jit`.** It is one program with its own JavaScript, and does not use Node.
+    It makes no code in memory: there was no event for it in any run, and its process has no
+    executable memory without a file. Node has some. This can change with a version. The
+    launcher then names it.
+  - With a strict grant, each command that it is to use has to be listed. `uname` was not, and
+    was refused.
+  - Claude Code puts a program `rm` of its own into its settings and tries it once. It is refused, as the
+    agent could have written it. After that, `rm` in its shell was that of the system, and worked.
+
+## 2026-12-27 Backlog for phase 3, step 6: presets of programs (owner)
+**Decided:** a grant can name groups of programs, such as
+`allow_presets = ["coreutils", "findutils", "git", "shell"]`. They become files (device and inode number)
+when the sandbox starts, as the entries of `exec.allow` do. The strict grant that is shipped for
+Claude Code uses presets and its own program. The README says that strict mode is ready only when
+this is done.
+**Also decided:** nothing assumes that Claude Code never needs `exec.jit`. This corrects the entry before
+this one, where that sounds certain: it is true for 2.1.358. If a later version fails without, the end
+of the run names it (BPF-24).
+**To settle when it is built:**
+- What a preset means has to be the same for the user on every distribution, although the files are
+  not: Fedora has a file for each command, Ubuntu has most of coreutils in one.
+- `git` also needs its programs in `git-core`.
+- A name that a system does not have is no error in a preset. In `exec.allow` it is reported.
+- A preset never adds anything to `exec.jit`.
+- The limit of the daemon for programs of a sandbox (DMN-19) has to count the files of presets. The four
+  above are about 170 files on Fedora 45, and a list in a grant can have 256 entries.
+- The log says which files a preset became.
+
+## 2026-12-27 CI on `c04e7f9` was red: two faults of the checks, and Python on Arch needs `exec.jit` for `ctypes` (BPF-24, E50)
+The tests in the bare VMs passed. On the complete systems, checks of `vm/system.py` failed that had never
+run before the push, as complete systems do not run on the laptop.
+- **On all four:** the grant of the check for E50 listed a program in the project that the agent could change.
+  The launcher refused it, as it should (BPF-23). The check now protects it by `read_only`.
+- **On Arch:** Python was refused code in memory when it loaded `ctypes`, and ended. The refusal is right.
+  Python 3.14 makes a callback when it loads `ctypes`, and the `libffi` of Arch (3.8.3) needs memory for that
+  which can be written and run. The `libffi` of Fedora and Ubuntu does not.
+  - This corrects the table of `exec.jit`: Python with `ctypes` works without it on Fedora and
+    Ubuntu, but not on Arch. The README says so.
+  - The script of the checks needs `ctypes`. Where that does not load, Python gets `exec.jit`
+    for the check of the agent's libraries. They stay refused with it. What the check then
+    allows is only code in memory, as the grant says.
+  - Writing to the memory of another process is now also tried without `ctypes`, by `/proc/PID/mem`. Where
+    `ctypes` does not load, that is the only way that is tried. The others are tested in the bare VMs.
+- **Proof before the push:** the same part of `vm/system.py` ran in a bare VM with Ubuntu's Python 3.14 and the
+  `libffi` of Arch. The checks as they were pushed fail there in the same three places as in CI, and
+  the corrected ones pass. They also pass with the own `libffi` of Fedora and Ubuntu.
+
 ## 2026-12-29 Phase 5, step 1: reading the changes (CMT-01 to CMT-05, E05)
 `thrianta-commit` reads what the agent left and refuses all of it if one part must not reach the
 project. It applies nothing yet, and no command uses it. It walks with the launcher's `tree`, which is

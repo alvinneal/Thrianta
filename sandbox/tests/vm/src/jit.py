@@ -99,13 +99,14 @@ def write_to(pid):
     """Memory of another process. The address does not matter: the right to do it is
     checked first."""
     try:
+        os.close(os.open(f"/proc/{pid}/mem", os.O_WRONLY))
+        return "ok"
+    except PermissionError as e:
+        refused = errno.errorcode[e.errno]
+    try:
         import ctypes
-    except MemoryError:  # see code.py. The same right is needed for this.
-        try:
-            os.close(os.open(f"/proc/{pid}/mem", os.O_WRONLY))
-            return "ok"
-        except OSError as e:
-            return errno.errorcode[e.errno]
+    except MemoryError:  # on Arch it needs code in memory itself
+        return refused
 
     class Part(ctypes.Structure):
         _fields_ = [("at", ctypes.c_void_p), ("size", ctypes.c_size_t)]

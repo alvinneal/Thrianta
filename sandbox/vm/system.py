@@ -374,17 +374,20 @@ def programs():
     wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(("copy", "script in", "in memory")) else "EPERM")}
     check("the agent's own programs start if the grant says so, and no others", len(got) > 14 and wrong == {"on a mount without programs": "EACCES"}, wrong)
     ways = ["python3", "-I", "-c", "".join(open(f"{T}/src/tests/vm/src/{n}.py").read() for n in ("library", "code")), "ways"]
-    _, out, got = agent("", protected, "", *ways)
-    least = 55
-    if "no ctypes" in got:  # Arch. The other systems try the rest.
-        least, got = 20, {k: v for k, v in got.items() if v != "ENOSYS"}
-        print(f"     ctypes does not load here without exec.jit: {len(got)} ways tried")
-    wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith("system: ") else "EPERM")}
-    check("no code of the agent's gets into a listed program", len(got) > least and not wrong, wrong)
-    check("nothing is said about programs that went on without it", "exec.jit" not in out, out)
-    code, out, _ = agent("", protected, "", "python3", "-I", "-c", "import mmap; mmap.mmap(-1, 4096, prot=7)")
     told = os.path.realpath("/usr/bin/python3") + " was refused to make code in memory"
-    check("one that fails is named at the end, with the way out", code == 1 and out.count(told) == 1 and "add it to exec.jit" in out, out)
+    named = lambda code, out: code == 1 and out.count(told) == 1 and "add it to exec.jit" in out
+    code, out, _ = agent("", protected, "", "python3", "-I", "-c", "import mmap; mmap.mmap(-1, 4096, prot=7)")
+    check("one that is refused code in memory and fails is named at the end, with the way out", named(code, out), out)
+    # The script needs ctypes. On Arch, that makes code in memory as soon as it is loaded, so there Python gets
+    # exec.jit. What it starts does not.
+    code, out, _ = agent("", protected, "", "python3", "-I", "-c", "import ctypes")
+    print("MEASURED ctypes needs exec.jit:", bool(code))
+    check("ctypes loads, or the user is told what it needs", code == 0 or named(code, out), out)
+    more, its_own = ('jit = ["/usr/bin/python3"]\n', ("no file", "the stack", "a library of the system")) if code else ("", ())
+    _, out, got = agent("", protected, more, *ways)
+    wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(("system: ", *its_own)) else "EPERM")}
+    check("no code of the agent's gets into a listed program", len(got) > 55 and not wrong, wrong)
+    check("nothing is said about programs that went on without it", "exec.jit" not in out, out)
     _, out, got = agent("", protected, 'jit = ["/usr/bin/python3", "/usr/bin/unshare"]\n', *ways)
     made = "no file", "library without code in its file", "the stack"
     wrong = {k: got.get(k) for k in made if got.get(k) != "ok"} | {k: v for k, v in got.items() if "/workspace" in k and v != "EPERM"}
