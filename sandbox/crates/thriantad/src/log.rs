@@ -66,7 +66,13 @@ impl Log {
             "thriantad: the audit log is signed with {}",
             signer.public()
         );
-        let (writer, opened) = Writer::open(dir, signer, now().as_secs())?;
+        let (mut writer, opened) = Writer::open(dir, signer, now().as_secs())?;
+        // AUD-05: signed from the start, so that a log with nothing in it is always one that
+        // somebody has emptied, and not one of a daemon that had nothing to record.
+        if writer.last() == 0 {
+            writer.checkpoint(now_ns(), thrianta_sys::monotonic_ns())?;
+            writer.sync()?;
+        }
         let log = Self(
             Mutex::new(Inner {
                 writer,

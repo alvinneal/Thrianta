@@ -829,6 +829,16 @@ fn malformed_input() {
 
 /// DMN-03: what runs keeps running and stays observed.
 fn the_log_is_signed() {
+    let verify = |args: &[&str]| as_root(&[&["audit", "verify"], args].concat());
+    // A new log is signed before anything has happened, so one with nothing in it was emptied.
+    Daemon::start().crash();
+    let good = text(&verify(&[]));
+    assert!(good.contains("No change was found"), "{good}");
+    for log in fs::read_dir(AUDIT).unwrap() {
+        fs::write(log.unwrap().path(), "").unwrap();
+    }
+    assert!(!verify(&[]).status.success());
+
     let d = Daemon::start();
     let mut agent = start_agent("import signal; signal.pause()");
     let id = sandboxes().remove(0);
@@ -842,7 +852,6 @@ fn the_log_is_signed() {
     set("-1 hour");
     wait_for(|| audit().iter().any(|e| path_of(e).contains("set back by")));
 
-    let verify = |args: &[&str]| as_root(&[&["audit", "verify"], args].concat());
     let good = text(&verify(&[]));
     assert!(good.contains("No change was found"), "{good}");
     // The key in the journal is the one that signs, and nobody else reads it.

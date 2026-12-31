@@ -310,8 +310,9 @@ fn many_starts() {
     let agent = Knocking::start();
     for n in 0..100 {
         d.crash();
-        d = Daemon::start_build(CLI).unwrap_or_else(|e| panic!("start {n}: {e}"));
+        // Not under a running daemon: that one would go on in a file that is gone.
         forget_records();
+        d = Daemon::start_build(CLI).unwrap_or_else(|e| panic!("start {n}: {e}"));
     }
     agent.end("a hundred starts");
     finish(d);

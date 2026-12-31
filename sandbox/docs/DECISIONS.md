@@ -2046,3 +2046,7 @@ Five of the seven cloud images have no git, and the tests have no network. One s
 built from the release whose checksum is pinned, goes to `/usr/local`, as a user would install one. The two
 Ubuntus keep their own. Packages of each distribution would need five more base images, with everything that git
 depends on there.
+
+## 2026-12-31 A new log is signed when the daemon starts (AUD-03, AUD-05)
+Until something was recorded, the log was empty, and `audit verify` failed on a fresh installation. It should fail
+on an empty log, as somebody may have emptied it. So the daemon writes the first signature at once.

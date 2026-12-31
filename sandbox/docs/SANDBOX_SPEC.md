@@ -545,7 +545,7 @@ Runs in the user's client (unprivileged, outside the sandbox) on `thrianta-sandb
 
 - **AUD-01** Path `/var/lib/thrianta/audit/audit-<date>.jsonl`, root 0600, opened `O_APPEND`. One JSON object per line.
 - **AUD-02** Each record has `seq` (monotonic, never reset), `prev_hash` (SHA-256 of the previous line's bytes), and `hash` (SHA-256 over the canonical record without `hash`).
-- **AUD-03** Every 1,000 records or 60 s, write a checkpoint record (`audit.checkpoint`) signed with Ed25519 over `(seq, hash)` of the record before it, `hash` being that of its line. Every file starts with one. More than 1,000 records without one are an error. The public key and the last signed record also go to the journal, once a minute.
+- **AUD-03** Every 1,000 records or 60 s, write a checkpoint record (`audit.checkpoint`) signed with Ed25519 over `(seq, hash)` of the record before it, `hash` being that of its line. Every file starts with one, and a new log gets it when the daemon starts. More than 1,000 records without one are an error. The public key and the last signed record also go to the journal, once a minute.
 - **AUD-04** Any gap is recorded explicitly as an `audit.gap` record: ring buffer drops (with counts), daemon restarts, clock jumps.
 - **AUD-05** `thrianta-sandbox audit verify [--key KEY] [PATH]` checks the chain and signatures of the log, or of one file of it, and reports the first broken record.
 - **AUD-06** Records are written through a bounded channel. If the writer can't keep up, apply backpressure to event intake (and count drops) rather than buffering without limit.
