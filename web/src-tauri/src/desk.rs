@@ -83,6 +83,17 @@ pub struct Ready {
     pub project: String,
 }
 
+/// An agent in a sandbox, also for a while after it has ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Run {
+    pub id: String,
+    pub agent: String,
+    pub project: String,
+    pub since: u64,     // milliseconds since 1970, by the clock of the Mac
+    pub ended: u64,     // the same. 0: it runs
+    pub paused: String, // why. Empty: it is not
+}
+
 /// Whether the log of the sandbox is as it was written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LogCheck {
@@ -109,6 +120,7 @@ pub struct View {
     pub task: Option<Task>,
     pub questions: Vec<Question>,
     pub ready: Vec<Ready>,
+    pub runs: Vec<Run>, // the newest first
     pub log: Option<LogCheck>,
 }
 

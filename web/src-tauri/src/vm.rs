@@ -6,7 +6,7 @@
 //! the system in the folder are not yet ones that we can ship.
 
 use crate::apply::{self, Change, Mark, Project, To};
-use crate::desk::{Answer, Kind, LogCheck, LogState, Question, Ready};
+use crate::desk::{Answer, Kind, LogCheck, LogState, Question, Ready, Run};
 use crate::{App, lock, now};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,7 @@ const SOON: Duration = Duration::from_secs(20);
 /// Between two checks of the log.
 const LOG_EVERY: Duration = Duration::from_secs(60);
 const MOST_TOGETHER: usize = 256 << 20; // bytes of all new files of one review
+const RUNS: usize = 8; // agents that are shown, with those that have ended
 const LONGEST_SHOWN: u64 = 512 << 10; // bytes of a file whose lines are shown
 
 /// The question ids that wait for an answer. `None`: the VM is gone.
@@ -149,6 +150,54 @@ struct One {
     after: Option<String>,
 }
 
+// As `Page` in live.rs of the sandbox.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Page {
+    entries: Vec<Entry>,
+    counts: Counts,
+    late: bool, // the beginning is missing
+    ended: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Entry {
+    n: u64,
+    at: u64,
+    kind: Seen,
+    what: String,
+    refused: bool,
+    call: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Seen {
+    Call,
+    End,
+    File,
+    Program,
+    Host,
+    Question,
+    Note,
+    Other,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Counts {
+    reads: u64,
+    files: u64,
+    programs: u64,
+    hosts: u64,
+    refused: u64,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    sandbox_id: String,
+    agent: String,
+    paused: Option<Value>,
+}
+
 // As `Offer` in channel.rs.
 #[derive(Deserialize)]
 struct Offer {
@@ -189,6 +238,20 @@ struct Refused {
 enum Raw {
     Text(String),
     B64(String),
+}
+
+/// As `Paused` in ipc.rs.
+fn why_paused(code: &Value) -> String {
+    match code.as_str() {
+        Some("limit") => "It uses more disk space than it may.",
+        Some("space") => "The disk of the sandbox is almost full.",
+        Some("silent") => "The program that watches it does not answer.",
+        Some("ask") => "It waits for your answer.",
+        Some("flood") => "It had more questions than anybody can answer with care.",
+        Some("alarm") => "Something looked like an attack.",
+        _ => "The sandbox paused it.",
+    }
+    .into()
 }
 
 /// Seconds since 1970.
@@ -534,7 +597,27 @@ impl Vm {
     /// Throws the changes away. The project stays as it is.
     pub fn discard(&self, id: &str) -> Result<(), String> {
         *lock(&self.shown) = None;
-        let done = self.ask(json!({ "run": ["discard", id, "--yes"] }))?;
+        self.run(json!(["discard", id, "--yes"]))
+    }
+
+    /// Ends an agent now. Its changes stay, to be looked at.
+    pub fn end(&self, id: &str) -> Result<(), String> {
+        self.run(json!(["kill", id]))
+    }
+
+    /// Lets a paused agent go on, if what paused it is gone.
+    pub fn resume(&self, id: &str) -> Result<(), String> {
+        self.run(json!(["resume", id]))
+    }
+
+    /// What happened in a sandbox after entry `after`.
+    pub fn live(&self, id: &str, after: u64) -> Result<Page, String> {
+        let page = self.ask(json!({ "live": { "id": id, "after": after } }))?;
+        serde_json::from_value(page).map_err(|e| e.to_string())
+    }
+
+    fn run(&self, args: Value) -> Result<(), String> {
+        let done = self.ask(json!({ "run": args }))?;
         match done["code"].as_i64() {
             Some(0) => Ok(()),
             _ => Err(done["err"]
@@ -545,14 +628,53 @@ impl Vm {
         }
     }
 
+    /// Shows the agents that run, and those that have ended lately.
+    fn runs(&self, app: &App, list: Vec<Listed>) {
+        let mut runs = app.change(|d| (d.view.runs.clone(), false));
+        for r in runs.iter_mut().filter(|r| r.ended == 0) {
+            if !list.iter().any(|s| s.sandbox_id == r.id) {
+                (r.ended, r.paused) = (now(), String::new());
+            }
+        }
+        for s in list {
+            let paused = s.paused.as_ref().map(why_paused).unwrap_or_default();
+            if let Some(r) = runs.iter_mut().find(|r| r.id == s.sandbox_id) {
+                (r.paused, r.ended) = (paused, 0);
+                continue;
+            }
+            lock(&self.seen)
+                .entry(s.sandbox_id.clone())
+                .or_insert_with(clock);
+            // The VM remembers what happens from here on. Nobody needs the answer.
+            let _ = self.send(json!({ "live": { "id": s.sandbox_id, "after": 0 } }));
+            let run = Run {
+                id: s.sandbox_id,
+                agent: s.agent,
+                project: self.name.clone(),
+                since: now(),
+                ended: 0,
+                paused,
+            };
+            runs.insert(0, run);
+        }
+        // Never one that runs, however many there are.
+        let mut n = 0;
+        runs.retain(|r| {
+            n += 1;
+            r.ended == 0 || n <= RUNS
+        });
+        app.change(|d| {
+            let new = d.view.runs != runs;
+            d.view.runs = runs;
+            ((), new)
+        });
+    }
+
     /// Notes new sandboxes, and shows those that are ready to be looked at.
     fn ready(&self, app: &App) -> Result<(), String> {
         let list = self.ask(json!({ "ask": { "type": "ListSandboxes" } }))?;
-        for s in list["sandboxes"].as_array().into_iter().flatten() {
-            if let Some(id) = s["sandbox_id"].as_str() {
-                lock(&self.seen).entry(id.into()).or_insert_with(clock);
-            }
-        }
+        let list = serde_json::from_value(list["sandboxes"].clone()).map_err(|e| e.to_string())?;
+        self.runs(app, list);
         let kept: Vec<String> =
             serde_json::from_value(self.ask(json!("kept"))?).map_err(|e| e.to_string())?;
         let ready: Vec<_> = kept
@@ -665,6 +787,7 @@ impl Vm {
         }
         app.change(|d| {
             d.view.ready.clear();
+            d.view.runs.clear();
             // With the VM, its log is gone. That it was changed is still worth knowing.
             let good = |l: &mut LogCheck| l.state != LogState::Changed;
             d.view.log.take_if(good);
@@ -872,6 +995,32 @@ for line in sys.stdin:
                 });
                 assert_eq!(done["ended"]["out"], end, "{done}");
             }
+            // What both did is still there, though they have ended.
+            let runs = app.change(|d| (d.view.runs.clone(), false));
+            assert_eq!((runs.len(), runs[0].agent.as_str()), (2, "test"));
+            let page = until("the end is seen", || {
+                vm.live(&runs[0].id, 0).ok().filter(|p| p.ended)
+            });
+            let wrote = |e: &Entry| {
+                e.kind == Seen::File && e.what.ends_with(" /workspace/kept") && !e.refused
+            };
+            assert!(page.entries.iter().any(wrote), "{page:?}");
+            assert!(
+                page.counts.files == 1 && page.entries.len() < 20,
+                "{page:?}"
+            );
+            let no = vm.live(&runs[1].id, 0).unwrap();
+            let refused = |e: &Entry| e.kind == Seen::Question && e.refused;
+            assert!(no.entries.iter().any(refused), "{no:?}");
+            assert!(no.counts.files == 0 && no.counts.refused > 0, "{no:?}");
+            // From the first thing that the agent did.
+            for p in [&page, &no] {
+                assert!(
+                    !p.late && p.entries[0].what.starts_with("/bin/bash -c cd"),
+                    "{p:?}"
+                );
+            }
+            assert!(vm.live(&"0".repeat(32), 0).is_err() && vm.end(&runs[0].id).is_err());
             // The changes of the second agent wait to be looked at, and nothing is in the project.
             let ready = until("the changes", || {
                 app.change(|d| (d.view.ready.first().cloned(), false))
@@ -899,6 +1048,24 @@ for line in sys.stdin:
             assert!(vm.apply(&ready.id, new.number).is_err(), "a second click");
             until("nothing is left of it", || {
                 app.change(|d| (d.view.ready.is_empty().then_some(()), false))
+            });
+
+            // The person ends an agent.
+            let long = vm
+                .send(
+                    json!({ "run": ["run", "--kind", "change", "--grant", "/run/grant.toml",
+                    "--project", "/mnt/project", "--", "/bin/sleep", "600"] }),
+                )
+                .unwrap();
+            let id = until("it runs", || {
+                let runs = app.change(|d| (d.view.runs.clone(), false));
+                runs.iter().find(|r| r.ended == 0).map(|r| r.id.clone())
+            });
+            vm.end(&id).unwrap();
+            long.recv_timeout(SOON).unwrap();
+            until("it is shown as ended", || {
+                let runs = app.change(|d| (d.view.runs.clone(), false));
+                runs.iter().find(|r| r.id == id && r.ended > 0).map(drop)
             });
 
             // Hidden dangers, a change of the person meanwhile, and throwing it away.

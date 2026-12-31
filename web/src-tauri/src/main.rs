@@ -129,7 +129,8 @@ fn thrianta(
 }
 
 /// The changes of a sandbox: `look` at them, `apply` what was shown under that
-/// number, or `discard` them. `log` checks its log now. Not on the main thread, as it reads all files.
+/// number, or `discard` them. `live` tells what happened in it after entry `number`, `end`
+/// ends its agent, and `resume` lets a paused one go on. `log` checks its log now. Not on the main thread, as it reads all files.
 #[tauri::command(async)]
 fn changes(
     window: WebviewWindow,
@@ -148,6 +149,9 @@ fn changes(
             "look" => json(serde_json::to_value(vm.review(id)?)),
             "apply" => json(serde_json::to_value(vm.apply(id, number)?)),
             "discard" => json(serde_json::to_value(vm.discard(id)?)),
+            "live" => json(serde_json::to_value(vm.live(id, number)?)),
+            "end" => json(serde_json::to_value(vm.end(id)?)),
+            "resume" => json(serde_json::to_value(vm.resume(id)?)),
             "log" => {
                 vm.check_log();
                 Ok(serde_json::Value::Null)

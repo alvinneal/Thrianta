@@ -1,4 +1,4 @@
-import { Bot, CircleHelp, FileText, GitCompareArrows, House, type LucideIcon, MonitorCog, Radar, ScrollText, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Activity, Bot, CircleHelp, FileText, GitCompareArrows, House, type LucideIcon, MonitorCog, Radar, ScrollText, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import type { ReactNode } from "react";
 import { ActivityPage } from "../src/activity";
 import { AgentsPage } from "../src/agents";
@@ -12,6 +12,7 @@ import { Badge, Button, Code, Heading, Panel } from "../src/ui";
 import { Answers } from "./answers";
 import { kinds } from "./island";
 import { type Backend, type Question, type Screen, clock, result, useNow, useView } from "./link";
+import { LivePage } from "./live";
 import { LogPage } from "./log";
 import { Rabbit } from "./rabbit";
 import { ReviewPage } from "./review";
@@ -19,7 +20,7 @@ import { Recent, SystemPage } from "./screens";
 
 // The pages of the dashboard have their old names, because they link to each other.
 const screens: [name: string, icon: LucideIcon, pages: Record<string, string>][] = [
-  ["Home", House, { home: "Home" }], ["Question", CircleHelp, { question: "Question" }], ["Review", GitCompareArrows, { review: "Review" }],
+  ["Home", House, { home: "Home" }], ["Live", Activity, { live: "Live" }], ["Question", CircleHelp, { question: "Question" }], ["Review", GitCompareArrows, { review: "Review" }],
   ["Discover", Radar, { agents: "Agents and access", changes: "Changes" }], ["Evidence", ScrollText, { activity: "Actions", problems: "Problems", log: "Logs" }],
   ["Policies", SlidersHorizontal, { tools: "Tools", memory: "Memory" }], ["System", MonitorCog, { system: "Protection", coverage: "Not checked" }],
 ];
@@ -45,7 +46,7 @@ export function Window({ backend }: { backend: Backend }) {
         {Object.keys(pages).length > 1 && <div role="group" aria-label={name} className="surface mb-6 inline-flex gap-1 rounded-full p-1">
           {Object.entries(pages).map(([id, title]) => <button key={id} type="button" aria-pressed={id === page} onClick={() => go(id)} className={"h-9 rounded-full px-4 text-sm font-medium whitespace-nowrap " + (id === page ? "bg-text text-panel" : "text-soft hover:text-text")}>{title}{id === "problems" && !!data?.problems.length && ` (${data.problems.length})`}</button>)}
         </div>}
-        {page === "question" ? <Asked backend={backend} /> : page === "review" ? <ReviewPage backend={backend} /> : page === "log" ? <LogPage data={data} backend={backend} />
+        {page === "question" ? <Asked backend={backend} /> : page === "review" ? <ReviewPage backend={backend} /> : page === "live" ? <LivePage backend={backend} go={go} /> : page === "log" ? <LogPage data={data} backend={backend} />
           : page === "home" ? <><Home go={go} side={data && <Stop paused={!!data.paused} />} />{data && <Pages page={page} data={data} address={address} backend={backend} />}</>
           : data ? <Pages page={page} data={data} address={address} backend={backend} /> : !off && <p className="text-soft">Reading what is on this computer.</p>}
       </main>
@@ -69,12 +70,13 @@ function Pages({ page, data, address: { params, go }, backend }: { backend: Back
 }
 
 function Home({ go, side }: { go: (s: Screen) => void; side: ReactNode }) {
-  const { task, questions: [q], ready, log } = useView(), now = useNow();
+  const { task, questions: [q], ready, runs, log } = useView(), now = useNow(), working = runs.filter((r) => !r.ended);
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4"><Heading title="Home" about="What your agents do, and what waits for you." />{side}</div>
       {log?.state === "changed" && <div role="alert" className="mb-4 flex items-center gap-4 rounded-2xl bg-failed-wash px-4 py-3 text-failed-text"><p className="min-w-0 flex-1"><strong className="block font-semibold">The log of the sandbox was changed</strong><span className="text-sm">Do not apply its changes before you know why.</span></p><Button main onClick={() => go("log")}>Look</Button></div>}
       {ready.length > 0 && <div className="mb-4 flex items-center gap-4 rounded-2xl bg-good-wash px-4 py-3 text-good"><p className="min-w-0 flex-1"><strong className="block font-semibold">An agent has ended and left changes</strong><span className="text-sm">They are not in {ready[0].project} until you apply them.</span></p><Button main onClick={() => go("review")}>Review</Button></div>}
+      {working.length > 0 && <div className="surface mb-4 flex items-center gap-4 rounded-2xl px-4 py-3"><p className="min-w-0 flex-1"><strong className="block font-semibold">{working.length > 1 ? `${working.length} agents work in the sandbox` : working[0].paused ? `${working[0].agent} is paused` : `${working[0].agent} works in the sandbox`}</strong><span className="text-sm text-soft">On a copy of {working[0].project}. See what it says, and what it really does.</span></p><Button onClick={() => go("live")}>Watch</Button></div>}
       {!task ? q ? <Waits q={q} go={go} /> : <p className="surface rounded-2xl px-6 py-3 text-sm text-soft"><strong className="mr-2 font-semibold text-text">No open questions</strong>When Thrianta has one, it is here and in the island.</p> : (
         <Panel title={task.text} side={<div className="flex items-center gap-3"><Badge status={q ? "asked" : task.flagged ? "failed" : "normal"}>{q ? "Waiting for you" : { running: "Running", paused: "Paused", ready: "Ready to review" }[task.status]}</Badge>{task.status === "running" && <span className="text-sm text-soft">{clock(now - task.since)}</span>}</div>}>
           <div className="mb-4"><Way><Plate icon={Bot} name={task.agent} about="works on a copy" /><Plate icon={ShieldCheck} look="text-accent" name="Thrianta" about={`${task.allowed} things allowed`} /><Plate icon={FileText} name={task.project} about="unchanged until you apply" /></Way></div>
