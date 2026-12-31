@@ -187,7 +187,7 @@ subprocess.Popen(["/static/out/thrianta-vm-tests", "__proxy-host"])  # what syst
 while not os.path.exists("/run/thrianta-proxy.sock"): time.sleep(0.05)
 before = files(REPO)
 print(f"\nrunning {agent} ...", flush=True)
-START = ["/run/t/thrianta-sandbox", "run", "--grant", "/run/t/grant.toml", "--", *command]
+START = ["/run/t/thrianta-sandbox", "run", "--kind", "change", "--grant", "/run/t/grant.toml", "--", *command]
 
 
 class Screen:

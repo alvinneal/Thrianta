@@ -184,6 +184,12 @@ cannot start in this one. Do that only in here.
 
     thrianta-sandbox run -- claude --dangerously-skip-permissions
 
+At the start it asks once whether the agent only reads (`review`) or changes files (`change`).
+`--kind review` or `--kind change` answers it beforehand. A script has to do that, or nothing
+starts. In a review the project cannot be changed, whatever the grant says. Tests still run:
+what `cargo`, `npm`, `go`, `pytest` and others build or cache goes to `/tmp` in the sandbox. A tool
+that insists on writing into the project needs an option, as with `jest --coverageDirectory`.
+
     thrianta-sandbox run --grant ~/.config/thrianta/codex.toml -- codex --dangerously-bypass-approvals-and-sandbox \
       -c 'model_provider="openai-key"' \
       -c 'model_providers.openai-key={name="openai-key",base_url="https://api.openai.com/v1",env_key="OPENAI_API_KEY",wire_api="responses"}'

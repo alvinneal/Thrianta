@@ -25,7 +25,7 @@ while not os.path.exists("/run/thrianta-proxy.sock"): time.sleep(0.05)
 print("\n=== the agent's own output", flush=True)
 run = subprocess.run(
     ["setpriv", "--reuid", "1000", "--regid", "1000", "--clear-groups", "--inh-caps=-all", "--",
-     "/run/t/thrianta-sandbox", "run", "--grant", "/run/t/grant.toml", "--", *command],
+     "/run/t/thrianta-sandbox", "run", "--kind", "change", "--grant", "/run/t/grant.toml", "--", *command],
     env={"PATH": "/usr/bin:/bin", "HOME": "/run/t/home"}, cwd="/run/t/home/project")
 
 deadline = time.monotonic() + 20

@@ -5,6 +5,7 @@
 
 mod asks;
 mod doctor;
+mod kind;
 mod preset;
 mod sandbox;
 
@@ -15,7 +16,7 @@ const USAGE: &str = "\
 Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox doctor --probe-bpf [--json]
        thrianta-sandbox doctor --unload
-       thrianta-sandbox run [--grant FILE] [--project DIR] -- COMMAND [ARG...]
+       thrianta-sandbox run [--grant FILE] [--kind KIND] [--project DIR] -- COMMAND [ARG...]
        thrianta-sandbox grant
        thrianta-sandbox approve [ID [--task] | --wait]
        thrianta-sandbox deny ID [--task]
@@ -45,6 +46,10 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
   --grant       Task grant (TOML), kept outside of the project. Without one, `claude`
                 gets the rules that `grant` prints, and any other command can
                 only read the project.
+  --kind        `review`: the agent changes nothing in the project, whatever the
+                grant allows. What tests and builds write goes to /tmp in the
+                sandbox. `change`: as the grant says. Without this option, `run`
+                asks once. In a script it does not start.
   --project     Project directory (default: current directory).
   --no-isolate  No sandbox: everything the agent does is recorded, and nothing
                 is blocked.
@@ -130,6 +135,14 @@ fn main() -> ExitCode {
         ["diff"] => sandbox::diff(None),
         ["diff", id] => sandbox::diff(Some(id)),
         ["discard", id] => sandbox::discard(id),
+        ["--version" | "-V"] => {
+            print(concat!(
+                "thrianta-sandbox ",
+                env!("CARGO_PKG_VERSION"),
+                "\n"
+            ));
+            return ExitCode::SUCCESS;
+        }
         ["--help" | "-h" | "help"] => {
             print(USAGE);
             return ExitCode::SUCCESS;

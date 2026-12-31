@@ -65,7 +65,7 @@ open(f"{W}/secret/canary", "w").write("SECRET"); open(f"{W}/hooks/old", "w").wri
 rules = sys.argv[1] if len(sys.argv) > 1 else '[fs]\nwrite = ["/workspace/"]'
 open(f"{top}/grant.toml", "w").write(f'version = 1\n[task]\ndescription = ""\nagent = "t"\n{rules}\n[options]\nnested_userns = true\n')
 sh("chown", "-R", "1000:1000", top)
-p = subprocess.run([*user, CLI, "run", "--grant", f"{top}/grant.toml", "--project", W, "--", "python3", "-I", "-c", AGENT],
+p = subprocess.run([*user, CLI, "run", "--kind", "change", "--grant", f"{top}/grant.toml", "--project", W, "--", "python3", "-I", "-c", AGENT],
                    cwd=W, env={"PATH": os.environ["PATH"], "HOME": top, "TERM": "dumb"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 for line in p.stdout.splitlines():
     if line.startswith(("STEP", "DONE", "FAILED")): print("RESULT", line)

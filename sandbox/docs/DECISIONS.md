@@ -1721,3 +1721,19 @@ The limit for the speed of writing (DMN-20) comes after the first release, as th
   ends it.
 - **For v0.1:** a limit for what one sandbox may have waiting in memory; why the count is too low on xfs; the limit for the speed (DMN-20).
 - `doctor` and the daemon need the cgroup controller `io` now. All supported systems have it.
+
+## 2026-12-31 Review or change (LCH-19, IR-8)
+**Decided by the owner:** `run` asks once at the start which of the two a task is, and has a flag for it. How, `decided-alone`:
+- **It is enforced, and not only noted.** In a review, `write` and `ask` of the grant count as empty, so the kernel refuses every change. The
+  agent can still write in its own home and in `/tmp`.
+- **It stands in the grant** (`kind` in `[task]`), because the launcher, the daemon, the policy and the state on the disk all start from that
+  text. It is optional, so grants that exist stay valid. The IBAC engine can read it there.
+- **`run` adds the line to the text,** reads the result again, and goes on only if nothing but the kind has changed. A grant that is
+  written in a way it does not know gives an error that says what to write.
+- **Decided by the owner: without a terminal and without a kind, nothing starts,** also if the grant allows no changes. At a terminal, a grant
+  that allows none makes the task a review without a question.
+- **Decided by the owner: tests have to run in a review, and the project stays read-only.** Of the two ways, variables that send build
+  output to `/tmp` or a writable place in the project's copy, it is the first: no rule has an exception. The price: tools without
+  such a variable, such as `jest --coverage`, need an option from the agent (`--coverageDirectory=/tmp/...`), and `cargo` needs a
+  `Cargo.lock`. `/tmp` is in memory, 1 GiB unless the grant says more (`limits.tmp_mb`), and counts for `memory_mb`.
+- **Not with `--no-isolate`,** where nothing is refused.

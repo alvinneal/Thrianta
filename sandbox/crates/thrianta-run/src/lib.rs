@@ -49,6 +49,7 @@ use thrianta_common::{
     escape::{escape, escape_str},
     grant::{
         AGENT_HOME, Exec, ExecMode, GrantError, HostPath, MAX_GRANT_BYTES, PROJECT, TaskGrant,
+        TaskKind,
     },
     id::SandboxId,
     ipc::{IpcError, Paused, Request, Response, Usage},
@@ -233,10 +234,14 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
         );
     }
     if grant.fs.write.is_empty() && grant.fs.ask.is_empty() {
-        eprintln!(
-            "thrianta-sandbox: the agent can read the project, but not change it. To allow changes,\n\
-             use a grant with [fs] write = [\"/workspace/\"], or with single directories of it."
-        );
+        let how = match grant.task.kind {
+            Some(TaskKind::Review) => ", as this is a review.",
+            _ => {
+                ". To allow changes,\n\
+                 use a grant with [fs] write = [\"/workspace/\"], or with single directories of it."
+            }
+        };
+        eprintln!("thrianta-sandbox: the agent can read the project, but not change it{how}");
     }
     let base = state::base(&home)?;
     let project = check(&home, &base, task.project, &grant.fs.extra_ro_binds)?;
@@ -739,8 +744,33 @@ fn environment(
             && !set.iter().any(|(n, _)| n == name)
     });
     let passed: Vec<_> = passed.cloned().collect();
-    set.into_iter().chain(passed).collect()
+    let mut all: Vec<_> = set.into_iter().chain(passed).collect();
+    if grant.task.kind == Some(TaskKind::Review) {
+        for (name, value) in SCRATCH {
+            // The user's own wins.
+            if !all.iter().any(|(n, _)| n == name) {
+                all.push((name.into(), value.into()));
+            }
+        }
+    }
+    all
 }
+
+/// LCH-19: in a review, the project cannot be written, and tests have to run. What tools
+/// would write there goes here instead. Of those that have a variable for it.
+const SCRATCH: [(&str, &str); 9] = [
+    ("CARGO_TARGET_DIR", "/tmp/build/cargo"),
+    // Of `cargo test` with coverage.
+    ("LLVM_PROFILE_FILE", "/tmp/build/coverage/%p-%m.profraw"),
+    ("GOCACHE", "/tmp/build/go"),
+    ("npm_config_cache", "/tmp/build/npm"),
+    ("PYTHONPYCACHEPREFIX", "/tmp/build/python"),
+    ("PYTEST_ADDOPTS", "-o cache_dir=/tmp/build/pytest"),
+    // `coverage` makes no directory for it.
+    ("COVERAGE_FILE", "/tmp/python.coverage"),
+    ("MYPY_CACHE_DIR", "/tmp/build/mypy"),
+    ("RUFF_CACHE_DIR", "/tmp/build/ruff"),
+];
 
 /// The user's `PATH` as far as it leads to something in the sandbox.
 fn search_path(host: &OsStr, home: &Path, binds: &[HostPath]) -> OsString {
@@ -816,6 +846,7 @@ mod tests {
             ("DBUS_SESSION_BUS_ADDRESS", "v"),
             ("XDG_RUNTIME_DIR", "v"),
             ("TERMX", "v"),
+            ("GOCACHE", "v"),
             ("https_proxy", "http://other:1"),
         ];
         environment(
@@ -869,6 +900,25 @@ mod tests {
         assert!(e.contains(&("https_proxy".into(), "http://127.0.0.1:3128".into())));
         assert!(e.contains(&("HOME".into(), AGENT_HOME.into())), "{e:?}");
         assert!(e.contains(&("USER".into(), "agent".into())));
+    }
+
+    #[test]
+    fn lch19_a_review_builds_outside_of_the_project() {
+        let get = |extra: &str, name: &str| {
+            let e = environment_of(extra, "/usr/bin");
+            let all: Vec<_> = e.into_iter().filter(|(n, _)| n == name).collect();
+            assert!(all.len() < 2, "{all:?}");
+            all.into_iter().next().map(|(_, v)| v)
+        };
+        // GRANT ends in the table [task].
+        for (name, value) in SCRATCH {
+            assert!(!value.contains(PROJECT), "{name}");
+            let review = get("kind = \"review\"\n", name);
+            assert_eq!(review.as_deref(), Some(value));
+            assert_eq!(get("kind = \"change\"\n", name), None);
+        }
+        let own = "kind = \"review\"\n[env]\npass = [\"GOCACHE\"]\n";
+        assert_eq!(get(own, "GOCACHE").as_deref(), Some("v"));
     }
 
     #[test]

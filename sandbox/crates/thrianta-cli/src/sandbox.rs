@@ -1,10 +1,10 @@
 //! `run`, `ls`, `events`, `kill`, `tighten`, `resume`, `diff` and `discard`.
 
-use crate::{preset, print};
+use crate::{kind, preset, print};
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, process::ExitCode};
 use thrianta_common::{
     escape::{ascii_json, escape, escape_str},
-    grant::{MAX_UPPER_MB, SandboxPath},
+    grant::{MAX_UPPER_MB, SandboxPath, TaskKind},
     ipc::{Request, Response, Tighten},
 };
 use thrianta_run::{Client, Snapshot, Task, Tightener, What, read_grant, run_observed};
@@ -17,6 +17,7 @@ const DEFAULT_GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"
 pub struct RunArgs<'a> {
     isolate: bool,
     grant: Option<PathBuf>,
+    kind: Option<TaskKind>,
     project: PathBuf,
     command: &'a [OsString],
 }
@@ -26,19 +27,27 @@ pub fn run_args(args: &[OsString]) -> Option<RunArgs<'_>> {
     let end = args.iter().position(|a| a == "--")?;
     let (options, rest) = args.split_at_checked(end)?;
     let command = rest.get(1..).filter(|c| !c.is_empty())?;
-    let (mut isolate, mut grant, mut project) = (true, None, None);
+    let (mut isolate, mut grant, mut project, mut kind) = (true, None, None, None);
     let mut it = options.iter();
     while let Some(a) = it.next() {
         match a.to_str() {
             Some("--no-isolate") if isolate => isolate = false,
             Some("--grant") if grant.is_none() => grant = Some(PathBuf::from(it.next()?)),
             Some("--project") if project.is_none() => project = Some(PathBuf::from(it.next()?)),
+            Some("--kind") if kind.is_none() => {
+                kind = Some(TaskKind::named(it.next()?.to_str()?)?);
+            }
             _ => return None,
         }
+    }
+    // Nothing is blocked then, so it would promise too much.
+    if !isolate && kind.is_some() {
+        return None;
     }
     Some(RunArgs {
         isolate,
         grant,
+        kind,
         project: project.unwrap_or_else(|| ".".into()),
         command,
     })
@@ -70,22 +79,22 @@ pub fn run(args: &RunArgs<'_>) -> ExitCode {
         (None, Some(path)) => (read_grant(path, &args.project), args.command.to_vec()),
         (None, None) => (Ok(DEFAULT_GRANT.to_owned()), args.command.to_vec()),
     };
-    let result = grant.and_then(|grant| {
+    let result = grant.map_err(|e| e.to_string()).and_then(|grant| {
         if args.isolate {
             let outcome = thrianta_run::run(&Task {
-                grant,
+                grant: kind::settle(grant, args.kind)?,
                 project: &args.project,
                 command: &command,
             });
-            outcome.map(|o| o.code)
+            outcome.map(|o| o.code).map_err(|e| e.to_string())
         } else {
-            run_observed(&grant, args.command)
+            run_observed(&grant, args.command).map_err(|e| e.to_string())
         }
     });
     match result {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
-            eprintln!("thrianta-sandbox: {}", escape_str(&e.to_string()));
+            eprintln!("thrianta-sandbox: {}", escape_str(&e));
             ExitCode::from(125)
         }
     }
@@ -281,9 +290,15 @@ mod tests {
             "--grant -- a",
             "--grant g --grant h -- a",
             "--isolate -- a",
+            "--kind -- a",
+            "--kind both -- a",
+            "--kind review --kind review -- a",
+            "--no-isolate --kind review -- a",
         ] {
             assert!(of(bad).is_none(), "{bad}");
         }
+        let a = args("--kind review -- a");
+        assert_eq!(run_args(&a).unwrap().kind, Some(TaskKind::Review));
         thrianta_common::grant::TaskGrant::parse(DEFAULT_GRANT.as_bytes()).unwrap();
     }
 }

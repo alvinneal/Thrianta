@@ -4,6 +4,7 @@ Version 0.18 · 31 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
 
 **Changes in 0.18** (decided by the owner; reasons: `docs/DECISIONS.md`)
 - POL-02: the grant for Claude Code is the default for `run -- claude`.
+- LCH-19: a task is a review or a change, and the user says which.
 - LCH-18, DMN-18: the limit is noticed within tenths of a second, and a disk that is kept busy cannot hide that it is passed. INI-03: no `fallocate`. DMN-20 comes after the first release. E59.
 
 **Changes in 0.17** (reasons: `docs/DECISIONS.md`)
@@ -456,6 +457,11 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - Counting pauses for 20 times as long as it took. In between, falling free space makes it count again at once.
   - If the process ends, the sandbox ends. If the daemon does not answer and there is a reason to pause, the sandbox ends, too.
   - The launcher does not start a sandbox where less than 5 % is free.
+- **LCH-19** A task is a `review` or a `change`. In a review, the agent can change nothing in the project and no question offers it: for everybody who reads the grant, `write` and `ask` of `[fs]` are empty.
+  - `run --kind` says which, or `kind` in `[task]`. If both do and differ, no sandbox starts.
+  - If neither does, `run` asks once, before anything of the sandbox exists. Only the words `review` and `change` are an answer. Without one, the agent does not start. If the grant allows no changes, it is a review, and nothing is asked.
+  - Without a terminal and without a kind, no sandbox starts. That a task is a change MUST NOT be assumed.
+  - In a review, variables for the common tools send what they build and cache to `/tmp` of the sandbox (`CARGO_TARGET_DIR`, `npm_config_cache`, `PYTHONPYCACHEPREFIX` and others), so that tests can run. Those that the grant passes win.
 
 ### 5.5 `thrianta-init` (PID 1 inside the sandbox)
 
@@ -583,6 +589,7 @@ version = 1
 [task]
 description = "Fix failing tests in the auth module"   # free text; goes to the model/correlator; NEVER parsed as policy
 agent = "claude-code"
+kind = "change"                                         # or "review": write and ask of [fs] count as empty (LCH-19)
 
 [fs]
 read  = ["/workspace/"]                                 # kernel: prefix only (trailing slash = directory)

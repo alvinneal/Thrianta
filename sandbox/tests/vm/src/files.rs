@@ -4,7 +4,7 @@
 use crate::{
     USER,
     asks::NoToAll,
-    daemon::{Daemon, SELF, audit, finish, sandboxes, wait_for},
+    daemon::{Daemon, SELF, audit, cli, finish, sandboxes, wait_for},
     isolate::{GRANT, HOME, PROJECT, command, forget_states, plant, states, stdout},
     run, text,
 };
@@ -20,7 +20,7 @@ use std::{
         unix::ffi::{OsStrExt as _, OsStringExt as _},
     },
     path::{Path, PathBuf},
-    process::{ExitCode, Stdio},
+    process::{Command, ExitCode, Stdio},
 };
 use thrianta_common::{
     event::{Decision, Event, Target},
@@ -53,6 +53,8 @@ pub const TESTS: &[(&str, fn())] = &[
     ("dmn19_no_program_before_the_rules", rules_first),
     ("d10_git_works", git_works),
     ("pol02_claude_without_a_grant", claude_without_a_grant),
+    ("lch19_review_or_change", review_or_change),
+    ("lch19_a_review_runs_the_tests", review_runs_tests),
 ];
 
 /// Makes the project, with these files and (with a slash at the end) directories.
@@ -657,6 +659,160 @@ fn git_works() {
 }
 
 /// Plays a launcher that starts something before the rules are there.
+/// LCH-19: asked once, only where somebody can answer and it makes a difference. In a review
+/// the kernel refuses every change.
+fn review_or_change() {
+    const TRY: &str = "import os
+def t(p):
+    try: open(p, 'w').close(); return 'ok'
+    except OSError as e: return e.errno
+print('new', t('src/new'), 'old', t('src/a'), 'ask', t('asked'), 'read', open('README').read())";
+    let d = Daemon::start();
+    project(&[b"src/a", b"asked", b"README"]);
+    let path = "/run/t/ext4/home/kind.toml";
+    let write = |kind: &str| {
+        let grant = format!(
+            "version = 1\n[task]\ndescription = \"\"\nagent = \"test\"\n{kind}\
+             [fs]\nwrite = [\"/workspace/src/\"]\nask = [\"/workspace/asked\"]\n"
+        );
+        fs::write(path, grant).unwrap();
+    };
+    const NOTHING: &str = "new 1 old 1 ask 1 read of the user";
+    const AS_GRANTED: &str = "new ok old ok ask 1 read of the user";
+    let on_a_terminal = |answers: &[&str], args: &[&str]| -> (u64, i64, String) {
+        let _no = NoToAll::start();
+        let mut c = crate::user_command(USER, USER, "python3");
+        c.args(["-I", "-c", include_str!("kind.py"), crate::CLI]);
+        c.arg(serde_json::json!(answers).to_string()).args(args);
+        c.args(["--", "python3", "-c", TRY]).current_dir(PROJECT);
+        let o = c.output().unwrap();
+        wait_for(|| sandboxes().is_empty());
+        let r: Value = serde_json::from_str(&stdout(&o)).unwrap_or_else(|_| panic!("{}", text(&o)));
+        let of = |name: &str| r[name].clone();
+        (
+            of("asked").as_u64().unwrap(),
+            of("code").as_i64().unwrap(),
+            of("shown").as_str().unwrap().to_owned(),
+        )
+    };
+    write("");
+    let grant = ["--grant", path];
+    for (answers, more, asked, want) in [
+        (&["review\n"][..], &[][..], 1, NOTHING),
+        (&["\n", "y\n", "change\n"], &[], 3, AS_GRANTED),
+        (&[], &["--kind", "review"], 0, NOTHING),
+        (&[], &["--kind", "change"], 0, AS_GRANTED),
+    ] {
+        let (n, code, shown) = on_a_terminal(answers, &[&grant, more].concat());
+        assert_eq!((n, code), (asked, 0), "{shown}");
+        assert!(shown.contains(want), "{want}: {shown}");
+    }
+    // No answer, no agent.
+    let (n, code, shown) = on_a_terminal(&[], &grant);
+    assert_eq!((n, code), (1, 125), "{shown}");
+    assert!(!shown.contains("new"), "{shown}");
+    // Without a grant it can only read, so there is nothing to ask.
+    let (n, _, shown) = on_a_terminal(&[], &[]);
+    assert!(n == 0 && shown.contains(NOTHING), "{shown}");
+    // The grant has said it.
+    write("kind = \"review\"\n");
+    let (n, _, shown) = on_a_terminal(&[], &grant);
+    assert!(n == 0 && shown.contains(NOTHING), "{shown}");
+    let (_, code, shown) = on_a_terminal(&[], &[&grant[..], &["--kind", "change"]].concat());
+    assert!(code == 125 && shown.contains("another `kind`"), "{shown}");
+    // A script: nobody can be asked, and nothing is assumed, whatever the grant allows.
+    let script = |args: &[&str]| {
+        let _no = NoToAll::start();
+        let mut c = cli(USER, &["run"]);
+        c.args(args).args(["--", "python3", "-c", TRY]);
+        let o = c.current_dir(PROJECT).stdin(Stdio::null()).output();
+        let o = o.unwrap();
+        wait_for(|| sandboxes().is_empty());
+        o
+    };
+    write("");
+    for args in [&grant[..], &[]] {
+        let o = script(args);
+        assert_eq!(o.status.code(), Some(125), "{}", text(&o));
+        assert!(text(&o).contains("--kind review") && stdout(&o).is_empty());
+    }
+    let o = script(&["--grant", path, "--kind", "change"]);
+    assert!(stdout(&o).contains(AS_GRANTED), "{}", text(&o));
+    write("kind = \"change\"\n");
+    assert!(stdout(&script(&grant)).contains(AS_GRANTED));
+    crate::isolate::forget_states();
+    finish(d);
+}
+
+/// LCH-19: tests write what they build, and in a review that is not the project.
+fn review_runs_tests() {
+    let d = Daemon::start();
+    project(&[b"README"]);
+    for (path, content) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "Cargo.lock",
+            "# This file is automatically @generated by Cargo.\n# It is not intended for manual editing.\nversion = 4\n\n[[package]]\nname = \"t\"\nversion = \"0.1.0\"\n",
+        ),
+        (
+            "src/lib.rs",
+            "#[test]\nfn works() {\n    assert_eq!(1 + 1, 2);\n}\n",
+        ),
+        ("package.json", "{\"scripts\": {\"test\": \"node --test\"}}"),
+        (
+            "a.test.js",
+            "require('node:test')('works', () => require('node:assert').equal(1, 1));",
+        ),
+        ("module.py", "x = 1\n"),
+    ] {
+        let path = Path::new(PROJECT).join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    run("chown", &["-R", &format!("{USER}:{USER}"), PROJECT]);
+    let listed = || {
+        let o = Command::new("ls").arg("-lAR").arg(PROJECT).output();
+        stdout(&o.unwrap())
+    };
+    let before = listed();
+    let grant = "/run/t/ext4/home/review.toml";
+    fs::write(grant, crate::isolate::GRANT).unwrap();
+    let mut c = command(&["run", "--kind", "review", "--grant", grant, "--"]);
+    c.args(["python3", "-I", "-c", include_str!("review.py")]);
+    let o = c.stdin(Stdio::null()).output().unwrap();
+    wait_for(|| sandboxes().is_empty());
+    let said = stdout(&o);
+    let mut got: Value = serde_json::from_str(said.lines().last().unwrap_or_default())
+        .unwrap_or_else(|e| panic!("{e}: {}", text(&o)));
+    println!("{got}");
+    // Fedora has both, and so have the images made from it. Others may lack one.
+    let fedora = Path::new("/etc/fedora-release").exists();
+    for (tool, program) in [("cargo", "/usr/bin/cargo"), ("npm", "/usr/bin/npm")] {
+        assert!(!fedora || Path::new(program).exists(), "no {tool}");
+        if !Path::new(program).exists() {
+            assert_eq!(got[tool].take(), Value::Null);
+            got[tool] = 0.into();
+            println!("no {tool} on this machine");
+        }
+    }
+    got["built"] = got["built"]
+        .as_bool()
+        .map(|b| b || !Path::new("/usr/bin/cargo").exists())
+        .into();
+    let expected = serde_json::json!({
+        "cargo": 0, "npm": 0, "python": 0, "built": true,
+        "change a file": 1, "new file": 1, "delete a file": 1, "make target/": 1,
+    });
+    assert_eq!(got, expected, "{}", text(&o));
+    assert!(before.contains("Cargo.lock"));
+    assert_eq!(listed(), before);
+    crate::isolate::forget_states();
+    finish(d);
+}
+
 /// POL-02: the shipped rules, and of the home only the one version that is started. Any other
 /// command can still only read.
 fn claude_without_a_grant() {
@@ -752,7 +908,7 @@ pub fn project_attacks() -> ExitCode {
     let new_with = |grant: &str| {
         // 0 if a program could be started in the sandbox.
         let stub = fork_stub(|_, _| {
-            let run = std::process::Command::new("/usr/bin/true").status();
+            let run = Command::new("/usr/bin/true").status();
             u8::from(!run.is_ok_and(|s| s.success()))
         })
         .unwrap();
