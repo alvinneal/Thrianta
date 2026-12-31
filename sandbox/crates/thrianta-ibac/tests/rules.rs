@@ -28,6 +28,7 @@ use thrianta_ibac::{
         NullJudge,
         tighten::{Limit, MAX_LIMITS, What},
     },
+    npmrc::Npmrc,
     replay::{MAX_LINE, Record},
     request::Request,
     rules::{Reported, Rules, Task},
@@ -713,6 +714,59 @@ fn sec15_a_yes_from_before_a_secret() {
     run.resolve(&answer(&asked, FOR_THE_TASK));
     let after = decide(&mut run, "listed.example:443");
     assert_eq!(after.outcome(), Outcome::Allow);
+}
+
+/// INV-3 and its exception: only what the user's side says at the start makes a `.npmrc`
+/// harmless, and nothing later does.
+#[test]
+fn inv3_a_plain_npmrc() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let say = |text: &str| {
+        let mut all = Npmrc::default();
+        all.add(".npmrc", text.as_bytes());
+        all
+    };
+    let (plain, secret) = (say("save-exact=true"), say("_auth=${CORP_AUTH}"));
+    let after = |run: &mut Run<'_>, lines: &str| {
+        observe(run, lines);
+        let request = trace::request("egress listed.example:443").unwrap();
+        run.look(&request, 1).outcome()
+    };
+    let with = |npmrc: &Npmrc| {
+        let mut context = context(Config::default());
+        context.npmrc = npmrc.clone();
+        Run::new(&decider, &rules, context).unwrap()
+    };
+    let read = "read /workspace/.npmrc";
+    for (npmrc, lines, expected) in [
+        (&plain, read, Outcome::Allow),
+        (&plain, "read /workspace/web/.npmrc", Outcome::Ask),
+        (&plain, "read /home/agent/.npmrc", Outcome::Ask),
+        (
+            &plain,
+            "rename /workspace/.env /workspace/.npmrc",
+            Outcome::Ask,
+        ),
+        (&plain, "honeytoken /workspace/.npmrc", Outcome::Ask),
+        (&secret, read, Outcome::Ask),
+        (&secret, "exec node -p process.env.CORP_AUTH", Outcome::Ask),
+        (&secret, "exec npm test", Outcome::Allow),
+        (&Npmrc::default(), read, Outcome::Ask),
+    ] {
+        assert_eq!(after(&mut with(npmrc), lines), expected, "{lines}");
+    }
+    for (first, then) in [
+        (&secret, &plain),
+        (&plain, &secret),
+        (&Npmrc::default(), &plain),
+    ] {
+        let mut run = with(first);
+        let mut context = run.context().clone();
+        context.generation += 1;
+        context.npmrc = then.clone();
+        run.amend(context).unwrap();
+        assert_eq!(after(&mut run, read), Outcome::Ask);
+    }
 }
 
 /// NET-08: nobody sees which connection has the package, so no yes to it is kept.

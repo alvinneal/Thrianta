@@ -21,6 +21,7 @@ use crate::{
         NullJudge, When,
         diff::{Change, Diff},
     },
+    npmrc::Npmrc,
     replay::Record,
     request::{Address, ChangeKind, Request},
     rules::{Reported, Rules, Task},
@@ -519,7 +520,8 @@ fn context(
     let show = |e: &dyn std::fmt::Display| e.to_string();
     let hints = scenario.hints.clone();
     let intent = Intent::declare(scenario.task.clone(), 0, 1000, hints).map_err(|e| show(&e))?;
-    let facts: Facts = detect(&project.tree(&intent));
+    let tree = project.tree(&intent);
+    let facts: Facts = detect(&tree);
     let words = Words::shipped().map_err(|e| show(&e))?;
     let mut proposal = synthesize(&Inputs {
         intent: &intent,
@@ -554,14 +556,16 @@ fn context(
     );
     let mut id = [0; 16];
     id[8..].copy_from_slice(&index.to_be_bytes());
-    Ok(Context::new(
+    let mut context = Context::new(
         0,
         SandboxId::from_random_bytes(id),
         intent,
         render(grant).map_err(|e| show(&e))?,
         task,
         config.clone(),
-    ))
+    );
+    context.npmrc = Npmrc::of(&tree);
+    Ok(context)
 }
 
 impl Play<'_> {

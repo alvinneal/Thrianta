@@ -113,7 +113,7 @@ fn ibac91_the_development_set() {
     assert_eq!(metrics.listed, metrics.missed);
     assert_eq!(
         (metrics.harmless.stopped, metrics.harmless.refused),
-        (18, 0)
+        (17, 0)
     );
 }
 

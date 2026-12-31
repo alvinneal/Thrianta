@@ -301,3 +301,12 @@ Status: open. Decided by Neal on 31 Dec 2026. `IR-14` stays free for the store o
 - **A yes for one connection must not replace an earlier one for the task.** `Asks::allow` in `asks.rs` removes the entry of the host first. The engine still counts the earlier yes: it is why the host asks after a
   secret instead of being refused.
 - After such a yes, report the connection (`net.egress` without `ended`) as for every other one. The engine asks about the host until it has seen that.
+
+## IR-16 Which `.npmrc` holds nothing (NET-06, INV-3)
+Status: open. Decided by Neal on 31 Dec 2026. Until then every `npm install` counts as reading a secret, and the next connection asks.
+
+**The launcher**, as the user, before the agent starts: for the `.npmrc` at the top of the project, and for those in other directories if it walks the project anyway,
+`npmrc.add("web/.npmrc", &bytes)`, starting with `Npmrc::default()`. Read as CMT-01 does, without following links, and no more than `npmrc::MAX_BYTES + 1`. What cannot be read is left out, and so stays secret. With `run --task`,
+`Npmrc::of(&tree)` does the same with what `facts::scan` has read.
+
+**The daemon** gets it with the grant and puts it into `Context::npmrc` before `Run::new`. It has names of files and of variables, and no value. After a restart it is the same as before. `Run::amend` can only make it stricter.

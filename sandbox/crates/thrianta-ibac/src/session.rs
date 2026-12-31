@@ -11,6 +11,7 @@ use crate::{
     decision::{Outcome, Tightening},
     digest::Digest,
     evidence::{Answer, Evidence, Resolution, Standing},
+    npmrc::Npmrc,
     request::Request,
     shell::Commands,
     summary::{Entry, Summary},
@@ -233,6 +234,8 @@ pub struct Session {
     hosts: Recent<String, Host>,
     refused: VecDeque<u64>,
     secrets: Marks,
+    /// Set by [`Run`](crate::run::Run). No event changes it.
+    npmrc: Npmrc,
     /// Files outside of the project that were written after that.
     spilled: Marks,
     history: Marks,
@@ -300,6 +303,7 @@ impl Default for Session {
             hosts: Recent::new(MAX_HOSTS),
             refused: VecDeque::new(),
             secrets: Marks::default(),
+            npmrc: Npmrc::default(),
             spilled: Marks::default(),
             history: Marks::default(),
             uploads: Marks::default(),
@@ -383,7 +387,8 @@ impl Session {
                     let text = [format!("no. {n}, ").as_bytes(), &text.0].concat();
                     self.publishes.add(mark(Some(&RawBytes(text))));
                 }
-                if any(command::shows_secrets) {
+                if any(command::shows_secrets) || found.list.iter().any(|c| self.npmrc.names_one(c))
+                {
                     self.secrets.add(mark(Some(&text)));
                 }
                 if found.fetched || found.hidden {
@@ -417,6 +422,7 @@ impl Session {
             // its new name count as reading it. A name that is not known can be one.
             let secret = path.as_ref().is_none_or(|p| {
                 Classes::of(&p.0).has(PathClass::Secret)
+                    && !self.npmrc.is_plain(&String::from_utf8_lossy(&p.0))
                     || cut_off && p.0.starts_with(b"/workspace")
             });
             // What was made here holds nothing that was not read before.
@@ -692,6 +698,12 @@ impl Session {
         let since = approved.published.is_none_or(|n| n == self.publishes.count);
         let same = since && !reasons.is_empty() && reasons.is_subset(&approved.reasons);
         same.then_some(approved.standing)
+    }
+
+    /// For a session that has just begun, or with what is not less strict (INV-3).
+    #[must_use]
+    pub fn with_npmrc(self, npmrc: Npmrc) -> Self {
+        Self { npmrc, ..self }
     }
 
     /// Whether the user has said yes to it for the whole task, whatever the reasons to ask

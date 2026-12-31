@@ -16,6 +16,7 @@ use crate::{
         diff::Diff,
         tighten::{Limit, MAX_LIMITS, What},
     },
+    npmrc::Npmrc,
     request::Request,
     rules::{Finding, Rules, Task},
     session::Session,
@@ -79,6 +80,9 @@ pub struct Context {
     pub suggested: Vec<Limit>,
     pub task: Task,
     pub combine: Config,
+    /// From whoever starts the sandbox, who can read the project before the agent does.
+    #[serde(default, skip_serializing_if = "Npmrc::is_empty")]
+    pub npmrc: Npmrc,
 }
 
 impl Context {
@@ -102,6 +106,7 @@ impl Context {
             suggested: Vec::new(),
             task,
             combine,
+            npmrc: Npmrc::default(),
         }
     }
 
@@ -116,13 +121,19 @@ impl Context {
     /// Whether the new engine has what the one before had.
     #[must_use]
     pub fn same_rules(&self, before: &Self) -> bool {
-        (&self.intent, &self.grant, &self.added, &self.suggested)
-            == (
-                &before.intent,
-                &before.grant,
-                &before.added,
-                &before.suggested,
-            )
+        (
+            &self.intent,
+            &self.grant,
+            &self.added,
+            &self.suggested,
+            &self.npmrc,
+        ) == (
+            &before.intent,
+            &before.grant,
+            &before.added,
+            &before.suggested,
+            &before.npmrc,
+        )
     }
 
     fn grant(&self) -> Result<TaskGrant, GrantError> {
@@ -207,15 +218,21 @@ impl<'a> Run<'a> {
                 "grant",
                 &(&context.grant, &context.added, &context.suggested),
             )?,
-            task: Digest::of_json("task", &context.task)?,
+            task: if context.npmrc.is_empty() {
+                Digest::of_json("task", &context.task)?
+            } else {
+                Digest::of_json("task", &(&context.task, &context.npmrc))?
+            },
+            session: Session::default().with_npmrc(context.npmrc.clone()),
             context,
-            session: Session::default(),
         })
     }
 
     /// IBAC-12, POL-08: the user or a tightening changed something. What happened stays
     /// known.
-    pub fn amend(&mut self, context: Context) -> Result<(), RunError> {
+    ///
+    /// A file that was secret stays secret, whatever the new context says (INV-3).
+    pub fn amend(&mut self, mut context: Context) -> Result<(), RunError> {
         let (now, new) = (self.context.generation, context.generation);
         if context.sandbox_id != self.context.sandbox_id {
             return Err(RunError::OtherSandbox);
@@ -223,9 +240,14 @@ impl<'a> Run<'a> {
         if new <= now {
             return Err(RunError::Older { now, new });
         }
+        context.npmrc = self.context.npmrc.meet(&context.npmrc);
+        let npmrc = context.npmrc.clone();
         let session = std::mem::take(&mut self.session);
         match Self::new(self.decider, self.rules, context) {
-            Ok(new) => *self = Self { session, ..new },
+            Ok(new) => {
+                let session = session.with_npmrc(npmrc);
+                *self = Self { session, ..new };
+            }
             Err(e) => {
                 self.session = session;
                 return Err(e);

@@ -697,3 +697,15 @@ From the plan that Neal approved. The lists of words are `decided-alone`.
 - **`content/blob`**: more than 4 KiB of encoded text in one piece, or a line of more than 1000 characters. Not in tests, texts, lock files and formats that are long by nature, such as `.svg` and `.json`.
 - **Tests that are skipped or deleted are only noted**, `content/test-skipped` and `scope-drift/test-gone`. `scope-drift/tests-removed` still asks for a fix, as before.
 - **Questions per task:** no change in any baseline (own 0.86, dev 2.19, sessions 1.08, JS 0.61, Python 0.29). `content/weaker` is a reason in one more session of 93. Nothing got worse in the dev corpus.
+
+## 2026-12-31 POLICY_DESIGN group 5: a `.npmrc` that holds nothing is no secret (NET-06, IBAC-41, INV-3)
+Decided by Neal; the exception is next to INV-3 in the specification.
+- **`npmrc::Npmrc`** is a pure function over the files, and the result is a part of `Context`, so that it is in the log and a replay has it (INV-4). It holds paths and names of variables, never a line. It is not in `Task`, as I had proposed: the
+  daemon builds that one itself, and this has to come from the launcher.
+- **Without it, every `.npmrc` is secret**, as before. So nothing changes until the launcher sends it.
+- **A comment counts too**, as a token that was used once often stands there, and so do a user and a password in the address of a registry or a proxy.
+- **The variable that a file names is a secret:** each command that says its name counts as reading one, for example `node -p process.env.CORP_NPM`. Not so `HOME`, `USER`, `PWD`, `PATH` and `TMPDIR`, but a file with them counts as
+  secret all the same.
+- **Limit:** the files are read once, at the start. If the user puts a token into the file while the sandbox runs, this is not noticed. A file that the agent writes is its own and holds nothing that was not read before.
+- **Questions per task:** no change to speak of (own 0.86 to 0.85, dev 2.19 to 2.17, sessions 1.08, JS 0.61, Python 0.29). In the dev corpus one harmless step less is stopped, and nothing got worse. All 103 JS projects have a
+  `.npmrc`, but these tasks have no connections, so how many questions it saves there is only seen with a real `npm install`.
