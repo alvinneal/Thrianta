@@ -21,6 +21,8 @@ CLAUDE.md
 .env.*
 *.pem
 *.key
+# minisign's own names for secret keys end in .key as well
+.minisign/
 *.p12
 *.pfx
 id_rsa*
