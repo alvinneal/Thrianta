@@ -736,3 +736,9 @@ Neal decided on one transient scope for each sandbox; the sandbox session built 
 - **A sandbox runs if something is in `run` of its scope.** The scope itself also has a process of ours, which stays after the agent if the daemon is down, and that is no reason to refuse the removal.
 - **`install.sh` removes no cgroups any more.** `systemctl stop thrianta.slice` in `packaging/install.sh` does it. The test in the VMs looks that nothing is left.
 - The installer does not know the layout from before: no version with it was released.
+
+## 2026-12-31 Manifests are read wherever they are (IBAC-51, CMT-06, IR-10, decided-alone)
+The commit gate will no longer ask about a `package.json` or `pyproject.toml` if only the parts changed that run nothing by themselves. The lists of packages count as such parts, so what `deps::compare` finds is then the only reason for a question.
+- **It covers all lists that the gate leaves to it:** the four of `package.json`, `dependencies` and `optional-dependencies` of `[project]`, and `[dependency-groups]`. A test holds this.
+- **A hole closed:** files below `target`, `vendor`, `dist`, `build`, `.next` and others were not compared, as `facts` does not look there either. But the gate takes over most of these directories, so a new package in `vendor/x/package.json` would have gone in without a question. Now no directory is left out here. What the gate leaves behind, it does not ask about.
+- **Questions per task:** no change in any of the five baselines.

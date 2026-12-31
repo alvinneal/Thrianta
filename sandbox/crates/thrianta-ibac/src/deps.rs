@@ -160,9 +160,9 @@ impl Changed {
 /// Whether the content of a file matters here. A path below the project.
 #[must_use]
 pub fn reads(path: &str) -> bool {
+    // Wherever it is, as a commit that has it takes it over (CMT-06).
     let name = facts::name(path);
-    !path.split('/').any(|n| !facts::walks(n))
-        && (facts::is_manifest(name) || facts::is_lock(name) || facts::reads_registries(path))
+    facts::is_manifest(name) || facts::is_lock(name) || facts::reads_registries(path)
 }
 
 /// `None`: there is no such file. A path below the project.
@@ -788,6 +788,44 @@ mod tests {
         changed.packages.iter().map(show).collect()
     }
 
+    /// CMT-06: a commit in which nothing else of these files changed is only asked about because
+    /// of what is found here.
+    #[test]
+    fn cmt06_each_list_that_the_gate_leaves_to_this() {
+        let new = |path: &str, before: &str, after: &str| {
+            let changed = known(path, before, after);
+            let [one] = changed.packages.as_slice() else {
+                panic!("{path}: {after}");
+            };
+            assert!(one.is_new() && one.name == "evil", "{path}: {after}");
+        };
+        for list in [
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+        ] {
+            let of = |inner: &str| format!(r#"{{"name":"x","{list}":{{{inner}}}}}"#);
+            new("package.json", r#"{"name":"x"}"#, &of(r#""evil":"1""#));
+            for path in [
+                "web/package.json",
+                "target/x/package.json",
+                ".next/package.json",
+            ] {
+                new(path, &of(""), &of(r#""evil":"1""#));
+            }
+        }
+        for list in [
+            "[project]\ndependencies = [LIST]",
+            "[project.optional-dependencies]\nx = [LIST]",
+            "[dependency-groups]\nx = [LIST]",
+        ] {
+            let of = |inner: &str| list.replace("LIST", inner);
+            new("pyproject.toml", "", &of("'evil==1'"));
+            new("pyproject.toml", &of(""), &of("'evil==1'"));
+        }
+    }
+
     #[test]
     fn ibac51_what_changed_in_each_format() {
         for (path, before, after, expected) in [
@@ -883,8 +921,8 @@ mod tests {
             assert!(known(path, before, after).is_empty(), "{path}");
         }
         assert_eq!(compare("src/a.rs", None, Some(b"x")), Packages::None);
-        let vendored = compare("node_modules/a/package.json", None, Some(b"{}"));
-        assert_eq!(vendored, Packages::None);
+        // No directory is left out: the gate decides what is not taken over.
+        assert!(known("vendor/a/package.json", "{}", "{ }").is_empty());
     }
 
     #[test]
