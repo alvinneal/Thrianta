@@ -2040,3 +2040,9 @@ takes 10 s. In its first round it found two faults of ours, both fixed:
 
 Not taken: its test that the check needs little stack. Cedar is not used in the launcher any more, and the daemon
 gives it a thread with 8 MiB.
+
+## 2026-12-31 The complete systems get a git of ours if they have none (TST-05, CMT-06)
+Five of the seven cloud images have no git, and the tests have no network. One static git 2.98.0 for all of them,
+built from the release whose checksum is pinned, goes to `/usr/local`, as a user would install one. The two
+Ubuntus keep their own. Packages of each distribution would need five more base images, with everything that git
+depends on there.
