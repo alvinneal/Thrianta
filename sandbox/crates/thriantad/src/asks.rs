@@ -42,9 +42,9 @@ pub const UNUSED: Duration = Duration::from_secs(10 * 60);
 const USED: Duration = Duration::from_secs(10);
 /// Answers for the whole task, of each kind (SEC-19).
 const MAX_REMEMBERED: usize = 64;
-/// Hosts of one sandbox that are thought about at the same time. A grant has 32 at most, and
-/// a program can contact all of them at once.
-const MAX_THINKING: usize = 42;
+/// Hosts of one sandbox that are thought about at the same time. As many as the proxy has
+/// connections (PRX-05), so that none of the grant is refused for this.
+const MAX_THINKING: usize = 64;
 /// Connections that wait for the same answer. The proxy has at most 64 at all.
 const MAX_HELD: usize = 64;
 /// How long the monitor may take to come to a moment that has passed.
