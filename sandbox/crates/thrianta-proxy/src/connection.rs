@@ -18,6 +18,7 @@ use thrianta_common::{
     event::Traffic,
     grant::{HostPattern, HostRule},
     proxy::{Egress, Setup},
+    request::Address,
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _},
@@ -130,15 +131,13 @@ impl Proxy {
             rule,
         };
         let rule = covers(&self.setup.allow_hosts).and_then(|n| self.setup.allow_hosts.get(n));
-        let rule = match (rule, self.setup.ask_s, &target.host) {
+        let listed = rule.is_some();
+        let wait = Duration::from_secs(self.setup.ask_s.into());
+        let rule = match (rule, self.setup.ask_unlisted, &target.host) {
             (Some(rule), ..) => rule.to_string(),
             // An address has to be listed.
-            (None, Some(wait), HostPattern::Exact(_)) => {
-                if !self
-                    .daemon
-                    .ask(target, Duration::from_secs(wait.into()))
-                    .await
-                {
+            (None, true, HostPattern::Exact(_)) => {
+                if !self.daemon.ask(target, Address::Unknown, wait).await {
                     let text = format!(
                         "{target} is not in net.allow_hosts of this task's grant, and the user \
                          did not allow it"
@@ -171,6 +170,23 @@ impl Proxy {
                  this task's grant"
             );
             return Err(refusal(FORBIDDEN, text, first, "net.allow_private"));
+        }
+        // IR-13: what the agent did before can be a reason against a host of the grant. Nothing
+        // has reached it yet.
+        if listed {
+            let all = usable.iter().all(|a| address::is_public(a.ip()));
+            let which = if all {
+                Address::Public
+            } else {
+                Address::Private
+            };
+            if !self.daemon.ask(target, which, wait).await {
+                let text = format!(
+                    "{target} is in this task's grant, but after what happened before, it takes \
+                     the user's yes, and there was none"
+                );
+                return Err(refusal(FORBIDDEN, text, first, "engine"));
+            }
         }
         let mut why = String::new();
         for address in &usable {

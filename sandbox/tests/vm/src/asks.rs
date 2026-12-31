@@ -43,6 +43,7 @@ pub const TESTS: &[(&str, fn())] = &[
     ("prx03_hosts_are_asked_about", hosts),
     ("dmn03_questions_and_a_restart", restart),
     ("ir11_the_engine_decides_too", engine),
+    ("ir13_hosts_of_the_grant", hosts_of_the_grant),
 ];
 
 fn asks_of(c: &mut Client) -> Option<Vec<Ask>> {
@@ -678,7 +679,11 @@ fn hosts() {
     let tunnel = |to: &str| json!(["tunnel", to]);
     assert_eq!(a.does(tunnel("good.example:443")), "200");
     // An address says nothing to a user, and has to be listed.
-    for to in ["1.1.1.1:443", "[2606:4700::7]:443", "169.254.169.254:80"] {
+    for to in [
+        "1.1.1.1:443",
+        "[2606:4700::7]:443",
+        "169.254.169.254:80",
+    ] {
         assert_eq!(a.does(tunnel(to)), "403", "{to}");
     }
     let ask = a.asks(tunnel("SIX.example:443"));
@@ -828,5 +833,40 @@ fn engine() {
     a.end();
     drop(internet);
     assert_eq!(replay(), 7);
+    finish(d);
+}
+
+/// What the grant allows is still a question if something happened before it, and nothing
+/// reaches the host until there is a yes.
+fn hosts_of_the_grant() {
+    let d = Daemon::start();
+    let internet = Internet::start();
+    let hosts =
+        "[net]\nallow_hosts = [\"good.example:443\", \"six.example:443\", \"good.example:80\"]\n";
+    let mut a = Agent::start(hosts);
+    let good = || json!(["tunnel", "good.example:443"]);
+    assert_eq!(a.does(good()), "200");
+    assert_eq!(a.does(json!(["read", ".env"])), "of the user");
+    let ask = a.asks(good());
+    assert_eq!(ask.rules, ["flow/known-host"]);
+    assert_eq!(a.after(&ask, NO), "403");
+    // A no is not remembered as if the host were allowed.
+    let ask = a.asks(good());
+    assert_eq!(a.after(&ask, YES), "200");
+    assert_eq!(a.does(good()), "200");
+    let ask = a.asks(json!(["tunnel", "six.example:443"]));
+    assert_eq!(ask.rules, ["flow/new-host"]);
+    assert_eq!(a.after(&ask, NEVER), "403");
+    assert_eq!(a.does(json!(["tunnel", "six.example:443"])), "403");
+    // Both connections wait for the same answer.
+    let ask = a.asks(json!(["both", "good.example:80"]));
+    assert_eq!(a.after(&ask, NO), "403 403");
+    a.end();
+    let events = audit();
+    let refused = |e: &&Event| e.class == C::NetEgress && e.rule_id.as_deref() == Some("engine");
+    let refused: Vec<_> = events.iter().filter(refused).collect();
+    assert_eq!(refused.len(), 5);
+    assert!(refused.iter().all(|e| e.decision == Decision::Deny));
+    drop(internet);
     finish(d);
 }

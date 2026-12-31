@@ -2067,3 +2067,10 @@ Asked for by Neal. Until now, the daemon went on writing into a file that was go
 - **Open:** a log that was changed while the daemon was stopped still keeps it from starting, and `audit archive`
   does not take a log with signatures. It has to be moved by hand.
 - After that, `policy replay` cannot make decisions again that rest on records in the old log.
+
+## 2027-01-01 The engine decides about hosts of the grant too (IR-13, PRX-03, PRX-06, POL-11)
+- **Asked before the connection is made,** with the message that exists for other hosts, not with a field in `Recorded`. That
+  comes when the server is connected already.
+- **Each new connection is asked about.** Those to the same host at the same time share one answer. At most 42 hosts are thought
+  about at once: the 32 hosts of the largest shipped grant, and 10 others.
+- **`decided-alone`: too many events to decide in time is a no** for listed hosts as well, as for the others.

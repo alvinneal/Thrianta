@@ -268,7 +268,8 @@ I move the reading into `thrianta-ibac`.
 same and have other contents. So `approve` should offer only "once" there.
 
 ## IR-13 Rules about hosts that the grant has (IBAC-50, IBAC-51, PRX-03, PRX-06)
-Status: open, approved by Neal on 31 Dec 2026. The sandbox session builds it after the commit gate, as a commit of its own.
+Status: done on 1 Jan 2027, in another way than proposed: the proxy asks with the same message as for unlisted hosts (`FromProxy::Ask`,
+now with the kind of address), before it connects. `Recorded` comes after the connection is made, and would have been too late.
 Needed for I4. §13 of the specification says it now.
 
 **What.** Since d41b455, the proxy asks the daemon about hosts that are in no list. What the grant has, it allows by itself. So

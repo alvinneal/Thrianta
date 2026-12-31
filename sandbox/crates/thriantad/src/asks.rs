@@ -42,8 +42,9 @@ pub const UNUSED: Duration = Duration::from_secs(10 * 60);
 const USED: Duration = Duration::from_secs(10);
 /// Answers for the whole task, of each kind (SEC-19).
 const MAX_REMEMBERED: usize = 64;
-/// Hosts of one sandbox that are thought about at the same time.
-const MAX_THINKING: usize = 10;
+/// Hosts of one sandbox that are thought about at the same time. A grant has 32 at most, and
+/// a program can contact all of them at once.
+const MAX_THINKING: usize = 42;
 /// Connections that wait for the same answer. The proxy has at most 64 at all.
 const MAX_HELD: usize = 64;
 /// How long the monitor may take to come to a moment that has passed.
@@ -83,7 +84,7 @@ struct Allowed {
 pub struct Asks {
     open: Vec<Open>,
     /// Hosts that may become a question, and the numbers of the proxy that wait for that.
-    thinking: Vec<(HostRule, Vec<u64>)>,
+    thinking: Vec<(HostRule, Address, Vec<u64>)>,
     /// When the last questions came.
     recent: VecDeque<Instant>,
     /// DMN-15: refused without a question until then.
@@ -162,9 +163,10 @@ impl Asks {
     }
 
     /// The proxy's numbers that wait for this host, which is not thought about any more.
-    fn thought(&mut self, host: &HostRule) -> Vec<u64> {
-        let at = self.thinking.iter().position(|(h, _)| h == host);
-        at.map(|at| self.thinking.remove(at).1).unwrap_or_default()
+    fn thought(&mut self, host: &HostRule, address: Address) -> Vec<u64> {
+        let same = |(h, a, _): &(HostRule, Address, _)| h == host && *a == address;
+        let at = self.thinking.iter().position(same);
+        at.map(|at| self.thinking.remove(at).2).unwrap_or_default()
     }
 }
 
@@ -258,12 +260,25 @@ pub fn refused(
     }
 }
 
-/// PRX-03: the proxy asks about a host that is in no list. It gets its answer later, under
-/// the same number. Does not wait for anything.
+/// PRX-03: the proxy asks about a host that is in no list, whose address is `Unknown`. Or,
+/// before it connects, about one of the grant (IR-13). It gets its answer later, under the
+/// same number. Does not wait for anything.
 ///
 /// The proxy talks to the agent, so what it says is checked again here.
-pub fn host(shared: &Arc<Shared>, s: &Arc<Sandbox>, number: u64, target: HostRule) {
-    if !matches!(target.host, HostPattern::Exact(_)) {
+pub fn host(
+    shared: &Arc<Shared>,
+    s: &Arc<Sandbox>,
+    number: u64,
+    target: HostRule,
+    address: Address,
+) {
+    let unlisted = address == Address::Unknown;
+    let known = match target.host {
+        HostPattern::Exact(_) => true,
+        HostPattern::Ip(_) => !unlisted,
+        HostPattern::Suffix(_) => false,
+    };
+    if !known {
         return answer(s, &[number], false);
     }
     let mut asks = lock(&s.asks);
@@ -272,24 +287,27 @@ pub fn host(shared: &Arc<Shared>, s: &Arc<Sandbox>, number: u64, target: HostRul
     if let Some(open) = open {
         return hold(s, &mut open.held, number);
     }
-    let refused = asks.is_refused(&about, Instant::now());
+    // What the grant allows is only a question if the engine has a reason.
+    let refused = asks.ended || unlisted && asks.is_refused(&about, Instant::now());
     let About::Host(target) = about else {
         return;
     };
-    if let Some((_, held)) = asks.thinking.iter_mut().find(|(h, _)| *h == target) {
+    let same = asks.thinking.iter_mut();
+    let mut same = same.filter(|(h, a, _)| *h == target && *a == address);
+    if let Some((.., held)) = same.next() {
         return hold(s, held, number);
     }
     if refused || asks.thinking.len() >= MAX_THINKING {
         return answer(s, &[number], false);
     }
-    asks.thinking.push((target.clone(), vec![number]));
+    asks.thinking.push((target.clone(), address, vec![number]));
     let (daemon, sandbox, host) = (shared.clone(), s.clone(), target.clone());
     let spawned = thread::Builder::new()
         .name("ask".into())
-        .spawn(move || think(&daemon, &sandbox, host));
+        .spawn(move || think(&daemon, &sandbox, host, address));
     if let Err(e) = spawned {
         eprintln!("thriantad: cannot start a thread: {e}");
-        answer(s, &asks.thought(&target), false);
+        answer(s, &asks.thought(&target, address), false);
     }
 }
 
@@ -302,16 +320,16 @@ fn hold(s: &Sandbox, held: &mut Vec<u64>, number: u64) {
 }
 
 /// Finds out whether a host is a question for the user.
-fn think(shared: &Shared, s: &Sandbox, host: HostRule) {
+fn think(shared: &Shared, s: &Sandbox, host: HostRule, address: Address) {
     let requests = vec![SlowPathRequest::Egress {
         target: host.clone(),
-        address: Address::Unknown,
+        address,
     }];
     // What the agent has read matters, so it must be known first.
     let in_time = shared.monitor_reaches(thrianta_sys::monotonic_ns(), MAX_BEHIND);
     let decision = in_time.then(|| decide(shared, s, &requests));
     let mut asks = lock(&s.asks);
-    let held = asks.thought(&host);
+    let held = asks.thought(&host, address);
     let Some(decision) = decision else {
         let id = s.meta.sandbox_id;
         eprintln!("thriantad: sandbox {id}: too many events to decide about a host");
