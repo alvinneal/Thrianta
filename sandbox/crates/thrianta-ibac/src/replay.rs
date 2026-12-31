@@ -6,9 +6,12 @@ use crate::{
     rules::Rules,
     run::{Alarm, Context, Run},
 };
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 use std::collections::{BTreeMap, VecDeque};
-use thrianta_common::event::Event;
+use thrianta_common::event::{Event, EventClass, IbacRecord};
 
 /// One line of a log, in the order in which the engine saw it. A decision can come later.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +23,71 @@ pub enum Record {
     Decision(Box<Evidence>),
     Opinion(Box<Opinion>),
     Resolution(Resolution),
+}
+
+/// A line as the daemon writes it (AUD-02). `thrianta audit verify` looks at the hashes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Line {
+    #[serde(rename = "prev_hash")]
+    _before: IgnoredAny,
+    event: Box<Event>,
+    #[serde(rename = "hash")]
+    _hash: IgnoredAny,
+}
+
+impl Record {
+    /// A line of the daemon's audit log, or of a log that `policy eval` wrote.
+    pub fn parse(raw: &[u8]) -> Result<Self, String> {
+        let not_understood = |e: serde_json::Error| format!("not understood: {e}");
+        if raw.trim_ascii_start().starts_with(br#"{"prev_hash""#) {
+            let line: Line = serde_json::from_slice(raw).map_err(not_understood)?;
+            return Self::of_daemon(line.event);
+        }
+        serde_json::from_slice(raw).map_err(not_understood)
+    }
+
+    /// IR-4: our records are in events of their own.
+    fn of_daemon(mut event: Box<Event>) -> Result<Self, String> {
+        fn read<T: DeserializeOwned>(record: &IbacRecord) -> Result<T, String> {
+            T::deserialize(record.get()).map_err(|e| format!("the record is not understood: {e}"))
+        }
+        let ours = matches!(
+            event.class,
+            EventClass::IbacContext
+                | EventClass::IbacDecision
+                | EventClass::IbacAlarm
+                | EventClass::IbacResolution
+        );
+        let record = match (ours, event.ibac.take()) {
+            (false, None) => return Ok(Self::Event(event)),
+            (true, Some(record)) => record,
+            (true, None) => return Err("the record is missing".into()),
+            (false, Some(_)) => return Err("a record in an event of another kind".into()),
+        };
+        let (id, record) = match event.class {
+            EventClass::IbacContext => {
+                let context: Box<Context> = read(&record)?;
+                (context.sandbox_id, Self::Context(context))
+            }
+            EventClass::IbacDecision => {
+                let evidence: Box<Evidence> = read(&record)?;
+                (evidence.sandbox_id, Self::Decision(evidence))
+            }
+            EventClass::IbacAlarm => {
+                let alarm: Alarm = read(&record)?;
+                (alarm.sandbox_id, Self::Alarm(alarm))
+            }
+            _ => {
+                let resolution: Resolution = read(&record)?;
+                (resolution.sandbox_id, Self::Resolution(resolution))
+            }
+        };
+        if id != event.sandbox_id {
+            return Err("the record is about another sandbox than its event".into());
+        }
+        Ok(record)
+    }
 }
 
 /// Longer lines are refused.
@@ -39,7 +107,7 @@ pub struct Replay {
     /// Made with other rules, so they cannot be made again.
     pub other_rules: u64,
     pub wrong: u64,
-    /// The line and what is wrong. The first ones.
+    /// The line and what is wrong. The first ones. Several files count as one.
     pub problems: Vec<(u64, String)>,
 }
 
@@ -211,13 +279,8 @@ impl<'a> Replayer<'a> {
             self.found.wrong(self.line, "the line is too long");
             return;
         }
-        match serde_json::from_slice(raw) {
-            Ok(record) => {
-                if let Err(what) = self.record(record) {
-                    self.found.wrong(self.line, what);
-                }
-            }
-            Err(e) => self.found.wrong(self.line, format!("not understood: {e}")),
+        if let Err(what) = Record::parse(raw).and_then(|r| self.record(r)) {
+            self.found.wrong(self.line, what);
         }
     }
 

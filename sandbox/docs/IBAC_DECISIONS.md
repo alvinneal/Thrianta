@@ -640,3 +640,10 @@ Decided by Neal: `thrianta.slice` becomes a unit with `Delegate=yes` in v0 (Q10;
 - What this no longer notices: a decision that was moved in the log, or that claims to have known less, if the outcome is the same. The chain of hashes shows a log that was changed, not the replay.
 - `explain` shows all decisions of a sandbox with that number, the oldest first, and says why there are several.
 - **For v0.1:** `suggested`, the limits that a judge proposed, has to survive a restart of the daemon, as `added` does. Otherwise a restart would loosen them. The replay would report it.
+
+## 2026-12-31 `replay` and `explain` read the log of the daemon (IBAC-81, IBAC-82, IR-4) `decided-alone`
+- A line that begins with `{"prev_hash"` is one of the daemon: our record is in `event.ibac`, and `event.class` says which. Every other line is a `replay::Record`, as `policy eval` writes them. A record has to
+  be about the sandbox of its event.
+- The hashes are not checked here. That is `thrianta audit verify` (AUD-05).
+- Both take several files, as the daemon has one for each day, and a sandbox can run at midnight.
+- **For v0.1:** there is no class for what a judge says later (`Record::Opinion`). It needs one, or such a log cannot be replayed.

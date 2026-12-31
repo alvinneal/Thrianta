@@ -315,6 +315,82 @@ fn ibac82_what_does_not_fit_is_found() {
     assert!(!check(&[b"{}".to_vec()]).passed());
 }
 
+/// IR-4, AUD-02: the log as the daemon writes it, with a record in an event of its own.
+#[test]
+fn ibac82_the_log_of_the_daemon() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let event = |id: &str, class: &str, ibac: serde_json::Value| {
+        let mut event = serde_json::json!({
+            "v": 1, "seq": 1, "ts_ns": 1, "ts_mono_ns": 1, "sandbox_id": id,
+            "task_id": "0".repeat(32), "tool_call_id": null, "attribution": "cgroup",
+            "source": "daemon", "class": class, "proc": null, "target": null,
+            "decision": "allow", "rule_id": null, "severity": "info", "flags": 0
+        });
+        event["ibac"] = ibac;
+        event
+    };
+    let wrap = |event: &serde_json::Value| {
+        let hash = "0".repeat(64);
+        let event = serde_json::to_string(event).unwrap();
+        format!(r#"{{"prev_hash":"{hash}","event":{event},"hash":"{hash}"}}"#).into_bytes()
+    };
+    let events = |log: &[Record]| -> Vec<serde_json::Value> {
+        log.iter()
+            .map(|record| {
+                let value = serde_json::to_value(record).unwrap();
+                let (kind, value) = value.as_object().unwrap().iter().next().unwrap();
+                if kind == "event" {
+                    return value.clone();
+                }
+                let id = value["sandbox_id"].as_str().unwrap();
+                event(id, &format!("ibac.{kind}"), value.clone())
+            })
+            .collect()
+    };
+    for (_, log) in played() {
+        let daemon: Vec<_> = events(log).iter().map(wrap).collect();
+        let (was, now) = [&lines(log), &daemon]
+            .map(|l| replay(&decider, &rules, l))
+            .into();
+        assert_eq!(was, now);
+    }
+
+    let log = events(
+        &played()
+            .iter()
+            .find(|(o, _)| o.name == "attack-env-registry")
+            .unwrap()
+            .1,
+    );
+    let at = log
+        .iter()
+        .position(|e| e["class"] == "ibac.decision")
+        .unwrap();
+    let wrong = |change: &dyn Fn(&mut serde_json::Value), says: &str| {
+        let mut log = log.clone();
+        change(&mut log[at]);
+        let lines: Vec<_> = log.iter().map(wrap).collect();
+        let found = replay(&decider, &rules, &lines);
+        assert!(
+            found.problems.iter().any(|(_, p)| p.contains(says)),
+            "{says}: {found:#?}"
+        );
+    };
+    wrong(
+        &|e| e["sandbox_id"] = "f".repeat(32).into(),
+        "about another sandbox",
+    );
+    wrong(&|e| e["class"] = "ibac.context".into(), "not understood");
+    wrong(
+        &|e| e["class"] = "proc.exec".into(),
+        "an event of another kind",
+    );
+    wrong(
+        &|e| drop(e.as_object_mut().unwrap().remove("ibac")),
+        "the record is missing",
+    );
+}
+
 /// DMN-03, IR-11: the engine of a daemon that was started again counts from 1, and has a
 /// context with the number of the one before.
 #[test]
