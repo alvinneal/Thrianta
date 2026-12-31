@@ -116,6 +116,9 @@ pub struct Proposal {
     pub class: TaskClass,
     pub because: Because,
     pub grant: TaskGrant,
+    /// What a task like this changes. More than that is asked about at the commit. Less
+    /// than the grant allows, if it is not sure what kind of task it is.
+    pub expected: Vec<SandboxPath>,
     /// What is in the grant.
     pub lines: Vec<Line>,
     /// What is not, though the template, the project or the default has it.
@@ -147,7 +150,15 @@ pub fn synthesize(inputs: &Inputs<'_>) -> Result<Proposal, SynthError> {
 
     let mut grant = meet::grants(default, ceiling)?;
     let most = Rights::of(&grant.fs);
+    let mut expected = grant.fs.clone();
     most.meet(&template.rights()).write_to(&mut grant.fs)?;
+    if let Because::Unsure(guess) = classification.because {
+        let guess = Template::of(guess, intent, facts);
+        most.meet(&guess.rights()).write_to(&mut expected)?;
+        expected.write.truncate(MAX_LIST);
+    } else {
+        expected.clone_from(&grant.fs);
+    }
     grant.task.description.clone_from(&intent.text);
 
     let mut lines = Vec::new();
@@ -193,6 +204,7 @@ pub fn synthesize(inputs: &Inputs<'_>) -> Result<Proposal, SynthError> {
         class,
         because: classification.because.clone(),
         grant,
+        expected: expected.write,
         lines,
         left_out,
         offers: hosts.offers,

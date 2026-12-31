@@ -46,7 +46,7 @@ impl Task {
             forbid: intent.hints.forbid.clone(),
             hosts: grant.net.allow_hosts.clone(),
             model_hosts: model_hosts.clone(),
-            expected: proposal.grant.fs.write.clone(),
+            expected: proposal.expected.clone(),
             files: facts.files.known().copied(),
             reported,
         }

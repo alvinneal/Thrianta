@@ -209,9 +209,12 @@ impl Proposal {
         let because = match &self.because {
             Because::Named => "you named it".to_owned(),
             Because::Words => "by the words of the task".to_owned(),
-            Because::TiedWith(other) => {
-                let other = format!("{other:?}").to_lowercase();
-                format!("as much speaks for {other}, which allows more; --class changes it")
+            Because::Unsure(guess) => {
+                let guess = format!("{guess:?}").to_lowercase();
+                format!(
+                    "not clear: it could be {guess}, and what {guess} does not need is asked about \
+                     at the commit; --class or --kind settles it"
+                )
             }
             Because::Nothing => "nothing in the task speaks for another".to_owned(),
         };

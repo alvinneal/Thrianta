@@ -4,7 +4,7 @@ use crate::{
     classify::Words,
     facts::{Limits, detect, scan},
     files::{self, CEILING, FileError},
-    intent::{Forbid, Hints, Intent, MAX_TEXT, TaskClass},
+    intent::{Forbid, Hints, Intent, MAX_TEXT, TaskClass, TaskKind},
     profile::{AgentProfile, MAX_PROFILE_BYTES},
     synth::{Inputs, Line, Offer, Proposal, changes, render, synthesize},
 };
@@ -77,6 +77,10 @@ pub(super) fn parse(args: &[OsString]) -> Result<Args, String> {
                 let v = text(value()?)?;
                 all.hints.class = Some(named::<TaskClass>(&v).ok_or_else(|| wrong(&v))?);
             }
+            "--kind" => {
+                let v = text(value()?)?;
+                all.hints.kind = Some(named::<TaskKind>(&v).ok_or_else(|| wrong(&v))?);
+            }
             "--path" => {
                 let v = text(value()?)?;
                 all.hints
@@ -102,6 +106,9 @@ pub(super) fn parse(args: &[OsString]) -> Result<Args, String> {
     }
     if all.task.is_some() == all.task_file.is_some() {
         return Err("name the task with --task or --task-file".into());
+    }
+    if all.hints.class.is_some() && all.hints.kind.is_some() {
+        return Err("--class says what --kind would".into());
     }
     if all.toml && all.json {
         return Err("--toml and --json exclude each other".into());

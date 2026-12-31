@@ -395,6 +395,7 @@ fn random_intent(r: &mut Random) -> Intent {
             .collect(),
         forbid: forbid.into_iter().filter(|_| few(r)).collect(),
         class: Some(r.pick(&all)),
+        kind: None,
     };
     let text = r.pick(&[
         "do it",

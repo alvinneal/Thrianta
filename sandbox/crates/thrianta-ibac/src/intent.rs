@@ -64,6 +64,17 @@ pub struct Hints {
     pub forbid: BTreeSet<Forbid>,
     /// Instead of what the classifier would say.
     pub class: Option<TaskClass>,
+    /// What the launcher asks for. The classifier then only finds out which change it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<TaskKind>,
+}
+
+/// Whether the agent is to change anything at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskKind {
+    Review,
+    Change,
 }
 
 /// Made by [`Intent::declare`], [`Intent::parse`] or [`Intent::amend`], which all

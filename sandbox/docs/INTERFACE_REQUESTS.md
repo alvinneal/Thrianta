@@ -130,6 +130,10 @@ Status: open. `policy synth` works today as a library function. `run --task` can
 - **`run --task TEXT`:** `files::grant` for the ceiling, `facts::scan` and `facts::detect` for the project,
   `synth::synthesize`, then `Proposal::review` and a question. `Proposal::accept` takes the hosts that the user says
   yes to. `synth::render` gives the text for `Task { grant, .. }`. With `--yes`: `accept_unflagged`.
+- **Review or change (Neal, 31 Dec 2026):** at an interactive start, `run --task` asks "Does the agent only read (review), or
+  does it change files (change)?" unless `--class` or `--kind review|change` was given. The answer is `Hints::kind`. Without
+  one, for example in a script, the engine guesses. If the words do not agree, it takes the class `general`, says so in the
+  review, and asks at the commit about changes that the guess did not expect.
 - **Where the default grant is:** `policy synth` needs `--grant FILE`. If the packages install
   `packaging/grants/*.toml` in a fixed place, it can find them by the name of the agent.
 - **The ceiling:** `files::ceiling(home, project, &default)` instead of `files::grant`. It takes the user's file or, if there

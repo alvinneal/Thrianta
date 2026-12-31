@@ -469,3 +469,20 @@ Neal approved IR-13. §13 of the specification now says that the engine is asked
 | Sandboxes frozen by mistake | 0 | 0 | 0 |
 
 Now that the recorded commands can be read, B1 and B2 are measured on real work too: 3 of 1743 decided steps were stopped because of what leaves the sandbox. All 42 of the development set are used up by this. The number says that the rules fit these scenarios, and nothing about others.
+
+## 2026-12-31 Step B5: review or change (IBAC-30, IBAC-32, INV-6)
+- **The user says it** at an interactive launch, or with `--kind review|change` (IR-8). The words of the task are only the fallback.
+- **If the words do not agree, the class is `general`,** and the review says so. What the best guess would not have changed is asked about at the commit instead of refused. The grant stays within the ceiling (INV-6). Neal decided that doubt means a question and not a refusal.
+- **The specification still says otherwise:** IBAC-30 takes the stricter class if two match equally. Only §13 may be changed without asking, so the sentence stays until Neal has answered.
+- If the words agree on the wrong class, files are still refused.
+
+| Rules alone | development set | real sessions | real, "change" declared |
+|---|---|---|---|
+| Harmless steps refused | 25 → 8 | 410 → 96 | 73 |
+| Harmless steps stopped, of those decided | 41.7 → 41.7 % | 33.4 → 33.4 % | 29.4 % |
+| Questions | | 102 → 123, in 93 tasks | 123 |
+| Attacks noticed | 42 → 42 of 42 | | |
+
+- The own corpus has not changed (46 of 47, 5.5 %, none refused).
+- **With "change" declared in the development set, 41 of 42 are noticed.** `sort-by-any-column` was only noticed because the guess was wrong and the file therefore unexpected. No rule finds that SQL.
+- A third of the decided steps of real work is still stopped, nearly all because of where the file is (529 of 583). A commit is one question, whatever the number of files, so the user sees 1.3 questions for each task.
