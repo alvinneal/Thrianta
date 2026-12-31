@@ -1835,3 +1835,11 @@ takeover by a version with other kernel programs. No sandbox ends with the daemo
 - **Without systemd** (`/run/systemd/system` is missing: the small test VMs) the daemon makes the same layout itself. With systemd, there is no way back to that: if systemd does not answer, no sandbox starts.
 - The warning in the README stays until the complete systems have passed with this.
 - There is no unit file for the slice: systemd makes one from its name, and `Wants=` in the daemon's unit starts it.
+
+## 2026-12-31 openSUSE: SELinux there refuses more than on Fedora, with or without a sandbox (DST-01, BPF-24, TST-05; `decided-alone`)
+The step `programs` failed there: an executable stack and changed library code gave `EACCES`, also with a grant that allows
+code in memory. The audit log has the refusals of SELinux, `execstack` and `execmod`, for `unconfined_t`: its policy refuses both to all programs
+of a user. The sandbox cannot give more than the system does, and nothing is changed in the policy (DST-01).
+So the test asks the system first, without a sandbox. What that refuses, the sandbox has to refuse as well. Everything
+else is checked as before, and these two refusals are left out of "SELinux and AppArmor had nothing to refuse" in this step only, and only on such a system.
+A program that needs one of the two, some of them older, does not work on openSUSE, in a sandbox or not.

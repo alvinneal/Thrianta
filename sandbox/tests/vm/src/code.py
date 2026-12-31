@@ -129,8 +129,18 @@ def every_way(what, path):
     step(f"map {what}, then make it executable", mapped, path, READ, READ | EXEC)
 
 
+def real_extension():
+    return sorted(glob.glob(sysconfig.get_config_var("DESTSHARED") + "/*.so"))[0]
+
+
+def outside():
+    """Without a sandbox: what the policy of a system can refuse to every program."""
+    step("the stack", stack)
+    step("a library of the system, changed and locked", changed, real_extension())
+
+
 def ways():
-    native = sorted(glob.glob(sysconfig.get_config_var("DESTSHARED") + "/*.so"))[0]
+    native = real_extension()
     for place in PLACES:
         path = new(place + "/l.so", library())
         step(f"preload from {place}", preload, path)
