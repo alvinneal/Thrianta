@@ -1,6 +1,9 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.17 · 30 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+Version 0.18 · 31 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+
+**Changes in 0.18** (decided by the owner; reasons: `docs/DECISIONS.md`)
+- POL-02: the grant for Claude Code is the default for `run -- claude`.
 
 **Changes in 0.17** (reasons: `docs/DECISIONS.md`)
 - DMN-13 to DMN-15: what a yes covers, how long it holds, and what becomes of questions in a restart. DMN-18: only one place pauses a sandbox.
@@ -622,7 +625,7 @@ ask_timeout_s = 120                                     # 1 to 3600; after that,
 A grant is **strict** with `mode = "allowlist"` and `allow_workspace = false`. Then BPF-23 and BPF-24 apply. That stops native tools from `node_modules`, so strict MUST be the user's own choice: grants that are shipped use `observe`, or `allow_workspace = true`. An entry of `jit` that is not in `allow` is an error.
 
 - **POL-01** Parse with `deny_unknown_fields`. Validate every path: absolute inside the sandbox view, normalized, no `..`, no NUL. Kernel-level entries must be prefixes (no glob characters). `[fs]` rules must be in `/workspace` (BPF-22).
-- **POL-02** Defaults when a section is missing: read `/workspace/`, write nothing, net nothing, exec observe, limits as above. An empty grant, or none, gives a read-only agent with no network, but for the hosts that the user says yes to (PRX-03). `/tmp`, the home, `/dev` and `/proc` are the sandbox's own and can be written without being named.
+- **POL-02** Defaults when a section is missing: read `/workspace/`, write nothing, net nothing, exec observe, limits as above. An empty grant, or none, gives a read-only agent with no network, but for the hosts that the user says yes to (PRX-03). One exception: `run -- claude` without a grant uses the shipped grant for Claude Code, says so, and shows of the home only the program file of the version that starts. `/tmp`, the home, `/dev` and `/proc` are the sandbox's own and can be written without being named.
 - **POL-03** The grant file is copied into the state dir at sandbox creation. Later edits to the original have no effect. Runtime changes go through the daemon API (§7.4) and are audited.
 
 ### 7.2 Decision algorithm

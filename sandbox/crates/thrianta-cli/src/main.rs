@@ -5,6 +5,7 @@
 
 mod asks;
 mod doctor;
+mod preset;
 mod sandbox;
 
 use std::{ffi::OsString, io::Write as _, path::PathBuf, process::ExitCode};
@@ -15,6 +16,7 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox doctor --probe-bpf [--json]
        thrianta-sandbox doctor --unload
        thrianta-sandbox run [--grant FILE] [--project DIR] -- COMMAND [ARG...]
+       thrianta-sandbox grant
        thrianta-sandbox approve [ID [--task] | --wait]
        thrianta-sandbox deny ID [--task]
        thrianta-sandbox ls
@@ -40,10 +42,14 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
   run           Start an agent in a sandbox. It sees the project as /workspace,
                 programs of the system, and nothing else of this machine. Its
                 changes stay in the sandbox. Needs the running daemon.
-  --grant       Task grant (TOML), kept outside of the project.
+  --grant       Task grant (TOML), kept outside of the project. Without one, `claude`
+                gets the rules that `grant` prints, and any other command can
+                only read the project.
   --project     Project directory (default: current directory).
   --no-isolate  No sandbox: everything the agent does is recorded, and nothing
                 is blocked.
+  grant         Print the rules for Claude Code that come with this program. Save
+                them outside of the project to change them.
   approve       Answer what the agents ask. While a question is open, its
                 sandbox is paused. Without an ID, it shows one question after
                 the other and takes your answer. No answer in time is a no.
@@ -104,6 +110,10 @@ fn main() -> ExitCode {
             Some(args) => return sandbox::run(&args),
             None => return usage(),
         },
+        ["grant"] => {
+            print(preset::CLAUDE_CODE);
+            return ExitCode::SUCCESS;
+        }
         ["approve"] => asks::answer(false),
         ["approve", "--wait"] => asks::answer(true),
         ["approve", id] => asks::resolve(id, true, Scope::Once),

@@ -52,6 +52,7 @@ pub const TESTS: &[(&str, fn())] = &[
     ("e43_long_and_deep_paths", long_and_deep),
     ("dmn19_no_program_before_the_rules", rules_first),
     ("d10_git_works", git_works),
+    ("pol02_claude_without_a_grant", claude_without_a_grant),
 ];
 
 /// Makes the project, with these files and (with a slash at the end) directories.
@@ -656,6 +657,74 @@ fn git_works() {
 }
 
 /// Plays a launcher that starts something before the rules are there.
+/// POL-02: the shipped rules, and of the home only the one version that is started. Any other
+/// command can still only read.
+fn claude_without_a_grant() {
+    let d = Daemon::start();
+    project(&[b"src/a", b".git/hooks/pre-commit"]);
+    let home = Path::new("/run/t/ext4/home");
+    let own = home.join(".local/share/claude/versions");
+    fs::create_dir_all(&own).unwrap();
+    fs::create_dir_all(home.join(".local/bin")).unwrap();
+    let script = concat!("#!/usr/bin/python3 -I\n", include_str!("preset.py"));
+    for version in ["9.9.8", "9.9.9"] {
+        fs::write(own.join(version), script).unwrap();
+        run("chmod", &["755", own.join(version).to_str().unwrap()]);
+    }
+    let link = home.join(".local/bin/claude");
+    std::os::unix::fs::symlink(own.join("9.9.9"), &link).unwrap();
+    run(
+        "chown",
+        &["-R", "1000:1000", home.join(".local").to_str().unwrap()],
+    );
+    let start = |args: &[&str]| {
+        let mut c = command(&[&["run", "--"], args].concat());
+        c.env(
+            "PATH",
+            format!("{}/.local/bin:/usr/bin:/bin", home.display()),
+        );
+        c.env("ANTHROPIC_API_KEY", "passed").env("OTHER_KEY", "not");
+        let o = c.stdin(Stdio::null()).output().unwrap();
+        wait_for(|| sandboxes().is_empty());
+        o
+    };
+    let o = start(&["claude", "-p", "x y"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("the rules for Claude Code"),
+        "{}",
+        text(&o)
+    );
+    let got: Value = serde_json::from_str(stdout(&o).lines().last().unwrap()).unwrap();
+    let expected = serde_json::json!({
+        "args": ["-p", "x y"], "new": "ok", "hook": 1, "key": "passed", "other": null,
+        "home": [".local/share/claude/versions/9.9.9"],
+    });
+    assert_eq!(got, expected);
+    assert!(!Path::new(PROJECT).join("src/new").exists());
+
+    let o = start(&[
+        "python3",
+        "-c",
+        "import os; print(os.environ.get('ANTHROPIC_API_KEY')); open('src/new', 'w')",
+    ]);
+    assert!(
+        !o.status.success() && stdout(&o).contains("None"),
+        "{}",
+        text(&o)
+    );
+    assert!(text(&o).contains("can read the project, but not change it"));
+
+    // Somewhere else: it says so, and starts nothing.
+    fs::remove_file(&link).unwrap();
+    fs::copy(own.join("9.9.9"), &link).unwrap();
+    let o = start(&["claude"]);
+    assert_eq!(o.status.code(), Some(125));
+    assert!(text(&o).contains("extra_ro_binds"), "{}", text(&o));
+    fs::remove_dir_all(home.join(".local")).unwrap();
+    finish(d);
+}
+
 fn rules_first() {
     let d = Daemon::start();
     plant();

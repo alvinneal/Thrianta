@@ -1692,3 +1692,14 @@ the process limit; 6 processes killed at the memory limit". The sandbox had reac
   read only complete lines now. A line that is broken anywhere else still fails them.
 - **`e22_interrupted_upgrades` depended on luck:** in 24 tries, a fast machine may never be stopped while old and new programs are both
   attached. It still makes at least 24, and goes on, up to 120, until that has happened twice. A test that fails ends its agent now.
+
+## 2026-12-31 The default preset (POL-02, D7)
+**Decided by the owner:** the normal grant for Claude Code is the default. How, `decided-alone`:
+- **Only for the command `claude`.** D7 stays for every other one: without a grant, it can only read. Otherwise `run -- npm install` would get
+  the key for the API, and could change the copy.
+- **Its program is shown, and nothing else.** The installer of Claude Code puts each version into one file below the home, which the sandbox did
+  not show, so the shipped grant alone started nothing. `run` adds that one file to `extra_ro_binds`, which is checked like any other (LCH-05).
+- **From other places, such as nvm, it does not start,** and says what to do. Such a program needs an interpreter and packages next to it. What
+  of a home that would show is for the user to decide.
+- **`thrianta-sandbox grant` prints the rules,** so that they can be changed without looking for a file.
+- The branch `sandbox-v0.1` has its own version 0.18 of the spec, for named presets. It gets another number when it is merged.

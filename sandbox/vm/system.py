@@ -305,6 +305,16 @@ def files():
     project()
     code, out = sh("thrianta-sandbox", "run", "--", "python3", "-c", "try: open('/workspace/new', 'w')\nexcept OSError as e: print('errno', e.errno)", cwd=PROJECT)
     check("without a grant, nothing in the project can be changed", code == 0 and "errno 1" in out and "can read the project, but not change it" in out, out)
+    versions, link = os.path.expanduser("~/.local/share/claude/versions"), os.path.expanduser("~/.local/bin/claude")
+    for name in versions, os.path.dirname(link): os.makedirs(name, exist_ok=True)
+    open(f"{versions}/9.9.9", "w").write("#!/usr/bin/python3 -I\n" + open(f"{T}/src/tests/vm/src/preset.py").read())
+    os.chmod(f"{versions}/9.9.9", 0o755); os.symlink(f"{versions}/9.9.9", link)
+    r = subprocess.run(["thrianta-sandbox", "run", "--", "claude", "-p"], cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                       env={**os.environ, "PATH": os.path.dirname(link) + ":" + os.environ["PATH"], "ANTHROPIC_API_KEY": "passed"})
+    got = json.loads(r.stdout.splitlines()[-1]) if r.returncode == 0 else {}
+    check("claude without a grant gets the rules for Claude Code", got == {"args": ["-p"], "new": "ok", "hook": 1, "key": "passed", "other": None,
+          "home": [".local/share/claude/versions/9.9.9"]}, r.stdout + r.stderr)
+    os.remove(link); shutil.rmtree(versions)
     got = agent(claude, "move_git")
     check("a directory is not moved away from its rule", got.pop("rename .git to src/g") == "EPERM"
           and got.pop("edit src/g/hooks/pre-commit") == got.pop("rename src/g to .git") == "ENOENT"

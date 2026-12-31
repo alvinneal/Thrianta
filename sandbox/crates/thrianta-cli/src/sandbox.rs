@@ -1,6 +1,6 @@
 //! `run`, `ls`, `events`, `kill`, `tighten`, `resume`, `diff` and `discard`.
 
-use crate::print;
+use crate::{preset, print};
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, process::ExitCode};
 use thrianta_common::{
     escape::{ascii_json, escape, escape_str},
@@ -9,6 +9,7 @@ use thrianta_common::{
 };
 use thrianta_run::{Client, Snapshot, Task, Tightener, What, read_grant, run_observed};
 
+/// POL-02: read the project, and nothing else.
 const DEFAULT_GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"unnamed\"\n";
 
 /// The arguments of `run`.
@@ -46,16 +47,35 @@ pub fn run_args(args: &[OsString]) -> Option<RunArgs<'_>> {
 /// Isolated or not at all: if the sandbox cannot be built, the agent does not
 /// start. Only `--no-isolate` runs it without one.
 pub fn run(args: &RunArgs<'_>) -> ExitCode {
-    let grant = match &args.grant {
-        None => Ok(DEFAULT_GRANT.to_owned()),
-        Some(path) => read_grant(path, &args.project),
+    // `--no-isolate` enforces nothing, so there is nothing to choose.
+    let preset = match args.grant {
+        None if args.isolate => preset::of(args.command).transpose(),
+        _ => Ok(None),
+    };
+    let preset = match preset {
+        Ok(preset) => preset,
+        Err(e) => {
+            eprintln!("thrianta-sandbox: {}", e);
+            return ExitCode::from(125);
+        }
+    };
+    let (grant, command) = match (preset, &args.grant) {
+        (Some(p), _) => {
+            eprintln!(
+                "thrianta-sandbox: with the rules for Claude Code that come with this program. To see or\n\
+                 change them: thrianta-sandbox grant"
+            );
+            (Ok(p.grant), p.command)
+        }
+        (None, Some(path)) => (read_grant(path, &args.project), args.command.to_vec()),
+        (None, None) => (Ok(DEFAULT_GRANT.to_owned()), args.command.to_vec()),
     };
     let result = grant.and_then(|grant| {
         if args.isolate {
             let outcome = thrianta_run::run(&Task {
                 grant,
                 project: &args.project,
-                command: args.command,
+                command: &command,
             });
             outcome.map(|o| o.code)
         } else {
