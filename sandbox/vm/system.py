@@ -465,6 +465,8 @@ def programs():
     tried = {"the stack": "execstack", "a library of the system, changed and locked": "execmod"}
     new = [l for l in new if not any(f"{{ {tried[k]} }}" in l and 'comm="python3"' in l for k in by_system)]
     check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
+    # The next steps begin here, or they would count what was just looked at again.
+    open(f"{T}/refused-before", "w").write(str(len(denials())))
 
 
 def network():

@@ -99,6 +99,12 @@ open(conf, "w").write(f"nameserver {DNS}\noptions timeout:1 attempts:1\n")
 os.chmod(conf, 0o644)
 if not os.path.exists("/etc/resolv.conf"):
     open("/etc/resolv.conf", "x").close()
+    if os.path.exists("/sys/fs/selinux/enforce"):
+        subprocess.run(["restorecon", "/etc/resolv.conf"], check=True)
+if os.path.exists("/sys/fs/selinux/enforce"):
+    # The label of the file in whose place it is. Otherwise SELinux refuses it to the services
+    # of the system that look up names, such as chronyd.
+    os.setxattr(conf, "security.selinux", os.getxattr("/etc/resolv.conf", "security.selinux"))
 subprocess.run(["mount", "--bind", conf, "/etc/resolv.conf"], check=True)
 threading.Thread(target=dns, daemon=True).start()
 print("ready", flush=True)

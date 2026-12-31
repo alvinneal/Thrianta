@@ -59,12 +59,20 @@ impl Channel {
 ///
 /// Refuses to run in a process with several threads.
 pub fn fork_stub(then: impl FnOnce(&[u8], Channel) -> u8) -> std::io::Result<Stub> {
+    fork_patient_stub(STUB_TIMEOUT, then)
+}
+
+/// One that waits for another time than [`STUB_TIMEOUT`].
+pub fn fork_patient_stub(
+    patience: Duration,
+    then: impl FnOnce(&[u8], Channel) -> u8,
+) -> std::io::Result<Stub> {
     let parent = std::process::id();
     let (ours, theirs) = UnixStream::pair()?;
     match ns::fork()? {
         None => {
             drop(ours); // or the parent's death would never show
-            let code = match wait_for_release(parent, theirs) {
+            let code = match wait_for_release(parent, theirs, patience) {
                 Some((message, channel)) => then(&message, channel),
                 None => 125,
             };
@@ -77,13 +85,17 @@ pub fn fork_stub(then: impl FnOnce(&[u8], Channel) -> u8) -> std::io::Result<Stu
     }
 }
 
-fn wait_for_release(parent: u32, channel: UnixStream) -> Option<(Vec<u8>, Channel)> {
+fn wait_for_release(
+    parent: u32,
+    channel: UnixStream,
+    patience: Duration,
+) -> Option<(Vec<u8>, Channel)> {
     ns::die_with_parent().ok()?;
     // The parent may have died before the line above.
     if std::os::unix::process::parent_id() != parent {
         return None;
     }
-    let deadline = Instant::now().checked_add(STUB_TIMEOUT)?;
+    let deadline = Instant::now().checked_add(patience)?;
     let mut channel = FdStream::new(channel);
     let mut message = Vec::new();
     loop {
