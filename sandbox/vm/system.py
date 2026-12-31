@@ -41,8 +41,13 @@ def doctor(program):
 
 def denials():
     """What SELinux or AppArmor refused to our programs, or to their agents.
-    AppArmor names only the profile it put a program without one into."""
-    log = root("journalctl", "-b", "--no-pager", "-o", "cat", "_TRANSPORT=audit", "+", "_TRANSPORT=kernel")[1]
+    AppArmor names only the profile it put a program without one into. Where auditd runs,
+    it has them all, and on Rocky and openSUSE the journal has none."""
+    if root("systemctl", "is-active", "--quiet", "auditd")[0] == 0:
+        code, log = root("sh", "-c", "cat $(ls -tr /var/log/audit/audit.log*)")
+        assert code == 0, log
+    else:
+        log = root("journalctl", "-b", "--no-pager", "-o", "cat", "_TRANSPORT=audit", "+", "_TRANSPORT=kernel")[1]
     return [l for l in log.splitlines() if re.search(r'avc: +denied|apparmor="DENIED"', l) and re.search('hrianta|scontext=unconfined_u|profile="unprivileged_userns"', l)]
 
 
@@ -286,7 +291,11 @@ def files():
     """What the kernel refuses in the project, with the grants that we ship."""
     grants()
     script = open(f"{T}/src/tests/vm/src/files.py").read()
-    claude = f"{T}/src/packaging/grants/claude-code.toml"
+    # As shipped. Only that nobody is here to answer its questions, so they do not take 120 s each.
+    claude = os.path.expanduser("~/claude-code.toml")
+    shipped = open(f"{T}/src/packaging/grants/claude-code.toml").read()
+    assert "[options]" not in shipped
+    open(claude, "w").write(shipped + "\n[options]\nask_timeout_s = 1\n")
     hook = f"{PROJECT}/.git/hooks/pre-commit"
 
     def project():
@@ -317,8 +326,8 @@ def files():
     os.remove(link); shutil.rmtree(versions)
     code, out = sh("thrianta-sandbox", "run", "--kind", "review", "--grant", MAY_WRITE, "--", "python3", "-c",
                    "try: open('/workspace/new', 'w')\nexcept OSError as e: print('errno', e.errno)", cwd=PROJECT)
-    code, said = sh("thrianta-sandbox", "run", "--grant", MAY_WRITE, "--", "echo", "STARTED", cwd=PROJECT)
-    check("a script has to say whether it is a review", code == 125 and "--kind review" in said and "STARTED" not in said, said)
+    refused, said = sh("thrianta-sandbox", "run", "--grant", MAY_WRITE, "--", "echo", "STARTED", cwd=PROJECT)
+    check("a script has to say whether it is a review", refused == 125 and "--kind review" in said and "STARTED" not in said, said)
     check("a review changes nothing, whatever the grant allows", code == 0 and "errno 1" in out, out)
     got = agent(claude, "move_git")
     check("a directory is not moved away from its rule", got.pop("rename .git to src/g") == "EPERM"

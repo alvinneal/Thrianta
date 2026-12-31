@@ -137,7 +137,10 @@ def role(name, other):
     r[f"{name} starts another"] = started(PLAIN)
     r[f"{name} starts a script in exec.jit, for another"] = child(lambda: os.execv(SCRIPT, [SCRIPT]))
     r[f"{name} has the loader run one in exec.jit"] = started(LOADER, JIT)
-    p = subprocess.Popen([JIT, "-I", "-c", "input()"], stdin=subprocess.PIPE)
+    p = subprocess.Popen([JIT, "-I", "-c", "print('up', flush=True); input()"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    # `posix_spawn` returns a moment before the child has a memory of its own. Until then
+    # it has this one, and nobody is refused their own memory.
+    assert p.stdout.readline() == b"up\n"
     r[f"{name} writes to one in exec.jit"] = write_to(p.pid)
     p.communicate(b"\n")
 

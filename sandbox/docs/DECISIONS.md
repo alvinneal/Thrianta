@@ -1737,3 +1737,16 @@ The limit for the speed of writing (DMN-20) comes after the first release, as th
   such a variable, such as `jest --coverage`, need an option from the agent (`--coverageDirectory=/tmp/...`), and `cargo` needs a
   `Cargo.lock`. `/tmp` is in memory, 1 GiB unless the grant says more (`limits.tmp_mb`), and counts for `memory_mb`.
 - **Not with `--no-isolate`,** where nothing is refused.
+
+## 2026-12-31 What the complete systems failed on after they started (DST-01, TST-05, E39, E50; `decided-alone`)
+They start since the disk with the system has `bootindex=1`. That run was the first to get further, and five tests or preparations were wrong:
+- **Fedora:** rpm installs nothing without the key of the signature. It is imported from the image itself now.
+- **Ubuntu 24.04:** the kernel's package needs others since the last update. apt says which now, instead of a pattern for their names.
+- **Ubuntu and Arch:** the shipped grant asks about `.git/config`, and nobody was there to answer. Such a question takes 120 s, as long as the
+  test waits for an agent. The test uses the shipped grant with `ask_timeout_s = 1`. Debian passed only because the agent ended before it was paused.
+- **Rocky and openSUSE:** auditd takes what SELinux refuses, and the journal does not have it. The tests read auditd's file where it runs.
+  openSUSE's image is on xfs, so the test makes a btrfs for the home, as an installed system has.
+- **Debian, E50:** a process could write to the memory of a program in `exec.jit`. It was its own memory: `posix_spawn` returns a moment before the
+  child has another. Seen 4 times in 60,000 starts, without a sandbox. The kernel asks nobody about a process's own memory, and
+  `process_vm_writev` does not write where the process itself could not. The test waits until the program runs.
+- `system.py` compared the exit code of the wrong command for "a review changes nothing".

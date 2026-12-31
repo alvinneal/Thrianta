@@ -2,12 +2,13 @@
 # checksum, and what is needed to boot and log in to them. Debian and Arch delete old
 # images after some months; then the build fails here and needs a newer one.
 
-# The kernel that Ubuntu offers for an LTS version of before (HWE). apt checks its signature.
+# The kernel that Ubuntu offers for an LTS version of before (HWE), and the packages that it
+# needs and the image does not have. apt checks their signatures.
 FROM docker.io/library/ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS hwe
 RUN apt-get update && mkdir /debs && cd /debs \
   && image=$(apt-cache depends linux-image-generic-hwe-24.04 | sed -n 's/^ *Depends: \(linux-image-[0-9].*\)/\1/p') \
-  && modules=$(apt-cache depends "$image" | sed -n 's/^ *Depends: \(linux-.*modules.*\)/\1/p') \
-  && apt-get download "$image" $modules && ls -l
+  && apt-get download $(apt-get install -s --no-install-recommends "$image" | sed -n 's/^Inst \(linux-[^ ]*\|wireless-regdb\) .*/\1/p') \
+  && ls -l
 
 FROM localhost/thrianta-sbx-dev:fedora
 RUN dnf -y --setopt=install_weak_deps=False install qemu-img openssh-clients dosfstools mtools gnupg2 && dnf clean all

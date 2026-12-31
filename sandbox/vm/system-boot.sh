@@ -53,13 +53,15 @@ unpack='import sys, tarfile; tarfile.open(fileobj=sys.stdin.buffer, mode="r|").e
 case $os in
 ubuntu24)
   tar -C /hwe -cf - . | in_vm "python3 -Ic '$unpack' hwe"
-  in_vm 'sudo dpkg -i hwe/*.deb >hwe/log 2>&1 || { tail hwe/log; exit 1; }; rm -r hwe'
+  in_vm 'sudo dpkg -i hwe/*.deb >hwe/log 2>&1 || { cat hwe/log; exit 1; }; rm -r hwe'
   before=$(in_vm cat /proc/sys/kernel/random/boot_id)
   in_vm sudo systemctl reboot || true
   wait_for "! grep -q $before /proc/sys/kernel/random/boot_id" ;;
 fedora)
   tar -C /luks -cf - . | in_vm "python3 -Ic '$unpack' luks"
   in_vm sudo sh -e <<'V'
+# rpm installs nothing without the key, and only dnf imports that by itself.
+rpm --import /usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-x86_64
 rpm -U --oldpackage /home/dev/luks/*.rpm
 rm -r /home/dev/luks
 disk=/dev/disk/by-id/virtio-second key=/root/key
@@ -71,6 +73,18 @@ mount /dev/mapper/home /mnt
 cp -a /home/. /mnt
 umount /mnt
 mount /dev/mapper/home /home
+restorecon -RF /home
+V
+  ;;
+opensuse)
+  # An installed Tumbleweed has btrfs. The image is on xfs.
+  in_vm sudo sh -e <<'V'
+disk=/dev/disk/by-id/virtio-second
+mkfs.btrfs -q $disk
+mount $disk /mnt
+cp -a /home/. /mnt
+umount /mnt
+mount $disk /home
 restorecon -RF /home
 V
   ;;
