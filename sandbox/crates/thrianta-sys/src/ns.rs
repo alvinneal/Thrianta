@@ -57,24 +57,29 @@ pub fn set_hostname(name: &str) -> io::Result<()> {
 }
 
 /// Forks a process with one thread, and refuses to if there are more.
-pub(crate) fn fork() -> io::Result<Option<Pid>> {
+///
+/// One that has ended and was joined can still count, for a moment. So whoever needs both
+/// has to fork first.
+pub(crate) fn fork() -> std::io::Result<Option<Pid>> {
     let threads = fs::read_dir("/proc/self/task").map_or(0, Iterator::count);
     if threads != 1 {
-        return Err(io::Errno::BUSY);
+        return Err(std::io::Error::other(format!(
+            "cannot fork: this process has {threads} threads, and not one"
+        )));
     }
     // SAFETY: this process has one thread, so no lock can be held by a thread
     // that does not exist in the child, and any code may run there.
     #[allow(unsafe_code)]
     let pid = unsafe { libc::fork() };
     if pid < 0 {
-        return Err(last_error());
+        return Err(last_error().into());
     }
     Ok(Pid::from_raw(pid))
 }
 
 /// Runs `child` in a new process, which exits with its result and dies with
 /// this one. Returns its pid.
-pub fn fork_child(child: impl FnOnce() -> u8) -> io::Result<Pid> {
+pub fn fork_child(child: impl FnOnce() -> u8) -> std::io::Result<Pid> {
     match fork()? {
         Some(pid) => Ok(pid),
         None => {

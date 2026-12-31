@@ -240,6 +240,8 @@ fn log_text() -> String {
     let mut files: Vec<_> = fs::read_dir(AUDIT)
         .unwrap()
         .map(|e| e.unwrap().path())
+        // A record that the end of a daemon cut in two is beside the log, and not in it.
+        .filter(|f| f.extension().is_some_and(|e| e == "jsonl"))
         .collect();
     files.sort();
     let text: String = files

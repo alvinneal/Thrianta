@@ -6,8 +6,9 @@ cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- fedora ubuntu k61 el10 nolsm
 vm/build || exit 1
 logs=$(mktemp -d) || exit 1
-# Two VMs per kernel, with half of the tests each.
-parts="1/2 2/2"
+# Four VMs per kernel, with a quarter of the tests each: about 300 s on GitHub's machines,
+# and 600 s is the limit.
+parts="1/4 2/4 3/4 4/4"
 # Each VM has two processors and needs up to 1.5 GB. A machine without memory
 # makes the tests fail that measure time, so the other VMs wait.
 . vm/limits
