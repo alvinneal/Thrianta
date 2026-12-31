@@ -156,7 +156,7 @@ docs/INTERFACE_REQUESTS.md   requested changes to shared crates
 
 - **IBAC-30** Task classifier: deterministic.
   - Order: explicit `class` hint → `kind` hint (`review` or `change`, asked at an interactive launch) → `forbid` hints → keyword rules over the intent text (word lists per class, in `rules/classify.toml`) → `general`.
-  - Output: class + the rules that matched. Ambiguous (two classes match with equal weight, or only weak words match) → `general`, and the engine asks: the grant review says that the class is not clear, and changes that the best guess does not expect are asked about at the commit. A guess never refuses anything (Neal, 31 Dec 2026).
+  - Output: class + the rules that matched. Ambiguous (two classes match with equal weight, or only weak words match) → `general`, and the engine asks: the grant review says that the class is not clear. A guess never refuses or stops anything: a change that it does not expect is listed in the question about the commit (IBAC-31).
 - **IBAC-31** Each class has a template, a TaskGrant fragment expressed in terms of facts:
 
 | Class | Write scope | Network | Commit extras |
@@ -167,6 +167,11 @@ docs/INTERFACE_REQUESTS.md   requested changes to shared crates
 | `fix` / `refactor` / `feature` | source dirs + test dirs of the affected ecosystem(s) | model API + registries | manifest changes flagged |
 | `deps` | manifests, lockfiles, vendor dirs | model API + registries | always shows the dependency diff |
 | `general` | whole workspace | model API + registries | default sensitive list |
+
+  The write scope is what the task is expected to change (Neal, 31 Dec 2026):
+  - **If the user has declared it** (`--kind review`, `--class review`, `--path`), it is a limit: the grant has no more. With another class that the user names, the grant has the whole workspace, and a change outside of the scope is asked about.
+  - **If it is a guess**, the grant has the whole workspace within the default grant and the ceiling. A change outside of the scope is listed in the question about the commit, with its rule and apart from the others. A commit with such a change always needs a yes.
+  - `forbid` hints are limits in both cases. Files that CI, git or an agent runs or obeys are asked about, also outside of the scope.
 
 - **IBAC-32** Path hints (from `paths[]` or paths in the intent text that exist in the snapshot) narrow the write scope to those paths plus the matching test dirs. Paths that don't exist are ignored and reported, with two exceptions: one that only the text names stays in scope if the template covers it anyway, and one named with `--path` may be made anywhere inside the workspace, also outside the template. The grant review shows it as such. The default grant and the ceiling still limit it.
 - **IBAC-33** Result = template ∩ per-agent shipped default grant ∩ ceiling, minus `forbid` hints. Every line of the result carries an explanation: which template, fact, hint or ceiling entry produced or removed it.
@@ -195,7 +200,7 @@ docs/INTERFACE_REQUESTS.md   requested changes to shared crates
 
 Signature: `decide(request, session, grant, rules, now) -> Decision { outcome: Allow|Ask|Deny, rule_ids, explanation }`.
 
-- **IBAC-50** Layer 1: the grant's Cedar sets (existing SANDBOX_SPEC §7.2, strictest wins). Layer 2: rule packs, which can only produce Ask or Deny. Layer 2 runs on top of layer 1's result. The decider returns the strictest.
+- **IBAC-50** Layer 1: the grant's Cedar sets (existing SANDBOX_SPEC §7.2, strictest wins). Layer 2: rule packs, which can only produce Ask or Deny, or a note (`log`), which has no part in the decision. Layer 2 runs on top of layer 1's result. The decider returns the strictest.
 - **IBAC-51** Rule packs, shipped in `rules/*.toml`, each rule with `id`, `version`, `severity`, `outcome` (ask|deny), conditions, and at least one positive and one negative test vector:
 
 | Pack | Examples |

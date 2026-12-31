@@ -81,6 +81,7 @@ fn context(text: &str, combine: Config) -> Context {
         hosts: hosts(&["model.example:443", "listed.example:443"]),
         model_hosts: hosts(&["model.example:443"]),
         expected: vec![SandboxPath::try_from("/workspace/src/".to_owned()).unwrap()],
+        declared: false,
         files: Some(100),
         reported: Reported::default(),
     };

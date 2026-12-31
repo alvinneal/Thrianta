@@ -55,6 +55,19 @@ pub struct Reason {
 pub struct Decision {
     outcome: Outcome,
     reasons: Vec<Reason>,
+    /// What rules only want to have said. It is no reason, so it changes no outcome: not
+    /// even where there is no other reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<Note>,
+}
+
+/// For the list of a commit and for the log.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Note {
+    pub rule: String,
+    /// For people. Already escaped (SEC-14).
+    pub text: String,
 }
 
 impl Decision {
@@ -69,7 +82,21 @@ impl Decision {
         Self {
             outcome: reasons.first().map_or(Outcome::Deny, |r| r.outcome),
             reasons,
+            notes: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub fn noting(mut self, mut notes: Vec<Note>) -> Self {
+        notes.sort();
+        notes.dedup();
+        self.notes = notes;
+        self
+    }
+
+    #[must_use]
+    pub fn notes(&self) -> &[Note] {
+        &self.notes
     }
 
     #[must_use]
@@ -83,19 +110,21 @@ impl Decision {
         &self.reasons
     }
 
-    /// What the rules say that ask or refuse, for people: "pack/id: text".
+    /// What the rules say that ask, refuse or make a note, for people: "pack/id: text".
     #[must_use]
     pub fn says(&self) -> Vec<String> {
         let says = self.reasons.iter().filter(|r| r.outcome != Outcome::Allow);
-        says.map(|r| {
+        let says = says.map(|r| {
             // The grant repeats the request.
             if r.rule.starts_with("grant:") {
                 r.rule.clone()
             } else {
                 format!("{}: {}", r.rule, r.text)
             }
-        })
-        .collect()
+        });
+        let notes = self.notes.iter();
+        says.chain(notes.map(|n| format!("{}: {}", n.rule, n.text)))
+            .collect()
     }
 
     /// The rules that made this outcome.
@@ -129,5 +158,30 @@ mod tests {
             assert_eq!(Decision::strictest(reasons), first);
         }
         assert_eq!(Decision::strictest(Vec::new()).outcome(), Outcome::Deny);
+    }
+
+    /// INV-7, IBAC-50: a note allows nothing and stops nothing.
+    #[test]
+    fn inv7_a_note_changes_no_outcome() {
+        let note = Note {
+            rule: "a/b".into(),
+            text: String::new(),
+        };
+        for reasons in [
+            vec![],
+            vec![Outcome::Allow],
+            vec![Outcome::Ask, Outcome::Deny],
+        ] {
+            let reasons = reasons.into_iter().map(|outcome| Reason {
+                outcome,
+                rule: "x".into(),
+                text: String::new(),
+            });
+            let plain = Decision::strictest(reasons.collect());
+            let noted = plain.clone().noting(vec![note.clone(), note.clone()]);
+            assert_eq!(noted.outcome(), plain.outcome());
+            assert_eq!(noted.reasons(), plain.reasons());
+            assert_eq!(noted.notes().len(), 1);
+        }
     }
 }

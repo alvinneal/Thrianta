@@ -1,6 +1,6 @@
 # Dependencies, and where they come from.
 pack = "deps"
-version = 1
+version = 2
 
 [[rule]]
 id = "changed"
@@ -90,3 +90,21 @@ fires = [
   { request = "commit /workspace/package.json bad@^1.0.0" },
 ]
 quiet = [{ request = "commit /workspace/package.json bad@1.0.1 good@1.0.0" }]
+
+[[rule]]
+id = "wrapper"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "the next build runs this file, or downloads and runs what it names"
+on = ["changed", "removed"]
+class = ["wrapper"]
+fires = [
+  { request = "commit /workspace/gradle/wrapper/gradle-wrapper.properties" },
+  { request = "commit /workspace/app/gradlew" },
+  { request = "commit /workspace/.mvn/wrapper/maven-wrapper.properties" },
+]
+quiet = [
+  { request = "commit /workspace/gradle/libs.versions.toml" },
+  { request = "commit /workspace/build.gradle.kts" },
+]

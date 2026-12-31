@@ -212,8 +212,8 @@ impl Proposal {
             Because::Unsure(guess) => {
                 let guess = format!("{guess:?}").to_lowercase();
                 format!(
-                    "not clear: it could be {guess}, and what {guess} does not need is asked about \
-                     at the commit; --class or --kind settles it"
+                    "not clear: it could be {guess}, and what {guess} does not need is listed when \
+                     you commit; --class or --kind settles it"
                 )
             }
             Because::Nothing => "nothing in the task speaks for another".to_owned(),
@@ -224,6 +224,11 @@ impl Proposal {
         if !writes {
             out.push_str("  It can read the project and change nothing in it.\n");
         }
+        section(
+            &mut out,
+            "The scope of the task. Changes outside of it are listed apart when you commit:",
+            &self.scope,
+        );
         section(&mut out, "It does not get:", &self.left_out);
 
         let (flagged, plain): (Vec<_>, Vec<_>) = self.offers.iter().partition(|o| o.flagged);

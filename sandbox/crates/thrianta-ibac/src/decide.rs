@@ -1,7 +1,7 @@
 //! The deterministic decider (IBAC-50).
 //!
 //! Layer 1 is the grant's own policy in `thrianta-policy`. Layer 2, the rule packs, can
-//! only add an ask or a denial.
+//! only add an ask or a denial, or a note that decides nothing.
 
 use crate::{
     decision::{Decision, Outcome, Reason},
@@ -47,9 +47,9 @@ impl Decider {
         rules: &Rules,
         now_ns: u64,
     ) -> Decision {
-        let mut findings = rules.check(request, session, &force.task, now_ns);
+        let (mut findings, notes) = rules.check(request, session, &force.task, now_ns);
         findings.extend(tighten::check(&force.suggested, request, &force.task));
-        self.with(request, &force.policy, findings)
+        self.with(request, &force.policy, findings).noting(notes)
     }
 
     #[must_use]

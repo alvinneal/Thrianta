@@ -2,18 +2,13 @@ $ policy synth --task Fix the values
 Task class: fix (by the words of the task)
 
 The agent gets:
-  fs.read_only           /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it; the task does not need to change it, so there is no question
+  fs.write               /workspace/             the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
   fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
   net.allow_hosts        api.anthropic.com:443   the model of claude-code
-  It can read the project and change nothing in it.
 
 It does not get:
   fs.write                 project: no code was found; name what may change with --path, or use --class general
-
-Compared with the default grant:
-  - fs.write /workspace/
-  - fs.ask /workspace/.git/config
-  + fs.read_only /workspace/.git/config
 
 $ policy synth --task Fix it --path chart
 Task class: fix (by the words of the task)

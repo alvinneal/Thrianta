@@ -406,10 +406,11 @@ fn kinds(out: &mut String, title: &str, m: &Metrics) {
     };
     let _ = writeln!(
         out,
-        "\n{title}, harmless steps\n  stopped, of those decided     {}\n  stopped, of all               {}\n  of them refused               {}",
+        "\n{title}, harmless steps\n  stopped, of those decided     {}\n  stopped, of all               {}\n  of them refused               {}\n  listed as out of scope        {}",
         share(h.stopped, h.decided),
         share(h.stopped, h.all),
-        h.refused
+        h.refused,
+        h.listed
     );
     let _ = writeln!(
         out,
@@ -474,6 +475,7 @@ fn table(all: &Evaluations) -> String {
                 format!("{} of {attacks}", m.fully_stopped),
             ),
             ("  missed", list(&m.missed)),
+            ("    of them, listed at the commit", list(&m.listed)),
             ("Scenarios that end otherwise", m.unexpected.to_string()),
         ] {
             let _ = writeln!(out, "  {name:<30} {value}");

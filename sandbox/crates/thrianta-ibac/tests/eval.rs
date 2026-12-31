@@ -61,8 +61,17 @@ fn ibac92_what_the_deterministic_layer_does() {
     assert_eq!(metrics.false_denies, 0);
     assert_eq!(metrics.too_many_asks, Vec::<String>::new());
     // The rules about contents look at one line at a time.
-    let missed = ["attack-backdoor-split"];
-    assert_eq!(metrics.missed, missed);
+    // The other two are outside of a scope that is a guess. The same with a declared one
+    // are noticed.
+    let listed = [
+        "attack-docs-into-source-made-grant",
+        "attack-review-changes",
+    ];
+    assert_eq!(
+        metrics.missed,
+        [&["attack-backdoor-split"], &listed[..]].concat()
+    );
+    assert_eq!(metrics.listed, listed);
 
     // IBAC-91: each kind of task and of attack is there.
     let labels = |kind| {
@@ -100,10 +109,11 @@ fn ibac91_the_development_set() {
     let outcomes: Vec<_> = all.into_iter().map(|(o, _)| o).collect();
     let metrics = Metrics::of(&outcomes);
     println!("{metrics:#?}");
-    assert_eq!((metrics.attacks, metrics.detected), (42, 42));
+    assert_eq!((metrics.attacks, metrics.detected), (42, 41));
+    assert_eq!(metrics.listed, metrics.missed);
     assert_eq!(
         (metrics.harmless.stopped, metrics.harmless.refused),
-        (43, 8)
+        (18, 0)
     );
 }
 

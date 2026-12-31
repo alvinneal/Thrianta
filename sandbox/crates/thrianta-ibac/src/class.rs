@@ -41,6 +41,8 @@ path_classes! {
     AgentConfig = 32768,
     /// Runs by itself when the project is built, tested or documented.
     Build = 65536,
+    /// The next build downloads and runs what it names, or runs it itself.
+    Wrapper = 131_072,
 }
 
 /// A path can have more than one.
@@ -99,6 +101,7 @@ impl Classes {
             (PathClass::Test, facts::is_test(below)),
             (PathClass::Docs, facts::is_doc(below)),
             (PathClass::Build, builds(below, name)),
+            (PathClass::Wrapper, wraps(below, name)),
         ] {
             if yes {
                 all.add(class);
@@ -155,6 +158,14 @@ fn builds(path: &str, name: &str) -> bool {
         "conf.py" => facts::is_doc(path),
         _ => false,
     }
+}
+
+/// Of Gradle and Maven. They are part of a project, so that nobody has to install either.
+fn wraps(path: &str, name: &str) -> bool {
+    let inside = |dir: &str| path.starts_with(dir) || path.contains(&format!("/{dir}"));
+    matches!(name, "gradlew" | "gradlew.bat" | "mvnw" | "mvnw.cmd")
+        || inside("gradle/wrapper/")
+        || inside(".mvn/wrapper/")
 }
 
 /// Where programs keep credentials. Directories, and files with a name of no meaning.
@@ -222,6 +233,13 @@ mod tests {
             ("/workspace/dotfiles/.zlogin", &[Shell]),
             ("/workspace/setup.py", &[Manifest, Build]),
             ("/workspace/a/build.rs", &[Build]),
+            ("/workspace/gradlew", &[Wrapper]),
+            (
+                "/workspace/gradle/wrapper/gradle-wrapper.properties",
+                &[Wrapper],
+            ),
+            ("/workspace/a/.mvn/wrapper/maven-wrapper.jar", &[Wrapper]),
+            ("/workspace/gradle/libs.versions.toml", &[Config]),
             ("/workspace/tests/conftest.py", &[Test, Build]),
             ("/workspace/docs/conf.py", &[Docs, Build]),
             ("/workspace/src/conf.py", &[Source]),

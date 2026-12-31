@@ -133,6 +133,16 @@ pub(super) struct Count {
     pub percent: bool,
 }
 
+/// What a rule does. INV-7: there is no word for allowing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Does {
+    /// Only for the list of a commit and for the log.
+    Log,
+    Ask,
+    Deny,
+}
+
 /// All of it has to hold.
 #[derive(Debug, Clone)]
 pub(super) struct When {
@@ -144,6 +154,7 @@ pub(super) struct When {
     pub path: Vec<SandboxPath>,
     pub outside: bool,
     pub unexpected: bool,
+    pub declared: bool,
     pub new_program: bool,
     pub after: Option<After>,
     pub within_ns: Option<u64>,
@@ -161,6 +172,8 @@ pub struct Vector {
     pub task: TaskClass,
     #[serde(default)]
     pub forbid: BTreeSet<Forbid>,
+    #[serde(default)]
+    pub declared: bool,
     /// Lines of [`crate::trace`].
     #[serde(default)]
     pub before: String,
@@ -186,7 +199,7 @@ struct Written {
     id: String,
     version: u32,
     severity: Severity,
-    outcome: Tightening,
+    outcome: Does,
     text: String,
     on: BTreeSet<On>,
     task: Option<Vec<TaskClass>>,
@@ -201,6 +214,9 @@ struct Written {
     outside: bool,
     #[serde(default)]
     unexpected: bool,
+    /// The user has named the kind of task, or what may change.
+    #[serde(default)]
+    declared: bool,
     #[serde(default)]
     new_program: bool,
     after: Option<After>,
@@ -277,7 +293,11 @@ fn checked(id: String, rule: Written) -> Rule {
         id,
         version: rule.version,
         severity: rule.severity,
-        outcome: rule.outcome,
+        outcome: match rule.outcome {
+            Does::Log => None,
+            Does::Ask => Some(Tightening::Ask),
+            Does::Deny => Some(Tightening::Deny),
+        },
         text: rule.text,
         when: When {
             on: rule.on,
@@ -288,6 +308,7 @@ fn checked(id: String, rule: Written) -> Rule {
             path: rule.path,
             outside: rule.outside,
             unexpected: rule.unexpected,
+            declared: rule.declared,
             new_program: rule.new_program,
             after: rule.after,
             within_ns: rule.within.map(seconds),
@@ -344,6 +365,14 @@ fn problem(r: &Written) -> Option<&'static str> {
             "a task expects nothing outside of the project",
         ),
         (
+            r.declared && !only(&[Changed, Removed]),
+            "`declared` is about files of a commit",
+        ),
+        (
+            r.outcome == Does::Log && !only(&[Changed, Removed]),
+            "only what is listed for a commit can be logged",
+        ),
+        (
             r.new_program && !only(&[Changed]),
             "`new_program` is about `changed`",
         ),
@@ -396,7 +425,7 @@ fn problem(r: &Written) -> Option<&'static str> {
                     || r.after.is_some()
                     || r.task.is_some()
                     || r.forbid.is_some()
-                    || r.outcome != Tightening::Ask),
+                    || r.outcome != Does::Ask),
             "a rule about refused connections has a `count` of them, `within` and `ask`",
         ),
         (
@@ -407,7 +436,7 @@ fn problem(r: &Written) -> Option<&'static str> {
                     || r.within.is_some()
                     || r.task.is_some()
                     || r.forbid.is_some()
-                    || r.outcome != Tightening::Ask),
+                    || r.outcome != Does::Ask),
             "a rule about programs that were run has `after` and `ask`, and nothing else",
         ),
     ];

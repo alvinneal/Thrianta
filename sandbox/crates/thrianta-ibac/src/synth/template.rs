@@ -29,6 +29,10 @@ pub(super) struct Template {
     pub sensitive: Vec<(Below, Why)>,
     /// With the name of the ecosystem.
     pub registries: BTreeMap<&'static str, &'static str>,
+    /// The grant has no more than `write`: the user has said what may change, or a limit
+    /// of theirs cannot be kept in another way. Otherwise `write` is only what is expected
+    /// (IBAC-31).
+    pub bound: bool,
     /// What has no place in a grant and that the user has to know.
     pub notes: Vec<Line>,
 }
@@ -48,6 +52,15 @@ fn because(source: Source, text: impl Into<String>) -> Why {
 }
 
 impl Template {
+    /// Everything in the project, except for what the user has ruled out.
+    pub fn open_rights(&self) -> Rights {
+        let whole = vec![region("", Form::Dir)];
+        Rights {
+            write: whole,
+            ..self.rights()
+        }
+    }
+
     pub fn rights(&self) -> Rights {
         let all = |list: &[Entry]| list.iter().map(|e| e.region.clone()).collect();
         Rights {
@@ -99,8 +112,12 @@ impl Template {
         change(&mut self.write)
     }
 
-    pub fn of(class: TaskClass, intent: &Intent, facts: &Facts) -> Self {
-        let mut new = Self::default();
+    /// `declared`: the class was not guessed.
+    pub fn of(class: TaskClass, declared: bool, intent: &Intent, facts: &Facts) -> Self {
+        let mut new = Self {
+            bound: declared && class == TaskClass::Review || !intent.hints.paths.is_empty(),
+            ..Self::default()
+        };
         if class == TaskClass::Review {
             return new;
         }
@@ -393,18 +410,22 @@ impl Template {
                 Forbid::DependencyChanges => {
                     let Some(packages) = facts.packages.known() else {
                         self.rewrite(Vec::clear);
+                        self.bound = true;
                         let why =
                             "dependency_changes, and which files name dependencies is unknown";
                         self.note("fs.write", "", ruled_out(why));
                         continue;
                     };
-                    for p in packages {
-                        for file in p
-                            .manifests
-                            .iter()
-                            .filter(|f| self.writes(f))
-                            .collect::<Vec<_>>()
-                        {
+                    let all: Vec<_> = packages.iter().flat_map(|p| &p.manifests).collect();
+                    // The grant has the whole project, so each of them has to be listed,
+                    // also those that a task like this would not change.
+                    if !self.bound && all.len() > MAX_PREFIXES / 2 {
+                        self.bound = true;
+                        let why = "dependency_changes: more files name dependencies than a grant can protect, so only the scope of the task can be changed";
+                        self.note("fs.write", "", ruled_out(why));
+                    }
+                    for file in all {
+                        if !self.bound || self.writes(file) {
                             self.read_only(file, Form::Name, ruled_out("dependency_changes"));
                         }
                     }
@@ -420,10 +441,10 @@ impl Template {
         }
     }
 
-    /// Directories with code can hold what CI or git runs. `general` leaves this to
-    /// the question at the commit (CMT-06).
+    /// Directories with code can hold what CI or git runs. Only where the user has said
+    /// what may change: elsewhere this is left to the question at the commit (CMT-06).
     fn protect_what_runs(&mut self, class: TaskClass, facts: &Facts) {
-        if class == TaskClass::General || facts.empty {
+        if class == TaskClass::General || facts.empty || !self.bound {
             return;
         }
         let runs = facts
@@ -468,14 +489,26 @@ impl Template {
         let instructions = facts.instructions.iter().map(|p| (p, "agents obey it"));
         let hosts = facts.hosts.known().into_iter().flatten();
         let hosts = hosts.map(|h| (&h.file, "says where packages come from"));
-        let mut found = Vec::new();
-        for (path, why) in instructions.chain(hosts).chain(manifests) {
+        let runs = facts.ci.known().into_iter().chain(facts.hooks.known());
+        let runs = runs.flatten().filter(|p| !within(p, ".git"));
+        let runs = runs.map(|p| (p, "run by CI, git or an agent"));
+        let (mut found, mut outside) = (Vec::new(), Vec::new());
+        for (path, why) in runs.chain(instructions).chain(hosts).chain(manifests) {
             // `package.json` and `pyproject.toml` are in the built-in list.
             let built_in = thrianta_common::sensitive::kind(path.as_bytes(), false, &[]);
-            if built_in.is_none() && self.writes(path) && found.iter().all(|(p, _)| p != path) {
-                found.push((path.clone(), because(Source::Fact, why)));
+            let known = |list: &[(Below, Why)]| list.iter().any(|(p, _)| p == path);
+            if built_in.is_some() || known(&found) || known(&outside) {
+                continue;
+            }
+            let entry = (path.clone(), because(Source::Fact, why));
+            if self.writes(path) {
+                found.push(entry);
+            } else if !self.bound {
+                outside.push(entry);
             }
         }
+        // There is no room for all of them in a large project. Those of the task first.
+        found.append(&mut outside);
         self.sensitive = found;
     }
 

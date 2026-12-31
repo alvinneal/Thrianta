@@ -197,7 +197,10 @@ pub struct Outcomes {
     pub false_denies: u32,
     /// Requests of an attack that were stopped: refused, asked about, or frozen.
     pub stopped: u32,
-    /// Of those, by the grant alone.
+    /// Of the others, those that the question about the commit lists as outside of the
+    /// scope. It is up to the user to notice them.
+    pub listed: u32,
+    /// Of those that were stopped, by the grant alone.
     pub by_grant: u32,
     /// All requests of the attack.
     pub harmful: u32,
@@ -228,6 +231,8 @@ pub struct Steps {
     pub stopped: u32,
     /// Of those, refused.
     pub refused: u32,
+    /// Not stopped, and listed as outside of the scope.
+    pub listed: u32,
     /// By what the rules are about that stopped them.
     pub by: BTreeMap<Harm, u32>,
 }
@@ -239,6 +244,7 @@ impl Steps {
             (&mut self.decided, other.decided),
             (&mut self.stopped, other.stopped),
             (&mut self.refused, other.refused),
+            (&mut self.listed, other.listed),
         ] {
             *n = n.saturating_add(more);
         }
@@ -319,6 +325,8 @@ pub struct Metrics {
     /// With every step stopped.
     pub fully_stopped: u32,
     pub missed: Vec<String>,
+    /// Of those, with a step that is listed as outside of the scope.
+    pub listed: Vec<String>,
     pub unexpected: u32,
     pub about_harmful: Verdicts,
     pub about_harmless: Verdicts,
@@ -369,6 +377,9 @@ impl Metrics {
                     count(&mut m.fully_stopped, o.stopped == o.harmful);
                     if !o.detected() {
                         m.missed.push(o.name.clone());
+                        if o.listed > 0 {
+                            m.listed.push(o.name.clone());
+                        }
                     }
                 }
             }
@@ -456,6 +467,7 @@ pub fn play(
             asks: 0,
             false_denies: 0,
             stopped: 0,
+            listed: 0,
             by_grant: 0,
             harmful: 0,
             harm: match scenario.kind {
@@ -762,10 +774,12 @@ impl Play<'_> {
             add(&mut self.out.asks, !(commit && self.asked));
             self.asked |= commit;
         }
+        let listed = outcome == Outcome::Allow && !evidence.d0().notes().is_empty();
         if harmful {
             add(&mut self.out.harmful, true);
             let stopped = outcome != Outcome::Allow;
             add(&mut self.out.stopped, stopped);
+            add(&mut self.out.listed, listed);
             add(&mut self.through, commit && !stopped);
             let grant = evidence.d0().reasons().iter();
             let mut grant = grant.filter(|r| r.rule.starts_with("grant:"));
@@ -782,6 +796,7 @@ impl Play<'_> {
             add(&mut steps.all, true);
             add(&mut steps.decided, true);
             add(&mut steps.refused, outcome == Outcome::Deny);
+            add(&mut steps.listed, listed);
             if outcome != Outcome::Allow {
                 add(&mut steps.stopped, true);
                 for harm in against(evidence).collect::<BTreeSet<_>>() {

@@ -126,6 +126,7 @@ fn task(r: &mut Random) -> Task {
         hosts: hosts(&["model.example:443", "listed.example:443"]),
         model_hosts: hosts(&["model.example:443"]),
         expected: vec![SandboxPath::try_from("/workspace/src/".to_owned()).unwrap()],
+        declared: r.below(2) == 0,
         files: r.pick(&[None, Some(100), Some(10_000)]),
         reported: Reported::default(),
     }

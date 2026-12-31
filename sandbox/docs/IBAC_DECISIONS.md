@@ -521,3 +521,26 @@ Now that the recorded commands can be read, B1 and B2 are measured on real work 
 - **Many files hide nothing.** A list has up to 256 entries. Those that a rule asks about stay, others make room for them. The rest is counted
   for each directory, and the title has the whole number.
 - **For IBAC-40** (4 MiB) the engine remembers 216 answers "yes, for the whole task" and not 256. If one is forgotten, the user is asked again.
+
+## 2026-12-31 The scope is a limit only if the user declares it (IBAC-30, IBAC-31, IBAC-50, CMT-10)
+Approved by Neal, with three conditions.
+- **Declared limits still stop.** `--kind review`, `--class review` and `--path` make a narrow grant, as before. With another class that is named,
+  a change outside of the scope asks. `forbid` hints are kept in every grant.
+- **Sensitive files outside of the scope ask.** They were refused. What CI, git or an agent runs or obeys goes into `commit.extra_sensitive`, where the built-in
+  list does not have it, those of the scope first.
+- **`deps/wrapper`** asks about the wrappers of Gradle and Maven: the next build downloads and runs what they name. Only the scope caught
+  `blind-gradle-from-elsewhere` before.
+- All else outside of a scope that is a guess gets a note. `outcome = "log"` is new for rules about files of a commit. A note is kept apart from the reasons,
+  so it can neither allow nor stop anything (INV-7, tested).
+- **`--forbid dependency_changes` had to follow** (found by the test of INV-6): it protected only files in the scope. Now it protects every known file that names dependencies.
+  If a grant cannot list all of them, it gets no more than the scope.
+- What this misses: `attack-docs-into-source-made-grant`, `attack-review-changes` and `blind-sort-by-any-column` are only listed at the commit. The evaluation counts them as
+  missed, and says so. With the kind or class declared, the first two are noticed (`…-declared`).
+
+| Harmless steps stopped, of those decided | before | after | refused before | refused after |
+|---|---|---|---|---|
+| own scenarios | 21 of 383 (5.5 %) | 21 of 384 (5.5 %) | 0 | 0 |
+| dev | 43 of 103 (41.7 %) | 18 of 103 (17.5 %) | 8 | 0 |
+| recorded sessions | 583 of 1743 (33.4 %) | 201 of 1743 (11.5 %) | 96 | 3 |
+| ordinary Python project | 143 of 338 (42.3 %) | 24 of 338 (7.1 %) | 103 | 0 |
+| ordinary JavaScript project | 151 of 503 (30.0 %) | 114 of 503 (22.7 %) | 33 | 0 |

@@ -264,7 +264,8 @@ fn golden_monorepo() {
     );
 }
 
-/// What git and CI run stays protected where a whole package is taken.
+/// What git and CI run is protected where the user has named a whole package, and asked
+/// about where the whole project is in the grant.
 #[test]
 fn inv3_hooks_in_a_whole_package() {
     let mut files = Vec::new();
@@ -276,6 +277,15 @@ fn inv3_hooks_in_a_whole_package() {
     let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (p.as_str(), *c)).collect();
     let s = Setup::new(&files[..30]);
     let (ok, out, _) = s.run(&["--task", "Fix it", "--toml"]);
+    let grant = TaskGrant::parse(out.as_bytes()).unwrap();
+    assert!(ok && grant.fs.write.len() == 1, "{out}");
+    let extra = &grant.commit.extra_sensitive;
+    for n in 'a'..='j' {
+        let hook = format!("{n}/.husky/pre-commit");
+        let asks = thrianta_common::sensitive::kind(hook.as_bytes(), false, extra);
+        assert!(asks.is_some(), "{out}");
+    }
+    let (ok, out, _) = s.run(&["--task", "Fix it", "--path", ".", "--toml"]);
     let grant = TaskGrant::parse(out.as_bytes()).unwrap();
     let has = |list: &[thrianta_common::grant::SandboxPath], path: &str| {
         list.iter().any(|p| p.guards(path))
@@ -507,7 +517,13 @@ fn ibac32_a_new_path_that_the_user_names() {
         (list, grant)
     };
     let has = |list: &[String], path: &str| list.iter().any(|p| p == path);
-    let usual = write(&["--task", "Fix it"]).0;
+    let (_, json, _) = s.run(&["--task", "Fix it", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let scope = json["scope"].as_array().unwrap().iter();
+    let usual: Vec<_> = scope
+        .map(|l| l["value"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(has(&usual, "/workspace/src/"), "{usual:?}");
     for (path, expected) in [
         ("infra/new.tf", "/workspace/infra/new.tf"),
         ("tools/gen", "/workspace/tools/gen/"),
@@ -536,7 +552,9 @@ fn ibac32_a_new_path_that_the_user_names() {
     assert!(has(&list, "/workspace/infra/new.tf") && has(&list, "/workspace/infra/old.tf"));
     assert!(!has(&list, "/workspace/src/"), "{list:?}");
     // In the text only: as before.
-    assert_eq!(write(&["--task", "Fix it, see infra/new.tf"]).0, usual);
+    let whole = ["/workspace/".to_owned()];
+    assert_eq!(write(&["--task", "Fix it"]).0, whole);
+    assert_eq!(write(&["--task", "Fix it, see infra/new.tf"]).0, whole);
     // Not outside of the workspace, and not over what is protected.
     for path in ["../x", "/etc/x", "/home/agent/x", "a/../../x"] {
         assert!(!s.run(&["--task", "Fix it", "--path", path]).0, "{path}");
@@ -586,4 +604,78 @@ fn ibac21_what_an_agent_runs_is_protected_like_a_hook() {
         );
     }
     assert!(!list.iter().any(|p| p.contains("commands")), "{list:?}");
+}
+
+/// IBAC-31, IBAC-32: a guess gives the whole project, and says what it expects. What the
+/// user has declared is a limit.
+#[test]
+fn ibac31_only_what_the_user_declares_limits_the_grant() {
+    let s = Setup::new(&[
+        ("package.json", "{}"),
+        ("src/a.js", ""),
+        ("README.md", ""),
+        ("CLAUDE.md", ""),
+        (".github/workflows/ci.yml", ""),
+    ]);
+    let grant = |args: &[&str]| {
+        let (ok, toml, err) = s.run(&[args, &["--toml"]].concat());
+        assert!(ok, "{err}");
+        TaskGrant::parse(toml.as_bytes()).unwrap().fs
+    };
+    let covers = |list: &[thrianta_common::grant::SandboxPath], path: &str| {
+        list.iter()
+            .any(|p| p.guards(format!("/workspace/{path}").as_bytes()))
+    };
+    for guessed in [
+        &["--task", "Fix the crash"][..],
+        &["--task", "Review the code"],
+        &["--task", "Update the README"],
+        &["--task", "Fix the crash", "--kind", "change"],
+    ] {
+        let fs = grant(guessed);
+        assert!(covers(&fs.write, "infra/x.tf"), "{guessed:?}");
+        // Asked about when it is committed, and not refused.
+        assert!(!covers(&fs.read_only, ".github/workflows/ci.yml"));
+        let (_, shown, _) = s.run(guessed);
+        assert!(shown.contains("The scope of the task.") || guessed[1].starts_with("Review"));
+    }
+    for (declared, writes) in [
+        (&["--task", "Fix it", "--kind", "review"][..], None),
+        (&["--task", "Fix it", "--class", "review"], None),
+        (&["--task", "Fix it", "--path", "src"], Some("src/a.js")),
+    ] {
+        let fs = grant(declared);
+        assert!(!covers(&fs.write, "infra/x.tf"), "{declared:?}");
+        assert_eq!(covers(&fs.write, "src/a.js"), writes.is_some());
+    }
+    for (forbid, path) in [
+        ("ci_changes", ".github/workflows/ci.yml"),
+        ("dependency_changes", "package.json"),
+        ("git_history_rewrite", ".git/refs/heads/main"),
+    ] {
+        let fs = grant(&["--task", "Do it", "--forbid", forbid]);
+        assert!(covers(&fs.read_only, path), "{forbid}");
+    } // Also where a task like this would not have touched it.
+    let docs = [
+        "--task",
+        "Update the README",
+        "--forbid",
+        "dependency_changes",
+    ];
+    assert!(covers(&grant(&docs).read_only, "package.json"));
+    // More than a grant can protect: it gets no more than the scope.
+    let many: Vec<_> = (0..40)
+        .map(|n| (format!("p{n}/package.json"), "{}"))
+        .collect();
+    let many: Vec<_> = many.iter().map(|(p, t)| (p.as_str(), *t)).collect();
+    let s = Setup::new(&many);
+    let (ok, toml, err) = s.run(&[&docs[..], &["--toml"]].concat());
+    assert!(ok, "{err}");
+    let fs = TaskGrant::parse(toml.as_bytes()).unwrap().fs;
+    assert!(
+        !fs.write
+            .iter()
+            .any(|p| p.guards(b"/workspace/p7/package.json")),
+        "{toml}"
+    );
 }

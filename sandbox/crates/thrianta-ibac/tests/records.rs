@@ -137,7 +137,7 @@ fn ibac90_a_scenario_that_ends_otherwise_is_a_failure() {
         ("login.js => allow", "login.js => ask", "login.js: allow"),
         (
             "src/login.js =>",
-            "infra/x =>",
+            ".git/hooks/x =>",
             "Refused by mistake             1 ",
         ),
         ("whole => allow", "whole", "needs `=>`"),

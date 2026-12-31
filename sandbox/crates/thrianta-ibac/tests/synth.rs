@@ -15,7 +15,7 @@ use common::random::{Random, Rules, in_parallel};
 use std::{collections::BTreeMap, thread};
 use thrianta_common::grant::{HostRule, SandboxPath, TaskGrant};
 use thrianta_ibac::{
-    classify::Words,
+    classify::{Because, Words},
     decide::Decider,
     decision::Outcome,
     deps::Packages,
@@ -469,7 +469,8 @@ fn inv6_a_synthesized_grant_is_within_the_default_and_the_ceiling() {
                 ruled_out("/workspace/package.json");
             }
         }
-        if new.class == TaskClass::Review {
+        // IBAC-31: only if the user has said that it is one.
+        if new.class == TaskClass::Review && new.because == Because::Named {
             ruled_out("/workspace");
         }
         let network = has(Forbid::Network);

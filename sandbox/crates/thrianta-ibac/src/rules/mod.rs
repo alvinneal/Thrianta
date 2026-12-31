@@ -13,7 +13,7 @@ pub use task::{MAX_REPORT_BYTES, Reported, Task};
 use crate::{
     class::{Classes, PathClass},
     content::Sign,
-    decision::Tightening,
+    decision::{Note, Tightening},
     deps::Packages,
     digest::Digest,
     request::{ChangeKind, FileAction, Request},
@@ -57,7 +57,8 @@ pub struct Rule {
     pub id: String,
     pub version: u32,
     pub severity: Severity,
-    pub outcome: Tightening,
+    /// `None`: it only makes a note.
+    pub outcome: Option<Tightening>,
     text: String,
     when: When,
     pub fires: Vec<Vector>,
@@ -80,7 +81,8 @@ impl Rules {
         self.rules.iter()
     }
 
-    /// Everything that the rules have to say about a request.
+    /// Everything that the rules have to say about a request. The second list has what is
+    /// only to be known, and has no part in the decision.
     #[must_use]
     pub fn check(
         &self,
@@ -88,10 +90,24 @@ impl Rules {
         session: &Session,
         task: &Task,
         now_ns: u64,
-    ) -> Vec<Finding> {
+    ) -> (Vec<Finding>, Vec<Note>) {
         let case = Case::new(request, session, task, now_ns);
-        let found = self.rules.iter().filter_map(|r| r.about(&case));
-        found.collect()
+        let (mut findings, mut notes) = (Vec::new(), Vec::new());
+        for rule in &self.rules {
+            let Some(text) = rule.about(&case) else {
+                continue;
+            };
+            let id = rule.id.clone();
+            match rule.outcome {
+                Some(outcome) => findings.push(Finding {
+                    outcome,
+                    rule: id,
+                    text,
+                }),
+                None => notes.push(Note { rule: id, text }),
+            }
+        }
+        (findings, notes)
     }
 
     /// What an event alone gives reason for: the sandbox is to be frozen, and the user
@@ -156,7 +172,7 @@ impl<'a> Case<'a> {
 type Details = Vec<String>;
 
 impl Rule {
-    fn found(&self, details: &Details) -> Finding {
+    fn says(&self, details: &Details) -> String {
         let mut text = self.text.clone();
         if !details.is_empty() {
             text = format!("{text}: {}", details.join("; "));
@@ -165,14 +181,19 @@ impl Rule {
             text.truncate(end);
             text.push('…');
         }
+        text
+    }
+
+    /// For an alarm, which always asks.
+    fn found(&self, details: &Details) -> Finding {
         Finding {
-            outcome: self.outcome,
+            outcome: Tightening::Ask,
             rule: self.id.clone(),
-            text,
+            text: self.says(details),
         }
     }
 
-    fn about(&self, case: &Case<'_>) -> Option<Finding> {
+    fn about(&self, case: &Case<'_>) -> Option<String> {
         let when = &self.when;
         if !when.on.contains(&case.on) {
             return None;
@@ -190,7 +211,7 @@ impl Rule {
             && self.about_packages(case, &mut details)
             && self.about_content(case, &mut details)
             && self.about_number(case, &mut details);
-        holds.then(|| self.found(&details))
+        holds.then(|| self.says(&details))
     }
 
     fn about_path(&self, case: &Case<'_>) -> bool {
@@ -204,6 +225,7 @@ impl Rule {
             && !when.not_class.iter().any(|c| case.classes.has(*c))
             && (when.path.is_empty() || when.path.iter().any(|p| p.guards(path)))
             && (!when.unexpected || !case.task.expects(path))
+            && (!when.declared || case.task.declared)
             && (!when.outside || !in_project(path))
     }
 
