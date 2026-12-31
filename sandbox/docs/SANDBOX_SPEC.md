@@ -545,9 +545,9 @@ Runs in the user's client (unprivileged, outside the sandbox) on `thrianta-sandb
 
 - **AUD-01** Path `/var/lib/thrianta/audit/audit-<date>.jsonl`, root 0600, opened `O_APPEND`. One JSON object per line.
 - **AUD-02** Each record has `seq` (monotonic, never reset), `prev_hash` (SHA-256 of the previous line's bytes), and `hash` (SHA-256 over the canonical record without `hash`).
-- **AUD-03** Every 1,000 records or 60 s, write a checkpoint record signed with Ed25519 over `(seq, hash)`.
+- **AUD-03** Every 1,000 records or 60 s, write a checkpoint record (`audit.checkpoint`) signed with Ed25519 over `(seq, hash)` of the record before it, `hash` being that of its line. Every file starts with one. More than 1,000 records without one are an error. The public key and the last signed record also go to the journal, once a minute.
 - **AUD-04** Any gap is recorded explicitly as an `audit.gap` record: ring buffer drops (with counts), daemon restarts, clock jumps.
-- **AUD-05** `thrianta audit verify [file]` checks the chain and signatures, and reports the first broken record.
+- **AUD-05** `thrianta-sandbox audit verify [--key KEY] [PATH]` checks the chain and signatures of the log, or of one file of it, and reports the first broken record.
 - **AUD-06** Records are written through a bounded channel. If the writer can't keep up, apply backpressure to event intake (and count drops) rather than buffering without limit.
 
 ---
@@ -577,7 +577,7 @@ pub struct Event {
 }
 ```
 
-`EventClass` values: `file.open_read`, `file.open_write`, `file.create`, `file.mkdir`, `file.link`, `file.symlink`, `file.unlink`, `file.rmdir`, `file.rename`, `file.setattr`, `proc.exec`, `proc.exit`, `proc.ptrace`, `mem.wx`, `mem.map_exec`, `net.connect`, `net.egress`, `sys.mount`, `sys.bpf`, `sys.module`, `sandbox.created`, `sandbox.frozen`, `sandbox.thawed`, `sandbox.killed`, `ask.raised`, `ask.resolved`, `policy.changed`, `commit.approved`, `commit.applied`, `commit.rejected`, `commit.discarded`, `honeytoken.access`, `audit.gap`, `agent.tool_call_start`, `agent.tool_call_end`, `agent.intent`, `ibac.context`, `ibac.decision`, `ibac.resolution`, `ibac.alarm`. Events of the last four can have `ibac`, a JSON value of up to 320 KiB that only the IBAC engine knows (IBAC-80).
+`EventClass` values: `file.open_read`, `file.open_write`, `file.create`, `file.mkdir`, `file.link`, `file.symlink`, `file.unlink`, `file.rmdir`, `file.rename`, `file.setattr`, `proc.exec`, `proc.exit`, `proc.ptrace`, `mem.wx`, `mem.map_exec`, `net.connect`, `net.egress`, `sys.mount`, `sys.bpf`, `sys.module`, `sandbox.created`, `sandbox.frozen`, `sandbox.thawed`, `sandbox.killed`, `ask.raised`, `ask.resolved`, `policy.changed`, `commit.approved`, `commit.applied`, `commit.rejected`, `commit.discarded`, `honeytoken.access`, `audit.gap`, `audit.checkpoint`, `agent.tool_call_start`, `agent.tool_call_end`, `agent.intent`, `ibac.context`, `ibac.decision`, `ibac.resolution`, `ibac.alarm`. Events of the last four can have `ibac`, a JSON value of up to 320 KiB that only the IBAC engine knows (IBAC-80).
 
 - **EVT-01** Kernel structs use fixed-size arrays. `path` is 512 bytes, with the truncated flag set when cut.
 - **EVT-02** Paths and argv are stored as raw bytes, base64-encoded when not valid UTF-8, and escaped only at display time.

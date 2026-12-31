@@ -212,11 +212,11 @@ fn without_a_gap() {
         forget_records();
         d = Daemon::start_build(next).unwrap();
         let log = fs::read_dir(AUDIT).unwrap().next().unwrap().unwrap().path();
-        let mut first = String::new();
-        BufReader::new(fs::File::open(log).unwrap())
-            .read_line(&mut first)
-            .unwrap();
-        assert!(path_of(&event(&first)).contains("replaced"), "{first}");
+        // After the signature that each file starts with.
+        let lines = BufReader::new(fs::File::open(log).unwrap()).lines();
+        let mut events = lines.map(|l| event(&l.unwrap()));
+        let first = events.find(|e| e.class != C::AuditCheckpoint).unwrap();
+        assert!(path_of(&first).contains("replaced"), "{first:?}");
         let now = one_set(programs);
         assert_ne!(before, now, "the other build");
         assert!(agent.rounds() > rounds + 20, "it tried during the upgrade");
@@ -310,8 +310,8 @@ fn many_starts() {
     let agent = Knocking::start();
     for n in 0..100 {
         d.crash();
-        d = Daemon::start_build(CLI).unwrap_or_else(|e| panic!("start {n}: {e}"));
         forget_records();
+        d = Daemon::start_build(CLI).unwrap_or_else(|e| panic!("start {n}: {e}"));
     }
     agent.end("a hundred starts");
     finish(d);

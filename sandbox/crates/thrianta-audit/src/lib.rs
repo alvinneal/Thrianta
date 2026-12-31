@@ -1,20 +1,37 @@
 //! Append-only audit log (AUD-01, AUD-02): one JSON object per line, each
 //! naming the hash of the line before it. The chain continues across the
-//! daily files. Signed checkpoints (AUD-03) follow in phase 5; until then a
-//! root user could rewrite the whole chain unnoticed.
+//! daily files.
+//!
+//! AUD-03: every file starts with a checkpoint, a record with a signature over
+//! everything before it, and at most [`EVERY`] records follow until the next
+//! one. So a log without its signatures is a broken log, not an old one.
 
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
+
+mod sign;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
-    fmt::Write as _,
     fs::{self, File, OpenOptions},
     io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _},
     os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
-use thrianta_common::event::Event;
+use thrianta_common::{
+    bytes::RawBytes,
+    event::{
+        Attribution, Decision, EVENT_VERSION, Event, EventClass, Flags, Severity, Source, Target,
+    },
+    id::{SandboxId, TaskId},
+};
+
+pub use sign::{PublicKey, Signer};
+
+/// AUD-03: a checkpoint is written after so many records, or so much time.
+const EVERY: u64 = 1000;
+const INTERVAL: Duration = Duration::from_secs(60);
 
 /// Longer lines are never written, and refused when reading.
 /// More than an event with the largest `ibac` record that there can be.
@@ -40,6 +57,8 @@ pub enum AuditError {
     Json,
     #[error("an earlier write failed, so the end of the log is unknown")]
     Failed,
+    #[error("there is no complete record")]
+    Empty,
 }
 
 /// `hash` covers the record serialized with an empty `hash`; `prev_hash` is
@@ -54,21 +73,54 @@ struct Record {
 }
 
 fn sha256(data: &[u8]) -> String {
-    let mut s = String::with_capacity(64);
-    for b in Sha256::digest(data) {
-        let _ = write!(s, "{b:02x}");
-    }
-    s
+    sign::hex(&Sha256::digest(data))
 }
 
+/// The last record, and with it everything before.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Head {
+    pub seq: u64,
+    /// SHA-256 of its line. The next record has it as `prev_hash`.
+    pub line_hash: String,
+}
+
+impl Head {
+    /// Before the first record.
+    fn genesis() -> Self {
+        Self {
+            seq: 0,
+            line_hash: GENESIS.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 struct Tail {
-    seq: u64,
-    line_hash: String,
+    head: Head,
+    /// What the last checkpoint vouches for. `None` before the first one.
+    signed: Option<Head>,
+    /// Records after the last checkpoint.
+    unsigned: u64,
+}
+
+impl From<Head> for Tail {
+    fn from(head: Head) -> Self {
+        Self {
+            head,
+            signed: None,
+            unsigned: 0,
+        }
+    }
 }
 
 /// Checks one line against the one before it.
-fn check_line(line: &[u8], prev: &Tail) -> Result<Tail, &'static str> {
+fn check_line(
+    line: &[u8],
+    tail: &Tail,
+    first: bool,
+    key: &PublicKey,
+) -> Result<Tail, &'static str> {
+    let prev = &tail.head;
     let mut rec: Record = serde_json::from_slice(line).map_err(|_| "not a valid record")?;
     let hash = std::mem::take(&mut rec.hash);
     let body = serde_json::to_vec(&rec).map_err(|_| "not a valid record")?;
@@ -86,9 +138,29 @@ fn check_line(line: &[u8], prev: &Tail) -> Result<Tail, &'static str> {
     if serde_json::to_vec(&rec).ok().as_deref() != Some(line) {
         return Err("not in canonical form");
     }
-    Ok(Tail {
+    let head = Head {
         seq: rec.event.seq,
         line_hash: sha256(line),
+    };
+    if rec.event.class == EventClass::AuditCheckpoint {
+        let Some(Target::Other { detail }) = &rec.event.target else {
+            return Err("not a valid signature");
+        };
+        key.check(prev, &detail.0)?;
+        return Ok(Tail {
+            head,
+            signed: Some(prev.clone()),
+            unsigned: 0,
+        });
+    }
+    let unsigned = tail.unsigned.saturating_add(1);
+    if first || unsigned > EVERY {
+        return Err("a signature is missing");
+    }
+    Ok(Tail {
+        head,
+        signed: tail.signed.clone(),
+        unsigned,
     })
 }
 
@@ -108,22 +180,60 @@ fn files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-/// Verifies the whole chain and returns the number of records.
-pub fn verify(dir: &Path) -> Result<u64, AuditError> {
-    let mut tail = Tail {
-        seq: 0,
-        line_hash: GENESIS.into(),
-    };
-    for path in files(dir)? {
-        tail = verify_file(&path, tail)?.0;
-    }
-    Ok(tail.seq)
+/// What [`verify`] found in a log without errors.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Verified {
+    /// The number of the last record.
+    pub last: u64,
+    /// The last record that a signature covers.
+    pub signed: Head,
+    /// The last line is not complete: it is being written, or the machine
+    /// stopped while it was.
+    pub unfinished: bool,
 }
 
-/// Returns the new tail and the length of the complete lines.
-fn verify_file(path: &Path, mut tail: Tail) -> Result<(Tail, u64), AuditError> {
+/// AUD-05: checks the chain and the signatures of a log, or of one file of it.
+/// Nothing in the log tells that records at its very end are missing.
+pub fn verify(path: &Path, key: &PublicKey) -> Result<Verified, AuditError> {
+    let (files, mut tail) = if fs::metadata(path)?.is_dir() {
+        (files(path)?, Head::genesis().into())
+    } else {
+        // What came before this file is known from its first line, which is
+        // a signature over exactly that.
+        let first = first_line(path)?.ok_or(AuditError::Empty)?;
+        (vec![path.into()], before(first))
+    };
+    let mut unfinished = false;
+    for (i, path) in files.iter().enumerate() {
+        (tail, unfinished) = verify_file(path, tail, key)?;
+        if unfinished && i.saturating_add(1) < files.len() {
+            return Err(AuditError::Broken {
+                file: path.display().to_string(),
+                line: 0,
+                reason: "its last line is not complete, and another file follows",
+            });
+        }
+    }
+    Ok(Verified {
+        last: tail.head.seq,
+        signed: tail.signed.ok_or(AuditError::Empty)?,
+        unfinished,
+    })
+}
+
+/// What `rec`, the first record of a file, says about the one before it.
+fn before(rec: Record) -> Tail {
+    Head {
+        seq: rec.event.seq.saturating_sub(1),
+        line_hash: rec.prev_hash,
+    }
+    .into()
+}
+
+/// Returns the new tail, and whether the file ends with half a line.
+fn verify_file(path: &Path, mut tail: Tail, key: &PublicKey) -> Result<(Tail, bool), AuditError> {
     let mut reader = BufReader::new(File::open(path)?);
-    let (mut line, mut number, mut length) = (Vec::new(), 0u64, 0u64);
+    let (mut line, mut number) = (Vec::new(), 0u64);
     loop {
         line.clear();
         let n = reader
@@ -131,7 +241,7 @@ fn verify_file(path: &Path, mut tail: Tail) -> Result<(Tail, u64), AuditError> {
             .take(MAX_LINE)
             .read_until(b'\n', &mut line)?;
         if n == 0 {
-            return Ok((tail, length));
+            return Ok((tail, false));
         }
         number = number.saturating_add(1);
         let broken = |reason| AuditError::Broken {
@@ -140,15 +250,21 @@ fn verify_file(path: &Path, mut tail: Tail) -> Result<(Tail, u64), AuditError> {
             reason,
         };
         let Some(body) = line.strip_suffix(b"\n") else {
-            return Err(broken("incomplete last line"));
+            if u64::try_from(n).is_ok_and(|n| n < MAX_LINE) {
+                return Ok((tail, true));
+            }
+            return Err(broken("the line is too long"));
         };
-        tail = check_line(body, &tail).map_err(broken)?;
-        length = length.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+        tail = check_line(body, &tail, number == 1, key).map_err(broken)?;
     }
 }
 
 pub struct Writer {
     dir: PathBuf,
+    signer: Signer,
+    signed_at: Instant,
+    /// The file has no record yet, and has to start with a checkpoint.
+    empty: bool,
     file: File,
     date: String,
     tail: Tail,
@@ -180,36 +296,32 @@ impl Writer {
     /// Opens the log in `dir`, which must exist and be private to root, and
     /// verifies the newest file. Refuses to extend a broken log, so tampering
     /// cannot be buried under new records.
-    pub fn open(dir: &Path, now_secs: u64) -> Result<(Self, Opened), AuditError> {
-        let mut tail = Tail {
-            seq: 0,
-            line_hash: GENESIS.into(),
-        };
+    pub fn open(dir: &Path, signer: Signer, now_secs: u64) -> Result<(Self, Opened), AuditError> {
+        let mut tail = Head::genesis().into();
         let mut opened = Opened::default();
+        let mut date = utc_date(now_secs);
         if let Some(last) = files(dir)?.pop() {
             opened.torn_bytes = cut_torn_line(&last)?;
             // The first line states what it follows; `verify` checks that
             // link against the older files.
             tail = match first_line(&last)? {
-                Some(rec) => {
-                    let before = Tail {
-                        seq: rec.event.seq.saturating_sub(1),
-                        line_hash: rec.prev_hash,
-                    };
-                    verify_file(&last, before)?.0
-                }
+                Some(rec) => verify_file(&last, before(rec), &signer.public())?.0,
                 // Created, then crashed before the first line.
                 None => {
                     fs::remove_file(&last)?;
-                    return Self::open(dir, now_secs).map(|(w, _)| (w, opened));
+                    return Self::open(dir, signer, now_secs).map(|(w, _)| (w, opened));
                 }
             };
+            // The clock can have been set back. The files must stay in order.
+            date = date.max(date_of(&last));
         }
-        let date = utc_date(now_secs);
         let file = append_to(dir, &date)?;
         Ok((
             Self {
                 dir: dir.into(),
+                signer,
+                signed_at: Instant::now(),
+                empty: file.metadata()?.len() == 0,
                 file,
                 date,
                 tail,
@@ -221,9 +333,9 @@ impl Writer {
         ))
     }
 
-    /// Numbers the event and links it to the one before. Call
-    /// [`Writer::flush`] or [`Writer::sync`] to write it.
-    pub fn append(&mut self, mut event: Event, now_secs: u64) -> Result<Event, AuditError> {
+    /// Numbers the event and links it to the one before, after a checkpoint if
+    /// one is needed here. Call [`Writer::flush`] or [`Writer::sync`] to write it.
+    pub fn append(&mut self, event: Event, now_secs: u64) -> Result<Event, AuditError> {
         if self.failed {
             return Err(AuditError::Failed);
         }
@@ -233,10 +345,63 @@ impl Writer {
             self.sync()?;
             self.file = append_to(&self.dir, &date)?;
             self.date = date;
+            self.empty = true;
         }
-        event.seq = self.tail.seq.checked_add(1).ok_or(AuditError::TooLarge)?;
+        if self.empty || self.tail.unsigned >= EVERY {
+            self.checkpoint(event.ts_ns, event.ts_mono_ns)?;
+        }
+        self.add(event)
+    }
+
+    /// Whether records have been without a signature for too long.
+    #[must_use]
+    pub fn checkpoint_due(&self) -> bool {
+        self.tail.unsigned > 0 && self.signed_at.elapsed() >= INTERVAL
+    }
+
+    /// AUD-03: signs everything up to here.
+    pub fn checkpoint(&mut self, ts_ns: u64, ts_mono_ns: u64) -> Result<(), AuditError> {
+        let covered = self.tail.head.clone();
+        let detail = RawBytes(self.signer.sign(&covered).into_bytes());
+        self.add(Event {
+            v: EVENT_VERSION,
+            seq: 0,
+            ts_ns,
+            ts_mono_ns,
+            sandbox_id: SandboxId::from_random_bytes([0; 16]),
+            task_id: TaskId::from_random_bytes([0; 16]),
+            tool_call_id: None,
+            attribution: Attribution::None,
+            source: Source::Daemon,
+            class: EventClass::AuditCheckpoint,
+            proc: None,
+            target: Some(Target::Other { detail }),
+            decision: Decision::Observed,
+            rule_id: None,
+            severity: Severity::Info,
+            flags: Flags::default(),
+            ibac: None,
+        })?;
+        self.tail.signed = Some(covered);
+        self.tail.unsigned = 0;
+        self.signed_at = Instant::now();
+        Ok(())
+    }
+
+    /// The last record with a signature, for a note outside of the log.
+    #[must_use]
+    pub fn signed(&self) -> Option<&Head> {
+        self.tail.signed.as_ref()
+    }
+
+    fn add(&mut self, mut event: Event) -> Result<Event, AuditError> {
+        if self.failed {
+            return Err(AuditError::Failed);
+        }
+        let seq = self.tail.head.seq.checked_add(1);
+        event.seq = seq.ok_or(AuditError::TooLarge)?;
         let rec = Record {
-            prev_hash: self.tail.line_hash.clone(),
+            prev_hash: self.tail.head.line_hash.clone(),
             event,
             hash: String::new(),
         };
@@ -256,10 +421,12 @@ impl Writer {
             return Err(AuditError::TooLarge);
         }
         self.pending.extend_from_slice(&line);
-        self.tail = Tail {
+        self.empty = false;
+        self.tail.head = Head {
             seq: rec.event.seq,
             line_hash,
         };
+        self.tail.unsigned = self.tail.unsigned.saturating_add(1);
         if self.pending.len() >= MAX_PENDING {
             self.flush()?;
         }
@@ -269,7 +436,7 @@ impl Writer {
     /// The number of the last event.
     #[must_use]
     pub fn last(&self) -> u64 {
-        self.tail.seq
+        self.tail.head.seq
     }
 
     /// Hands everything appended so far to the kernel. After this, a crash of
@@ -309,6 +476,12 @@ fn append_to(dir: &Path, date: &str) -> io::Result<File> {
         .create(true)
         .mode(0o600)
         .open(dir.join(format!("audit-{date}.jsonl")))
+}
+
+/// The date in the name of one of our [`files`].
+fn date_of(path: &Path) -> String {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    name.trim_start_matches("audit-").into()
 }
 
 fn first_line(path: &Path) -> Result<Option<Record>, AuditError> {
@@ -385,14 +558,7 @@ fn utc_date(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use thrianta_common::{
-        bytes::RawBytes,
-        event::{
-            Attribution, Decision, EVENT_VERSION, EventClass, Flags, IbacRecord, Severity, Source,
-            Target,
-        },
-        id::{SandboxId, TaskId},
-    };
+    use thrianta_common::event::IbacRecord;
 
     const DAY: u64 = 86_400;
 
@@ -437,8 +603,21 @@ mod tests {
         }
     }
 
+    fn signer() -> Signer {
+        Signer::new(&[7; 32])
+    }
+
+    fn open(dir: &Dir, now: u64) -> Result<(Writer, Opened), AuditError> {
+        Writer::open(&dir.0, signer(), now)
+    }
+
+    /// The number of records, checkpoints included.
+    fn verify(dir: &Path) -> Result<u64, AuditError> {
+        super::verify(dir, &signer().public()).map(|v| v.last)
+    }
+
     fn write(dir: &Dir, n: usize, now: u64) {
-        let (mut w, _) = Writer::open(&dir.0, now).unwrap();
+        let (mut w, _) = open(dir, now).unwrap();
         for _ in 0..n {
             w.append(event(), now).unwrap();
         }
@@ -451,20 +630,20 @@ mod tests {
         write(&d, 3, DAY);
         write(&d, 2, DAY);
         write(&d, 2, 2 * DAY);
-        let (mut w, _) = Writer::open(&d.0, 2 * DAY).unwrap();
+        let (mut w, _) = open(&d, 2 * DAY).unwrap();
         w.append(event(), 3 * DAY).unwrap();
         // The clock going back must not reopen an old file.
-        assert_eq!(w.append(event(), DAY).unwrap().seq, 9);
+        assert_eq!(w.append(event(), DAY).unwrap().seq, 9 + 3);
         drop(w);
         assert_eq!(files(&d.0).unwrap().len(), 3);
-        assert_eq!(verify(&d.0).unwrap(), 9);
+        assert_eq!(verify(&d.0).unwrap(), 9 + 3);
     }
 
     /// A record that does not fit would end the daemon.
     #[test]
     fn ibac80_the_largest_record_fits() {
         let d = Dir::new("largest");
-        let (mut w, _) = Writer::open(&d.0, DAY).unwrap();
+        let (mut w, _) = open(&d, DAY).unwrap();
         // Everything else in an event is limited where it comes from.
         let long = || Some(RawBytes(vec![0xff; 4096]));
         let mut e = event();
@@ -482,17 +661,19 @@ mod tests {
         w.append(event(), DAY).unwrap();
         drop(w);
         // It is found again as the last line, or in front of it.
-        let (mut w, opened) = Writer::open(&d.0, DAY).unwrap();
+        let (mut w, opened) = open(&d, DAY).unwrap();
         assert_eq!(opened.torn_bytes, 0);
-        assert_eq!(w.append(event(), DAY).unwrap().seq, 3);
+        assert_eq!(w.append(event(), DAY).unwrap().seq, 3 + 1);
         w.sync().unwrap();
-        assert_eq!(verify(&d.0).unwrap(), 3);
+        assert_eq!(verify(&d.0).unwrap(), 3 + 1);
     }
 
     #[test]
     fn aud02_every_kind_of_tampering_is_found() {
         type Edit = fn(Vec<&str>) -> String;
-        let edits: [Edit; 5] = [
+        let edits: [Edit; 7] = [
+            |l| [l[1], l[2]].join("\n") + "\n",
+            |l| [&l[0].replace("ed25519 ", "ed25519  "), l[1], l[2]].join("\n") + "\n",
             |l| [l[0], &l[1].replace("info", "high"), l[2]].join("\n") + "\n",
             |l| [l[0], l[2]].join("\n") + "\n",
             |l| [l[1], l[0], l[2]].join("\n") + "\n",
@@ -501,7 +682,7 @@ mod tests {
         ];
         for (i, edit) in edits.into_iter().enumerate() {
             let d = Dir::new(&format!("tamper{i}"));
-            write(&d, 3, DAY);
+            write(&d, 2, DAY);
             let text = fs::read_to_string(d.file()).unwrap();
             fs::write(d.file(), edit(text.lines().collect())).unwrap();
             assert!(
@@ -509,7 +690,7 @@ mod tests {
                 "edit {i}"
             );
             assert!(
-                Writer::open(&d.0, DAY).is_err(),
+                open(&d, DAY).is_err(),
                 "a broken log must not be extended ({i})"
             );
         }
@@ -531,25 +712,25 @@ mod tests {
         write(&d, 2, DAY);
         let mut f = OpenOptions::new().append(true).open(d.file()).unwrap();
         f.write_all(b"{\"prev_hash\":\"ab").unwrap();
-        let (mut w, opened) = Writer::open(&d.0, DAY).unwrap();
+        let (mut w, opened) = open(&d, DAY).unwrap();
         assert_eq!(opened.torn_bytes, 16);
-        assert_eq!(w.append(event(), DAY).unwrap().seq, 3);
+        assert_eq!(w.append(event(), DAY).unwrap().seq, 4);
         drop(w);
-        assert_eq!(verify(&d.0).unwrap(), 3);
+        assert_eq!(verify(&d.0).unwrap(), 4);
 
         // A file created but never written to.
         fs::write(d.0.join("audit-1970-01-09.jsonl"), b"").unwrap();
-        let (mut w, _) = Writer::open(&d.0, 8 * DAY).unwrap();
-        assert_eq!(w.append(event(), 8 * DAY).unwrap().seq, 4);
+        let (mut w, _) = open(&d, 8 * DAY).unwrap();
+        assert_eq!(w.append(event(), 8 * DAY).unwrap().seq, 6);
         drop(w);
-        assert_eq!(verify(&d.0).unwrap(), 4);
+        assert_eq!(verify(&d.0).unwrap(), 6);
     }
 
     #[test]
     fn aud02_nothing_is_written_after_a_failed_write() {
         let d = Dir::new("full");
         write(&d, 2, DAY);
-        let (mut w, _) = Writer::open(&d.0, DAY).unwrap();
+        let (mut w, _) = open(&d, DAY).unwrap();
         w.file = OpenOptions::new().write(true).open("/dev/full").unwrap();
         w.append(event(), DAY).unwrap();
         assert!(matches!(w.flush(), Err(AuditError::Io(_))));
@@ -564,7 +745,173 @@ mod tests {
         ));
         drop(w);
         assert_eq!(files(&d.0).unwrap().len(), 1);
-        assert_eq!(verify(&d.0).unwrap(), 2);
+        assert_eq!(verify(&d.0).unwrap(), 3);
+    }
+
+    /// Writes the chain anew, as someone can who has no key.
+    fn rehash(path: &Path, prev: &str, mut seq: u64, change: impl Fn(&mut Vec<Record>)) {
+        let text = fs::read_to_string(path).unwrap();
+        let mut all: Vec<Record> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        change(&mut all);
+        let (mut prev, mut out) = (prev.to_owned(), String::new());
+        for mut rec in all {
+            rec.prev_hash = prev;
+            rec.event.seq = seq;
+            rec.hash = String::new();
+            rec.hash = sha256(&serde_json::to_vec(&rec).unwrap());
+            let line = serde_json::to_string(&rec).unwrap();
+            prev = sha256(line.as_bytes());
+            seq += 1;
+            out += &(line + "\n");
+        }
+        fs::write(path, out).unwrap();
+    }
+
+    fn reason(r: Result<u64, AuditError>) -> (u64, &'static str) {
+        match r {
+            Err(AuditError::Broken { line, reason, .. }) => (line, reason),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn aud03_a_new_chain_without_the_key_is_found() {
+        type Change = fn(&mut Vec<Record>);
+        let cases: [(Change, u64, &str); 5] = [
+            // Nothing changed: the same log again.
+            (|_| (), 0, ""),
+            (
+                |a| a[1].event.severity = Severity::High,
+                1002,
+                "the signature is wrong",
+            ),
+            (|a| drop(a.remove(5)), 1001, "the signature is wrong"),
+            (
+                |a| a.retain(|r| r.event.class != EventClass::AuditCheckpoint),
+                1,
+                "a signature is missing",
+            ),
+            (|a| drop(a.remove(1001)), 1002, "a signature is missing"),
+        ];
+        for (i, (change, line, why)) in cases.into_iter().enumerate() {
+            let d = Dir::new(&format!("rehash{i}"));
+            write(&d, 1005, DAY);
+            rehash(&d.file(), GENESIS, 1, change);
+            if why.is_empty() {
+                assert_eq!(verify(&d.0).unwrap(), 1007);
+            } else {
+                assert_eq!(reason(verify(&d.0)), (line, why), "{i}");
+                assert!(open(&d, DAY).is_err(), "{i}");
+            }
+        }
+    }
+
+    #[test]
+    fn aud03_a_log_of_another_key_is_told_from_a_changed_one() {
+        let d = Dir::new("key");
+        write(&d, 2, DAY);
+        let other = Signer::new(&[8; 32]);
+        let r = super::verify(&d.0, &other.public()).map(|v| v.last);
+        assert_eq!(reason(r), (1, "signed with another key"));
+        // A new key after the old one was lost must not go on with the log.
+        assert!(Writer::open(&d.0, other, DAY).is_err());
+        // The name of the right key with the signature of another one.
+        let forged = Signer::new(&[8; 32]).sign(&Head::genesis());
+        let (_, signature) = forged.rsplit_once(' ').unwrap();
+        let text = format!("ed25519 {} {signature}", signer().public());
+        rehash(&d.file(), GENESIS, 1, |all| {
+            let detail = RawBytes(text.clone().into_bytes());
+            all[0].event.target = Some(Target::Other { detail });
+        });
+        assert_eq!(reason(verify(&d.0)), (1, "the signature is wrong"));
+    }
+
+    #[test]
+    fn aud03_signs_after_1000_records_and_after_a_minute() {
+        let d = Dir::new("every");
+        let (mut w, _) = open(&d, DAY).unwrap();
+        assert!(!w.checkpoint_due(), "nothing to sign");
+        for _ in 0..2500 {
+            w.append(event(), DAY).unwrap();
+        }
+        // Records 1, 1002 and 2003 are checkpoints.
+        assert_eq!(w.signed().unwrap().seq, 2002);
+        assert!(!w.checkpoint_due());
+        w.signed_at = Instant::now().checked_sub(INTERVAL).unwrap();
+        assert!(w.checkpoint_due());
+        w.checkpoint(1, 1).unwrap();
+        assert!(!w.checkpoint_due());
+        let head = w.signed().unwrap().clone();
+        drop(w);
+        let found = super::verify(&d.0, &signer().public()).unwrap();
+        assert_eq!((found.last, found.signed.seq), (2504, 2503));
+        assert_eq!(found.signed, head);
+        // `prev_hash` of the checkpoint, so it can be looked up.
+        let text = fs::read_to_string(d.file()).unwrap();
+        assert!(text.contains(&format!("{{\"prev_hash\":\"{}\"", head.line_hash)));
+    }
+
+    #[test]
+    fn aud05_one_file_and_an_unfinished_line() {
+        let d = Dir::new("file");
+        write(&d, 3, DAY);
+        write(&d, 2, 2 * DAY);
+        let key = signer().public();
+        let found = super::verify(&d.file(), &key).unwrap();
+        assert_eq!((found.last, found.signed.seq), (7, 4));
+        // Numbered as if there had been more before it. In the whole log, the
+        // files before show that.
+        let text = fs::read_to_string(d.file()).unwrap();
+        let first: Record = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        rehash(&d.file(), &first.prev_hash, 50, |_| ());
+        let r = super::verify(&d.file(), &key).map(|v| v.last);
+        assert_eq!(reason(r), (1, "the signature is wrong"));
+        rehash(&d.file(), &first.prev_hash, 5, |_| ());
+        assert_eq!(fs::read_to_string(d.file()).unwrap(), text);
+        let half = || {
+            let mut f = OpenOptions::new().append(true).open(d.file()).unwrap();
+            f.write_all(b"{\"prev").unwrap();
+        };
+        half();
+        let found = super::verify(&d.0, &key).unwrap();
+        assert!(found.unfinished && found.last == 7);
+        // Not at the end.
+        fs::write(d.0.join("audit-1970-01-09.jsonl"), b"").unwrap();
+        assert!(super::verify(&d.0, &key).is_err());
+        let none = Dir::new("none");
+        assert!(matches!(
+            super::verify(&none.0, &key),
+            Err(AuditError::Empty)
+        ));
+    }
+
+    #[test]
+    fn aud03_the_clock_can_go_back_while_the_daemon_is_down() {
+        let d = Dir::new("back");
+        write(&d, 1, 3 * DAY);
+        write(&d, 1, DAY);
+        assert_eq!(files(&d.0).unwrap().len(), 1);
+        assert_eq!(verify(&d.0).unwrap(), 3);
+    }
+
+    #[test]
+    fn aud03_the_signature_is_ed25519() {
+        // RFC 8032, 7.1, test 1.
+        let key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+        let secret = [
+            0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60, 0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec,
+            0x2c, 0xc4, 0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19, 0x70, 0x3b, 0xac, 0x03,
+            0x1c, 0xae, 0x7f, 0x60,
+        ];
+        let public = Signer::new(&secret).public();
+        assert_eq!(public.to_string(), key);
+        assert_eq!(key.parse::<PublicKey>().unwrap(), public);
+        for bad in ["", "d7", &key.to_uppercase(), &format!("{key}00")] {
+            assert!(bad.parse::<PublicKey>().is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -1959,3 +1959,38 @@ Also none in 100 rounds with `daemon-reload` and changes of the slice all the ti
 ## 2026-12-31 The warning in the README is gone (Q10; decided by Neal)
 "Do not install it" stood there until the complete systems had passed with the scopes. All seven did, on `48c2a66` and `ea3c8c2`, and no process was left after a kill in the loops on Debian 13. "v0 is a preview" and the text
 about the engine that runs as root stay.
+
+## 2026-12-30 Phase 5, step 6: the log is signed (AUD-03 to AUD-05)
+- **A checkpoint is an ordinary record** with the class `audit.checkpoint`. Its signature covers the number and the
+  line hash of the record before it, and so everything before.
+- **A log without its signatures is broken, not old.** Each file starts with a checkpoint, and at most 1,000
+  records follow without one. Otherwise anyone could remove all of them, compute the hashes anew, and it would
+  look like a log from before this step. The price: **a log from before this step has to be moved away**, or the
+  daemon does not start.
+- The first record of a file used to be believed about the file before. Now a signature says it, so one file can
+  be checked by itself.
+- The key is made by the daemon, `keys/audit.ed25519`, root, 0400, like `argv.key`. If it is lost, the daemon
+  does not go on with the old log. `audit verify` needs only the public key.
+- **What a signature cannot show**: records missing at the end, and a new log signed by somebody who is root and
+  read the key. So the public key and once a minute the last signed record go to stderr, which is the journal.
+  Better would be a key that the machine cannot read (a TPM), or a second machine. Not planned yet.
+- When the daemon ends, up to a minute of records has no signature until it runs again.
+- **Clock jumps** (AUD-04): recorded from one second on, compared with the last jump, so that many small steps add
+  up. A machine that slept looks the same as a clock that was set ahead, and the record says so.
+- Found on the way: if the clock was set back before a restart, the daemon opened a file with an older date, and
+  the chain broke with the next record. It stays with the newest file now.
+- **New dependency: `ed25519-dalek` 3.0** (SEC-04), confirmed on 2026-12-24, without its default features. It brings
+  `curve25519-dalek`, `subtle`, `ed25519`, `signature` and `fiat-crypto`, and `rustc_version` for building. The first
+  two and it itself are BSD-3-Clause, which `deny.toml` now allows for these three only. BSD-3-Clause wants its text
+  and copyright notice to come with the program, so they belong into the package (phase 6).
+
+Tested: every kind of change, a chain computed anew without the key, another key, a removed checkpoint, one file,
+half a line. The test after a real sandbox (`aud03_to_05_the_log_is_signed`) and the one on complete systems need
+`make vm-test` and `make system-test`.
+
+## 2027-01-01 The signed log moves onto the commit gate for v0 (AUD-03 to AUD-05)
+Pull request 3 was made on another commit gate. Only the log was taken from it; nothing of that gate is here.
+- **The engine does not see checkpoints,** and does not have to: they belong to no sandbox. A replay skips them like every other
+  record without one. The tests in VMs replay each log after `audit verify` has checked it.
+- A checkpoint takes a number too, so `Log::last` can be one that nobody waits for. That is harmless.
+- The largest record of the engine still fits, with a checkpoint in front of it.

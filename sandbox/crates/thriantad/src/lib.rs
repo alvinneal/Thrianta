@@ -14,6 +14,7 @@ mod cgroup;
 mod commit;
 mod create;
 mod disk;
+mod keys;
 mod log;
 mod monitor;
 mod place;
@@ -53,6 +54,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use thrianta_audit::{PublicKey, Signer};
 use thrianta_bpf::observe::{Observer, Start};
 use thrianta_common::{
     event::{EventClass, Severity},
@@ -62,6 +64,10 @@ use thrianta_policy::Engine;
 use thrianta_sys::stub::{Stub, fork_patient_stub};
 
 const STATE: &str = "/var/lib/thrianta";
+/// AUD-01, DMN-02.
+pub const AUDIT: &str = "/var/lib/thrianta/audit";
+const KEYS: &str = "/var/lib/thrianta/keys";
+const AUDIT_KEY: &str = "audit.ed25519";
 const RUN: &str = "/run/thrianta";
 const SOCKET: &str = "/run/thrianta/thriantad.sock";
 
@@ -121,6 +127,12 @@ pub fn main(args: &[OsString]) -> ExitCode {
     }
 }
 
+/// The public half of the key that signs the audit log here. Only for root.
+pub fn audit_key() -> io::Result<PublicKey> {
+    let secret = keys::read(&Path::new(KEYS).join(AUDIT_KEY))?;
+    Ok(Signer::new(&secret).public())
+}
+
 fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     let mut proxies = store::restored();
     // Until the threads start, only one may do something: umask is shared by all of them,
@@ -142,8 +154,9 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     if !thrianta_sys::try_lock(&lock)? {
         return Err("another thriantad is running".into());
     }
-    let [audit, state, keys] = ["audit", "sandboxes", "keys"].map(|d| Path::new(STATE).join(d));
-    for dir in [&audit, &state, &keys] {
+    let state = Path::new(STATE).join("sandboxes");
+    let (audit, keys) = (Path::new(AUDIT), Path::new(KEYS));
+    for dir in [audit, &state, keys] {
         private_dir(dir, 0o700)?;
     }
 
@@ -170,8 +183,12 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
         prove_programs_run(&slice, observer, probe).map(|id| self_test_cgroup.set(id))
     })?;
     let engine: Arc<dyn thrianta_engine::Engine> = Arc::new(engine);
-    let log = Log::open(&audit, engine.clone())?;
-    let argv_key = ArgvKey::open(&keys)?;
+    let log = Log::open(
+        audit,
+        engine.clone(),
+        Signer::new(&*keys::open(keys, AUDIT_KEY)?),
+    )?;
+    let argv_key = ArgvKey::open(keys)?;
     let shared = Arc::new(Shared {
         slice,
         observer,

@@ -12,7 +12,6 @@ publish.workspace = true
 libbpf-rs.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
-thrianta-audit.workspace = true
 thrianta-bpf.workspace = true
 thrianta-common.workspace = true
 thrianta-ibac = { workspace = true, features = ["policy"] }
