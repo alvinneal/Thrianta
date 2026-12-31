@@ -6,7 +6,7 @@
 //! the system in the folder are not yet ones that we can ship.
 
 use crate::apply::{self, Change, Mark, Project, To};
-use crate::desk::{Answer, Kind, Question, Ready};
+use crate::desk::{Answer, Kind, LogCheck, LogState, Question, Ready};
 use crate::{App, lock, now};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
@@ -18,10 +18,15 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 const LONGEST: u64 = 16 << 20; // bytes in an answer. What the VM says is not trusted.
 const SOON: Duration = Duration::from_secs(20);
+/// Between two checks of the log.
+const LOG_EVERY: Duration = Duration::from_secs(60);
 const MOST_TOGETHER: usize = 256 << 20; // bytes of all new files of one review
 const LONGEST_SHOWN: u64 = 512 << 10; // bytes of a file whose lines are shown
 
@@ -41,6 +46,78 @@ pub struct Vm {
     seen: Mutex<HashMap<String, i64>>,
     /// What the person sees now. Only this can be applied.
     shown: Mutex<Option<Review>>,
+    log: Mutex<Witness>,
+}
+
+/// What the Mac remembers of the log in the VM. Somebody who is root there could
+/// cut it, or write and sign another one. They cannot change what is known here.
+///
+/// ponytail: gone when the app ends, like the log, as the VM has no disk yet. To be
+/// kept in a file of the Mac as soon as it has one.
+#[derive(Default)]
+struct Witness {
+    key: String,
+    /// The last record, and its hash.
+    last: Option<(u64, String)>,
+    /// Stays, even if the log looks good again.
+    changed: Option<LogCheck>,
+    /// Somebody wants to know now.
+    now: bool,
+}
+
+// As `Response::Log` in ipc.rs.
+#[derive(Deserialize)]
+struct LogAnswer {
+    good: u64,
+    hash: String,
+    broken: Option<String>,
+    key: String,
+    signed: u64,
+    seen: Option<String>,
+}
+
+impl Witness {
+    fn judge(&mut self, answer: Result<LogAnswer, String>, at: u64) -> LogCheck {
+        if let Some(c) = &self.changed {
+            return LogCheck { at, ..c.clone() };
+        }
+        let mut c = LogCheck {
+            state: LogState::Unknown,
+            why: String::new(),
+            records: 0,
+            signed: 0,
+            key: self.key.clone(),
+            at,
+        };
+        let a = match answer {
+            Ok(a) => a,
+            Err(why) => return LogCheck { why, ..c },
+        };
+        c.records = a.good;
+        let known = self.last.as_ref();
+        let wrong = if !self.key.is_empty() && a.key != self.key {
+            Some("It is signed with another key than before.".into())
+        } else if let Some(why) = a.broken {
+            Some(why)
+        } else if let Some((n, _)) = known.filter(|(_, hash)| a.seen.as_ref() != Some(hash)) {
+            Some(format!(
+                "Record {n} is not the one that this Mac has seen before."
+            ))
+        } else {
+            None
+        };
+        if let Some(why) = wrong {
+            c.state = LogState::Changed;
+            c.why = why;
+            self.changed = Some(c.clone());
+            return c;
+        }
+        c.state = LogState::Good;
+        c.signed = a.signed;
+        c.key.clone_from(&a.key);
+        (self.key, self.last) = (a.key, Some((a.good, a.hash)));
+        c
+    }
 }
 
 /// What the person sees, and what is written if they say yes.
@@ -216,6 +293,7 @@ impl Vm {
             started: clock(),
             seen: Mutex::default(),
             shown: Mutex::default(),
+            log: Mutex::default(),
         })
     }
 
@@ -492,11 +570,51 @@ impl Vm {
         Ok(())
     }
 
+    /// Checks the log soon, and not only once a minute.
+    pub fn check_log(&self) {
+        lock(&self.log).now = true;
+    }
+
+    /// Asks the daemon about its log, and shows the answer when it is there: it reads
+    /// all of it, and questions must not wait for that.
+    fn watch_log(
+        &self,
+        app: &App,
+        asked: &mut Option<(Receiver<Value>, Instant)>,
+        next: &mut Instant,
+    ) {
+        let Some((answer, since)) = asked else {
+            let mut log = lock(&self.log);
+            if log.now || Instant::now() >= *next {
+                log.now = false;
+                let seen = log.last.as_ref().map(|s| s.0);
+                let question = json!({ "ask": { "type": "VerifyLog", "seen": seen } });
+                *asked = self.send(question).ok().map(|a| (a, Instant::now()));
+            }
+            return;
+        };
+        let Ok(is) = answer.try_recv() else { return };
+        // A long log takes long, and must not keep the Mac busy.
+        *next = Instant::now() + LOG_EVERY.max(since.elapsed() * 20);
+        *asked = None;
+        let found = serde_json::from_value(is["answer"].clone()).map_err(|_| {
+            let why = is["error"].as_str();
+            why.unwrap_or("The sandbox could not read it.").into()
+        });
+        let check = lock(&self.log).judge(found, now());
+        app.change(|d| {
+            d.view.log = Some(check);
+            ((), true)
+        });
+    }
+
     /// Brings the questions of the sandboxes to the person, and the answers back,
     /// until the VM is gone. Without an answer, the daemon in the VM says no.
     pub fn serve(&self, app: &App) -> String {
         let mut open: HashMap<String, (String, Receiver<Answer>)> = HashMap::new();
+        let (mut log, mut next) = (None, Instant::now());
         let why = loop {
+            self.watch_log(app, &mut log, &mut next);
             let asked = match self
                 .ask(json!("asks"))
                 .map(serde_json::from_value::<Vec<Asked>>)
@@ -545,7 +663,13 @@ impl Vm {
         for (id, _) in open.values() {
             app.change(|d| (d.withdraw(id, now()), true));
         }
-        app.change(|d| (d.view.ready.clear(), true));
+        app.change(|d| {
+            d.view.ready.clear();
+            // With the VM, its log is gone. That it was changed is still worth knowing.
+            let good = |l: &mut LogCheck| l.state != LogState::Changed;
+            d.view.log.take_if(good);
+            ((), true)
+        });
         why
     }
 }
@@ -609,7 +733,9 @@ asks = [{"ask_id": "7", "sandbox_id": "1", "agent": "a", "wants": "delete x", "k
 for line in sys.stdin:
     q = json.loads(line)
     w = q["what"]
-    if w == "kept":
+    if w != "asks" and "ask" in w and w["ask"]["type"] == "VerifyLog":
+        r = {"answer": {"type": "Error", "error": "denied"}}
+    elif w == "kept":
         r = {"kept": []}
     elif w != "asks" and "ask" in w and w["ask"]["type"] == "ListSandboxes":
         r = {"answer": {"type": "Sandboxes", "sandboxes": []}}
@@ -623,6 +749,48 @@ for line in sys.stdin:
     print(json.dumps({"id": None, "is": {"error": "x"}}))
     print(json.dumps({"id": q["id"], "is": r}), flush=True)
 "#;
+
+    #[test]
+    fn the_mac_remembers_the_log() {
+        let answer = |good: u64, key: &str, seen: Option<&str>| {
+            Ok(LogAnswer {
+                good,
+                hash: format!("h{good}"),
+                broken: None,
+                key: key.into(),
+                signed: 1,
+                seen: seen.map(Into::into),
+            })
+        };
+        let known = || {
+            let mut w = Witness::default();
+            let c = w.judge(answer(9, "k", None), 1);
+            assert_eq!((c.state, c.records, c.signed), (LogState::Good, 9, 1));
+            w
+        };
+        let mut w = known();
+        let c = w.judge(Err("busy".into()), 2);
+        assert_eq!(c.state, LogState::Unknown);
+        let c = w.judge(answer(20, "k", Some("h9")), 3);
+        assert_eq!((c.state, c.records), (LogState::Good, 20));
+        for bad in [
+            answer(20, "other", Some("h9")),
+            answer(20, "k", Some("x9")),
+            answer(5, "k", None),
+            answer(3, "k", None).map(|a| LogAnswer {
+                broken: Some("line 4".into()),
+                ..a
+            }),
+        ] {
+            let mut w = known();
+            let c = w.judge(bad, 2);
+            assert!(c.state == LogState::Changed && !c.why.is_empty(), "{c:?}");
+            // Repaired, or no answer any more: it was changed all the same.
+            let again = w.judge(answer(20, "k", Some("h9")), 3);
+            assert_eq!((again.state, &again.why, again.at), (c.state, &c.why, 3));
+            assert_eq!(w.judge(Err("x".into()), 4).state, LogState::Changed);
+        }
+    }
 
     #[test]
     fn links_stay_in_the_project() {
@@ -676,7 +844,15 @@ for line in sys.stdin:
             Vm::start(Path::new(&folder), &project).unwrap(),
             App::default(),
         );
+        /// If something is wrong here, the VM must not run on.
+        struct End<'a>(&'a Vm);
+        impl Drop for End<'_> {
+            fn drop(&mut self) {
+                let _ = lock(&self.0.child).kill();
+            }
+        }
         thread::scope(|threads| {
+            let _end = End(&vm);
             threads.spawn(|| vm.serve(&app));
             for (how, end) in [(Answer::Deny, "kept\n"), (Answer::Once, "changed\n")] {
                 let agent = vm
@@ -759,10 +935,21 @@ for line in sys.stdin:
                 app.change(|d| (d.view.ready.is_empty().then_some(()), false))
             });
             assert!(vm.review(&id).is_err());
-            let log = vm.ask(json!({ "run": ["ls"] })).unwrap();
-            assert_eq!(log["code"], 0);
-            let mut child = lock(&vm.child);
-            child.kill().unwrap();
+            // The log is good, until root in the VM changes a word in it.
+            let log = || app.change(|d| (d.view.log.clone(), false));
+            let first = until("the log is checked", log);
+            assert_eq!(first.state, LogState::Good, "{first:?}");
+            vm.check_log();
+            let next = until("it is checked again", || log().filter(|l| l.at > first.at));
+            assert!(
+                next.state == LogState::Good && next.records > first.records,
+                "{next:?}"
+            );
+            run("touch /workspace/change-the-log; sleep 1");
+            vm.check_log();
+            let bad = until("it is seen", || log().filter(|l| l.at > next.at));
+            assert_eq!(bad.state, LogState::Changed, "{bad:?}");
+            assert!(bad.why.contains("line 3") && bad.records == 2, "{bad:?}");
         });
         std::fs::remove_dir_all(project).unwrap();
     }

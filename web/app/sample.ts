@@ -1,4 +1,4 @@
-import { type Answer, type Backend, type Question, type Review, type Screen, type View, nothing, show, waitFor } from "./link";
+import { type Answer, type Backend, type LogCheck, type Question, type Review, type Screen, type View, nothing, show, waitFor } from "./link";
 
 // Plays the backend in a browser, with made-up data: for work on the look, and for
 // the tests. The app itself never uses it.
@@ -33,7 +33,7 @@ export const data = {
   nodes: [node("a", "Claude Code", 0, "Agent", true), node("m", "mail", 1, "Connected server", true)], links: [["a", "m"]], changes: [],
   blind: [{ name: "Programs of other users", reason: "Not allowed to look", partly: false }], seen: [{ name: "Settings of agents", reason: "", partly: false }],
   tools: [{ name: "Bash", server: "", tool: "Bash", right: "", words: "", asks: false, uses: 40, last: made }, { name: mail, server: "mail", tool: "send", right: "ask", words: "You are asked each time", asks: true, uses: 2, last: made }], notes: [],
-  health: [{ name: "Questions in this app", state: "good", text: "Questions come up here.", fix: "" }, { name: "Scan of this computer", state: "fix", text: "It is older than a week.", fix: "thrianta scan" }, { name: "Sandbox", state: "off", text: "Only on Linux.", fix: "" }],
+  health: [{ name: "Questions in this app", state: "good", text: "Questions come up here.", fix: "" }, { name: "Scan of this computer", state: "fix", text: "It is older than a week.", fix: "thrianta scan" }, { name: "Sandbox", state: "off", text: "Only on Linux.", fix: "" }, { name: "Logs", state: "good", text: "Complete. Nobody changed them.", fix: "" }],
 };
 
 const auth = Array.from({ length: 40 }, (_, i) => `const line${i} = ${i};`).join("\n") + "\nexport const valid = (t: Token) => t.ends > now();\n";
@@ -67,6 +67,8 @@ export class Sample implements Backend {
   async look(id: string) { return this.reviews[id]; }
   async apply(id: string, number: number) { this.changes.push(["apply", { id, number }]); this.end(id); return this.reviews[id].changes.length; }
   async discard(id: string) { this.changes.push(["discard", { id }]); this.end(id); }
+  async checkLog() { this.changes.push(["log", {}]); setTimeout(() => this.view.log && this.set({ log: { ...this.view.log, at: Date.now() } }), 300); }
+  private log(more: Partial<LogCheck>, screen: Screen = "log") { this.set({ ...nothing, log: { state: "good", why: "", records: 1284, signed: 1270, key: "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29", at: Date.now(), ...more } }); show(screen); }
   private end(id: string) { this.set({ ready: this.view.ready.filter((r) => r.id !== id) }); }
   private wait(...ids: string[]) { this.set({ ...nothing, ready: ids.map((id) => ({ id, project: "~/code/shop" })) }); show("review"); }
   resize(w: number, h: number) { this.size = [w, h]; }
@@ -78,6 +80,7 @@ export class Sample implements Backend {
     "3 seconds left": () => { this.ask(ci); this.set({ questions: [{ ...ci, ends: Date.now() + 3000 }] }); },
     Ready: () => this.set({ ...nothing, task: { ...this.task(), status: "ready", files: 2 } }),
     Changes: () => this.wait("plain"), "Marked changes": () => this.wait("marked", "plain"), "Cannot apply": () => this.wait("refused"),
+    "Good log": () => this.log({}), "Changed log": () => this.log({ state: "changed", why: "/var/lib/thrianta/audit/audit-2027-01-01.jsonl, line 413: the record was changed", records: 412, signed: 0 }), "Changed log on Home": () => this.log({ state: "changed", why: "x" }, "home"),
     Flagged: () => this.set({ ...nothing, task: { ...this.task(), status: "ready", files: 3, flagged: 1 } }),
   };
   private task() { return { text: "Fix the failing auth tests", agent: "Claude Code", project: "~/code/shop", status: "running" as const, since: Date.now() - 74_000, files: 0, flagged: 0, allowed: 5 }; }

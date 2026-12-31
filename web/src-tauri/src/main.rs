@@ -49,7 +49,7 @@ enum Screen {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Message {
-    View(View),
+    View(Box<View>),
     Open(Screen),
 }
 
@@ -83,7 +83,7 @@ impl App {
         if new {
             // Still locked, so the windows get the changes in their order.
             for window in lock(&self.windows).values() {
-                let _ = window.send(Message::View(desk.view.clone())); // it may be closed
+                let _ = window.send(Message::View(Box::new(desk.view.clone()))); // it may be closed
             }
         }
         result
@@ -93,7 +93,7 @@ impl App {
 #[tauri::command]
 fn follow(window: WebviewWindow, app: State<App>, channel: Channel<Message>) {
     let desk = lock(&app.desk);
-    let _ = channel.send(Message::View(desk.view.clone()));
+    let _ = channel.send(Message::View(Box::new(desk.view.clone())));
     lock(&app.windows).insert(window.label().into(), channel);
 }
 
@@ -129,7 +129,7 @@ fn thrianta(
 }
 
 /// The changes of a sandbox: `look` at them, `apply` what was shown under that
-/// number, or `discard` them. Not on the main thread, as it reads all files.
+/// number, or `discard` them. `log` checks its log now. Not on the main thread, as it reads all files.
 #[tauri::command(async)]
 fn changes(
     window: WebviewWindow,
@@ -148,6 +148,10 @@ fn changes(
             "look" => json(serde_json::to_value(vm.review(id)?)),
             "apply" => json(serde_json::to_value(vm.apply(id, number)?)),
             "discard" => json(serde_json::to_value(vm.discard(id)?)),
+            "log" => {
+                vm.check_log();
+                Ok(serde_json::Value::Null)
+            }
             _ => Err("There is no such command.".into()),
         };
     }

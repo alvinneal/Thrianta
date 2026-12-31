@@ -83,11 +83,33 @@ pub struct Ready {
     pub project: String,
 }
 
+/// Whether the log of the sandbox is as it was written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LogCheck {
+    pub state: LogState,
+    pub why: String,
+    pub records: u64,
+    pub signed: u64, // up to this one
+    pub key: String,
+    pub at: u64, // milliseconds since 1970
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(not(debug_assertions), allow(dead_code))] // only vm.rs makes them, for now
+pub enum LogState {
+    Good,
+    Changed,
+    /// It could not be checked.
+    Unknown,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct View {
     pub task: Option<Task>,
     pub questions: Vec<Question>,
     pub ready: Vec<Ready>,
+    pub log: Option<LogCheck>,
 }
 
 #[derive(Default)]

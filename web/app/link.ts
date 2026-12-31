@@ -14,8 +14,10 @@ export type Task = { text: string; agent: string; project: string; status: "runn
 export type Ready = { id: string; project: string };
 export type Change = { path: string; what: "added" | "changed" | "deleted"; note: string; why: string[]; before: string | null; after: string | null };
 export type Review = { number: number; refused: string; about: [string, string][]; whole: string; left_out: [string, number][]; changes: Change[] };
-export type View = { task: Task | null; questions: Question[]; ready: Ready[] };
-export type Screen = "home" | "question" | "review";
+// Whether the log of the sandbox is as it was written.
+export type LogCheck = { state: "good" | "changed" | "unknown"; why: string; records: number; signed: number; key: string; at: number };
+export type View = { task: Task | null; questions: Question[]; ready: Ready[]; log: LogCheck | null };
+export type Screen = "home" | "question" | "review" | "log";
 
 export const show = (s: Screen) => { location.hash = "#/" + s; };
 
@@ -31,10 +33,11 @@ export type Backend = {
   // With the number of the review: only what is on the screen is applied. Gives how many.
   apply(id: string, number: number): Promise<number>;
   discard(id: string): Promise<unknown>;
+  checkLog(): Promise<unknown>; // the answer comes with the next view
 };
 
 export const waitFor = 120_000; // a question that nobody answers is denied
-export const nothing: View = { task: null, questions: [], ready: [] };
+export const nothing: View = { task: null, questions: [], ready: [], log: null };
 
 // Agents and projects chose many of these texts. React shows them as text only,
 // and signs that are invisible or turn the text around are written out. A new
