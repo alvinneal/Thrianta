@@ -65,7 +65,7 @@ def grants():
 def start_agent(*options):
     os.makedirs(PROJECT, exist_ok=True)
     grants()
-    p = subprocess.Popen(["thrianta-sandbox", "run", *options, "--grant", MAY_WRITE, "--", "python3", "-c", AGENT], cwd=PROJECT,
+    p = subprocess.Popen(["thrianta-sandbox", "run", "--kind", "change", *options, "--grant", MAY_WRITE, "--", "python3", "-c", AGENT], cwd=PROJECT,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     return p, p.stdout.readline() == "ready\n"
 
@@ -192,7 +192,7 @@ def isolated():
     for name, text in (("README", "the project"), ("delete-me", ""), ("old-name", "")):
         open(f"{PROJECT}/{name}", "w").write(text)
     before = {f: open(f"{PROJECT}/{f}").read() for f in os.listdir(PROJECT)}
-    run = lambda *a, **kw: sh("thrianta-sandbox", "run", "--", *a, cwd=PROJECT, **kw)
+    run = lambda *a, **kw: sh("thrianta-sandbox", "run", "--kind", "change", "--", *a, cwd=PROJECT, **kw)
     grants()
     # Every socket of every service that runs here.
     sockets = sorted({l.split(None, 7)[7].strip() for l in open("/proc/net/unix") if l.count(" /") or l.count(" @")})
@@ -200,7 +200,7 @@ def isolated():
               "/var/log", "/etc/shadow", "/etc/ssh", "/etc/ssl/private", "/etc/pki/tls/private", "/etc/machine-id", "/etc/resolv.conf",
               "/dev/vda", "/dev/kvm", "/dev/fuse", "/dev/dri", "/dev/input"]
     planted = json.dumps(dict(sockets=sockets, absent=absent, marker=MARKER))
-    r = subprocess.run(["thrianta-sandbox", "run", "--grant", MAY_WRITE, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/isolate.py").read(), planted],
+    r = subprocess.run(["thrianta-sandbox", "run", "--kind", "change", "--grant", MAY_WRITE, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/isolate.py").read(), planted],
                        cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     check("a sandbox starts and the agent works in it", r.returncode == 0 and r.stdout.startswith("{"), r.stdout + r.stderr)
     got = json.loads(r.stdout)
@@ -215,7 +215,7 @@ def isolated():
 
     copied = json.load(open(f"{state}/{kept[0]}/meta.json"))["snapshot"]
     check("the project is copied where the file system can", copied == {"btrfs": "reflink", "xfs": "reflink"}.get(sh("findmnt", "-no", "FSTYPE", "-T", home)[1], "live"), copied)
-    r = subprocess.run(["thrianta-sandbox", "run", "--grant", MAY_WRITE, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/own_servers.py").read(), "127.0.0.1:22", "1.1.1.1:443", "2606:4700::7:443"],
+    r = subprocess.run(["thrianta-sandbox", "run", "--kind", "change", "--grant", MAY_WRITE, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/own_servers.py").read(), "127.0.0.1:22", "1.1.1.1:443", "2606:4700::7:443"],
                        cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     got = json.loads(r.stdout) if r.stdout.startswith("{") else {"own": {"": r.stderr}, "other": {}}
     check("the agent reaches its own servers", len(got["own"]) == 20 and set(got["own"].values()) == {"own"}, got["own"])
@@ -298,13 +298,28 @@ def files():
         for name in (hook, f"{PROJECT}/secret/tool"): os.chmod(name, 0o755)
 
     def agent(grant, *args):
-        code, out = sh("thrianta-sandbox", "run", *(["--grant", grant] if grant else []), "--", "python3", "-I", "-c", script, *args, cwd=PROJECT)
+        code, out = sh("thrianta-sandbox", "run", "--kind", "change", *(["--grant", grant] if grant else []), "--", "python3", "-I", "-c", script, *args, cwd=PROJECT)
         last = next((l for l in out.splitlines() if l.startswith("{")), "")
         return json.loads(last) if last else {"no answer": out}
 
     project()
-    code, out = sh("thrianta-sandbox", "run", "--", "python3", "-c", "try: open('/workspace/new', 'w')\nexcept OSError as e: print('errno', e.errno)", cwd=PROJECT)
+    code, out = sh("thrianta-sandbox", "run", "--kind", "change", "--", "python3", "-c", "try: open('/workspace/new', 'w')\nexcept OSError as e: print('errno', e.errno)", cwd=PROJECT)
     check("without a grant, nothing in the project can be changed", code == 0 and "errno 1" in out and "can read the project, but not change it" in out, out)
+    versions, link = os.path.expanduser("~/.local/share/claude/versions"), os.path.expanduser("~/.local/bin/claude")
+    for name in versions, os.path.dirname(link): os.makedirs(name, exist_ok=True)
+    open(f"{versions}/9.9.9", "w").write("#!/usr/bin/python3 -I\n" + open(f"{T}/src/tests/vm/src/preset.py").read())
+    os.chmod(f"{versions}/9.9.9", 0o755); os.symlink(f"{versions}/9.9.9", link)
+    r = subprocess.run(["thrianta-sandbox", "run", "--kind", "change", "--", "claude", "-p"], cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                       env={**os.environ, "PATH": os.path.dirname(link) + ":" + os.environ["PATH"], "ANTHROPIC_API_KEY": "passed"})
+    got = json.loads(r.stdout.splitlines()[-1]) if r.returncode == 0 else {}
+    check("claude without a grant gets the rules for Claude Code", got == {"args": ["-p"], "new": "ok", "hook": 1, "key": "passed", "other": None,
+          "home": [".local/share/claude/versions/9.9.9"]}, r.stdout + r.stderr)
+    os.remove(link); shutil.rmtree(versions)
+    code, out = sh("thrianta-sandbox", "run", "--kind", "review", "--grant", MAY_WRITE, "--", "python3", "-c",
+                   "try: open('/workspace/new', 'w')\nexcept OSError as e: print('errno', e.errno)", cwd=PROJECT)
+    code, said = sh("thrianta-sandbox", "run", "--grant", MAY_WRITE, "--", "echo", "STARTED", cwd=PROJECT)
+    check("a script has to say whether it is a review", code == 125 and "--kind review" in said and "STARTED" not in said, said)
+    check("a review changes nothing, whatever the grant allows", code == 0 and "errno 1" in out, out)
     got = agent(claude, "move_git")
     check("a directory is not moved away from its rule", got.pop("rename .git to src/g") == "EPERM"
           and got.pop("edit src/g/hooks/pre-commit") == got.pop("rename src/g to .git") == "ENOENT"
@@ -335,7 +350,7 @@ def files():
 
     # DMN-04, E22: the rules are the kernel's, with and without the daemon.
     project()
-    p = subprocess.Popen(["thrianta-sandbox", "run", "--grant", claude, "--", "python3", "-uc", """
+    p = subprocess.Popen(["thrianta-sandbox", "run", "--kind", "change", "--grant", claude, "--", "python3", "-uc", """
 import sys
 for line in sys.stdin:
     for name in ".git/hooks/pre-commit", "src/a":
@@ -370,7 +385,7 @@ def programs():
         listed = [f"/workspace/tools/{n}" for n in ("run", "for-another", "link")] if fs else []
         open(grant, "w").write(open(MAY_WRITE).read() + fs + '[exec]\nmode = "allowlist"\n' + more
                                + "allow = " + json.dumps(["/usr/bin/python3", "/usr/bin/unshare", *listed, *also]) + "\n")
-        code, out = sh("thrianta-sandbox", "run", "--grant", grant, "--", *(command or ["python3", "-I", "-c", script, what]), cwd=PROJECT)
+        code, out = sh("thrianta-sandbox", "run", "--kind", "change", "--grant", grant, "--", *(command or ["python3", "-I", "-c", script, what]), cwd=PROJECT)
         last = next((l for l in out.splitlines() if l.startswith("{")), "")
         return code, out, json.loads(last) if last else {"no answer": out}
 
@@ -439,7 +454,7 @@ unlisted = "deny"
 """)
     log = lambda: root("journalctl", "-u", "thriantad", "-u", "thrianta-proxy@*", "-u", "thrianta-proxy.socket", "--no-pager", "-n", "40")[1]
     asked = "good.example:443 other.example:443 own.example:8443 loop.example:8443 169.254.169.254:80"
-    p = subprocess.Popen(["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/network.py").read(), asked, "stay"],
+    p = subprocess.Popen(["thrianta-sandbox", "run", "--kind", "change", "--grant", grant, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/network.py").read(), asked, "stay"],
                          cwd=PROJECT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     line = p.stdout.readline()
     check("the agent reaches the proxy", line.startswith("{"), "" if line else p.communicate()[1] + log())
@@ -490,7 +505,7 @@ def asks():
     grant = os.path.expanduser("~/asks.toml")
     open(grant, "w").write('version = 1\n[task]\ndescription = ""\nagent = "test"\n[fs]\nwrite = ["/workspace/src/"]\nask = ["/workspace/ask/"]\n'
                            '[options]\nask_timeout_s = 20\n')
-    p = subprocess.Popen(["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-u", "-c", open(f"{T}/src/tests/vm/src/asks.py").read()],
+    p = subprocess.Popen(["thrianta-sandbox", "run", "--kind", "change", "--grant", grant, "--", "python3", "-I", "-u", "-c", open(f"{T}/src/tests/vm/src/asks.py").read()],
                          cwd=PROJECT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
     ready = p.stdout.readline()
     check("an agent starts", ready == '"ready"\n', "" if ready else p.communicate()[1] + log())
@@ -548,7 +563,7 @@ def limits():
     """What an agent can use up, and what is left when parts are killed (E16 to E18)."""
     grant = os.path.expanduser("~/limits.toml")
     open(grant, "w").write('version = 1\n[task]\ndescription = ""\nagent = "test"\n[fs]\nwrite = ["/workspace/"]\n[limits]\npids = 100\nmemory_mb = 300\ntmp_mb = 20\n')
-    run = ["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-c"]
+    run = ["thrianta-sandbox", "run", "--kind", "change", "--grant", grant, "--", "python3", "-I", "-c"]
     end = lambda: [e["target"]["other"]["detail"]["text"] for e in events() if e["class"] == "sandbox.killed"][-1]
     start = lambda script: subprocess.Popen([*run, script], cwd=PROJECT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     p = start("import os\nprint('ready', flush=True)\nwhile True:\n try: os.fork()\n except OSError: pass")
@@ -646,7 +661,7 @@ def upgrade():
     open(grant, "w").write('version = 1\n[task]\ndescription = ""\nagent = "test"\n[fs]\nwrite = ["/workspace/free/"]\n'
                            '[exec]\nmode = "allowlist"\nallow = ["/usr/bin/python3"]\njit = ["/usr/bin/python3"]\n')
     knock = open(f"{T}/src/tests/vm/src/knock.py").read()
-    p = subprocess.Popen(["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-c", knock], cwd=PROJECT,
+    p = subprocess.Popen(["thrianta-sandbox", "run", "--kind", "change", "--grant", grant, "--", "python3", "-I", "-c", knock], cwd=PROJECT,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
     def rounds():
         """How often it has tried. -1 if it has ended."""

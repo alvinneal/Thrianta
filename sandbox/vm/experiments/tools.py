@@ -31,7 +31,7 @@ user = ["setpriv", "--reuid", "1000", "--regid", "1000", "--clear-groups", "--in
 env = {"PATH": os.environ["PATH"], "HOME": "/run/b", "TERM": "dumb"}
 for name, tool in TOOLS.items():
     out = []
-    for how in ([], [CLI, "run", "--"]):
+    for how in ([], [CLI, "run", "--kind", "change", "--"]):
         r = subprocess.run([*user, *how, *tool], cwd=W, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         lines = [l for l in (r.stdout + r.stderr).splitlines() if not how or "thrianta-sandbox: sandbox" not in l]
         out.append((r.returncode, lines))

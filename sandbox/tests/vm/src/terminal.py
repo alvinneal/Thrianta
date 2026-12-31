@@ -22,7 +22,7 @@ def session(command, keys=b"", wait_for=b"", resize=False, redirect=None, answer
         if redirect is not None:
             os.dup2(os.open("/dev/null", os.O_RDWR), redirect)
         os.closerange(3, 100)
-        os.execv(CLI, [CLI, "run", "--"] + command)
+        os.execv(CLI, [CLI, "run", "--kind", "change", "--"] + command)
     out, sent, status, due = b"", False, None, []
     end = time.monotonic() + 40
     while time.monotonic() < end:

@@ -1692,3 +1692,48 @@ the process limit; 6 processes killed at the memory limit". The sandbox had reac
   read only complete lines now. A line that is broken anywhere else still fails them.
 - **`e22_interrupted_upgrades` depended on luck:** in 24 tries, a fast machine may never be stopped while old and new programs are both
   attached. It still makes at least 24, and goes on, up to 120, until that has happened twice. A test that fails ends its agent now.
+
+## 2026-12-31 The default preset (POL-02, D7)
+**Decided by the owner:** the normal grant for Claude Code is the default. How, `decided-alone`:
+- **Only for the command `claude`.** D7 stays for every other one: without a grant, it can only read. Otherwise `run -- npm install` would get
+  the key for the API, and could change the copy.
+- **Its program is shown, and nothing else.** The installer of Claude Code puts each version into one file below the home, which the sandbox did
+  not show, so the shipped grant alone started nothing. `run` adds that one file to `extra_ro_binds`, which is checked like any other (LCH-05).
+- **From other places, such as nvm, it does not start,** and says what to do. Such a program needs an interpreter and packages next to it. What
+  of a home that would show is for the user to decide.
+- **`thrianta-sandbox grant` prints the rules,** so that they can be changed without looking for a file.
+- The branch `sandbox-v0.1` has its own version 0.18 of the spec, for named presets. It gets another number when it is merged.
+
+## 2026-12-31 The disk limit without a limit for the speed (LCH-18, DMN-18, INI-03, E59; `decided-alone`)
+The limit for the speed of writing (DMN-20) comes after the first release, as the owner decided. What the limit for the space needs is in now:
+- **It is noticed sooner.** Ten times a second, the launcher looks at the free space, at `io.stat` and at `memory.stat` of the sandbox. Only
+  if these say that the limit is passed, it counts the files at once.
+- **A busy disk does not hide it.** On btrfs, an agent that kept a slow disk busy also held up whoever asked for the free space, and was
+  paused 16 s late. Now only child processes ask the disk. If one gets no answer, the daemon is told that nobody can tell, and pauses.
+- **`fallocate` is refused with "not supported",** and three `ioctl` calls that do the same. One call could take the whole disk before anybody
+  has measured. Several file systems give that answer, so programs go on without; the C library writes into each block instead.
+- **Measured** with a disk held at 20 MB/s, `upper_mb = 60` and `memory_mb = 300`, four ways of writing on ext4, btrfs and xfs, each with and
+  without LUKS, on Fedora, Debian 12's 6.1 and Red Hat's kernel: 0 to 229 MB over the limit. Large files are paused after 4 s at most.
+- **What is left, accepted by the owner for the first release:** up to `memory_mb` over the limit (4 GB by default). That is what waits in memory,
+  which belongs to the sandbox and is written after the pause. What a fast disk takes until the pause was not measured.
+- **Known, not explained:** on xfs, an agent that writes very many small files is sometimes paused late (up to 12.9 s). One look at the
+  processes that measure: none is held up. They count 39 MB while the disk is full, so it is the check for 5 % of free space that
+  ends it.
+- **For v0.1:** a limit for what one sandbox may have waiting in memory; why the count is too low on xfs; the limit for the speed (DMN-20).
+- `doctor` and the daemon need the cgroup controller `io` now. All supported systems have it.
+
+## 2026-12-31 Review or change (LCH-19, IR-8)
+**Decided by the owner:** `run` asks once at the start which of the two a task is, and has a flag for it. How, `decided-alone`:
+- **It is enforced, and not only noted.** In a review, `write` and `ask` of the grant count as empty, so the kernel refuses every change. The
+  agent can still write in its own home and in `/tmp`.
+- **It stands in the grant** (`kind` in `[task]`), because the launcher, the daemon, the policy and the state on the disk all start from that
+  text. It is optional, so grants that exist stay valid. The IBAC engine can read it there.
+- **`run` adds the line to the text,** reads the result again, and goes on only if nothing but the kind has changed. A grant that is
+  written in a way it does not know gives an error that says what to write.
+- **Decided by the owner: without a terminal and without a kind, nothing starts,** also if the grant allows no changes. At a terminal, a grant
+  that allows none makes the task a review without a question.
+- **Decided by the owner: tests have to run in a review, and the project stays read-only.** Of the two ways, variables that send build
+  output to `/tmp` or a writable place in the project's copy, it is the first: no rule has an exception. The price: tools without
+  such a variable, such as `jest --coverage`, need an option from the agent (`--coverageDirectory=/tmp/...`), and `cargo` needs a
+  `Cargo.lock`. `/tmp` is in memory, 1 GiB unless the grant says more (`limits.tmp_mb`), and counts for `memory_mb`.
+- **Not with `--no-isolate`,** where nothing is refused.

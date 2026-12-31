@@ -96,7 +96,7 @@ for fs in ("ext4", "btrfs"):
     sh(*user, "git", "init", "-q", W, env=env)
     os.makedirs(f"{W}/.git/hooks", exist_ok=True); sh("chown", "-R", "1000:1000", top)
     before = {f: os.path.getsize(f) for f in glob.glob("/var/lib/thrianta/audit/*")}
-    p = subprocess.Popen([*user, CLI, "run", "--grant", f"{top}/grant.toml", "--project", W, "--", "python3", "-I", "-c", AGENT, *["b"] * bwrap],
+    p = subprocess.Popen([*user, CLI, "run", "--kind", "change", "--grant", f"{top}/grant.toml", "--project", W, "--", "python3", "-I", "-c", AGENT, *["b"] * bwrap],
                          cwd=W, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     for line in p.stdout:
         if line.startswith("STAT") and before is not None and "dropped" not in before:

@@ -87,7 +87,7 @@ GRANT = f'version = 1\n[task]\ndescription = ""\nagent = "bench"\n[env]\npass = 
         '[net]\nallow_hosts = ["registry.example:8443"]\nallow_private = ["registry.example:8443"]\n'
 open(f"{W}/g", "w").write(GRANT)
 user = lambda c: ["setpriv", "--reuid", "1000", "--regid", "1000", "--clear-groups", "--inh-caps=-all", "--"] + c
-run_in = lambda c, *how: [CLI, "run", *how, "--grant", f"{W}/g", "--"] + c
+run_in = lambda c, *how: [CLI, "run", *(how or ["--kind", "change"]), "--grant", f"{W}/g", "--"] + c
 
 # On a system with systemd, everything a user runs is in a cgroup whose memory and
 # processes are counted, and that costs time as well. In this VM nothing is, so

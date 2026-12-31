@@ -79,9 +79,17 @@ pub fn plant() {
     crate::run("chown", &["-R", "1000:1000", HOME]);
 }
 
+/// `run` is told that this is a change, unless `args` say what it is: most tests are about
+/// what a grant allows (LCH-19).
 pub fn command(args: &[&str]) -> Command {
     let mut c = cli(USER, &[]);
-    c.args(args).current_dir(PROJECT);
+    c.current_dir(PROJECT);
+    match args.split_first() {
+        Some((&"run", rest)) if !rest.contains(&"--no-isolate") && !rest.contains(&"--kind") => {
+            c.args(["run", "--kind", "change"]).args(rest)
+        }
+        _ => c.args(args),
+    };
     c
 }
 
@@ -418,7 +426,7 @@ fn what_must_not_be_shown() {
     fs::remove_file(format!("{HOME}/link")).unwrap();
     // Root would be root inside.
     let o = Command::new(CLI)
-        .args(["run", "--", "echo", "started"])
+        .args(["run", "--kind", "change", "--", "echo", "started"])
         .current_dir(PROJECT)
         .output()
         .unwrap();
@@ -520,35 +528,41 @@ fn standard_descriptors() {
     };
     // A file stays unreachable, though the agent reads what is in it.
     let o = shell(
-        "\"$1\" run -- sh -c 'sha256sum; echo changed 2>/dev/null >/proc/self/fd/0; echo done' <../input",
+        "\"$1\" run --kind change -- sh -c 'sha256sum; echo changed 2>/dev/null >/proc/self/fd/0; echo done' <../input",
     );
     let sum = stdout(&shell("sha256sum <../input"));
     assert_eq!(stdout(&o), format!("{sum}done\n"), "{}", text(&o));
     assert_eq!(fs::read_to_string(&input).unwrap(), big);
     // All output arrives, also the last of it, and in order.
-    let o = shell("\"$1\" run -- cat <../input | sha256sum");
+    let o = shell("\"$1\" run --kind change -- cat <../input | sha256sum");
     assert_eq!(stdout(&o), sum);
     let o = shell(
-        "\"$1\" run -- sh -c 'for i in 1 2 3; do echo o$i; echo e$i >&2; done' 2>&1 | tail -6",
+        "\"$1\" run --kind change -- sh -c 'for i in 1 2 3; do echo o$i; echo e$i >&2; done' 2>&1 | tail -6",
     );
     assert_eq!(stdout(&o), "o1\ne1\no2\ne2\no3\ne3\n");
-    let o = shell("\"$1\" run -- sh -c 'echo to-stderr >&2; echo to-stdout' 2>/dev/null");
+    let o =
+        shell("\"$1\" run --kind change -- sh -c 'echo to-stderr >&2; echo to-stdout' 2>/dev/null");
     assert_eq!(stdout(&o), "to-stdout\n");
     // The reader leaves early, as in `| head`.
-    let o = shell("\"$1\" run -- yes | head -1");
+    let o = shell("\"$1\" run --kind change -- yes | head -1");
     assert_eq!(stdout(&o), "y\n");
     wait_for(|| sandboxes().is_empty());
     // A closed input ends the agent's.
-    let o = shell("printf abc | \"$1\" run -- cat");
+    let o = shell("printf abc | \"$1\" run --kind change -- cat");
     assert_eq!(stdout(&o), "abc");
     // A directory is no way out.
-    let o = shell("\"$1\" run -- ls /proc/self/fd/0/ <.. ");
+    let o = shell("\"$1\" run --kind change -- ls /proc/self/fd/0/ <.. ");
     assert_eq!(stdout(&o), "", "{}", text(&o));
     assert!(text(&o).contains("Not a directory"), "{}", text(&o));
     // Binary data passes unchanged when it is not for a terminal.
-    let o = shell("\"$1\" run -- printf '\\033]52;c;x\\007\\377'");
+    let o = shell("\"$1\" run --kind change -- printf '\\033]52;c;x\\007\\377'");
     assert_eq!(o.stdout, b"\x1b]52;c;x\x07\xff");
-    assert_eq!(shell("\"$1\" run -- sh -c 'exit 7'").status.code(), Some(7));
+    assert_eq!(
+        shell("\"$1\" run --kind change -- sh -c 'exit 7'")
+            .status
+            .code(),
+        Some(7)
+    );
     fs::remove_file(input).unwrap();
     finish(d);
 }

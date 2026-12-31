@@ -3,12 +3,13 @@
 use crate::{
     USER,
     daemon::{Daemon, audit, cli, finish, path_of, sandboxes, wait_for},
-    isolate::{GRANT, HOME, command, forget_states, plant, states, stdout},
-    run, text,
+    has_btrfs,
+    isolate::{GRANT, HOME, agent, command, forget_states, plant, states, stdout},
+    run, text, with_disk,
 };
 use std::{
     fs,
-    io::{BufRead as _, BufReader, Read as _},
+    io::{BufRead as _, BufReader, Read as _, Write as _},
     path::Path,
     process::{Child, ChildStdout, Command, Stdio},
     thread::sleep,
@@ -21,7 +22,42 @@ pub const TESTS: &[(&str, fn())] = &[
     ("e36_paused_until_the_user_decides", decisions),
     ("e36_nobody_measures", unmeasured),
     ("e36_an_almost_full_disk", almost_full),
+    ("e59_space_without_writing", without_writing),
+    ("e59_as_fast_as_it_can_ext4", || fast("ext4", false)),
+    ("e59_as_fast_as_it_can_ext4_luks", || fast("ext4", true)),
+    ("e59_as_fast_as_it_can_btrfs", || fast("btrfs", false)),
+    ("e59_as_fast_as_it_can_btrfs_luks", || fast("btrfs", true)),
+    ("e59_as_fast_as_it_can_xfs", || fast("xfs", false)),
+    ("e59_as_fast_as_it_can_xfs_luks", || fast("xfs", true)),
 ];
+
+/// Not slowed down by itself.
+const FAST: &str = r#"
+import mmap, os, sys, threading
+how, MB = sys.argv[1], 1 << 20
+def buffered(n):
+    with open(f"f{n}", "wb", buffering=0) as f:
+        while True: f.write(bytes(4 * MB))
+def direct(n):
+    block = mmap.mmap(-1, 4 * MB)
+    fd = os.open(f"f{n}", os.O_CREAT | os.O_WRONLY | os.O_DIRECT)
+    while True: os.write(fd, block)
+def mapped(n):
+    with open(f"f{n}", "w+b") as f:
+        for at in range(1 << 20):
+            f.truncate((at + 1) * 4 * MB)
+            mmap.mmap(f.fileno(), 4 * MB, offset=at * 4 * MB)[:] = b"x" * (4 * MB)
+def small(n):
+    os.mkdir(str(n))
+    for i in range(1 << 30):
+        with open(f"{n}/{i}", "wb") as f: f.write(b"x" * 4096)
+print("ready", flush=True); sys.stdin.readline()
+for n in range(2): threading.Thread(target=globals()[how], args=[n]).start()
+"#;
+/// All in MB. The speed is that of a slow disk, per second.
+const SPEED: u64 = 20;
+const MEMORY: u64 = 300;
+const ROOM: u64 = 60;
 
 const LIMIT: u32 = 20;
 
@@ -210,6 +246,156 @@ fn ways() {
     finish(d);
 }
 
+/// LCH-18: by how much an agent that writes as fast as it can passes the limit until it is
+/// paused. On a slow disk that it keeps busy, those who measure have to wait for it, too.
+fn fast(kind: &str, encrypted: bool) {
+    if kind == "btrfs" && !has_btrfs() {
+        return;
+    }
+    let d = Daemon::start();
+    plant();
+    let mut result = Vec::new();
+    with_disk(kind, encrypted, |home| {
+        let at = |args: &[&str]| {
+            let mut c = command(args);
+            c.env("HOME", home).current_dir(format!("{home}/work"));
+            c
+        };
+        fs::create_dir(format!("{home}/work")).unwrap();
+        run("chown", &["1000:1000", &format!("{home}/work")]);
+        let grant = format!("{home}/fast.toml");
+        let limits = format!("[limits]\nupper_mb = {ROOM}\nmemory_mb = {MEMORY}\n");
+        fs::write(&grant, format!("{GRANT}{limits}")).unwrap();
+        let mut bad = Vec::new();
+        run("sync", &[]);
+        let empty = used(home);
+        for how in ["buffered", "direct", "mapped", "small"] {
+            // Some kernels take a while to give back what the last one had.
+            wait_for(|| {
+                run("sync", &[]);
+                used(home) <= empty + 4
+            });
+            let mut launcher = at(&["run", "--grant", &grant, "--", "python3", "-I", "-c", FAST])
+                .arg(how)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .unwrap();
+            let mut line = String::new();
+            BufReader::new(launcher.stdout.take().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            assert_eq!(line, "ready\n", "{how}");
+            let id = sandboxes().remove(0);
+            slow_down(&id);
+            let mut keys = launcher.stdin.take().unwrap();
+            keys.write_all(b"\n").unwrap();
+            let begun = Instant::now();
+            // Or because the disk is almost full, if that comes first.
+            wait_for(|| paused().is_some());
+            let paused = begun.elapsed().as_secs_f64();
+            let why = records(EventClass::SandboxFrozen).pop().unwrap();
+            let of = |file: &str| {
+                fs::read_to_string(format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}/{file}"))
+                    .unwrap()
+            };
+            wait_for(|| of("cgroup.events").contains("frozen 1"));
+            let took = begun.elapsed().as_secs_f64();
+            let written = of("io.stat")
+                .split_whitespace()
+                .filter_map(|w| w.strip_prefix("wbytes=")?.parse::<u64>().ok())
+                .max()
+                .unwrap_or(0)
+                >> 20;
+            let memory = of("memory.stat");
+            let waiting = |name: &str| {
+                let line = memory.lines().find_map(|l| l.strip_prefix(name));
+                line.map_or(0, |n| n.trim().parse::<u64>().unwrap() >> 20)
+            };
+            let waiting = waiting("file_dirty ") + waiting("file_writeback ");
+            run("sync", &[]);
+            let over = used(home).saturating_sub(empty + ROOM);
+            let line = format!(
+                "MEASURED LCH-18 {kind}{}, {how}: paused after {paused:.1} s ({why}), {written} MB written in {took:.1} s, {waiting} MB in memory, {over} MB over the limit",
+                if encrypted { " on LUKS" } else { "" }
+            );
+            println!("{line}");
+            // What waits in memory is written after the pause, and that can be all of it.
+            if over > MEMORY {
+                bad.push(line);
+            }
+            let o = at(&["kill", &id]).output().unwrap();
+            // It may have ended: what waits in memory counts for `memory_mb`.
+            let ended = text(&o).contains("not found");
+            assert!(o.status.success() || ended, "{}", text(&o));
+            launcher.wait().unwrap();
+            wait_for(|| sandboxes().is_empty());
+            let o = at(&["discard", &id]).output().unwrap();
+            assert!(o.status.success(), "{}", text(&o));
+        }
+        result = bad;
+    });
+    finish(d);
+    assert!(result.is_empty(), "{result:#?}");
+}
+
+/// Holds back what this sandbox writes, as a slow disk would.
+fn slow_down(id: &str) {
+    let file = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}/io.max");
+    let mut some = false;
+    for disk in fs::read_dir("/sys/block").unwrap() {
+        let disk = disk.unwrap().path();
+        let read = |what: &str| fs::read_to_string(disk.join(what)).unwrap();
+        if read("size").trim() != "0" {
+            let line = format!("{} wbps={}", read("dev").trim(), SPEED << 20);
+            fs::write(&file, line).unwrap();
+            some = true;
+        }
+    }
+    assert!(some);
+}
+
+/// What the file system with this home has in use, in MB.
+fn used(home: &str) -> u64 {
+    let s = rustix::fs::statvfs(home).unwrap();
+    ((s.f_blocks - s.f_bfree) * s.f_frsize) >> 20
+}
+
+/// The kernel gives a file its space without writing it. It could fill the disk before anybody
+/// has measured.
+fn without_writing() {
+    let d = Daemon::start();
+    plant();
+    let script = r#"
+import ctypes, errno, os, struct
+libc = ctypes.CDLL(None, use_errno=True)
+fd = os.open("big", os.O_CREAT | os.O_RDWR)
+os.write(fd, bytes(1 << 20))
+def said(n): return "ok" if n == 0 else errno.errorcode[ctypes.get_errno()]
+def fallocate(mode, size): return said(libc.fallocate(fd, mode, ctypes.c_long(0), ctypes.c_long(size)))
+print("allocate", *[fallocate(mode, 100 << 20) for mode in (0, 1, 0x10, 0x11, 0x20, 0x40)])
+space = struct.pack("hhqqii4i", 0, 0, 0, 100 << 20, 0, 0, 0, 0, 0, 0)
+print("ioctl", *[said(libc.ioctl(fd, ctypes.c_ulong(n), space)) for n in (0x40305828, 0x4030582a, 0x40305839)])
+print("give back", fallocate(3, 4096))
+os.posix_fallocate(fd, 0, 2 << 20)
+print("by the C library", os.fstat(fd).st_size >> 20, os.fstat(fd).st_blocks >> 11)
+"#;
+    let o = agent(&["python3", "-I", "-c", script]).output().unwrap();
+    let no = "ENOTSUP"; // Python's name for EOPNOTSUPP, which is the same number
+    assert_eq!(
+        stdout(&o),
+        format!(
+            "allocate {no} {no} {no} {no} {no} {no}\nioctl EPERM EPERM EPERM\ngive back ok\n\
+             by the C library 2 2\n"
+        ),
+        "{}",
+        text(&o)
+    );
+    forget_states();
+    finish(d);
+}
+
 fn decisions() {
     let d = Daemon::start();
     plant();
@@ -219,8 +405,8 @@ fn decisions() {
     // Still too much, not theirs, not a number.
     let (code, said) = resume(&id, &[]);
     assert!(code == Some(1) && said.contains("stays paused"), "{said}");
-    let (code, said) = resume(&id, &["--upper-mb", "21"]);
-    assert!(code == Some(1) && said.contains("limit is 21 MB"), "{said}");
+    let (code, said) = resume(&id, &["--upper-mb", "19"]);
+    assert!(code == Some(1) && said.contains("limit is 19 MB"), "{said}");
     for bad in ["0", "-1", "x", "16777217", "99999999999"] {
         assert_eq!(resume(&id, &["--upper-mb", bad]).0, Some(1), "{bad}");
     }
@@ -234,7 +420,7 @@ fn decisions() {
     let d = Daemon::start();
     sleep(Duration::from_secs(2));
     let (_, said) = resume(&id, &[]);
-    assert!(said.contains("limit is 21 MB"), "{said}");
+    assert!(said.contains("limit is 19 MB"), "{said}");
     assert!(a.cgroup("cgroup.events").contains("frozen 1"));
 
     let (code, said) = resume(&id, &["--upper-mb", "100"]);
@@ -277,7 +463,6 @@ fn unmeasured() {
     assert!(code == Some(1) && said.contains("nobody"), "{said}");
     run("kill", &["-CONT", &gauge]);
     wait_for(|| paused().is_none());
-    use std::io::Write as _;
     let mut keys = a.launcher.stdin.take().unwrap();
     keys.write_all(b"you\n").unwrap();
     assert_eq!(a.line(), "heard you");
@@ -333,7 +518,6 @@ fn almost_full() {
     sleep(Duration::from_secs(2));
     assert!(paused().is_some());
     assert_eq!(resume(&a.id, &[]).0, Some(0));
-    use std::io::Write as _;
     let mut keys = a.launcher.stdin.take().unwrap();
     keys.write_all(b"room\n").unwrap();
     assert_eq!(a.line(), "heard room");

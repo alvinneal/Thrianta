@@ -14,6 +14,8 @@ RUN dnf -y --setopt=install_weak_deps=False install file util-linux-script gcc-c
 RUN CARGO_BUILD_JOBS=8 CARGO_HOME=/tmp/c cargo install --locked --root /usr/local \
       cargo-audit@0.23.0 cargo-fuzz@0.13.2 && rm -rf /tmp/c
 # Programs that compile code while they run, or are said to (E49).
-RUN dnf -y --setopt=install_weak_deps=False install java-latest-openjdk-headless nodejs ripgrep python3-cffi && dnf clean all
+RUN dnf -y --setopt=install_weak_deps=False install java-latest-openjdk-headless nodejs nodejs-npm ripgrep python3-cffi && dnf clean all
+# Encrypted disks (DST-04).
+RUN dnf -y --setopt=install_weak_deps=False install cryptsetup && dnf clean all
 ENV CARGO_HOME=/cargo CARGO_TARGET_DIR=/target
 WORKDIR /src

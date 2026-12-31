@@ -27,7 +27,8 @@ Needs the daemon (`thrianta-sandbox daemon`), running as root, and membership
 of the group `thrianta`.
 
     cd ~/my-project
-    thrianta-sandbox run -- COMMAND [ARG...]
+    thrianta-sandbox run -- claude       # with the rules for Claude Code
+    thrianta-sandbox run -- COMMAND [ARG...]                 # any other: can only read
     thrianta-sandbox run --grant ~/.config/thrianta/web.toml -- COMMAND
     thrianta-sandbox ls
     thrianta-sandbox events ID           # JSON lines, live
@@ -86,7 +87,8 @@ What the agent may do with the files of the project (paths as in the sandbox):
     deny = ["/workspace/.env"]                  # not even reading
 
 A slash at the end means everything in that directory. The strictest rule that
-matches wins. **Without a grant, or without `write` in it, the agent can only read.**
+matches wins. **Without a grant, or without `write` in it, the agent can only read.** The one exception is
+`run -- claude`, which gets the rules that `thrianta-sandbox grant` prints.
 What was refused is in the log, with the rule. A directory with a protected file in it cannot be renamed, or
 the file would lose its protection. Nothing can be made setuid.
 
@@ -180,10 +182,23 @@ there for now, as they write to these. Both agents try to reach more hosts, whic
 stays blocked. Tell them to skip their own permission questions and sandbox, which
 cannot start in this one. Do that only in here.
 
-    thrianta-sandbox run --grant ~/.config/thrianta/claude-code.toml -- claude --dangerously-skip-permissions
+    thrianta-sandbox run -- claude --dangerously-skip-permissions
+
+At the start it asks once whether the agent only reads (`review`) or changes files (`change`).
+`--kind review` or `--kind change` answers it beforehand. A script has to do that, or nothing
+starts. In a review the project cannot be changed, whatever the grant says. Tests still run:
+what `cargo`, `npm`, `go`, `pytest` and others build or cache goes to `/tmp` in the sandbox. A tool
+that insists on writing into the project needs an option, as with `jest --coverageDirectory`.
+
     thrianta-sandbox run --grant ~/.config/thrianta/codex.toml -- codex --dangerously-bypass-approvals-and-sandbox \
       -c 'model_provider="openai-key"' \
       -c 'model_providers.openai-key={name="openai-key",base_url="https://api.openai.com/v1",env_key="OPENAI_API_KEY",wire_api="responses"}'
+
+For Claude Code, that needs no grant if it is in `/usr` or where its own installer puts it. The
+sandbox then sees that one version, and nothing else of your home. To change its rules:
+
+    mkdir -p ~/.config/thrianta
+    thrianta-sandbox grant > ~/.config/thrianta/claude-code.toml
 
 The last two lines let Codex take its key from the variable. Without them it wants
 a login, which is gone at the end.
@@ -242,8 +257,10 @@ The first three will always be true. Later phases improve the others.
   provider's API.
 - **Protocols other than HTTP and TLS through a proxy.** Tools that ignore the
   proxy settings, such as `git` over ssh, have no network.
-- **Filling your disk quickly.** The limit is checked about twice a second, and a
-  fast disk takes a few GB in that time. An agent that tries hard can also hide
+- **Passing the disk limit for a moment.** What the agent has written but is still
+  in memory is written after the pause: up to `memory_mb`, which is 4 GB if the
+  grant says nothing. On a fast disk, what it writes in the few tenths of a second
+  until the pause comes on top. An agent that tries hard can also hide
   some of what it uses from the count, but not from the check that 5 % of the
   disk stay free.
 - **Reading its own API key**, if you pass one in with `env.pass`.

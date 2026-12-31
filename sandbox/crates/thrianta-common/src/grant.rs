@@ -85,6 +85,35 @@ pub struct Task {
     /// Free text for people and the correlator. Never read as policy.
     pub description: String,
     pub agent: String,
+    /// LCH-19. `None`: nobody has said.
+    pub kind: Option<TaskKind>,
+}
+
+/// Whether the agent is to change anything at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskKind {
+    Review,
+    Change,
+}
+
+impl TaskKind {
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "review" => Some(Self::Review),
+            "change" => Some(Self::Change),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Review => "review",
+            Self::Change => "change",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -556,7 +585,20 @@ impl TaskGrant {
             toml::from_str(text).map_err(|e| GrantError::Syntax(e.message().to_owned()))?;
         grant.added = added;
         grant.validate()?;
+        if let Some(kind) = grant.task.kind {
+            grant.declare(kind);
+        }
         Ok(grant)
+    }
+
+    /// LCH-19: in a review, the project cannot be changed, and nothing asks for it. Everybody
+    /// who reads a grant gets it like this: the launcher, the daemon and the policy.
+    pub fn declare(&mut self, kind: TaskKind) {
+        self.task.kind = Some(kind);
+        if kind == TaskKind::Review {
+            self.fs.write.clear();
+            self.fs.ask.clear();
+        }
     }
 
     /// POL-08. `None` if this is refused already.
