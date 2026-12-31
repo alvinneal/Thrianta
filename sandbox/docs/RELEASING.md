@@ -12,8 +12,16 @@ The first command asks for a password; `sign-release` refuses a key without one.
 `minisign.pub.minisig`, with which CI proves that the minisign of each Tier 1 system can check this key.
 
 With minisign older than 2.0, leave `-E` out. The key has to be an Ed25519 one: Debian, Ubuntu and
-openSUSE have minisign 0.11 and 0.12, which cannot check the new kind. Keep a copy of
-`~/.minisign/minisign.key` offline, and commit only `minisign.pub` and `minisign.pub.minisig`. There is no
+openSUSE have minisign 0.11 and 0.12, which cannot check the new kind. The secret key is in
+`~/.minisign`, outside of the repository. Commit only `minisign.pub` and `minisign.pub.minisig`.
+
+A copy on a drive that is not always connected, and the proof that it and the password work:
+
+    cp ~/.minisign/minisign.key /run/media/$USER/DRIVE/thrianta-minisign.key
+    minisign -R -s /run/media/$USER/DRIVE/thrianta-minisign.key -p /tmp/check.pub
+    diff <(sed -n 2p /tmp/check.pub) <(sed -n 2p sandbox/packaging/minisign.pub) && echo "backup is good"
+
+Keep the password somewhere else than the drive. There is no
 way to replace a lost key for those who have an old `install.sh`; they need the new one.
 
 Best also protect the tags `sandbox-v*` in the settings of the repository, so only you can make them.
