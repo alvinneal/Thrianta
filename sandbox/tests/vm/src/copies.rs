@@ -36,8 +36,11 @@ pub const TESTS: &[(&str, fn())] = &[
     ("e05_e07_e25_commits_to_a_live_project", || {
         commits("/run/t/ext4/home");
     }),
-    ("e05_e07_e25_commits_after_a_copy", || {
+    ("e05_e07_e25_commits_after_a_copy_on_btrfs", || {
         commits("/run/t/btrfs/home");
+    }),
+    ("e05_e07_e25_commits_after_a_copy_on_xfs", || {
+        with_xfs(|| commits("/run/t/xfs/home"));
     }),
 ];
 
