@@ -730,3 +730,9 @@ Decided by Neal: p99 below 2 ms on CI runners; the 1 ms of the specification sta
 - The job `speed` in the workflow `sandbox` runs `make speed P99_MS=2`. Without `P99_MS` the limit is 1 ms, for the laptop: measured p99 72 µs.
 - It is the p99 of the best of ten rounds, as before, so that a busy machine does not count as a slow engine. With a limit of 0 ms it fails, so it does look.
 - This closes "Not covered" of the entry before.
+
+## 2026-12-31 The installer and the scopes (Q10, PKG-01)
+Neal decided on one transient scope for each sandbox; the sandbox session built it (821f7ec).
+- **A sandbox runs if something is in `run` of its scope.** The scope itself also has a process of ours, which stays after the agent if the daemon is down, and that is no reason to refuse the removal.
+- **`install.sh` removes no cgroups any more.** `systemctl stop thrianta.slice` in `packaging/install.sh` does it. The test in the VMs looks that nothing is left.
+- The installer does not know the layout from before: no version with it was released.

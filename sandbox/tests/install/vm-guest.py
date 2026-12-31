@@ -195,7 +195,7 @@ def update():
 
 
 def left():
-    # The kernel's cgroups for units of systemd go when it cleans up, so only ours counts there.
+    # The cgroup of a service can go a little later. The slice is gone when "systemctl stop" is done.
     out = sh("sudo", "find", "/usr", "/etc", "/var/lib", "/run", "/sys/fs/bpf", "-name", "*thrianta*", "-not", "-path", "/run/systemd/*")[1].split("\n")
     return [l for l in out if l] + glob.glob("/sys/fs/cgroup/thrianta.slice")
 
