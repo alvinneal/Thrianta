@@ -127,8 +127,8 @@ pub fn mount_fs(kind: &CStr, target: &Path, options: &CStr) -> io::Result<()> {
 }
 
 /// Sets the process umask. Call before starting threads.
-pub fn umask(mask: u32) {
-    rustix::process::umask(Mode::from_bits_truncate(mask));
+pub fn umask(mask: u32) -> u32 {
+    rustix::process::umask(Mode::from_bits_truncate(mask)).bits()
 }
 
 /// Takes an exclusive lock that lasts as long as the file stays open. `false`

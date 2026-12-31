@@ -31,6 +31,15 @@ pub enum ChangeKind {
     Deleted,
 }
 
+/// The strictest rule that matches decides (§7.2), so the order matters here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Allow,
+    Ask,
+    Deny,
+}
+
 /// Where the address of a host is. Its name is not looked up before somebody has said yes
 /// to it: a name can carry data to whoever answers for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -63,7 +72,7 @@ pub enum SlowPathRequest {
         target: HostRule,
         address: Address,
     },
-    /// Phase 5: one change that is to be applied to the project.
+    /// CMT-07: one change that is to be applied to the project.
     Commit {
         path: RawBytes,
         kind: ChangeKind,
@@ -71,14 +80,29 @@ pub enum SlowPathRequest {
         mode: u32,
         /// The mode that the file has in the project. `None`: there is none.
         before: Option<u32>,
+        runs: Runs,
     },
-    /// Phase 5: all changes of a commit together, once, besides the question about each.
+    /// CMT-07: all changes of a commit together, once, besides the question about each.
     /// The grant is about each of them, so it says nothing about this.
     Whole {
         changed: u32,
         /// Files. Those of a deleted directory count one by one.
         deleted: u32,
     },
+}
+
+/// CMT-06: whether a changed file makes a machine run something. Most files say so by their
+/// names. This is what only the project or the content tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Runs {
+    #[default]
+    ByPath,
+    /// It is where the project's git looks for hooks.
+    Hooks,
+    /// The parts of this file that name commands are what they were. Only counts for files
+    /// that are sensitive because of such parts.
+    SameParts,
 }
 
 impl SlowPathRequest {

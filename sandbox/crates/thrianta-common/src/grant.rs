@@ -243,6 +243,9 @@ pub struct Commit {
     /// Added to the built-in list of sensitive paths; nothing can be removed
     /// from that list (CMT-06).
     pub extra_sensitive: Vec<String>,
+    /// Names of directories, wherever they are, that no commit takes over. Besides those
+    /// that tools make again, such as `node_modules`.
+    pub skip: Vec<String>,
 }
 
 impl Default for Commit {
@@ -251,6 +254,7 @@ impl Default for Commit {
             max_files: 500,
             max_bytes: 52_428_800,
             extra_sensitive: vec![],
+            skip: vec![],
         }
     }
 }
@@ -710,6 +714,7 @@ impl TaskGrant {
             ("net.allow_private", self.net.allow_private.len()),
             ("env.pass", self.env.pass.len()),
             ("commit.extra_sensitive", self.commit.extra_sensitive.len()),
+            ("commit.skip", self.commit.skip.len()),
         ] {
             if len > MAX_LIST {
                 return bad(field, "more than 256 entries");
@@ -740,6 +745,10 @@ impl TaskGrant {
                 "commit.extra_sensitive",
                 "entries are normalized paths relative to the project",
             );
+        }
+        let name_ok = |n: &String| sensitive_ok(n) && !n.contains('/');
+        if !self.commit.skip.iter().all(name_ok) {
+            return bad("commit.skip", "entries are names of directories, not paths");
         }
         let l = &self.limits;
         for (field, value, min, max) in [
@@ -940,6 +949,17 @@ mod tests {
             Err(GrantError::TooLarge)
         );
         assert_eq!(TaskGrant::parse(b"\xff"), Err(GrantError::NotUtf8));
+    }
+
+    #[test]
+    fn cmt02_names_of_directories_that_stay_behind() {
+        let skip = |n: &str| parse(&format!("[commit]\nskip = [\"{n}\"]"));
+        for good in ["target", "dist", ".next", "a b"] {
+            assert_eq!(skip(good).unwrap().commit.skip, [good]);
+        }
+        for bad in ["", ".", "..", "a/b", "/a", "a/", "a\\u0007"] {
+            assert!(skip(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

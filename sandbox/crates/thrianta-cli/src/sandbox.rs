@@ -1,10 +1,15 @@
-//! `run`, `ls`, `events`, `kill`, `tighten`, `resume`, `diff` and `discard`.
+//! `run`, `ls`, `events`, `kill`, `tighten`, `resume` and `diff`.
 
-use crate::{kind, preset, print};
+use crate::{
+    commit::{below, lines},
+    kind, preset, print,
+};
+use rustix::fs::FileType;
 use std::{
     collections::BTreeMap,
-    ffi::OsString,
-    path::PathBuf,
+    ffi::{OsStr, OsString},
+    os::unix::ffi::OsStrExt as _,
+    path::{Path, PathBuf},
     process::ExitCode,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -226,8 +231,9 @@ pub fn resume(id: &str, upper_mb: Option<&str>) -> Result<ExitCode, String> {
 /// Longest path that is printed. The kernel's limit, with room for escapes.
 const MAX_PATH: usize = 16 * 1024;
 
-/// LCH-12. Without an id: which sandboxes left changes.
-pub fn diff(id: Option<&str>) -> Result<ExitCode, String> {
+/// LCH-12. Without an id: which sandboxes left changes. With a path: also what changed in
+/// the files there.
+pub fn diff(id: Option<&str>, path: Option<&Path>) -> Result<ExitCode, String> {
     let Some(id) = id else {
         for m in thrianta_run::kept().map_err(|e| e.to_string())? {
             let project = escape(&m.project.0, MAX_PATH);
@@ -236,9 +242,15 @@ pub fn diff(id: Option<&str>) -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     };
     let id = id.parse().map_err(|_| "that is not a sandbox id")?;
+    let only = path.map(below).transpose()?;
     let mut any = false;
+    let mut failed = None;
     let mut sensitive: BTreeMap<String, usize> = BTreeMap::new();
     let meta = thrianta_run::changes(id, |c, why| {
+        let changed = Path::new(OsStr::from_bytes(&c.path));
+        if only.as_ref().is_some_and(|p| !changed.starts_with(p)) {
+            return;
+        }
         any = true;
         let what = match c.what {
             What::Added => "added",
@@ -255,12 +267,22 @@ pub fn diff(id: Option<&str>) -> Result<ExitCode, String> {
             "{:8} {path}{gap}{note}\n",
             format!("{what}{mark}")
         ));
+        let is_file = c.now.is_some_and(|n| n.kind == FileType::RegularFile);
+        if only.is_some() && is_file && c.what != What::Mode {
+            match lines(id, changed) {
+                Ok(text) => print(&text),
+                Err(e) => failed = Some(e),
+            }
+        }
         if let Some(why) = why {
             let n = sensitive.entry(escape_str(why)).or_default();
             *n = n.saturating_add(1);
         }
     })
     .map_err(|e| e.to_string())?;
+    if let Some(e) = failed {
+        return Err(e);
+    }
     if !any {
         eprintln!("thrianta-sandbox: no changes");
     }
@@ -269,7 +291,7 @@ pub fn diff(id: Option<&str>) -> Result<ExitCode, String> {
         let all: Vec<_> = sensitive.iter().map(|(k, n)| format!("{k} {n}")).collect();
         eprintln!(
             "thrianta-sandbox: with a !: files that can make your machine run something, such as git\n\
-             hooks and build files. Read them before you copy them. {}",
+             hooks and build files. `commit` asks you about each. {}",
             all.join(", ")
         );
     }
@@ -281,16 +303,9 @@ pub fn diff(id: Option<&str>) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-pub fn discard(id: &str) -> Result<ExitCode, String> {
-    let id = id.parse().map_err(|_| "that is not a sandbox id")?;
-    thrianta_run::discard(id).map_err(|e| e.to_string())?;
-    Ok(ExitCode::SUCCESS)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn run_isolates_unless_told_otherwise() {

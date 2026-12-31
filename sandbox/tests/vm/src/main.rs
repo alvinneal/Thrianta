@@ -3,6 +3,7 @@
 
 mod asks;
 mod code;
+mod commits;
 mod copies;
 mod daemon;
 mod disk;
@@ -76,6 +77,7 @@ fn main() -> ExitCode {
             .chain(lockdown::TESTS)
             .chain(isolate::TESTS)
             .chain(copies::TESTS)
+            .chain(commits::TESTS)
             .chain(files::TESTS)
             .chain(programs::TESTS)
             .chain(code::TESTS)

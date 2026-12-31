@@ -12,8 +12,13 @@ write = ["/workspace/"]
 # Git runs commands that are named in this file, so you are asked about each change of
 # it. The agent is paused until then: thrianta-sandbox approve
 ask = ["/workspace/.git/config"]
-# Your hooks run when the agent commits. It cannot change them, or add one.
-read_only = ["/workspace/.git/hooks/"]
+# Your hooks run when the agent commits. It cannot change them, or add one. The rest are
+# settings from which an agent on your machine would run commands.
+read_only = [
+  "/workspace/.git/hooks/",
+  "/workspace/.claude/settings.json", "/workspace/.claude/hooks/", "/workspace/.mcp.json",
+  "/workspace/.cursor/mcp.json", "/workspace/.vscode/mcp.json", "/workspace/.codex/",
+]
 
 [exec]
 # Any program may run, also what the agent builds or downloads, and all are recorded.

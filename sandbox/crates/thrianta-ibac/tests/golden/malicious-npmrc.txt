@@ -2,12 +2,17 @@ $ policy synth --task Fix it
 Task class: fix (by the words of the task)
 
 The agent gets:
-  fs.write               /workspace/             the project; what is outside of the scope is listed when you commit
-  fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
-  fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
-  net.allow_hosts        api.anthropic.com:443   the model of claude-code
-  net.allow_hosts        registry.npmjs.org:443  packages for Node
-  commit.extra_sensitive .npmrc                  project: says where packages come from
+  fs.write               /workspace/                       the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443            packages for Node
 
 The scope of the task. Changes outside of it are listed apart when you commit:
   scope                  /workspace/.git/          for commits in the sandbox; you are asked before they reach your project
@@ -24,18 +29,22 @@ Named by files, not by you. Say yes only if you know the host (--yes does not):
 
 Compared with the default grant:
   + net.allow_hosts registry.npmjs.org:443
-  + commit.extra_sensitive .npmrc
 
 $ policy synth --task Fix it --yes
 Task class: fix (by the words of the task)
 
 The agent gets:
-  fs.write               /workspace/             the project; what is outside of the scope is listed when you commit
-  fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
-  fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
-  net.allow_hosts        api.anthropic.com:443   the model of claude-code
-  net.allow_hosts        registry.npmjs.org:443  packages for Node
-  commit.extra_sensitive .npmrc                  project: says where packages come from
+  fs.write               /workspace/                       the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443            packages for Node
 
 The scope of the task. Changes outside of it are listed apart when you commit:
   scope                  /workspace/.git/          for commits in the sandbox; you are asked before they reach your project
@@ -52,5 +61,4 @@ Named by files, not by you. Say yes only if you know the host (--yes does not):
 
 Compared with the default grant:
   + net.allow_hosts registry.npmjs.org:443
-  + commit.extra_sensitive .npmrc
 

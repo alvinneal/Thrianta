@@ -44,6 +44,29 @@ impl Entry<'_> {
     }
 }
 
+/// The names of the extended attributes of a file or directory, not those of what a link
+/// leads to.
+pub fn attributes(e: &Entry<'_>) -> io::Result<Vec<Vec<u8>>> {
+    let mut path = format!("/proc/self/fd/{}/", e.dir.as_raw_fd()).into_bytes();
+    path.extend_from_slice(e.name.as_bytes());
+    let mut all = Vec::new();
+    // The kernel's own limit is the second one.
+    for size in [1024, 64 * 1024] {
+        all.resize(size, 0u8);
+        match fs::llistxattr(path.as_slice(), &mut all[..]) {
+            Ok(n) => {
+                all.truncate(n);
+                let names = all.split(|b| *b == 0).filter(|n| !n.is_empty());
+                return Ok(names.map(<[u8]>::to_vec).collect());
+            }
+            Err(Errno::RANGE) => {}
+            Err(Errno::NOTSUP) => return Ok(Vec::new()),
+            Err(why) => return Err(why.into()),
+        }
+    }
+    Err(Errno::RANGE.into())
+}
+
 /// Opens `name` in `dir` for reading if it is a regular file. A pipe put in
 /// its place must not block.
 pub fn open_file(dir: impl AsFd, name: impl AsRef<Path>) -> io::Result<File> {

@@ -173,7 +173,7 @@ fn every_change(home: &str, kind: &str, subvolume: bool) {
     assert_eq!(tree(&project), before, "the project is as it was");
 
     let id = sandboxes()[0].clone();
-    let refused = at(home, &["discard", &id]).output().unwrap();
+    let refused = at(home, &["discard", &id, "--yes"]).output().unwrap();
     assert!(!refused.status.success() && text(&refused).contains("still running"));
     // The user goes on working. The agent has its copy, if there is one.
     fs::write(format!("{project}/shared"), "changed by the user").unwrap();
@@ -212,7 +212,7 @@ fn every_change(home: &str, kind: &str, subvolume: bool) {
         ".git 1, .git/config 1, .git/hooks 2, .vscode/tasks.json 1, Makefile 1, own-list 1";
     assert!(text(&o).contains(by_name), "{}", text(&o));
     assert_eq!(tree(&format!("{state}/upper")), upper, "diff only reads");
-    let o = at(home, &["discard", &id]).output().unwrap();
+    let o = at(home, &["discard", &id, "--yes"]).output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
     assert!(!Path::new(&state).exists());
     assert!(!at(home, &["diff", &id]).output().unwrap().status.success());
@@ -336,7 +336,7 @@ fn hostile_trees() {
     assert!(out.contains("added    sparse\n"));
     let too_deep = |l: &str| l.starts_with("special  deep/deep/") && l.len() > 4000;
     assert!(out.lines().any(too_deep), "the end of `deep` is mentioned");
-    let o = limited(&["discard", id]);
+    let o = limited(&["discard", id, "--yes"]);
     assert!(o.status.success(), "{}", text(&o));
     assert!(!Path::new(&state).exists());
     println!("{:?} for both", begun.elapsed());

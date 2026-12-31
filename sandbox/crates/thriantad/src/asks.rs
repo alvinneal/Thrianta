@@ -21,14 +21,14 @@ use thrianta_common::{
     bytes::RawBytes,
     event::{self, EventClass, Flags, Severity, Target},
     grant::{HostPattern, HostRule},
-    id::AskId,
+    id::{AskId, SandboxId, TaskId},
     ipc::{Ask, MAX_BODY, Paused, PeerError, Response, Scope},
     kernel::KernelEvent,
     request::{Address, FileAction, SlowPathRequest, describe},
 };
 use thrianta_engine::{Answer, Resolution};
 use thrianta_policy::{
-    Verdict,
+    Policy, Verdict,
     slow::{self, Decision, DecisionContext},
 };
 
@@ -347,20 +347,20 @@ fn think(shared: &Shared, s: &Sandbox, host: HostRule) {
         }
     };
     if let Some(said) = said {
-        tell(shared, s, &numbers, said);
+        tell(shared, s.meta.sandbox_id, &numbers, said);
     }
     answer(s, &held, yes);
 }
 
 /// Nobody has answered, and that is a no.
-const NOBODY: Answer = Answer::TimedOut;
+pub const NOBODY: Answer = Answer::TimedOut;
 
 /// IR-11: the engine and the log learn what became of these decisions.
-fn tell(shared: &Shared, s: &Sandbox, numbers: &[u64], answer: Answer) {
+pub fn tell(shared: &Shared, sandbox_id: SandboxId, numbers: &[u64], answer: Answer) {
     for number in numbers {
         let resolution = Resolution {
             at_ns: now_ns(),
-            sandbox_id: s.meta.sandbox_id,
+            sandbox_id,
             number: *number,
             answer,
         };
@@ -416,6 +416,29 @@ fn raise(shared: &Shared, s: &Sandbox, asks: &mut Asks, mut new: Open) -> Option
     Some(id)
 }
 
+/// What the grant says about one request, and whoever else decides (POL-06). What
+/// they have to say is in the log then.
+pub fn judge(
+    shared: &Shared,
+    ids: (SandboxId, TaskId),
+    policy: &Policy,
+    generation: u32,
+    request: SlowPathRequest,
+) -> Decision {
+    let context = DecisionContext {
+        sandbox_id: ids.0,
+        engine: &shared.policy,
+        policy,
+        generation,
+        now_ns: now_ns(),
+        through_seq: shared.log.last(),
+    };
+    let decision = slow::decide(shared.engine.as_ref(), request, &context);
+    // IBAC-80: before anything comes of it.
+    shared.log.engine();
+    decision
+}
+
 /// What the grant says, and whoever else decides (POL-06): the strictest answer about any
 /// of the requests, with all of its reasons. No lock is held meanwhile.
 fn decide(shared: &Shared, s: &Sandbox, requests: &[SlowPathRequest]) -> Decision {
@@ -430,18 +453,8 @@ fn decide(shared: &Shared, s: &Sandbox, requests: &[SlowPathRequest]) -> Decisio
         return all;
     };
     for (n, request) in requests.iter().enumerate() {
-        let context = DecisionContext {
-            sandbox_id: s.meta.sandbox_id,
-            engine: &shared.policy,
-            policy: &policy,
-            generation,
-            now_ns: now_ns(),
-            through_seq: shared.log.last(),
-        };
-        let one = slow::decide(shared.engine.as_ref(), request.clone(), &context);
+        let one = judge(shared, s.ids(), &policy, generation, request.clone());
         all.numbers.extend(&one.numbers);
-        // IBAC-80: before anything comes of it.
-        shared.log.engine();
         if n == 0 || one.verdict > all.verdict {
             all.verdict = one.verdict;
             all.rules.clear();
@@ -469,7 +482,7 @@ fn decided(shared: &Shared, s: &Sandbox, id: AskId, decision: Decision) {
         match asks.open.iter_mut().find(|o| o.id == id) {
             Some(open) => open.decision = Some(decision),
             // It took too long, or the sandbox has ended.
-            None => tell(shared, s, &decision.numbers, NOBODY),
+            None => tell(shared, s.meta.sandbox_id, &decision.numbers, NOBODY),
         }
         return;
     }
@@ -483,7 +496,7 @@ fn close(shared: &Shared, s: &Sandbox, open: &Open, said: Answer, why: &str) {
     let yes = matches!(said, Answer::Approved { .. });
     if let Some(decision) = &open.decision {
         // First, so that the next request finds it.
-        tell(shared, s, &decision.numbers, said);
+        tell(shared, s.meta.sandbox_id, &decision.numbers, said);
     }
     let (decision, word) = if yes {
         (event::Decision::AskApproved, "yes")

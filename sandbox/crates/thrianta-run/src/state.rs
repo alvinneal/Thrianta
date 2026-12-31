@@ -1,27 +1,33 @@
 //! LCH-08, LCH-09: what is kept about a sandbox on the user's side, and the
 //! copy of the project that the agent works on.
 
-use crate::tree::{self, Skipped};
 use rustix::{
     fs::{FlockOperation, Mode, OFlags},
     io::Errno,
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs::{self, DirBuilder, File},
     io::{self, Read as _, Write as _},
     os::{
         fd::{AsFd as _, OwnedFd},
-        unix::fs::{
-            DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
+        unix::{
+            ffi::OsStringExt as _,
+            fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _},
         },
     },
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use thrianta_commit::{
+    diff::Trees,
+    project::Since,
+    tree::{self, Skipped},
+};
 use thrianta_common::{
     bytes::RawBytes,
-    grant::{MAX_GRANT_BYTES, TaskGrant},
+    grant::{Commit, MAX_GRANT_BYTES, TaskGrant},
     id::SandboxId,
 };
 use thrianta_sys::{self as sys, btrfs, fsmagic};
@@ -40,6 +46,16 @@ const META: &str = "meta.json";
 const MAX_META: u64 = 64 * 1024;
 /// The copy of the grant (POL-03).
 const GRANT: &str = "grant.toml";
+/// The clock of the file system can be this much behind. A change that is taken for a later
+/// one is only a conflict that is none.
+const TICK: Duration = Duration::from_millis(20);
+/// What [`Kept::moved`] gives.
+const MOVED: &str = "moved.json";
+const MAX_MOVED: u64 = 16 << 20;
+/// CMT-09: there from the user's yes until everything is in the project.
+const BEGUN: &str = "commit.json";
+/// Eight million changes.
+const MAX_BEGUN: u64 = 1 << 30;
 const MAX_GRANT: u64 = MAX_GRANT_BYTES as u64 + 1;
 
 /// How the project was preserved.
@@ -65,6 +81,26 @@ pub struct Meta {
     /// Seconds since 1970. For a live project, what changed later may be a
     /// conflict (CMT-08).
     pub started: u64,
+    /// Of that second.
+    #[serde(default)]
+    pub started_ns: u32,
+}
+
+/// `commit.json`: what the user said yes to, for the next command if this one is killed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Begun {
+    pub version: u32,
+    /// What was chosen, and what it was chosen with.
+    pub only: Vec<RawBytes>,
+    pub without_git: bool,
+    pub umask: u32,
+    /// For the record of the end.
+    pub hash: [u8; 32],
+    pub approved: u32,
+    pub all: bool,
+    /// Of each change. With a live project, those that are applied are none any more.
+    pub changes: Vec<[u8; 32]>,
 }
 
 /// The directory of all sandboxes of this user, created if it is missing.
@@ -164,12 +200,14 @@ impl State {
 
     /// Gives it its final name.
     pub fn name(&mut self, id: SandboxId) -> io::Result<()> {
+        let now = now();
         let meta = Meta {
             version: 1,
             sandbox_id: id,
             project: self.project.clone(),
             snapshot: self.snapshot,
-            started: now().as_secs(),
+            started: now.as_secs(),
+            started_ns: now.subsec_nanos(),
         };
         let mut file = File::create_new(self.dir.join(META))?;
         serde_json::to_writer(&mut file, &meta)?;
@@ -282,8 +320,9 @@ pub struct Kept {
     pub upper: OwnedFd,
     /// The project as it was, or for a live one as it is now.
     pub lower: OwnedFd,
-    /// `commit.extra_sensitive` of its grant.
-    pub extra_sensitive: Vec<String>,
+    /// Of its grant.
+    pub commit: Commit,
+    top: OwnedFd,
 }
 
 impl Kept {
@@ -317,8 +356,84 @@ impl Kept {
             meta,
             upper,
             lower,
-            extra_sensitive: grant.commit.extra_sensitive,
+            commit: grant.commit,
+            top,
         })
+    }
+
+    pub fn trees(&self) -> Trees<'_> {
+        Trees {
+            upper: &self.upper,
+            lower: &self.lower,
+        }
+    }
+
+    /// CMT-08: the files that the agent moved, as an earlier commit found. In doubt none.
+    pub fn moved(&self) -> BTreeSet<PathBuf> {
+        let mut text = Vec::new();
+        let read = tree::open_file(&self.top, MOVED)
+            .and_then(|f| f.take(MAX_MOVED).read_to_end(&mut text));
+        let all: Vec<RawBytes> = match read {
+            Ok(_) => serde_json::from_slice(&text).unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        let path = |p: RawBytes| PathBuf::from(std::ffi::OsString::from_vec(p.0));
+        all.into_iter().map(path).collect()
+    }
+
+    pub fn remember_moved(&self, all: &BTreeSet<PathBuf>) -> io::Result<()> {
+        let all: Vec<RawBytes> = all.iter().map(|p| tree::bytes(p).into()).collect();
+        self.put(MOVED, &serde_json::to_vec(&all)?)
+    }
+
+    /// Whole or not at all, and on the disk when this returns.
+    fn put(&self, name: &str, content: &[u8]) -> io::Result<()> {
+        let new = format!("{name}.new");
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let file = rustix::fs::openat(&self.top, &new, flags, Mode::RUSR | Mode::WUSR)?;
+        let mut file = File::from(file);
+        file.write_all(content)?;
+        file.sync_all()?;
+        rustix::fs::renameat(&self.top, &new, &self.top, name)?;
+        Ok(rustix::fs::fsync(&self.top)?)
+    }
+
+    pub fn begin(&self, begun: &Begun) -> io::Result<()> {
+        self.put(BEGUN, &serde_json::to_vec(begun)?)
+    }
+
+    /// The commit that was interrupted, if there is one.
+    pub fn begun(&self) -> io::Result<Option<Begun>> {
+        let mut text = Vec::new();
+        match tree::open_file(&self.top, BEGUN) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            file => file?.take(MAX_BEGUN).read_to_end(&mut text)?,
+        };
+        let begun: Begun = serde_json::from_slice(&text)?;
+        if begun.version == 1 {
+            Ok(Some(begun))
+        } else {
+            Err(io::Error::other("an unknown version of commit.json"))
+        }
+    }
+
+    pub fn over(&self) -> io::Result<()> {
+        match rustix::fs::unlinkat(&self.top, BEGUN, rustix::fs::AtFlags::empty()) {
+            Err(Errno::NOENT) | Ok(()) => Ok(rustix::fs::fsync(&self.top)?),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// CMT-08: how to tell whether the project was changed meanwhile.
+    pub fn since(&self) -> Since {
+        if self.meta.snapshot != Snapshot::Live {
+            return Since::Copy;
+        }
+        let started = Duration::new(self.meta.started, self.meta.started_ns);
+        let before = started.saturating_sub(TICK);
+        let seconds = i64::try_from(before.as_secs()).unwrap_or(i64::MAX);
+        Since::Start(seconds, before.subsec_nanos().into())
     }
 }
 
@@ -368,15 +483,51 @@ fn unused(dir: &Path) -> io::Result<Option<File>> {
     Ok(sys::try_lock(&lock)?.then_some(lock))
 }
 
-/// Removes a sandbox's directory, with everything the agent did.
-pub fn discard(base: &Path, id: SandboxId) -> io::Result<()> {
-    let dir = base.join(id.to_string());
-    match unused(&dir)? {
-        Some(_lock) => remove(&dir),
-        None => Err(io::Error::other(
-            "it is still running; end it with `kill` first",
-        )),
+/// The directory of a sandbox that has ended. While this exists, nobody else changes or
+/// removes it.
+#[derive(Debug)]
+pub struct Ended {
+    dir: PathBuf,
+    _lock: File,
+}
+
+impl Ended {
+    pub fn of(base: &Path, id: SandboxId) -> io::Result<Self> {
+        let dir = base.join(id.to_string());
+        let lock = unused(&dir).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => io::Error::other(
+                "there is no such sandbox, or it left no changes; `diff` lists those that did",
+            ),
+            _ => e,
+        })?;
+        match lock {
+            Some(lock) => Ok(Self { dir, _lock: lock }),
+            None => Err(io::Error::other(
+                "it is still running; end it with `kill` first",
+            )),
+        }
     }
+
+    /// With everything the agent did.
+    pub fn remove(self) -> io::Result<()> {
+        remove(&self.dir)
+    }
+}
+
+/// Sandboxes whose commit was interrupted, or is being made now. Only names are looked at, as
+/// every command asks for this.
+pub fn all_begun(base: &Path) -> io::Result<Vec<SandboxId>> {
+    let mut all = Vec::new();
+    for entry in fs::read_dir(base)? {
+        let entry = entry?;
+        let id = entry.file_name().to_str().and_then(|n| n.parse().ok());
+        if let Some(id) = id
+            && fs::symlink_metadata(entry.path().join(BEGUN)).is_ok()
+        {
+            all.push(id);
+        }
+    }
+    Ok(all)
 }
 
 /// Removes what launchers left behind that were killed, unless it holds
@@ -391,17 +542,6 @@ pub fn tidy(base: &Path) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// LCH-12: whether overlayfs marked this directory as hiding the one below.
-pub fn is_opaque(dir: &OwnedFd) -> io::Result<bool> {
-    let mut value = [0u8; 1];
-    match rustix::fs::fgetxattr(dir, c"user.overlay.opaque", &mut value) {
-        Ok(_) => Ok(value == *b"y"),
-        // Another value means something else and is longer.
-        Err(Errno::NODATA | Errno::RANGE | Errno::NOTSUP) => Ok(false),
-        Err(e) => Err(e.into()),
-    }
 }
 
 #[cfg(test)]

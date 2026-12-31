@@ -2,12 +2,16 @@ $ policy synth --task Refactor the store
 Task class: refactor (by the words of the task)
 
 The agent gets:
-  fs.write               /workspace/             the project; what is outside of the scope is listed when you commit
-  fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
-  fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
-  net.allow_hosts        api.anthropic.com:443   the model of claude-code
-  commit.extra_sensitive go.mod                  project: changes the dependencies
-  commit.extra_sensitive go.sum                  project: changes the dependencies
+  fs.write               /workspace/                       the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
 
 The scope of the task. Changes outside of it are listed apart when you commit:
   scope                  /workspace/.git/         for commits in the sandbox; you are asked before they reach your project
@@ -22,20 +26,20 @@ It does not get:
   net.allow_hosts        proxy.golang.org:443  packages for Go; limit: the ceiling does not have it
   net.allow_hosts        sum.golang.org:443    packages for Go; limit: the ceiling does not have it
 
-Compared with the default grant:
-  + commit.extra_sensitive go.mod
-  + commit.extra_sensitive go.sum
-
 $ policy synth --task Bump all dependencies
 Task class: deps (by the words of the task)
 
 The agent gets:
-  fs.write               /workspace/             the project; what is outside of the scope is listed when you commit
-  fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
-  fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
-  net.allow_hosts        api.anthropic.com:443   the model of claude-code
-  commit.extra_sensitive go.mod                  project: changes the dependencies
-  commit.extra_sensitive go.sum                  project: changes the dependencies
+  fs.write               /workspace/                       the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
 
 The scope of the task. Changes outside of it are listed apart when you commit:
   scope                  /workspace/.git/    for commits in the sandbox; you are asked before they reach your project
@@ -46,8 +50,4 @@ The scope of the task. Changes outside of it are listed apart when you commit:
 It does not get:
   net.allow_hosts        proxy.golang.org:443  packages for Go; limit: the ceiling does not have it
   net.allow_hosts        sum.golang.org:443    packages for Go; limit: the ceiling does not have it
-
-Compared with the default grant:
-  + commit.extra_sensitive go.mod
-  + commit.extra_sensitive go.sum
 

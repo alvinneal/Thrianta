@@ -11,6 +11,7 @@
 mod argv;
 mod asks;
 mod cgroup;
+mod commit;
 mod create;
 mod disk;
 mod log;
@@ -79,6 +80,7 @@ struct Shared {
     /// POL-06, IR-11: who decides about what can wait for an answer. Never less strict than
     /// the grant.
     pub engine: Arc<dyn thrianta_engine::Engine>,
+    pub finished: commit::Finished,
     /// The monitor has written down everything that happened before this, on the kernel's
     /// clock.
     pub reached_ns: AtomicU64,
@@ -179,6 +181,7 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
         self_test_cgroup: self_test_cgroup.get(),
         policy,
         engine,
+        finished: commit::Finished::default(),
         reached_ns: AtomicU64::new(0),
     });
     let how = match start {
@@ -324,6 +327,7 @@ fn reconcile(
                     placed: true.into(),
                     kill: false.into(),
                     ending: false.into(),
+                    unchanged: false.into(),
                     proxy: Mutex::default(),
                     disk: Mutex::new(disk),
                     asks: Mutex::new(Asks::restored(rules.as_ref())),
@@ -354,8 +358,11 @@ fn reconcile(
             }
         }
     }
-    for Saved { meta, .. } in saved.into_values() {
+    for Saved { meta, rules } in saved.into_values() {
         let ids = (meta.sandbox_id, meta.task_id);
+        if let Some(rules) = &rules {
+            shared.sandboxes.retire(&meta, rules)?;
+        }
         shared.log.daemon(
             Some(ids),
             EventClass::SandboxKilled,

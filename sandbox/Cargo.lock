@@ -1685,6 +1685,16 @@ dependencies = [
 [[package]]
 name = "thrianta-commit"
 version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "thrianta-common",
+ "thrianta-sys",
+ "toml",
+]
 
 [[package]]
 name = "thrianta-common"
@@ -1779,6 +1789,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "thrianta-commit",
  "thrianta-common",
  "thrianta-sys",
 ]

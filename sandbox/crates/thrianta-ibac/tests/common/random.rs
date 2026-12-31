@@ -62,6 +62,7 @@ impl Random {
                 address: self.pick(&[Address::Unknown, Address::Public, Address::Private]),
             },
             2 | 3 => Request::Commit {
+                runs: thrianta_common::request::Runs::ByPath,
                 path,
                 kind: self.pick(&[
                     ChangeKind::File,

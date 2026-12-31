@@ -199,7 +199,7 @@ fn df(what: &str) -> u64 {
 /// The user's way to remove it, whatever the agent built.
 fn discard() {
     let id = Path::new(&states()[0]).file_name().unwrap().to_owned();
-    let o = command(&["discard"]).arg(id).output().unwrap();
+    let o = command(&["discard"]).arg(id).arg("--yes").output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
 }
 
@@ -333,7 +333,7 @@ fn fast(kind: &str, encrypted: bool) {
             assert!(o.status.success() || ended, "{}", text(&o));
             launcher.wait().unwrap();
             wait_for(|| sandboxes().is_empty());
-            let o = at(&["discard", &id]).output().unwrap();
+            let o = at(&["discard", &id, "--yes"]).output().unwrap();
             assert!(o.status.success(), "{}", text(&o));
         }
         result = bad;

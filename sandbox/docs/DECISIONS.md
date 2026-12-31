@@ -1844,6 +1844,72 @@ So the test asks the system first, without a sandbox. What that refuses, the san
 else is checked as before, and these two refusals are left out of "SELinux and AppArmor had nothing to refuse" in this step only, and only on such a system.
 A program that needs one of the two, some of them older, does not work on openSUSE, in a sandbox or not.
 
+## 2026-12-30 The commit gate (CMT-01 to CMT-11, E02, E05, E07, E21, E25, E55 to E57; `decided-alone`)
+- **A command of its own, `commit ID`.** `run` never asks at its end: that is the agent's terminal, which can still have
+  something typed or printed by the agent in it.
+- **The user's client applies, the daemon judges.** The daemon runs as root and never touches the project (SEC-08). It gets names,
+  kinds, sizes and modes, and says what the rules allow. No content reaches it.
+- **It keeps the rules of ended sandboxes,** as they were at the end, for 256 of each user, in `ended/`. Without what the user approved while
+  the agent worked: that was about the copy. If they are gone, nothing is applied, and the user is told where the changes are.
+- **Undone as a whole.** CMT-09 asked for a list of what was applied before an error. Now everything is written first,
+  then replaced by exchanging names, and any error puts all back. Tried by killing a commit at 40 moments.
+- **After each exchange, the old file is looked at once more.** That closes the time between the check and the change: whoever
+  saves a file in that moment gets it back, and the commit stops.
+- **SEC-07 and CMT-09 disagree:** temporary files belong into a private directory, and beside the target, as a rename needs one file
+  system. CMT-09 holds. They are made with `O_EXCL` under a name with the id of the sandbox, and an agent may use no such name.
+- **Links are checked more strictly than CMT-05 says:** `a/../../x` is refused even if it stays inside by its text, as `a` can be a link.
+- **Attributes of overlayfs that it never sets here are refused.** An agent cannot set them through its mount. If there is one,
+  something else is wrong.
+- **Build directories stay behind.** With `node_modules` in the changes, every commit would be over the limit of 500 files, and native
+  programs from the sandbox would land on the host. They are named before the question, and go with the sandbox.
+- **`max_files` and `max_bytes` cannot be raised at the commit,** as CMT-03 says that more is refused. A part can be applied by its path.
+- **For a project without a copy (ext4), only times can be compared.** The time of the last change of a file (`ctime`) counts, which
+  programs cannot set. 20 ms are taken off the start, as that clock runs in steps. A clock that was set back can still hide a change.
+- **There, a moved file looks like one that the user removed.** overlayfs marks both as copied, and says which file it was only if root
+  made the mount. So: nothing was added to or removed from the directory since the start (its `ctime`), then the file was never there and
+  was moved. Or it looks like an original that the project still has: same size and time. Anything else is a conflict. What was
+  found is kept beside the changes, as a commit of a part changes the directories.
+- **Of `package.json`, `scripts`, `bin`, `husky`, `simple-git-hooks`, `lefthook`, `gitHooks` and `pre-commit` count.** With a name that is there
+  twice, tools can disagree about which one holds, so such a file always needs an answer.
+- **The hooks directory is looked up without git,** as git would obey those same settings: in the project, the user's home, `/etc/gitconfig`, the
+  shared directory of a worktree, and the agent's versions, with all includes whatever their condition is.
+- **Also in the list: `.devcontainer`,** as its `initializeCommand` runs on the host, and (IR-9) start files of shells, `.ssh`, `setup.py`
+  and `.vscode/launch.json`.
+- **New names in the list (IR-9, decided by the owner):** settings and instructions of agents, manifests and lock files. In the shipped
+  grants, the settings are also `read_only`. Not `.claude/settings.local.json`: Claude Code writes it itself.
+- **Secrets:** known formats, private keys, passwords in addresses, and random values under a name such as `password`. Only new lines
+  count. A hash in a lock file is none, or the warning would be there every time. It finds slips, not somebody who hides a key.
+- **`--yes` stops when something needs an answer.** Otherwise it would be the way around every question.
+- **`discard` asks too, and is written down.** Both need the daemon.
+- `thrianta-commit` uses `sha2`, `serde`, `serde_json`, `toml`, `rustix` and `thiserror`. All are in the program already. It runs without
+  privileges.
+- **What this does not do:** judge whether code is good. Names of new packages in the question come later (IR-10).
+
+**Open for the owner:** should `commit` have a way to go over `max_files` once, for example `--max-files 2000`? Now the way is to commit parts.
+
+## 2026-12-31 A commit that is killed is completed by the next command (CMT-09, CMT-11; decided by Neal, details `decided-alone`)
+Asked for: log the yes before applying, and a kill never leaves the project half changed. The first is the event class `commit.approved`.
+
+For the second, there is no way to change many files of a directory in one step. After a kill, a part is in the project until the
+next command of `thrianta-sandbox`, which completes it. A reboot is the same. An agent does not start in such a project.
+- **Forwards and not back.** The user has said yes, and what is missing is in the sandbox's directory. To go back would need copies of all old files.
+- **Nobody is asked again,** so only what was seen may come: each change must have a hash that was written down with the yes. A place that someone changed meanwhile stops it before
+  anything is written. Then the user decides, with `commit` or `discard`.
+- Without a copy of the project (ext4), the changes that are in the project already are no changes any more. So there is one hash for each, and not only one for all.
+- `discard` completes an interrupted commit too. The yes came first, and half of it is what nobody wants.
+
+## 2026-12-31 The diff masks secrets, and little else (CMT-10, SEC-12; asked for by Neal, details `decided-alone`)
+Removed lines and those around a change are shown as well, so they are masked as well. Only the value goes (`***`), so the user sees that there is one and where.
+What is masked is what an agent could use to hide something. So a value with `$`, brackets, backticks, spaces, `:` or `|` in it stays, and so does a path
+or an address. In a block that looks like a private key, only lines of base64 go. Limits: a password in an unusual place, or one with such a character, is shown.
+
+## 2026-12-31 Manifests: what is harmless is listed, and not what is dangerous (CMT-06, IR-10; `decided-alone`)
+The list of dangerous parts of `package.json` had no `packageManager` (corepack downloads and runs it) and no `lint-staged`, and that of `pyproject.toml`
+nothing of `[tool]`, where build hooks and tasks are. The IBAC session found it by reading. Until now the engine asked about both files anyway,
+which IR-10 ends. Now only parts that run nothing by themselves can change without this question: names, versions, texts, entry points of the
+code, and the lists of packages, which the engine compares. A part that nobody knows asks. It is stricter, and costs
+a question for a change of, for example, `eslintConfig` or `[tool.ruff]`.
+
 ## 2026-12-31 One start of the daemon in 70 failed on Linux 6.1: "Resource busy" (DMN-01, DMN-03; found in CI, asked for by Neal)
 **Cause.** Nothing was held: no socket, lock, cgroup or pinned program. `fork` in `thrianta-sys` refuses in a process with several threads, and said `EBUSY`.
 The daemon reads its policy in a thread with a large stack, joins it, and then forked the process of the self test. After the join, the kernel
@@ -1874,3 +1940,18 @@ Ubuntu 24.04 gave no output for 600 s in CI, once. `vm/system-boot.sh` now has s
 it begins and has a limit of its own. At the limit, a process beside the script names the stage, asks the VM over ssh for its jobs and processes, shows the end of the serial
 console, and ends it. The console is also shown if a step fails. Tried with a VM and an ssh that were made up, as complete systems do not run on the laptop.
 **Possible cause, not proven:** if a VM restarts without closing the connection, `ssh` waited for ever. Only Ubuntu 24.04 restarts. ssh asks every 10 s now if the other side is there.
+
+## 2026-12-31 "No cgroup is left" failed once on Debian 13 (DMN-09, DMN-11, TST-05) `decided-alone`
+CI run 52967277665, step `after`: 15 s after a `kill` that had succeeded, something named `sbx-` was in `thrianta.slice`. The test did not say what. It does now: the processes in it, and the state of the unit.
+
+**Not seen again,** in small VMs with the systemd of Debian 13 (257). In each round: start, `daemon-reload`, `daemon-reexec`, a changed property, a restart of the daemon, kill.
+
+| Sandboxes | Kernel | Rounds | Left over | A process still there when `kill` returned |
+|---|---|---|---|---|
+| isolated, with a proxy | Debian's 6.12.123 | 120, and 15 before | 0 | 0 |
+| isolated, with a proxy | Fedora's 7.3 | 150, and 10 before | 0 | not recorded |
+| not isolated | Fedora's 7.3 | 120, and 40 before | 0 | not recorded |
+
+Also none in 100 rounds with `daemon-reload` and changes of the slice all the time, and in 100 with two other sandboxes that start and end all the time, on 6.12.
+
+**What follows from the code.** `kill` succeeds only when the daemon has taken the sandbox off its list, and it does that only after it has removed the cgroup. The kernel does not remove a cgroup with a process in it. In CI, `kill` had succeeded. So no process of that sandbox can have survived in it, and what was there must have been made again, without a process. Only systemd does that. This is a conclusion, not an observation: **the cause is not proven.** If it happens again, the test shows it. `vm/scopes debian=100` repeats the rounds.

@@ -129,7 +129,7 @@ esac
 stage "copy the tests" 60
 tar -C / -cf - src/vm src/packaging src/tests/vm/src -C /static/out thrianta-sandbox | in_vm "python3 -Ic '$unpack' t"
 # Every step is a new login, as group membership needs one.
-for step in ${THR_STEPS:-before lockdown install after isolated files programs network asks limits upgrade remove}; do
+for step in ${THR_STEPS:-before lockdown install after isolated files programs commits network asks limits upgrade remove}; do
   stage "$step" 240
   in_vm python3 -I t/src/vm/system.py "$step" || { echo "step $step failed"; exit 1; }
 done

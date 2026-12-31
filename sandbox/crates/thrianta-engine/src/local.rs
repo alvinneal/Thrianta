@@ -309,6 +309,10 @@ impl Engine for Local {
         lock(&self.alarms).try_iter().collect()
     }
 
+    fn follows(&self, sandbox: SandboxId) -> bool {
+        lock(&self.workers).get(&sandbox).is_some_and(|w| !w.lost)
+    }
+
     fn end(&self, sandbox: SandboxId) {
         lock(&self.workers).remove(&sandbox);
     }
@@ -420,6 +424,7 @@ fn request_of(request: &SlowPathRequest) -> Request {
             size,
             mode,
             before,
+            runs,
         } => Request::Commit {
             packages: if about_packages(&path.0) {
                 Packages::Unknown("nobody has looked at its contents".into())
@@ -431,6 +436,7 @@ fn request_of(request: &SlowPathRequest) -> Request {
             size,
             mode,
             before,
+            runs,
         },
         SlowPathRequest::Whole { changed, deleted } => Request::Whole {
             changed,

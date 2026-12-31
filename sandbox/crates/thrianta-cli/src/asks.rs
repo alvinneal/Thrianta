@@ -103,9 +103,9 @@ enum Answer {
 }
 
 /// A whole word. There is no default (SEC-15).
-fn parse(line: &str) -> Option<Answer> {
+fn parse(word: &str) -> Option<Answer> {
     let say = |approve, scope| Some(Answer::Say { approve, scope });
-    match line.trim() {
+    match word {
         "yes" => say(true, Scope::Once),
         "task" => say(true, Scope::Task),
         "no" => say(false, Scope::Once),
@@ -149,7 +149,7 @@ pub fn answer(wait: bool) -> Result<ExitCode, String> {
             continue;
         }
         print(choices(next));
-        match read()? {
+        match read_word(parse, "yes, task, no, never or skip")? {
             None => return Ok(ExitCode::SUCCESS),
             Some(Answer::Skip) => skipped.push(next.ask_id),
             Some(Answer::Say { approve, scope }) => {
@@ -161,8 +161,8 @@ pub fn answer(wait: bool) -> Result<ExitCode, String> {
     }
 }
 
-/// `None` at the end of the input.
-fn read() -> Result<Option<Answer>, String> {
+/// One of the words that `parse` knows. `None` at the end of the input.
+pub fn read_word<T>(parse: impl Fn(&str) -> Option<T>, words: &str) -> Result<Option<T>, String> {
     // What was typed before the question was there is no answer to it.
     tcflush(stdin(), QueueSelector::IFlush).map_err(|e| e.to_string())?;
     loop {
@@ -176,10 +176,10 @@ fn read() -> Result<Option<Answer>, String> {
             print("\n");
             return Ok(None);
         }
-        if let Some(answer) = parse(&line) {
+        if let Some(answer) = parse(line.trim()) {
             return Ok(Some(answer));
         }
-        print("Type one of the words: yes, task, no, never or skip.\n");
+        print(&format!("Type one of the words: {words}.\n"));
     }
 }
 
@@ -190,16 +190,14 @@ mod tests {
 
     #[test]
     fn sec15_only_a_whole_word_is_an_answer() {
-        for none in [
-            "", "\n", "y", "Y\n", "yes yes", "YES", "ye", "ok", "yes\x1b", "1",
-        ] {
+        for none in ["", "y", "Y", "yes yes", "YES", "ye", "ok", "yes\x1b", "1"] {
             assert_eq!(parse(none), None, "{none:?}");
         }
         let yes = Answer::Say {
             approve: true,
             scope: Scope::Once,
         };
-        assert_eq!(parse(" yes \r\n"), Some(yes));
+        assert_eq!(parse("yes"), Some(yes));
         for no in ["no", "never", "skip"] {
             assert!(!matches!(
                 parse(no),

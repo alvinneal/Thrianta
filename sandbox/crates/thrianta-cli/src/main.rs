@@ -4,12 +4,18 @@
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
 mod asks;
+mod commit;
 mod doctor;
 mod kind;
 mod preset;
 mod sandbox;
 
-use std::{ffi::OsString, io::Write as _, path::PathBuf, process::ExitCode};
+use std::{
+    ffi::OsString,
+    io::Write as _,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 use thrianta_common::ipc::{Scope, Tighten};
 
 const USAGE: &str = "\
@@ -25,8 +31,9 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox kill ID
        thrianta-sandbox tighten ID (--ask | --deny) PATH
        thrianta-sandbox resume ID [--upper-mb N]
-       thrianta-sandbox diff [ID]
-       thrianta-sandbox discard ID
+       thrianta-sandbox diff [ID [PATH]]
+       thrianta-sandbox commit ID [PATH...] [--yes]
+       thrianta-sandbox discard ID [--yes]
 
   doctor        Check whether this machine can run the sandbox. Run it as your
                 normal user. It needs no privileges and changes no settings; it
@@ -76,7 +83,13 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
                 --upper-mb sets a new limit for its disk space.
   diff          List what the agent added, changed and deleted. Without an ID,
                 list the sandboxes that left changes. Changes nothing. A !
-                marks what can make your machine run something.
+                marks what can make your machine run something. With a PATH in the
+                project, show the changed lines of the files there.
+  commit        Apply the changes of a sandbox that has ended to the project, all
+                or none. It shows them first and takes your answer. With PATH,
+                only the changes there; the others stay for later.
+  --yes         Do not ask. If one of the changes needs your answer, such as a git
+                hook or a line that looks like a key, nothing is applied.
   discard       Remove a sandbox that has ended, with all its changes.
 
 The roles daemon, proxy and init are started by systemd and by `run`.
@@ -91,6 +104,12 @@ fn main() -> ExitCode {
         .iter()
         .map(|a| a.to_str().unwrap_or("\u{fffd}"))
         .collect();
+    if matches!(
+        words.as_slice(),
+        ["run" | "ls" | "diff" | "commit" | "discard", ..]
+    ) {
+        commit::finish_interrupted();
+    }
     let result = match words.as_slice() {
         ["daemon", ..] => return thriantad::main(args.get(1..).unwrap_or_default()),
         ["proxy"] => return thrianta_proxy::main(),
@@ -134,9 +153,13 @@ fn main() -> ExitCode {
         ["tighten", id, "--deny", path] => sandbox::tighten(id, path, Tighten::AddDeny),
         ["resume", id] => sandbox::resume(id, None),
         ["resume", id, "--upper-mb", mb] => sandbox::resume(id, Some(mb)),
-        ["diff"] => sandbox::diff(None),
-        ["diff", id] => sandbox::diff(Some(id)),
-        ["discard", id] => sandbox::discard(id),
+        ["diff"] => sandbox::diff(None, None),
+        ["diff", id] => sandbox::diff(Some(id), None),
+        ["diff", id, _] => sandbox::diff(Some(id), args.get(2).map(Path::new)),
+        ["commit", _, ..] => commit::commit_args(args.get(1..).unwrap_or_default())
+            .and_then(|args| commit::commit(&args)),
+        ["discard", id] => commit::discard(id, false),
+        ["discard", id, "--yes"] => commit::discard(id, true),
         ["--version" | "-V"] => {
             print(concat!(
                 "thrianta-sandbox ",

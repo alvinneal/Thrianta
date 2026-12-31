@@ -495,7 +495,8 @@ impl Template {
         let (mut found, mut outside) = (Vec::new(), Vec::new());
         for (path, why) in runs.chain(instructions).chain(hosts).chain(manifests) {
             // `package.json` and `pyproject.toml` are in the built-in list.
-            let built_in = thrianta_common::sensitive::kind(path.as_bytes(), false, &[]);
+            let built_in =
+                thrianta_common::sensitive::kind(path.as_bytes(), false, &[], Default::default());
             let known = |list: &[(Below, Why)]| list.iter().any(|(p, _)| p == path);
             if built_in.is_some() || known(&found) || known(&outside) {
                 continue;

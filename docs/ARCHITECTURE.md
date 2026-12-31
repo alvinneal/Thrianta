@@ -18,7 +18,7 @@ Details: [how discovery works](DISCOVERY.md), [the sandbox](../sandbox/docs/SAND
 | Proxy | The only way to the network, by host name | Built |
 | Daemon (root) | Loads the rules, asks the user, keeps the log | Built |
 | Decision engine (IBAC) | Makes a decision stricter because of what the agent did before | Built; runs inside the daemon in v0 |
-| Commit gate | Shows the changes; nothing reaches the project without a yes | Built, being merged |
+| Commit gate | Shows the changes; nothing reaches the project without a yes | Built |
 | Signed log | Signatures over the log, so that changes to it show | In v0, not merged yet |
 | Local model | A second opinion that can only make things stricter | v0.1, not in v0 |
 | macOS, desktop UI | | After v0 |

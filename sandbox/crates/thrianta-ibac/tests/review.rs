@@ -282,7 +282,8 @@ fn inv3_hooks_in_a_whole_package() {
     let extra = &grant.commit.extra_sensitive;
     for n in 'a'..='j' {
         let hook = format!("{n}/.husky/pre-commit");
-        let asks = thrianta_common::sensitive::kind(hook.as_bytes(), false, extra);
+        let asks =
+            thrianta_common::sensitive::kind(hook.as_bytes(), false, extra, Default::default());
         assert!(asks.is_some(), "{out}");
     }
     let (ok, out, _) = s.run(&["--task", "Fix it", "--path", ".", "--toml"]);

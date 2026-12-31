@@ -176,6 +176,7 @@ fn all_requests() -> Vec<Request> {
             }
         }
         all.push(Request::Commit {
+            runs: thrianta_common::request::Runs::ByPath,
             path: path.as_bytes().into(),
             kind: ChangeKind::File,
             size: 1,
