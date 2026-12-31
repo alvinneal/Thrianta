@@ -223,7 +223,9 @@ pub fn audit() -> Vec<Event> {
         .iter()
         .map(|f| fs::read_to_string(f).unwrap())
         .collect();
-    text.lines().map(event).collect()
+    // The daemon may be writing the last line just now.
+    let whole = text.rfind('\n').map_or(0, |end| end + 1);
+    text[..whole].lines().map(event).collect()
 }
 
 /// After a failed test, what may explain it. Some failures come once in hundreds of

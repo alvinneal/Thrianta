@@ -1684,3 +1684,11 @@ the process limit; 6 processes killed at the memory limit". The sandbox had reac
 - **What this does not solve:** a program that does not try again after a refusal needs to be told to. And whoever says yes
   for the task to `package.json` has said yes to everything that the agent writes there later. The commit asks again (CMT-06).
 - Answers "no, for the task" are forgotten when the daemon is restarted. Then it is asked again.
+
+## 2026-12-31 Three faults in the tests (E22, TST-05; `decided-alone`)
+- **No complete system started in CI.** Since they have a second disk, the firmware tried that one, which is empty, and no other. The disk with
+  the system has `bootindex=1` now. Tried with a tiny boot sector and the same options: before, "No bootable device"; now it starts.
+- **`e22_a_failed_upgrade_is_undone` failed on 6.1,** as it read the log while the daemon was writing, and the last line was half there. The tests
+  read only complete lines now. A line that is broken anywhere else still fails them.
+- **`e22_interrupted_upgrades` depended on luck:** in 24 tries, a fast machine may never be stopped while old and new programs are both
+  attached. It still makes at least 24, and goes on, up to 120, until that has happened twice. A test that fails ends its agent now.

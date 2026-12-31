@@ -145,6 +145,14 @@ struct Knocking {
     answers: BufReader<ChildStdout>,
 }
 
+/// A failed test must not leave its agent, whose attempts fill the log, to the next one.
+impl Drop for Knocking {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 impl Knocking {
     fn start() -> Self {
         project(&[b"free/"]);
@@ -245,8 +253,14 @@ fn interrupted() {
     let whole = start.elapsed();
     let mut seen = std::collections::BTreeSet::new();
     let mut both = 0;
-    for n in 0..24u32 {
-        let build = &builds[(n as usize + 1) % 2];
+    for round in 0..120u32 {
+        // Always 24. On a fast machine, the moment with both is short, so there it takes
+        // more until it was met often enough.
+        if round >= 24 && both > 1 {
+            break;
+        }
+        let n = round % 24;
+        let build = &builds[(round as usize + 1) % 2];
         if n % 3 == 0 {
             // With some of the new programs attached. If it takes over from an upgrade
             // that was as good as complete, there are none.
@@ -284,7 +298,7 @@ fn interrupted() {
     let d = Daemon::start();
     one_set(programs);
     agent.goes_on();
-    agent.end("24 interrupted upgrades");
+    agent.end("interrupted upgrades");
     finish(d);
 }
 
