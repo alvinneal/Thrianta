@@ -570,3 +570,21 @@ been taken for a review.
 A scan of the whole history failed on `f9f94476c`. The match was the full name of that commit, which the script itself writes before each change: gitleaks takes any 40 hexadecimal
 characters for a Sourcegraph token if that word is close by. The script writes short names now. All that is committed is looked at as before, and there is no new exception. Tested with two
 planted tokens, one of them with 40 hexadecimal characters, that a later commit deletes.
+
+## 2026-12-31 A registry is open only if the task can change dependencies (IBAC-33)
+Decided by Neal; replaces "for the ecosystems that are there" of today.
+- A registry is granted without a question if a manifest or a lockfile of that ecosystem is in the scope of the task, and can be changed in the end: not with `--forbid dependency_changes`,
+  or where the default grant or the ceiling protects it. That a `package.json` exists is not enough. For `review`, `docs` and `test`, and if a named path leaves the manifest out, it is an
+  offer in the grant review.
+- The scope counts, also if it is a guess. If nothing in the text says what kind of task it is, the scope is the whole project, so the registry is open.
+
+| | every ecosystem | manifest in scope |
+|---|---|---|
+| stops for a host, recorded sessions | 46 | 51 |
+| harmless steps stopped, recorded sessions | 184 of 1743 (10.6 %) | 189 of 1743 (10.8 %) |
+| refused there | 0 | 3 (`index.crates.io` after a secret was read, not in the grant) |
+| JavaScript project: tasks with the registry open | 99 of 103 | 91 of 103 |
+| Python project: the same | 94 of 100 | 35 of 100 |
+
+The two projects are commits without connections, so their stops are the same. For the last two lines each task got one connection to the registry in a copy. 33 of the 103 JavaScript tasks and
+17 of the 100 Python tasks change a manifest or a lockfile.

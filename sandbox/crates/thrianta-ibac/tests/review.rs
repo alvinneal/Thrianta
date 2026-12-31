@@ -680,8 +680,8 @@ fn ibac31_only_what_the_user_declares_limits_the_grant() {
     );
 }
 
-/// IBAC-33: the registry of an ecosystem that is there needs no question. Not where the
-/// user, the task or the ceiling says otherwise.
+/// IBAC-33: the registry needs no question if the task can change dependencies, and
+/// nobody says otherwise. That there is a `package.json` is not enough.
 #[test]
 fn ibac33_the_registries_of_what_is_there() {
     let node = [("package.json", "{}"), ("src/a.js", "")];
@@ -702,13 +702,39 @@ fn ibac33_the_registries_of_what_is_there() {
     assert_eq!(hosts(&s, &fix), [model, "registry.npmjs.org:443"]);
     for less in [
         &["--task", "Fix it", "--forbid", "network"][..],
+        // What names the dependencies is not in the scope.
+        &["--task", "Fix the crash in src/a.js"],
+        &["--task", "Fix it", "--path", "src"],
+        &["--task", "Fix it", "--forbid", "dependency_changes"],
+        &["--task", "Add tests for a"],
+        &["--task", "Review a"],
+        &["--task", "Update the README"],
         &["--task", "Look at it", "--kind", "review"],
         &["--task", "Do it", "--class", "docs"],
     ] {
         assert_eq!(hosts(&s, less), [model], "{less:?}");
     }
+    let deps = ["--task", "Do it", "--class", "deps"];
+    assert_eq!(hosts(&s, &deps), [model, "registry.npmjs.org:443"]);
+    // It is offered then.
+    let (_, shown, _) = s.run(&["--task", "Add tests for a"]);
+    let offers = shown.split("It may need, and your ceiling allows:").nth(1);
+    assert!(
+        offers.is_some_and(|o| o.contains("registry.npmjs.org:443")),
+        "{shown}"
+    );
     s.home.file("ceiling.toml", ceiling(&["pypi.org:443"]));
     assert_eq!(hosts(&s, &fix), [model]);
+
+    // Of two packages, the task can change the dependencies of one.
+    let s = Setup::new(&[
+        ("web/package.json", "{}"),
+        ("web/a.js", ""),
+        ("api/pyproject.toml", ""),
+        ("api/a.py", ""),
+    ]);
+    let web = ["--task", "Fix it", "--path", "web"];
+    assert_eq!(hosts(&s, &web), [model, "registry.npmjs.org:443"]);
 
     // A default grant that refuses what it does not list.
     let s = Setup::new(&node);

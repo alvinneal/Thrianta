@@ -14,14 +14,17 @@ pub use review::{Change, changes};
 
 use crate::{
     classify::{Because, Classification},
-    facts::{Fact, Facts, as_rule},
+    facts::{Fact, Facts, Package, as_rule},
     intent::{Forbid, Intent, TaskClass},
     profile::AgentProfile,
 };
 use meet::{Form, Region, Rights};
 use serde::Serialize;
+use std::collections::BTreeSet;
 use template::Template;
-use thrianta_common::grant::{GrantError, HostRule, MAX_LIST, SandboxPath, TaskGrant, Unlisted};
+use thrianta_common::grant::{
+    Fs, GrantError, HostRule, MAX_LIST, PROJECT, SandboxPath, TaskGrant, Unlisted,
+};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SynthError {
@@ -185,7 +188,10 @@ pub fn synthesize(inputs: &Inputs<'_>) -> Result<Proposal, SynthError> {
         }
     }
 
-    let hosts = Hosts::of(inputs, &template);
+    let open = facts.packages.known().into_iter().flatten();
+    let open = open.filter(|p| can_change(&expected, p));
+    let open: BTreeSet<&str> = open.flat_map(Package::registries).collect();
+    let hosts = Hosts::of(inputs, &template, &open);
     grant.net.allow_hosts = hosts.granted.iter().map(|(h, _)| h.clone()).collect();
     grant.net.allow_private = meet::hosts(&grant.net.allow_private, &grant.net.allow_hosts);
     lines.extend(
@@ -278,6 +284,20 @@ fn limits<'a>(inputs: &Inputs<'a>) -> impl Iterator<Item = (Source, &'static str
     [default].into_iter().chain(ceiling)
 }
 
+/// Whether a file that names the dependencies of this package may be changed.
+fn can_change(fs: &Fs, package: &Package) -> bool {
+    let rights = Rights::of(fs);
+    let changeable = |file: &String| {
+        let file = Region {
+            path: format!("{PROJECT}/{file}"),
+            form: Form::Exact,
+        };
+        let has = |list: &[Region]| list.iter().any(|r| r.contains(&file));
+        has(&rights.write) && !has(&rights.read_only) && !has(&rights.deny)
+    };
+    package.manifests.iter().any(changeable)
+}
+
 /// Why the task needs this path.
 fn reasons(inputs: &Inputs<'_>, template: &Template, path: &SandboxPath) -> Vec<Why> {
     let region = Region::new(path, Form::Exact);
@@ -367,11 +387,11 @@ struct Hosts {
     left_out: Vec<Line>,
 }
 
-/// IBAC-33: part of every default grant, unless the user has no ceiling that allows them
-/// or has said that hosts which are not listed are refused. Most sessions need them, and
-/// what comes from them is looked at in the lockfile (rules/deps.toml). INV-3: it is this
-/// list that allows a host. A project can only make it shorter, as an ecosystem that is
-/// not there needs none.
+/// IBAC-33: part of the default grant for tasks that can change dependencies: a file that
+/// names them is in the scope. Not if the user has no ceiling that allows them, or has said
+/// that hosts which are not listed are refused. What comes from them is looked at in the
+/// lockfile (rules/deps.toml). INV-3: it is this list that allows a host. A project can only
+/// make it shorter, as an ecosystem that is not there needs none.
 ///
 /// Not `crates.io` itself: `cargo` installs without it, and publishes to it.
 const REGISTRIES: [&str; 5] = [
@@ -383,7 +403,8 @@ const REGISTRIES: [&str; 5] = [
 ];
 
 impl Hosts {
-    fn of(inputs: &Inputs<'_>, template: &Template) -> Self {
+    /// `open`: the registries of packages whose dependencies the task can change.
+    fn of(inputs: &Inputs<'_>, template: &Template, open: &BTreeSet<&str>) -> Self {
         let mut hosts = Self::default();
         let Inputs { intent, facts, .. } = *inputs;
         let network = !intent.hints.forbid.contains(&Forbid::Network);
@@ -414,9 +435,10 @@ impl Hosts {
         }
         if network {
             for (host, ecosystem) in &template.registries {
+                let open = open.contains(host) && REGISTRIES.contains(host);
                 if let Some(host) = as_rule(host) {
                     let text = format!("packages for {ecosystem}");
-                    hosts.add(inputs, host, why(Source::Template, text), false);
+                    hosts.add_if(inputs, host, why(Source::Template, text), false, open);
                 }
             }
             for host in &intent.hints.hosts {
@@ -481,6 +503,18 @@ impl Hosts {
     }
 
     fn add(&mut self, inputs: &Inputs<'_>, host: HostRule, reason: Why, flagged: bool) {
+        self.add_if(inputs, host, reason, flagged, false);
+    }
+
+    /// `open`: the default grant has it for this task, also if it does not name it.
+    fn add_if(
+        &mut self,
+        inputs: &Inputs<'_>,
+        host: HostRule,
+        reason: Why,
+        flagged: bool,
+        open: bool,
+    ) {
         if let Some((_, reasons)) = self.granted.iter_mut().find(|(h, _)| *h == host) {
             reasons.push(reason);
             return;
@@ -496,12 +530,8 @@ impl Hosts {
                 .iter()
                 .any(|r| meet::host(r, &host).as_ref() == Some(&host))
         };
-        let registry = inputs.ceiling.is_some()
-            && inputs.default.net.unlisted == Unlisted::Ask
-            && REGISTRIES
-                .iter()
-                .any(|r| as_rule(r).as_ref() == Some(&host));
-        let default = allows(inputs.default) || registry;
+        let open = open && inputs.ceiling.is_some() && inputs.default.net.unlisted == Unlisted::Ask;
+        let default = allows(inputs.default) || open;
         if !inputs.ceiling.is_none_or(allows) || inputs.ceiling.is_none() && !default {
             let text = match inputs.ceiling {
                 Some(_) => "the ceiling does not have it",
