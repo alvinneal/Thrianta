@@ -10,8 +10,8 @@ on:
 permissions:
   contents: read
 
-# The same containers and VMs as on a developer machine; see sandbox/README.md. Two jobs
-# at once: the complete systems of Tier 1 (DST-01) take as long as everything else.
+# The same containers and VMs as on a developer machine; see sandbox/README.md. Several
+# jobs at once: the complete systems of Tier 1 (DST-01) take as long as everything else.
 jobs:
   systems:
     runs-on: ubuntu-latest
@@ -46,3 +46,17 @@ jobs:
       - run: make deny audit
       - run: make vm-test
       - run: make fuzz-smoke
+  # IBAC-53. The limit is 1 ms on the reference laptop; runners are slower, and not all alike.
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: sandbox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: make images IMAGES=fedora
+      - run: make fetch
+      - run: make speed P99_MS=2

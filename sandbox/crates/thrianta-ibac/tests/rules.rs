@@ -11,7 +11,10 @@
 mod common;
 
 use common::random::{Random, in_parallel};
-use std::{collections::BTreeSet, time::Instant};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 use thrianta_common::{
     event::IbacRecord,
     grant::{HostRule, MAX_GRANT_BYTES, SandboxPath, TaskGrant},
@@ -667,7 +670,12 @@ fn ibac53_a_decision_is_fast() {
     if cfg!(debug_assertions) {
         assert!(p50.as_millis() < 5, "{p50:?}");
     } else {
-        assert!(p99.as_millis() < 1, "{p99:?}");
+        // On the reference laptop. CI sets another one, as its machines are slower.
+        let limit = std::env::var("THRIANTA_P99_MS").map_or(1, |ms| ms.parse().unwrap());
+        assert!(
+            *p99 < Duration::from_millis(limit),
+            "{p99:?}, not {limit} ms"
+        );
     }
 }
 

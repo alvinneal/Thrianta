@@ -724,3 +724,9 @@ CI builds the tests without optimization, and on a slow runner half of the decis
 - **Optimized build:** p99 below 1 ms, as the specification says. The test had only looked at p50. Measured on the laptop, with a full session: p50 62 µs, p99 73 µs.
 - **Build without optimization:** p50 below 5 ms, before 1 ms. This is looser. It finds only what makes the engine several times slower; measured on the laptop: 0.64 ms.
 - **Not covered:** nothing in CI runs the test in an optimized build yet. `cargo test --release -p thrianta-ibac --test rules ibac53` does it.
+
+## 2026-12-31 CI measures an optimized build (IBAC-53)
+Decided by Neal: p99 below 2 ms on CI runners; the 1 ms of the specification stays for the reference laptop.
+- The job `speed` in the workflow `sandbox` runs `make speed P99_MS=2`. Without `P99_MS` the limit is 1 ms, for the laptop: measured p99 72 µs.
+- It is the p99 of the best of ten rounds, as before, so that a busy machine does not count as a slow engine. With a limit of 0 ms it fails, so it does look.
+- This closes "Not covered" of the entry before.
