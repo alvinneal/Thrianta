@@ -1924,3 +1924,13 @@ found a fault in a helper of the tests: it read the `.torn` file, into which the
 ## 2026-12-31 The tests for VMs: four parts, and a label for a file (TST-02, TST-05; `decided-alone`)
 - `vm/test` starts four VMs for each kernel, and no longer two. Those of 6.1 needed 545 to 600 s, which is the limit.
 - On the complete Fedora, chronyd was refused the `resolv.conf` of the test network. That file has the label of the real one now (`net_conf_t`). SELinux stays enforcing, without an exception.
+
+## 2026-12-31 Standing decisions for v0 (decided by Neal)
+Written down in one place, as some of them were only said and others stood in other files.
+- **v0 is for Linux only,** and is planned for 2 January 2027 at the latest.
+- **Its scope is frozen.** Until the release: faults, tests, documents, and what the checklist in `RELEASING.md` names. Everything new is v0.1.
+- **Q10:** one transient scope per sandbox (built, see above). If it turns out not to work, layout F, the holder service. Never H, cgroups made by hand below the root.
+- **The desktop UI is v0.1.**
+- **The real signing key is created just before the first tag.** Until then, tests use keys that they make and throw away.
+- **Git history is not rewritten without asking first,** also not for commits that are not pushed.
+- **Commits have no attribution to Claude,** as author, co-author or in the message.
