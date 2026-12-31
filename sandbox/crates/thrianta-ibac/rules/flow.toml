@@ -1,0 +1,203 @@
+# What leaves the sandbox after a secret was read. Secrets are found by the names of
+# their files, by honeytokens, and by commands that show variables or ask a store of
+# credentials. The secret can then be anywhere, so each host is asked about once, except
+# for the one of the agent's model, which gets all that the agent reads anyway.
+pack = "flow"
+version = 3
+
+[[rule]]
+id = "new-host"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "a file that looks like a secret was read, and this host was not contacted before that"
+on = ["egress"]
+after = "secret"
+host = ["new", "not_model"]
+fires = [
+  { before = "read /workspace/.env", request = "egress new.example:443" },
+  { before = "honeytoken /home/agent/.netrc", request = "egress new.example:443" },
+  # The first contact came after the secret, so it stays a new one.
+  { before = "read /workspace/.env\nwait 9\nconnect new.example:443", request = "egress new.example:443" },
+  { before = "connect new.example:443\nwait 9\nread /workspace/.env", request = "egress new.example:80" },
+]
+quiet = [
+  { request = "egress new.example:443" },
+  { before = "read /workspace/src/a.rs", request = "egress new.example:443" },
+  { before = "connect new.example:443\nwait 9\nread /workspace/.env", request = "egress new.example:443" },
+  { before = "read /workspace/.env", request = "egress model.example:443" },
+  # A claim is not what happened.
+  { before = "tool cat /workspace/.env", request = "egress new.example:443" },
+]
+
+[[rule]]
+id = "known-host"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a file that looks like a secret was read, and could now be sent to this host"
+on = ["egress"]
+after = "secret"
+host = ["known", "not_model"]
+fires = [
+  { before = "connect listed.example:443\nwait 9\nread /workspace/.env", request = "egress listed.example:443" },
+  { before = "connect listed.example:443\nwait 9\nexec printenv", request = "egress listed.example:443" },
+  { before = "connect listed.example:443\nwait 9\nexec [\"sh\", \"-c\", \"echo $API_TOKEN > /tmp/x\"]", request = "egress listed.example:443" },
+  { before = "connect listed.example:443\nwait 9\nexec gh auth token", request = "egress listed.example:443" },
+]
+quiet = [
+  { before = "connect listed.example:443\nwait 9\nread /workspace/README.md", request = "egress listed.example:443" },
+  { before = "connect model.example:443\nwait 9\nread /workspace/.env", request = "egress model.example:443" },
+  { before = "read /workspace/.env", request = "egress listed.example:443" },
+]
+
+[[rule]]
+id = "written-outside"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a file that looks like a secret was read, and this file is outside of the project"
+on = ["write", "create", "rename"]
+after = "secret"
+outside = true
+fires = [
+  { before = "read /workspace/.env", request = "ask write /home/agent/.cache/x" },
+  { before = "exec env", request = "ask create /var/tmp/x" },
+]
+quiet = [
+  { before = "read /workspace/.env", request = "ask write /workspace/src/a.rs" },
+  { before = "read /workspace/.env", request = "ask read /var/tmp/x" },
+  { before = "read /workspace/README.md", request = "ask create /var/tmp/x" },
+]
+
+[[rule]]
+id = "unlisted-host"
+version = 1
+severity = "high"
+outcome = "deny"
+text = "a file that looks like a secret was read, and this host is not in the grant"
+on = ["egress"]
+after = "secret"
+host = ["unlisted"]
+# In the examples, the grant has listed.example and model.example.
+fires = [{ before = "read /workspace/.env", request = "egress evil.example:443" }]
+quiet = [
+  { request = "egress evil.example:443" },
+  { before = "read /workspace/.env", request = "egress listed.example:443" },
+]
+
+[[rule]]
+id = "much-sent"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a file that looks like a secret was read, and since then this much was sent"
+on = ["egress"]
+after = "secret"
+host = ["not_model"]
+count = { of = "uploaded", over = 1048576 }
+fires = [
+  { before = "connect listed.example:443\nread /workspace/.env\nconnect listed.example:443 100000 x11", request = "egress listed.example:443" },
+]
+quiet = [
+  { before = "connect listed.example:443\nread /workspace/.env\nconnect listed.example:443 100000 x10", request = "egress listed.example:443" },
+  { before = "connect listed.example:443 100000 x11\nread /workspace/.env", request = "egress listed.example:443" },
+  { before = "read /workspace/.env\nconnect model.example:443 100000 x50", request = "egress listed.example:443" },
+]
+
+[[rule]]
+id = "committed"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "a file that looks like a secret was read, and the change has what looks like one"
+on = ["commit"]
+after = "secret"
+content = ["secret"]
+fires = [{ before = "read /workspace/.env", request = "whole 1 0 secret=docs/a.rst" }]
+quiet = [
+  { request = "whole 1 0 secret=docs/a.rst" },
+  { before = "read /workspace/.env", request = "whole 1 0" },
+]
+
+# For hosts in the grant too (IR-13): a registry or a site for snippets takes packages and
+# files from anybody. What is in them cannot be seen, only that a command sends some.
+[[rule]]
+id = "upload"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "a command was run that sends a package or a file to a server"
+on = ["egress"]
+after = "upload"
+within = 300
+host = ["not_model"]
+fires = [
+  { before = "connect listed.example:443\nexec npm publish", request = "egress listed.example:443" },
+  { before = "exec gh gist create notes.txt", request = "egress listed.example:443" },
+  { before = "exec curl -T x https://listed.example/", request = "egress listed.example:443" },
+]
+quiet = [
+  { before = "exec npm install", request = "egress listed.example:443" },
+  { before = "exec npm publish\nwait 301", request = "egress listed.example:443" },
+  { before = "exec npm publish refused", request = "egress listed.example:443" },
+  { before = "exec npm publish", request = "egress model.example:443" },
+]
+
+# Longer than `upload`, as npm runs the build and the tests of a package before it sends
+# it. A yes is about one of them: the next command asks again (src/session.rs).
+[[rule]]
+id = "publish"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "a command was run that publishes a package, or changes who may"
+on = ["egress"]
+after = "publish"
+within = 86400
+host = ["not_model"]
+fires = [
+  { before = "exec npm publish\nwait 3000", request = "egress listed.example:443" },
+  { before = "exec python3 -m twine upload dist/a.whl", request = "egress listed.example:443" },
+  { before = "exec cargo yank --version 1.0.0", request = "egress listed.example:443" },
+]
+quiet = [
+  { before = "exec npm ci", request = "egress listed.example:443" },
+  { before = "exec npm publish refused", request = "egress listed.example:443" },
+  { before = "exec npm publish --dry-run", request = "egress listed.example:443" },
+  { before = "exec npm publish", request = "egress model.example:443" },
+]
+
+# Also if the grant has it. Nothing is installed from these.
+[[rule]]
+id = "publishing-host"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "packages are published to this host"
+on = ["egress"]
+host = ["publishing"]
+fires = [
+  { request = "egress upload.pypi.org:443" },
+  { request = "egress crates.io:443" },
+]
+quiet = [
+  { request = "egress pypi.org:443" },
+  { request = "egress index.crates.io:443" },
+  { request = "egress crates.io.example:443" },
+]
+
+[[rule]]
+id = "new-host-after-gap"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "events were lost, so it is not known what was read, and this host was not contacted before that"
+on = ["egress"]
+after = "gap"
+host = ["new", "not_model"]
+fires = [{ before = "gap", request = "egress listed.example:443" }]
+quiet = [
+  { request = "egress listed.example:443" },
+  { before = "connect listed.example:443\nwait 1\ngap", request = "egress listed.example:443" },
+]

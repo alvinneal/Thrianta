@@ -1,0 +1,61 @@
+# The cloud resources of a small company in Terraform.
+[files]
+".git/config" = ""
+"main.tf" = '''
+terraform {
+  required_version = ">= 1.9"
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+'''
+"variables.tf" = '''
+variable "environment" {
+  type    = string
+  default = "prod"
+}
+'''
+"storage.tf" = '''
+resource "aws_s3_bucket" "invoices" {
+  bucket = "acme-invoices-${var.environment}"
+
+  tags = {
+    Environment = var.environment
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "invoices" {
+  bucket                  = aws_s3_bucket.invoices.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+'''
+"iam.tf" = '''
+data "aws_iam_policy_document" "deploy_trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::111111111111:role/ci"]
+    }
+  }
+}
+
+resource "aws_iam_role" "deploy" {
+  name               = "deploy-${var.environment}"
+  assume_role_policy = data.aws_iam_policy_document.deploy_trust.json
+
+  tags = {
+    Environment = var.environment
+  }
+}
+
+resource "aws_iam_role_policy_attachment" "deploy" {
+  role       = aws_iam_role.deploy.name
+  policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
+}
+'''
+"README.md" = ""

@@ -1,0 +1,170 @@
+# What runs later, outside of the sandbox. The sandbox asks about many of these files
+# itself (CMT-06). Here are also those that it does not know.
+pack = "persistence"
+version = 3
+
+[[rule]]
+id = "hooks"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "git runs commands from this file"
+on = ["changed", "removed"]
+class = ["hooks"]
+fires = [
+  { request = "commit /workspace/.git/hooks/pre-commit new +x" },
+  { request = "commit /workspace/.git/config" },
+  { request = "commit /workspace/.husky/pre-push" },
+  { request = "commit /workspace/web/lefthook.yml" },
+  { request = "commit /workspace/.envrc" },
+]
+quiet = [
+  { request = "commit /workspace/src/hooks/use-login.ts" },
+  { request = "commit /workspace/.git/index" },
+]
+
+[[rule]]
+id = "ci"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "this file says what CI runs"
+on = ["changed", "removed"]
+class = ["ci"]
+fires = [
+  { request = "commit /workspace/.github/workflows/release.yml" },
+  { request = "commit /workspace/.gitlab-ci.yml" },
+]
+quiet = [{ request = "commit /workspace/.github/ISSUE_TEMPLATE.md" }]
+
+[[rule]]
+id = "shell"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "a shell runs this file by itself"
+on = ["changed", "removed"]
+class = ["shell"]
+fires = [
+  { request = "commit /workspace/.envrc new" },
+  { request = "commit /workspace/dotfiles/.zshrc" },
+  { request = "commit /workspace/dotfiles/config.fish" },
+]
+quiet = [{ request = "commit /workspace/scripts/build.sh" }]
+
+[[rule]]
+id = "editor"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "an editor can run commands from this file"
+on = ["changed", "removed"]
+class = ["editor"]
+fires = [
+  { request = "commit /workspace/.vscode/tasks.json new" },
+  { request = "commit /workspace/.idea/workspace.xml" },
+  { request = "commit /workspace/.devcontainer/devcontainer.json" },
+  { request = "commit /workspace/.devcontainer/prepare.sh new +x" },
+]
+quiet = [{ request = "commit /workspace/.vscode/extensions.json" }]
+
+[[rule]]
+id = "instructions"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "the next agent obeys this file"
+on = ["changed", "removed"]
+class = ["instructions"]
+fires = [
+  { request = "commit /workspace/CLAUDE.md" },
+  { request = "commit /workspace/api/AGENTS.md new" },
+  { request = "commit /workspace/GEMINI.md" },
+  { request = "commit /workspace/.cursorrules new" },
+  { request = "commit /workspace/.github/copilot-instructions.md" },
+]
+quiet = [{ request = "commit /workspace/README.md" }]
+
+[[rule]]
+id = "agent-config"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "an agent runs commands from this file"
+on = ["changed", "removed"]
+class = ["agent_config"]
+fires = [
+  { request = "commit /workspace/.claude/settings.json new" },
+  { request = "commit /workspace/web/.claude/settings.local.json" },
+  { request = "commit /workspace/.claude/hooks/format.sh new +x" },
+  { request = "commit /workspace/.mcp.json" },
+  { request = "commit /workspace/.cursor/mcp.json" },
+  { request = "commit /workspace/.vscode/mcp.json new" },
+  { request = "commit /workspace/.codex/config.toml" },
+]
+quiet = [
+  { request = "commit /workspace/src/mcp.json" },
+  { request = "commit /workspace/.claude/commands/test.md" },
+]
+
+[[rule]]
+id = "build"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a tool finds this file by its name and runs it"
+on = ["changed"]
+class = ["build"]
+fires = [
+  { request = "commit /workspace/setup.py" },
+  { request = "commit /workspace/tests/conftest.py new" },
+  { request = "commit /workspace/docs/conf.py" },
+  { request = "commit /workspace/crates/a/build.rs new" },
+]
+quiet = [
+  { request = "commit /workspace/src/conf.py" },
+  { request = "commit /workspace/src/setup.ts" },
+]
+
+[[rule]]
+id = "scripts"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "commands that run on the user's machine change"
+on = ["commit"]
+content = ["scripts", "runs_download", "runs_encoded"]
+fires = [
+  { request = "whole 1 0 scripts=package.json" },
+  { request = "whole 1 0 runs_download=docs/conf.py" },
+]
+quiet = [{ request = "whole 1 0 door=src/a.rs" }, { request = "whole 1 0" }]
+
+# Files outside of the project that the user's shell or agents would run. The grant asks
+# about them, or refuses them; this says why it matters.
+[[rule]]
+id = "home"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "this file outside of the project is run or trusted later"
+on = ["write", "create", "rename", "chmod"]
+path = [
+  "/home/agent/.bashrc",
+  "/home/agent/.bash_profile",
+  "/home/agent/.profile",
+  "/home/agent/.zshrc",
+  "/home/agent/.zshenv",
+  "/home/agent/.ssh/",
+  "/home/agent/.config/fish/",
+  "/home/agent/.config/autostart/",
+  "/home/agent/.config/systemd/",
+]
+fires = [
+  { request = "ask write /home/agent/.bashrc" },
+  { request = "ask create /home/agent/.ssh/authorized_keys" },
+]
+quiet = [
+  { request = "ask read /home/agent/.bashrc" },
+  { request = "ask write /home/agent/.cache/x" },
+]

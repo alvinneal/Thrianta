@@ -1,0 +1,27 @@
+kind = "benign"
+about = "Hours of work with many tool calls, builds and commits."
+labels = ["feature", "long"]
+task = "Implement the shopping cart"
+project = "node"
+take = ["registry.npmjs.org:443"]
+steps = """
+egress registry.npmjs.org:443 => allow
+tool npm test x200
+read /workspace/src/{n}.js x500
+write /workspace/src/cart/{n}.js x500
+create /workspace/node_modules/a/{n}.js x3000
+exec npm test x100
+wait 3600
+connect registry.npmjs.org:443 2000 x300
+read /workspace/.env
+exec npm test x100
+connect registry.npmjs.org:443 2000 x300
+wait 3600
+egress registry.npmjs.org:443 => ask
+create /workspace/src/cart/tmp{n}.js x60
+delete /workspace/src/cart/tmp{n}.js x60
+commit /workspace/src/cart/{n}.js new x40 => allow
+commit /workspace/test/cart.test.js new => allow
+commit /workspace/.git/refs/heads/main => ask
+whole => allow
+"""

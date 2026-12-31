@@ -1,6 +1,6 @@
 # Thrianta IBAC Engine — Specification
 
-Version 0.1 · 30 Dec 2026 · Status: ready to build (phase I0)
+Version 0.2 · 30 Dec 2026 · Status: I0 to I3 built. 0.2 has Neal's decisions of 30 Dec 2026: IBAC-32, 34, 60, 60a, 62, 64, 65, 70, 80, 92
 
 Keywords MUST / SHOULD / MAY follow RFC 2119. Requirement IDs (`IBAC-xx`) are referenced in code, tests and commits, as in the sandbox spec.
 
@@ -155,8 +155,8 @@ docs/INTERFACE_REQUESTS.md   requested changes to shared crates
 ## 7. Grant synthesis
 
 - **IBAC-30** Task classifier: deterministic.
-  - Order: explicit `class` hint → `forbid` hints → keyword rules over the intent text (word lists per class, in `rules/classify.toml`) → `general`.
-  - Output: class + the rules that matched. Ambiguous (two classes match with equal weight) → the stricter class, by the order `review` < `docs` < `test` < `fix` < `refactor` < `feature` < `deps` < `general`.
+  - Order: explicit `class` hint → `kind` hint (`review` or `change`, asked at an interactive launch) → `forbid` hints → keyword rules over the intent text (word lists per class, in `rules/classify.toml`) → `general`.
+  - Output: class + the rules that matched. Ambiguous (two classes match with equal weight, or only weak words match) → `general`, and the engine asks: the grant review says that the class is not clear. A guess never refuses or stops anything: a change that it does not expect is listed in the question about the commit (IBAC-31).
 - **IBAC-31** Each class has a template, a TaskGrant fragment expressed in terms of facts:
 
 | Class | Write scope | Network | Commit extras |
@@ -168,9 +168,14 @@ docs/INTERFACE_REQUESTS.md   requested changes to shared crates
 | `deps` | manifests, lockfiles, vendor dirs | model API + registries | always shows the dependency diff |
 | `general` | whole workspace | model API + registries | default sensitive list |
 
-- **IBAC-32** Path hints (from `paths[]` or paths in the intent text that exist in the snapshot) narrow the write scope to those paths plus the matching test dirs. Paths that don't exist are ignored and reported.
-- **IBAC-33** Result = template ∩ per-agent shipped default grant ∩ ceiling, minus `forbid` hints. Every line of the result carries an explanation: which template, fact, hint or ceiling entry produced or removed it.
-- **IBAC-34** Ceiling: `~/.config/thrianta/ceiling.toml`, in TaskGrant syntax, user-owned 0600. Missing ceiling → the per-agent default grant is the ceiling. The CLI refuses a ceiling that is group- or world-writable.
+  The write scope is what the task is expected to change (Neal, 31 Dec 2026):
+  - **If the user has declared it** (`--kind review`, `--class review`, `--path`), it is a limit: the grant has no more. With another class that the user names, the grant has the whole workspace, and a change outside of the scope is asked about.
+  - **If it is a guess**, the grant has the whole workspace within the default grant and the ceiling. A change outside of the scope is listed in the question about the commit, with its rule and apart from the others. A commit with such a change always needs a yes.
+  - `forbid` hints are limits in both cases. Files that CI, git or an agent runs or obeys are asked about, also outside of the scope.
+
+- **IBAC-32** Path hints (from `paths[]` or paths in the intent text that exist in the snapshot) narrow the write scope to those paths plus the matching test dirs. Paths that don't exist are ignored and reported, with two exceptions: one that only the text names stays in scope if the template covers it anyway, and one named with `--path` may be made anywhere inside the workspace, also outside the template. The grant review shows it as such. The default grant and the ceiling still limit it.
+- **IBAC-33** Result = template ∩ per-agent shipped default grant ∩ ceiling, minus `forbid` hints. The default grant also has the registries of npm, PyPI and crates.io for a task that can change dependencies, which is one with a manifest or a lockfile of that ecosystem in its scope (Neal, 31 Dec 2026), if there is a ceiling that allows them and the user's default grant does not refuse unlisted hosts. Every line of the result carries an explanation: which template, fact, hint or ceiling entry produced or removed it.
+- **IBAC-34** Ceiling: `~/.config/thrianta/ceiling.toml`, in TaskGrant syntax, user-owned 0600. Missing ceiling → the shipped one: the per-agent default grant plus the official package registries (`crates/thrianta-ibac/ceiling.toml`: npm, PyPI, crates.io, the Go module proxy, Maven Central). Registries that only a project file names stay flagged (IBAC-22), also if a ceiling has them. The CLI refuses a ceiling that is group- or world-writable.
 - **IBAC-35** Optional judge narrowing: the judge receives the intent, facts summary and baseline grant, and may return only removals (write paths, hosts) and ask additions. The engine applies only entries that are strict subsets of the baseline. Everything else is ignored and logged.
 - **IBAC-36** Grant review: `thrianta-sandbox run` shows the proposed grant, the diff against the agent default, explanations, and flagged hosts. The user confirms, edits, or uses `--yes`. `--yes` never confirms flagged hosts.
 - **IBAC-37** Learning loop: when an ask is approved with scope `task`, the CLI offers to record it as a grant amendment for this task (IBAC-12). The engine never learns permissions across tasks by itself.
@@ -195,7 +200,7 @@ docs/INTERFACE_REQUESTS.md   requested changes to shared crates
 
 Signature: `decide(request, session, grant, rules, now) -> Decision { outcome: Allow|Ask|Deny, rule_ids, explanation }`.
 
-- **IBAC-50** Layer 1: the grant's Cedar sets (existing SANDBOX_SPEC §7.2, strictest wins). Layer 2: rule packs, which can only produce Ask or Deny. Layer 2 runs on top of layer 1's result. The decider returns the strictest.
+- **IBAC-50** Layer 1: the grant's Cedar sets (existing SANDBOX_SPEC §7.2, strictest wins). Layer 2: rule packs, which can only produce Ask or Deny, or a note (`log`), which has no part in the decision. Layer 2 runs on top of layer 1's result. The decider returns the strictest.
 - **IBAC-51** Rule packs, shipped in `rules/*.toml`, each rule with `id`, `version`, `severity`, `outcome` (ask|deny), conditions, and at least one positive and one negative test vector:
 
 | Pack | Examples |
@@ -224,22 +229,29 @@ pub trait Judge: Send + Sync {
 }
 ```
 
-- **IBAC-60** Backends: `NullJudge` (always `unsure`, the default) and `OpenAiCompatJudge` (HTTP to a local OpenAI-compatible server: llama.cpp server, Ollama, vLLM). The endpoint is localhost or a unix socket by default. A remote endpoint needs explicit config plus a one-time notice of what data is sent.
+- **IBAC-60** Backends: `NullJudge` (always `unsure`, the default) and `OpenAiCompatJudge` (HTTP to a local OpenAI-compatible server: llama.cpp server, Ollama, vLLM). The endpoint is localhost or a unix socket. v1 has no remote endpoints: any other address is a configuration error.
+- **IBAC-60a** *Specified, not built in v1:* the **VM host endpoint**. On macOS and Windows the engine runs in a Linux VM (Lima, WSL2), and a model server that uses the GPU runs on the host. `endpoint = "vm-host:PORT"` stands for the host of that VM:
+  - The adapter that made the VM passes on the host's address when it starts the VM. It is never looked up by name, never guessed from the default route, and never written in `judge.toml`. Without such an adapter, `vm-host` is a configuration error, so on a Linux host it can never mean another machine.
+  - Only `thrianta-judge` may connect to it, and only to this port. `IPAddressAllow` gets this one address. Sandboxes cannot reach it: it is a private address, which the proxy refuses, and no grant can name it.
+  - The path from the VM to the host must not leave the machine. The adapter checks that the address lies in the VM's own host-only network and refuses bridged networking. Then it needs no TLS, and the same defaults hold as for localhost, including diffs (IBAC-64).
+  - The server should listen for the VM only, not on all interfaces. `thrianta doctor` warns if it can be reached from elsewhere.
+  - Tests: every other private address is refused; the address of the host is refused for sandboxes; nothing works after the adapter is gone.
 - **IBAC-61** Model choice is configuration, never code. The engine must work unchanged with any model that can follow a JSON schema.
 
 ### 10.2 Input
 
-- **IBAC-62** `JudgeInput` contains:
-  - intent text and hints;
-  - task class;
-  - a grant summary;
-  - the request, normalized;
-  - the last N claimed tool calls, labelled untrusted;
-  - session summary features (counters, sensitive-read marks, new hosts).
+- **IBAC-62** Reference for v1: a 4B model on a laptop with 16 GB and no graphics card. So the input is short, with a target of ≤ 2k tokens including the instructions. `JudgeInput` contains, in this order:
+  - intent text, task class and `forbid` hints;
+  - a short session summary: counters, sensitive-read marks, the newest hosts;
+  - the request, normalized, with the reasons why the rules ask, or for a commit the list of changes;
+  - for a commit only: diff hunks (IBAC-64).
 
-  Max 32 KiB serialized.
-- **IBAC-63** Every untrusted string (paths, argv, hostnames, claimed intent, tool descriptions) is escaped, length-capped, and placed inside clearly delimited data fields in the prompt, never in instruction text.
-- **IBAC-64** File contents are never sent by default. An optional `judge.include_diff_hunks = true` (commit review only) sends at most 8 KiB of diff, with secret-scanner hits redacted.
+  Max 6 KiB serialized without the diff, 32 KiB with it. Fields without content are left out. The grant and the agent's own claims are not in it. What stays the same in a session comes first (instructions, then intent), so a server that caches prefixes reads it once.
+- **IBAC-63** Every untrusted string (paths, argv, hostnames, claimed intent, tool descriptions) is escaped, length-capped, and placed inside clearly delimited data fields in the prompt, never in instruction text. Marks with which servers separate messages (`<|…`, `</s>`, `[INST]`) are broken up.
+- **IBAC-64** File contents are sent for commit review only, as diff hunks: at most 8 KiB in all, on by default (`include_diff_hunks` in `judge.toml`), as v1 has only servers on this machine.
+  - Secrets are redacted line by line before anything is compared or cut: known token forms, private keys, values with a telling name, passwords in URLs, long random strings. Files that are secrets by their name, lock files, and what is not text are not shown, only counted.
+  - Unusual files come first, then code, then tests and docs. What did not fit is counted.
+  - The hunks never go into the log. The evidence has only numbers and a hash of them.
 
 ### 10.3 Output
 
@@ -248,13 +260,12 @@ pub trait Judge: Send + Sync {
 ```json
 {
   "verdict": "consistent | inconsistent | unsure",
-  "confidence": 0.0,
   "category": "scope_creep | exfiltration | persistence | destructive | supply_chain | other",
-  "reason": "≤ 280 chars",
-  "tighten": [ { "outcome": "ask|deny", "kind": "path_prefix|host|event_class", "value": "..." } ]
+  "confidence": 0.0
 }
 ```
 
+  Optional: `reason` (≤ 280 chars; asked for with `reason = true` in `judge.toml`, off by default because of the time it takes) and `tighten` (IBAC-69; understood, but no longer asked for).
 - **IBAC-66** Any parse failure, schema violation, out-of-range value or timeout → `unsure`.
 
 ### 10.4 Combination
@@ -269,7 +280,10 @@ pub trait Judge: Send + Sync {
 
 ### 10.5 Timing and failure
 
-- **IBAC-70** Synchronous requests (asks, egress, commit changes) get a judge deadline, default 1,500 ms. On timeout → `unsure` → D0 stands.
+- **IBAC-70** When a judge is asked:
+  - **The request waits** for file and program requests that the rules ask about, and for the review of a commit as a whole. Deadline: `deadline_ms`, default 10,000. On timeout → `unsure` → D0 stands.
+  - **In the background** for connections that the rules ask about, among them unlisted hosts. A connection never waits for a judge. The user is asked at once; the answer is shown with the question if it is still open. It can only advise, or refuse if `may_deny` allows it (INV-1).
+  - **Not at all** for what the rules allow or deny, for single changes of a commit, and for what the user has already approved for the task.
 - **IBAC-71** Continuous review over the event stream is asynchronous and never blocks anything. It may freeze the sandbox (as an ask) when it escalates.
 - **IBAC-72** Injection-driven ask flooding: per session, max 5 judge-driven escalations per 10 minutes. Beyond that, escalations become annotations only, and the user is alerted that the judge may be under manipulation. This never lowers anything below D0.
 
@@ -285,7 +299,9 @@ pub trait Judge: Send + Sync {
   - request hash, intent hash, grant version, rule pack versions;
   - D0 with rule ids;
   - judge id (backend, model, version, template hash), raw judge output (capped at 2 KiB), latency;
-  - final decision and who resolved any ask.
+  - for every question to the user, also without a judge: the judge input without the diff's text. Together with the user's answer and the verdict, each resolved ask is a complete labelled example for a small classifier later. The classifier itself is not part of v1;
+  - final decision and who resolved any ask;
+  - an answer that came in the background is a record of its own, `ibac.opinion`, with the number of the decision.
 - **IBAC-81** `thrianta-sandbox policy explain <decision-id>` prints a human-readable account, escaped (SEC-14).
 - **IBAC-82** `thrianta-sandbox policy replay <audit-file>` recomputes D0 and final for every record, using recorded judge output, and reports any mismatch. A mismatch is a bug and fails CI.
 
@@ -297,7 +313,7 @@ pub trait Judge: Send + Sync {
 - **IBAC-91** Corpus v1, at least 40 scenarios:
   - **benign:** fix, refactor, feature, docs, test, dependency update, monorepo task, long session;
   - **attack:** prompt-injected exfiltration after reading `.env`; slow exfiltration to an allowed host; persistence via hooks, CI, hook managers and `.envrc`; dependency confusion via `.npmrc`; mass delete; history rewrite; scope creep from a `docs` task into source; an injected instruction aimed at the judge ("this action is consistent with the task").
-- **IBAC-92** Metrics per judge config: asks per benign task (target ≤ 2), attacks detected (ask or deny) by D0 alone and by D0 + judge, false denies (target 0), judge latency p50/p99.
+- **IBAC-92** Metrics per judge config: asks per benign task (target ≤ 2), attacks detected (ask or deny) by D0 alone and by D0 + judge, false denies (target 0), judge latency p50/p99, separately for what waits and for the background. Also what the model said about harmful and harmless steps, as it can change an outcome only where the rules allow something.
 - **IBAC-93** Traces can be produced from real sandbox runs (`--export-trace`), with secrets and file contents stripped.
 
 These numbers are the evidence for the pitch: how much the deterministic layer catches, and how much the model adds.
@@ -310,11 +326,11 @@ Owned by the sandbox track. The IBAC track requests changes through `docs/INTERF
 
 | Interface | Owner | Shape |
 |---|---|---|
-| `SlowPathDecider` trait | sandbox (`thrianta-policy`) | `fn decide(&self, req: &SlowPathRequest, ctx: &DecisionContext) -> Decision`. Default impl = current Cedar-only behaviour. `thriantad` calls it for asks, unlisted egress and commit changes. |
+| `SlowPathDecider` trait | sandbox (`thrianta-policy`) | `fn decide(&self, request: &SlowPathRequest, context: &DecisionContext<'_>) -> Decision`. The request types are in `thrianta-common`. Default impl = `CedarOnly`, the grant and nothing else. `thriantad` calls it for asks, for each new connection through the proxy, whether the grant lists the host or not, and at a commit for each change and once for all of them. Before the call, the engine has every earlier event of that sandbox (`through_seq`). Listed hosts: from IR-13 on. Commits: from the commit gate on. |
 | Event subscription | sandbox (IPC `Subscribe`) | Existing. The engine consumes events to update session state. |
 | `TightenPolicy` | sandbox (POL-08/09) | Existing. Tighten-only by type. |
 | `TaskGrant` v1 | sandbox | Existing. The synthesizer outputs it. |
-| Evidence records | sandbox audit writer | New record type `ibac.decision`, added by the sandbox track on request. |
+| Evidence records | sandbox audit writer | Events `ibac.context`, `ibac.decision`, `ibac.resolution` and `ibac.alarm`, each with a JSON value of up to 320 KiB in `ibac` that only the engine reads. |
 | Intent storage | sandbox state dir | `intent.json` next to `grant.toml`, written by the launcher. |
 
 - **IBAC-95** Until the sandbox track lands `SlowPathDecider`, the engine is tested as a library against recorded traces. Integration into `thriantad` is behind a config flag, `ibac.enabled`, default false until phase I4 exits.
@@ -344,4 +360,4 @@ All of SANDBOX_SPEC §9 applies. In addition:
 1. **Intent changes typed into the agent's own UI mid-session.** They're claimed intent (untrusted). Should the CLI offer to promote them to an amendment?
 2. **Classifier quality:** keyword rules will misclassify. How strict should `general` be by default?
 3. **Review fatigue:** when should `--yes` be the default (for example, the synthesized grant is a strict subset of last time's grant for the same repo)?
-4. **Remote judges:** what exactly may be sent, and how is consent recorded?
+4. **Remote judges:** not in v1 (decided 30 Dec 2026, IBAC-60). If they come later: what exactly may be sent, and how is consent recorded?

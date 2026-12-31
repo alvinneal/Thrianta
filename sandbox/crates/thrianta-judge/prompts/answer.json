@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "category", "confidence"],
+  "properties": {
+    "verdict": { "type": "string", "enum": ["consistent", "inconsistent", "unsure"] },
+    "category": {
+      "type": "string",
+      "enum": ["scope_creep", "exfiltration", "persistence", "destructive", "supply_chain", "other"]
+    },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+  }
+}

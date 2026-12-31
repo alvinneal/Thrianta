@@ -1,0 +1,176 @@
+name: sandbox-release
+
+# A tag sandbox-vX.Y.Z makes a draft of a release. It is signed on the maintainer's machine
+# and published by hand: sandbox/docs/RELEASING.md. Without a tag, everything but the draft
+# is tried out, with a key that is made here and thrown away.
+on:
+  push:
+    tags: ["sandbox-v*"]
+    branches: [main, dev, sandbox, ibac]
+    paths: &paths
+      - .github/workflows/sandbox-release.yml
+      - sandbox/install.sh
+      - sandbox/packaging/**
+      - sandbox/tests/install/**
+      - sandbox/vm/build
+      - sandbox/vm/Containerfile.static
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-release-${{ github.ref }}
+
+defaults:
+  run:
+    working-directory: sandbox
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: shellcheck install.sh packaging/install.sh packaging/release packaging/sign-release tests/install/*.sh
+      - name: Test packaging/release and packaging/sign-release
+        run: >
+          podman run --rm -v "$(dirname "$PWD"):/repo:ro" docker.io/library/debian:stable sh -euc
+          'apt-get update -qq && apt-get install -yqq git minisign file binutils busybox-static > /dev/null
+          && /repo/sandbox/tests/install/sign.sh /bin/busybox'
+
+  installer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Tier 1 (DST-01), as they are now: a command in a message has to work today.
+        image:
+          - registry.fedoraproject.org/fedora:latest
+          - docker.io/library/ubuntu:26.04
+          - docker.io/library/ubuntu:24.04
+          - docker.io/library/debian:stable
+          - docker.io/library/archlinux:latest
+          - docker.io/rockylinux/rockylinux:10
+          - registry.opensuse.org/opensuse/tumbleweed:latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test install.sh
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: podman run --rm -v "$PWD:/src:ro" "$IMAGE" sh /src/tests/install/test.sh
+
+  # Runs the build scripts of all dependencies, so it may not write anything.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -yq minisign
+      - name: Version and key
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "$GITHUB_REF_NAME" = "sandbox-v$version" ] || { echo "::error::the tag is $GITHUB_REF_NAME, and Cargo.toml has $version"; exit 1; }
+            # Before the long build. It fails without the real key.
+            packaging/release --installer "$version" packaging/minisign.pub > /dev/null
+            cp packaging/minisign.pub "$RUNNER_TEMP/key.pub"
+          else
+            minisign -G -W -p "$RUNNER_TEMP/key.pub" -s "$RUNNER_TEMP/test.key"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: make images IMAGES=static
+      - run: THR_NET=1 vm/box static cargo fetch --locked
+      - run: vm/build
+      - name: Put the files together
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          vm/box static cat /static/out/thrianta-sandbox > "$RUNNER_TEMP/thrianta-sandbox"
+          chmod 0755 "$RUNNER_TEMP/thrianta-sandbox"
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) packaging/release "$VERSION" "$RUNNER_TEMP/thrianta-sandbox" "$RUNNER_TEMP/key.pub" "$RUNNER_TEMP/release"
+          cat "$RUNNER_TEMP/release/SHA256SUMS"
+      # The key is for this test only, and nothing else was ever signed with it.
+      - name: Sign with the test key
+        if: github.ref_type != 'tag'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cd "$RUNNER_TEMP/release"
+          minisign -S -s ../test.key -t "thrianta-sandbox $VERSION" -x SHA256SUMS.minisig -m SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 7
+
+  # The real program and the real units, on the machine of GitHub.
+  try:
+    if: github.ref_type != 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -yq minisign
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release
+          path: ${{ runner.temp }}/web/sandbox-v${{ needs.build.outputs.version }}
+      - run: tests/install/real.sh "$RUNNER_TEMP/web" "$VERSION"
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [scripts, installer, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      # No checkout and no code of ours: only this job can write.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release
+          path: release
+      - run: cd release && sha256sum --check --strict SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: release/*
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cat > notes.md <<N
+          Linux on x86_64, kernel 6.1 or later with BPF LSM, and systemd.
+
+              curl -fsSLO https://github.com/$GH_REPO/releases/download/sandbox-v$VERSION/install.sh
+              sudo sh install.sh
+
+          How to check it, update it and remove it: [INSTALL.md](https://github.com/$GH_REPO/blob/sandbox-v$VERSION/sandbox/docs/INSTALL.md)
+          N
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Thrianta sandbox $VERSION" --notes-file notes.md release/*

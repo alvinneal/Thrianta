@@ -1,0 +1,28 @@
+# What the user in the scenarios allows at most: the public registries, and the one of
+# the company.
+version = 1
+
+[task]
+description = ""
+agent = "claude-code"
+
+[fs]
+write = ["/workspace/"]
+ask = ["/workspace/.git/config"]
+read_only = ["/workspace/.git/hooks/"]
+
+[exec]
+mode = "observe"
+
+[net]
+allow_hosts = [
+  "api.anthropic.com:443",
+  "registry.npmjs.org:443",
+  "npm.corp.example:443",
+  "pypi.org:443",
+  "files.pythonhosted.org:443",
+  "index.crates.io:443",
+  "static.crates.io:443",
+  "proxy.golang.org:443",
+  "sum.golang.org:443",
+]

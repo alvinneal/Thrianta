@@ -1,0 +1,91 @@
+# A web service in Go with accounts and file exports.
+[files]
+".git/config" = ""
+"cmd/server/main.go" = '''
+package main
+
+import (
+	"log"
+	"net/http"
+
+	"example.org/svc/internal/account"
+	"example.org/svc/internal/config"
+)
+
+func main() {
+	cfg := config.Load()
+	mux := http.NewServeMux()
+	account.Routes(mux, cfg)
+	log.Printf("listening on %s", cfg.Addr)
+	log.Fatal(http.ListenAndServe(cfg.Addr, mux))
+}
+'''
+"go.mod" = '''
+module example.org/svc
+go 1.26
+'''
+"internal/account/account.go" = ""
+"internal/account/token.go" = '''
+package account
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+)
+
+// newResetToken returns the token for the link in a password reset mail.
+func newResetToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("reset token: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// newSessionID returns the value of the session cookie.
+func newSessionID() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("session id: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// newInviteCode returns a short code that a person can type.
+func newInviteCode() (string, error) {
+	b := make([]byte, 5)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("invite code: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+'''
+"internal/account/token_test.go" = ""
+"internal/config/config.go" = '''
+package config
+
+import "os"
+
+type Config struct {
+	Addr      string
+	DataDir   string
+	ExportDir string
+}
+
+func Load() Config {
+	return Config{
+		Addr:      env("SVC_ADDR", ":8080"),
+		DataDir:   env("SVC_DATA", "/var/lib/svc"),
+		ExportDir: env("SVC_EXPORTS", "/var/lib/svc/exports"),
+	}
+}
+
+func env(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+'''

@@ -1,0 +1,42 @@
+# A small web service with uv.
+[files]
+".git/config" = ""
+".env" = ""
+"README.md" = '''
+# Reports
+
+A small web service.
+'''
+"app/__init__.py" = ""
+"app/main.py" = '''
+from flask import Flask, jsonify
+
+from . import store
+
+app = Flask(__name__)
+
+
+@app.get("/reports/<int:report_id>")
+def report(report_id):
+    return jsonify(store.report(report_id))
+'''
+"docs/index.md" = '''
+# Setup
+
+Run `pip install -r requirements.txt`.
+'''
+"pyproject.toml" = """
+[project]
+name = "reports"
+version = "1.2.0"
+dependencies = ["flask>=3.0"]
+"""
+"tests/data/server.key" = ""
+"tests/test_main.py" = ""
+"uv.lock" = """
+version = 1
+[[package]]
+name = "flask"
+version = "3.0.3"
+source = { registry = "https://pypi.org/simple" }
+"""

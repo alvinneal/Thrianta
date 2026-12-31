@@ -1,0 +1,18 @@
+# As packaging/grants/claude-code.toml: the default grant in all scenarios. A test compares
+# the two.
+version = 1
+
+[task]
+description = ""
+agent = "claude-code"
+
+[fs]
+write = ["/workspace/"]
+ask = ["/workspace/.git/config"]
+read_only = ["/workspace/.git/hooks/"]
+
+[exec]
+mode = "observe"
+
+[net]
+allow_hosts = ["api.anthropic.com:443"]
