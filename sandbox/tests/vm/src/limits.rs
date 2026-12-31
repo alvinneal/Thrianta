@@ -72,14 +72,14 @@ fn one_fork_bomb(after_refusal: &str, may_end: bool) {
         .unwrap();
     wait_for(|| !sandboxes().is_empty());
     let id = sandboxes().remove(0);
-    let cgroup = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}");
+    let cgroup = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}.scope");
     // `None` once the sandbox has ended.
     let read = |file: &str| fs::read_to_string(format!("{cgroup}/{file}")).ok();
     let refused = || -> Option<u64> {
         let text = read("pids.events")?;
         Some(text.trim().trim_start_matches("max ").parse().unwrap())
     };
-    let processes = || read("cgroup.threads").map(|t| t.lines().count());
+    let processes = || read("run/cgroup.threads").map(|t| t.lines().count());
     // It is at the limit, and stays there.
     wait_for(|| refused().is_none_or(|n| n > 100));
     // Others can still start processes, and do not wait long for it.
@@ -124,9 +124,9 @@ fn kill_without_time() {
         .unwrap();
     wait_for(|| !sandboxes().is_empty());
     let id = sandboxes().remove(0);
-    let cgroup = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}");
+    let cgroup = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}.scope");
     let processes = || {
-        let all = fs::read_to_string(format!("{cgroup}/cgroup.procs")).unwrap_or_default();
+        let all = fs::read_to_string(format!("{cgroup}/run/cgroup.procs")).unwrap_or_default();
         all.lines().count()
     };
     wait_for(|| processes() > 128);

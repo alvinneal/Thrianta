@@ -162,15 +162,18 @@ def after():
     check("it is listed", len(sandboxes().split()) > 3, sandboxes())
     made = lambda: [e for e in events() if e["class"] == "file.create" and "made" in json.dumps(e["target"])]
     check("its actions are recorded", wait(made), log())
-    # Q10: does systemd touch cgroups it did not create?
-    slice_ = lambda: {f: root("cat", f"/sys/fs/cgroup/thrianta.slice/{f}")[1] for f in ("cgroup.controllers", "cgroup.subtree_control")}
-    was = slice_()
+    # DMN-09: each sandbox is a scope of systemd, which leaves its limits alone.
+    scope = f"sbx-{sandboxes().split()[0]}.scope"
+    limits = lambda: [root("cat", f"/sys/fs/cgroup/thrianta.slice/{scope}/{f}") for f in ("memory.max", "memory.swap.max", "pids.max", "cpu.max")]
+    was = limits()
+    check("it is a scope with limits", all(code == 0 and "max" not in out.split()[0] for code, out in was)
+        and root("systemctl", "show", "-P", "Delegate", scope)[1] == "yes", was)
     root("systemctl", "daemon-reload"); root("systemctl", "daemon-reexec")
     root("systemctl", "set-property", "--runtime", "user.slice", "CPUWeight=50")
     time.sleep(2)
-    check("systemd leaves the sandbox cgroups alone", slice_() == was and p.poll() is None, [was, slice_()])
+    check("systemd leaves its limits alone", limits() == was and p.poll() is None, [was, limits()])
     root("systemctl", "restart", "thriantad")
-    check("the agent survives a restart of the daemon", wait(ready) and p.poll() is None and len(sandboxes().split()) > 3, log())
+    check("the agent survives a restart of the daemon", wait(ready) and p.poll() is None and len(sandboxes().split()) > 3 and limits() == was, log())
     sbx = sandboxes().split()[0]
     code, out = sh("thrianta-sandbox", "kill", sbx)
     try:
@@ -412,6 +415,14 @@ def programs():
     wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(("copy", "script in", "in memory")) else "EPERM")}
     check("the agent's own programs start if the grant says so, and no others", len(got) > 14 and wrong == {"on a mount without programs": "EACCES"}, wrong)
     ways = ["python3", "-I", "-c", "".join(open(f"{T}/src/tests/vm/src/{n}.py").read() for n in ("library", "code")), "ways"]
+    # SELinux refuses two of them to every program of a user on openSUSE, and not on Fedora or Rocky. There the
+    # sandbox cannot allow them either. Everywhere else it has to.
+    code, out = sh(*ways[:-1], "outside")
+    outside = json.loads(out.splitlines()[-1]) if code == 0 else {"no answer": out}
+    check("what the system refuses without a sandbox is known", len(outside) == 2 and set(outside.values()) <= {"ok", "EACCES"}, outside)
+    by_system = {k for k, v in outside.items() if v == "EACCES"}
+    print("MEASURED the system itself refuses:", sorted(by_system))
+    fits = lambda k, v, want: v == ("EACCES" if k in by_system else want)
     told = os.path.realpath("/usr/bin/python3") + " was refused to make code in memory"
     named = lambda code, out: code == 1 and out.count(told) == 1 and "add it to exec.jit" in out
     code, out, _ = agent("", protected, "", "python3", "-I", "-c", "import mmap; mmap.mmap(-1, 4096, prot=7)")
@@ -423,12 +434,12 @@ def programs():
     check("ctypes loads, or the user is told what it needs", code == 0 or named(code, out), out)
     more, its_own = ('jit = ["/usr/bin/python3"]\n', ("no file", "the stack", "a library of the system")) if code else ("", ())
     _, out, got = agent("", protected, more, *ways)
-    wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(("system: ", *its_own)) else "EPERM")}
+    wrong = {k: v for k, v in got.items() if not fits(k, v, "ok" if k.startswith(("system: ", *its_own)) else "EPERM")}
     check("no code of the agent's gets into a listed program", len(got) > 55 and not wrong, wrong)
     check("nothing is said about programs that went on without it", "exec.jit" not in out, out)
     _, out, got = agent("", protected, 'jit = ["/usr/bin/python3", "/usr/bin/unshare"]\n', *ways)
     made = "no file", "library without code in its file", "the stack"
-    wrong = {k: got.get(k) for k in made if got.get(k) != "ok"} | {k: v for k, v in got.items() if "/workspace" in k and v != "EPERM"}
+    wrong = {k: got.get(k) for k in made if not fits(k, got.get(k), "ok")} | {k: v for k, v in got.items() if "/workspace" in k and v != "EPERM"}
     check("those in exec.jit make code, and still load none of the agent's files", not wrong and "exec.jit" not in out, wrong or out)
     source, tools = open(f"{T}/src/tests/vm/src/jit.py").read(), os.path.expanduser("~/.tools")
     subprocess.run(["/usr/bin/python3", "-I", "-c", source, "plant", tools], check=True)
@@ -441,7 +452,7 @@ def programs():
     wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(keep) else "EPERM")}
     check("exec.jit belongs to the program that was started, whatever it starts or claims", len(got) == 34 and not wrong, wrong)
     _, _, got = agent("", "", "allow_workspace = true\n", *ways)
-    wrong = {k: v for k, v in got.items() if v != "ok"}
+    wrong = {k: v for k, v in got.items() if not fits(k, v, "ok")}
     check("and all of it does if the grant says so", len(got) > 55 and not wrong, wrong)
     code, out, _ = agent("", protected, "", "setpriv", "--version")
     check("an agent that is not listed does not start, and it says why", code == 126 and "see exec.allow" in out, out)
@@ -450,6 +461,9 @@ def programs():
     os.remove(grant)
     root("rm", "-rf", PROJECT, os.path.expanduser("~/.local/state/thrianta/sandboxes")); os.makedirs(PROJECT)
     new = denials()[int(open(f"{T}/refused-before").read()):]
+    # Only what this step tried on purpose, and what is refused without a sandbox as well.
+    tried = {"the stack": "execstack", "a library of the system, changed and locked": "execmod"}
+    new = [l for l in new if not any(f"{{ {tried[k]} }}" in l and 'comm="python3"' in l for k in by_system)]
     check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
 
 
@@ -591,7 +605,7 @@ def limits():
     id = sandboxes().split()[0]
     # The limit for memory can end it as well, before this does: see tests/vm/src/limits.rs.
     def at_limit():
-        code, out = root("cat", f"/sys/fs/cgroup/thrianta.slice/sbx-{id}/pids.events")
+        code, out = root("cat", f"/sys/fs/cgroup/thrianta.slice/sbx-{id}.scope/pids.events")
         return p.poll() is not None or code == 0 and int(out.split()[1]) > 100
     check("it is stopped at its limit", wait(at_limit))
     begun = time.monotonic()

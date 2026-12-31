@@ -81,6 +81,7 @@ install)
 remove)
   systemctl disable --now thriantad thrianta-proxy.socket || true
   systemctl stop 'thrianta-proxy@*.service' || true
+  systemctl stop thrianta.slice || true # ends sandboxes that still run
   [ ! -x /usr/bin/thrianta-sandbox ] || /usr/bin/thrianta-sandbox doctor --unload
   [ ! -e "$profile" ] || apparmor_parser --remove "$profile"
   for unit in $names; do rm -f "$units/$unit"; done

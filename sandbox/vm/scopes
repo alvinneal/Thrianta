@@ -1,0 +1,26 @@
+#!/bin/sh
+# DMN-09: our daemon with the systemd of several distributions, each in a small VM. Shows
+# in a minute what `make system-test` checks on complete systems.
+#   vm/scopes [NAME...]     debian (257), ubuntu24 (255), rocky (257)
+set -eu
+cd "$(dirname "$0")/.."
+. vm/limits
+[ $# -gt 0 ] || set -- debian ubuntu24 rocky
+image=localhost/thrianta-sbx-scopes
+# shellcheck disable=SC2154,SC2086
+podman image exists $image || podman build $limits -q -t $image -f vm/Containerfile.scopes vm
+[ "${THR_BUILT:-0}" = 1 ] || vm/build
+bad=0
+for name in "$@"; do
+  log=$(mktemp)
+  # shellcheck disable=SC2154,SC2016
+  timeout 200 podman run $limits --rm --init -t --device /dev/kvm --network=none --cap-drop=all \
+    --security-opt=no-new-privileges --memory=2g --oom-score-adj=1000 --cpus=2 \
+    -v "$PWD:/src:ro,z" -v "$target-static:/static:ro,z" $image sh -c '
+      cd /; exec vng -r "$(ls -d /usr/lib/modules/*/ | head -n 1)vmlinuz" --force-9p --user root --memory 1400M \
+        --cpus 2 --append thrianta.vmtest=1 -e "bash /src/vm/scopes-guest.sh $1"' sh "$name" </dev/null >"$log" 2>&1 || true
+  echo "===== $name"; tr -d '\r' <"$log"
+  grep -q "^SCOPES-PASSED" "$log" || { echo "===== $name FAILED"; bad=1; }
+  rm -f "$log"
+done
+exit $bad

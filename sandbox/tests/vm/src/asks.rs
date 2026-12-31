@@ -181,7 +181,7 @@ impl Agent {
     }
 
     fn cgroup(&self, file: &str) -> String {
-        let path = format!("/sys/fs/cgroup/thrianta.slice/sbx-{}/{file}", self.id);
+        let path = format!("/sys/fs/cgroup/thrianta.slice/sbx-{}.scope/{file}", self.id);
         fs::read_to_string(path).unwrap()
     }
 

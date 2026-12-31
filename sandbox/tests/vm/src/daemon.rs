@@ -689,11 +689,11 @@ except BlockingIOError: print("forks", n)
     let mut line = String::new();
     out.read_line(&mut line).unwrap();
     assert_eq!(line, "ready\n", "DMN-10: the agent can change its cgroup");
-    let cg = format!("{SLICE}/sbx-{}", sandboxes()[0]);
+    let cg = format!("{SLICE}/sbx-{}.scope", sandboxes()[0]);
     for (file, want) in [
         ("memory.max", "67108864"),
         ("memory.swap.max", "0"),
-        ("pids.max", "20"),
+        ("pids.max", "21"),
         ("cpu.max", "50000 100000"),
     ] {
         assert_eq!(

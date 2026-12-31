@@ -291,6 +291,7 @@ nothing uses sudo.
     make fmt clippy test deny audit
     make vm-test     # the kernels of Fedora 45, Ubuntu 26.04, Debian 12 (6.1) and
                      # Rocky Linux 10, and one without BPF LSM
+    vm/scopes        # the daemon with the systemd of Debian 13, Ubuntu 24.04 and Rocky 10
     make system-test # complete systems: Fedora on an encrypted disk, Ubuntu 26.04 and 24.04,
                      # Debian, Arch, Rocky Linux and openSUSE Tumbleweed;
                      # not on a laptop: CI runs them after a push

@@ -1,0 +1,16 @@
+# For vm/scopes: the systemd of other distributions beside Fedora's kernel and tools.
+FROM docker.io/library/debian:13 AS debian
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd dbus procps >/dev/null && rm -rf /var/lib/apt /var/cache/apt /usr/share/doc
+FROM docker.io/library/ubuntu:24.04 AS ubuntu24
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd dbus procps >/dev/null && rm -rf /var/lib/apt /var/cache/apt /usr/share/doc
+FROM docker.io/rockylinux/rockylinux:10 AS rocky
+RUN dnf -y -q install systemd dbus-broker procps-ng && dnf clean all && rm -rf /usr/share/doc
+FROM localhost/thrianta-sbx-dev:fedora
+COPY --from=debian / /sd/debian/
+COPY --from=ubuntu24 / /sd/ubuntu24/
+COPY --from=rocky / /sd/rocky/
+RUN for d in debian ubuntu24 rocky; do \
+      touch /sd/$d/usr/bin/thrianta-sandbox; mkdir -p /sd/$d/var/lib/thrianta /sd/$d/home/tester; \
+      printf 'thrianta:x:990:tester\nthrianta-proxy:x:991:\ntester:x:1777:\n' >> /sd/$d/etc/group; \
+      printf 'thrianta-proxy:x:991:991::/:/usr/sbin/nologin\ntester:x:1777:1777::/home/tester:/bin/sh\n' >> /sd/$d/etc/passwd; \
+    done

@@ -7,7 +7,7 @@ or the workflow cannot make a release that `install.sh` accepts.
 
 - [ ] The complete systems pass in CI (workflow `sandbox`).
 - [ ] `install.sh` passes in the VMs, Fedora and Ubuntu (workflow `sandbox-release`).
-- [ ] `thrianta.slice` is a systemd unit with `Delegate=yes`, and the warning in the README is gone.
+- [ ] Each sandbox is a systemd scope with `Delegate=yes` in `thrianta.slice` (`vm/scopes` passes; Q10), and the warning in the README is gone.
 - [ ] `INSTALL.md` says what was tested.
 
 Then, just before the tag. Until then, all tests use keys that they make and throw away:
