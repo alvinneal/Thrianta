@@ -200,6 +200,7 @@ impl SlowPathDecider for Local {
                 explanation: e.to_string(),
                 record: None,
                 numbers: Vec::new(),
+                once: false,
             })
     }
 }
@@ -393,6 +394,7 @@ fn told(evidence: &Evidence) -> Decision {
         // It is among what the engine has said.
         record: None,
         numbers: vec![evidence.number],
+        once: evidence.once,
     }
 }
 

@@ -76,6 +76,8 @@ pub struct Decision {
     pub record: Option<IbacRecord>,
     /// What the decider calls this decision. The user's answer names it (IR-11).
     pub numbers: Vec<u64>,
+    /// IR-15: a yes is about this one time, and "for the task" is no answer.
+    pub once: bool,
 }
 
 pub trait SlowPathDecider: Send + Sync {
@@ -99,6 +101,7 @@ impl SlowPathDecider for CedarOnly {
                 explanation: String::new(),
                 record: None,
                 numbers: Vec::new(),
+                once: false,
             };
         };
         let ruling = context.engine.decide(context.policy, &request);
@@ -108,6 +111,7 @@ impl SlowPathDecider for CedarOnly {
             explanation: String::new(),
             record: None,
             numbers: Vec::new(),
+            once: false,
         }
     }
 }
@@ -154,6 +158,7 @@ mod tests {
                 explanation: "because".into(),
                 record: IbacRecord::new(1.into()),
                 numbers: vec![7],
+                once: false,
             }
         }
     }

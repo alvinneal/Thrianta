@@ -229,6 +229,8 @@ pub struct Ask {
     pub explanation: String,
     /// After that, it is a no.
     pub seconds_left: u32,
+    /// IR-15: a yes is for this one time. The daemon takes none for the task.
+    pub once: bool,
 }
 
 /// The disk space that a sandbox takes, and what is left.

@@ -46,6 +46,11 @@ fn send(ask_id: AskId, approve: bool, scope: Scope) -> Result<(), String> {
             "this question is not open any more. If nobody answered it in time, that was a no"
                 .into(),
         ),
+        Err(e) if e.contains("denied") && approve && scope == Scope::Task => Err(
+            "the daemon did not take this. A yes to some questions is for one time only: then \
+             leave out --task"
+                .into(),
+        ),
         Err(e) => Err(e),
     }
 }
@@ -79,6 +84,11 @@ fn show(a: &Ask) -> String {
 /// What a yes allows. It is more than the one call that the agent tried.
 fn choices(a: &Ask) -> &'static str {
     match a.requests.first() {
+        _ if a.once => {
+            "\n  yes    this one time\n  \
+             no     refuse it this time\n  \
+             skip   leave it open\n"
+        }
         Some(SlowPathRequest::Egress { .. }) => {
             "\n  yes    connect to this host and port, until 10 seconds after the first time\n  \
              task   connect to it until the sandbox ends\n  \
@@ -115,6 +125,12 @@ fn parse(word: &str) -> Option<Answer> {
     }
 }
 
+/// IR-15: only what [`choices`] shows.
+fn parse_once(word: &str) -> Option<Answer> {
+    let once = |a: &Answer| !matches!(a, Answer::Say { scope, .. } if *scope == Scope::Task);
+    parse(word).filter(once)
+}
+
 /// `approve` without an id. With `wait`, it stays.
 pub fn answer(wait: bool) -> Result<ExitCode, String> {
     let interactive = stdin().is_terminal() && stdout().is_terminal();
@@ -147,15 +163,21 @@ pub fn answer(wait: bool) -> Result<ExitCode, String> {
         if !interactive {
             // For a script, or to look at them. Nothing is read from a pipe.
             print(&format!(
-                "  Answer     thrianta-sandbox approve {id} [--task]\n             \
-                 thrianta-sandbox deny {id} [--task]\n",
-                id = next.ask_id
+                "  Answer     thrianta-sandbox approve {id}{task}\n             \
+                 thrianta-sandbox deny {id}{task}\n",
+                id = next.ask_id,
+                task = if next.once { "" } else { " [--task]" }
             ));
             skipped.push(next.ask_id);
             continue;
         }
         print(choices(next));
-        match read_word(parse, "yes, task, no, never or skip")? {
+        let (parse, words): (fn(&str) -> _, _) = if next.once {
+            (parse_once, "yes, no or skip")
+        } else {
+            (parse, "yes, task, no, never or skip")
+        };
+        match read_word(parse, words)? {
             None => return Ok(ExitCode::SUCCESS),
             Some(Answer::Skip) => skipped.push(next.ask_id),
             Some(Answer::Say { approve, scope }) => {
@@ -204,6 +226,10 @@ mod tests {
             scope: Scope::Once,
         };
         assert_eq!(parse("yes"), Some(yes));
+        for not_offered in ["task", "never"] {
+            assert!(parse(not_offered).is_some() && parse_once(not_offered).is_none());
+        }
+        assert!(parse_once("yes").is_some() && parse_once("skip").is_some());
         for no in ["no", "never", "skip"] {
             assert!(!matches!(
                 parse(no),
@@ -229,6 +255,7 @@ mod tests {
             rules: vec![evil.into()],
             explanation: evil.into(),
             seconds_left: 5,
+            once: false,
         };
         let text = show(&a);
         assert!(text.chars().all(|c| c == '\n' || !c.is_control()), "{text}");

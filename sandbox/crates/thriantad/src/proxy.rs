@@ -158,8 +158,12 @@ fn reports(shared: &Arc<Shared>, sandbox: &Arc<Sandbox>, link: &Link) -> String 
             }
         };
         let (id, ended) = (report.id, report.ended.is_some());
+        let to = report.target.clone().filter(|_| !ended);
         shared.log.record(event(sandbox, report));
         shared.log.flush();
+        if let Some(to) = to {
+            asks::connected(shared, sandbox, &to);
+        }
         if ended {
             continue;
         }
