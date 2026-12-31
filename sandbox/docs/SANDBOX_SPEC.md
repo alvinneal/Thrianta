@@ -347,6 +347,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - A yes to a file is for its exact name, for every kind of change of it, and not for what is in it. It turns ASK into ALLOW for this name, and changes no other answer. If an operation has two names, one answer is for both, and only if a yes is all that is missing.
   - What is in a directory moves with it. So moving one is covered only by a yes to exactly that question, and not by a yes to making, deleting or changing the directory.
   - *Once* ends 10 s after it was first used, and after 10 minutes if it was not. The kernel measures it. *For the task* ends with the sandbox, or when a rule is added about the same place (POL-08). A no can be for the task, too: then it is not asked again.
+  - Some questions about connections can only be answered once (`Ask.once`): those that come from a secret that was read, or from publishing. The yes is for the connection that waited first, and the daemon takes none for the task. Others to the same host wait until that one is in the log, 10 s at most, and are decided about then. An earlier yes for the task stays.
   - The same question is asked once at a time. What cannot be shown completely, or named by a rule (BPF-18), is refused without a question. So is what the kernel saw before the last answer.
   - At most 64 answers for the task of each kind are kept for a sandbox. The oldest are asked about again.
   - A question that is open when the daemon ends is a no. The sandbox stays paused until `resume`, so that the user learns about it. What was approved stays approved, and for no longer than before.
@@ -469,6 +470,8 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - `run --kind` says which, or `kind` in `[task]`. If both do and differ, no sandbox starts.
   - If neither does, `run` asks once, before anything of the sandbox exists. Only the words `review` and `change` are an answer. Without one, the agent does not start. If the grant allows no changes, it is a review, and nothing is asked.
   - Without a terminal and without a kind, no sandbox starts. That a task is a change MUST NOT be assumed.
+  - `run --task TEXT` makes the grant for this start from the one that counts, the project and the user's ceiling (IBAC-10, IBAC-36). It allows no more than that grant but for registries of the ceiling. The user sees it and agrees before anything of the sandbox exists. Without a terminal, only `--yes` agrees, and then without the hosts that have to be picked. A `--task-file` in the project is refused, as an agent can have written it.
+  - The launcher looks into each `.npmrc` of the project before the agent starts, and says which hold no credential (NET-06): the one at the top, and with `--task` all that the scan finds. It follows no links. One that it cannot read counts as a secret. The daemon gets names, and no values.
   - In a review, variables for the common tools send what they build and cache to `/tmp` of the sandbox (`CARGO_TARGET_DIR`, `npm_config_cache`, `PYTHONPYCACHEPREFIX` and others), so that tests can run. Those that the grant passes win.
 
 ### 5.5 `thrianta-init` (PID 1 inside the sandbox)

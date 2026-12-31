@@ -234,6 +234,7 @@ impl Engine for Local {
             task,
             Config::default(),
         );
+        context.npmrc = declared.npmrc;
         context.added = added;
         context.generation = generation;
 

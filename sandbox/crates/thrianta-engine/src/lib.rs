@@ -19,6 +19,7 @@ use thrianta_common::{
 };
 use thrianta_ibac::{
     intent::{Hints, Intent, TaskClass},
+    npmrc::Npmrc,
     rules::Task,
 };
 use thrianta_policy::slow::SlowPathDecider;
@@ -48,6 +49,9 @@ pub enum Failed {
 pub struct Declared {
     pub intent: Intent,
     pub task: Task,
+    /// Which `.npmrc` hold nothing (IR-16). Without it, all are secret.
+    #[serde(default, skip_serializing_if = "Npmrc::is_empty")]
+    pub npmrc: Npmrc,
 }
 
 impl Declared {
@@ -85,6 +89,7 @@ impl Declared {
                 files: None,
                 reported: Default::default(),
             },
+            npmrc: Npmrc::default(),
         })
     }
 }

@@ -1753,6 +1753,7 @@ dependencies = [
  "thrianta-bpf",
  "thrianta-common",
  "thrianta-engine",
+ "thrianta-ibac",
  "thrianta-init",
  "thrianta-proxy",
  "thrianta-run",

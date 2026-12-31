@@ -123,7 +123,7 @@ Status: open. The process exists since I3. Needed for I4.
   enforcing; and after the package is removed there is no user, socket or file.
 
 ## IR-8 `policy` and `run --task` in `thrianta-sandbox` (IBAC-10, IBAC-36)
-Status: open. `policy synth` works today as a library function. `run --task` can wait until I4.
+Status: `run --task` is done on 1 Jan 2027 (`crates/thrianta-cli/src/task.rs`). `policy …` is for v0.1.
 - **`policy …`:** `["policy", ..] => thrianta_ibac::cli::main(rest, &thrianta_judge::start, &mut stdout, &mut stderr)`. It returns an
   `ExitCode`, escapes everything that comes from the project, and prints its own usage. Until then:
   `cargo run -p thrianta-judge --example policy -- synth …`.
@@ -293,7 +293,7 @@ sent to npm" is recognized by what came before: a secret was read (`flow/known-h
 (`net.egress`). Nothing more is needed from the daemon for that: `proc.exec` has the arguments already.
 
 ## IR-15 A yes that is good for one connection (SEC-15, IBAC-41, NET-06 to NET-08)
-Status: open. Decided by Neal on 31 Dec 2026. `IR-14` stays free for the store of diffs (v0.1).
+Status: done on 1 Jan 2027. The other connections that wait for the same host are decided about when the first is in the log. `IR-14` stays free for the store of diffs (v0.1).
 
 **What.** `Evidence::once: bool` is new. If it is true, the question offers "once" and "no", and not "for the task". The engine keeps no such yes, whatever scope the answer has.
 
@@ -304,7 +304,7 @@ Status: open. Decided by Neal on 31 Dec 2026. `IR-14` stays free for the store o
 - After such a yes, report the connection (`net.egress` without `ended`) as for every other one. The engine asks about the host until it has seen that.
 
 ## IR-16 Which `.npmrc` holds nothing (NET-06, INV-3)
-Status: open. Decided by Neal on 31 Dec 2026. Until then every `npm install` counts as reading a secret, and the next connection asks.
+Status: done on 1 Jan 2027. It is `Declared::npmrc`, which the daemon keeps with the grant, so a restart changes nothing.
 
 **The launcher**, as the user, before the agent starts: for the `.npmrc` at the top of the project, and for those in other directories if it walks the project anyway,
 `npmrc.add("web/.npmrc", &bytes)`, starting with `Npmrc::default()`. Read as CMT-01 does, without following links, and no more than `npmrc::MAX_BYTES + 1`. What cannot be read is left out, and so stays secret. With `run --task`,

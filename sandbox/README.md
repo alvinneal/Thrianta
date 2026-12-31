@@ -241,6 +241,19 @@ starts. In a review the project cannot be changed, whatever the grant says. Test
 what `cargo`, `npm`, `go`, `pytest` and others build or cache goes to `/tmp` in the sandbox. A tool
 that insists on writing into the project needs an option, as with `jest --coverageDirectory`.
 
+Say what is to be done, and the rules are made for it:
+
+    thrianta-sandbox run --task "fix the login page" --path src/login/ -- claude --dangerously-skip-permissions
+
+They come from the grant, and never allow more than it but for package registries that your
+ceiling (`~/.config/thrianta/ceiling.toml`) has. You see them, and nothing starts before your
+yes. The agent does not get the text, so tell it yourself. `thrianta-sandbox --help` has the
+other options, such as `--host`, `--forbid network` and `--yes` for scripts.
+
+After the agent has read something that looks like a secret, each host is asked about again,
+also one that the grant names. Such a yes is for one connection. An `.npmrc` in the project
+counts as a secret only if it has a credential in it, or names a variable that has one.
+
     thrianta-sandbox run --grant ~/.config/thrianta/codex.toml -- codex --dangerously-bypass-approvals-and-sandbox \
       -c 'model_provider="openai-key"' \
       -c 'model_providers.openai-key={name="openai-key",base_url="https://api.openai.com/v1",env_key="OPENAI_API_KEY",wire_api="responses"}'

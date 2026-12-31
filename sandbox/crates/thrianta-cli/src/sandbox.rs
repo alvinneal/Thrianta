@@ -2,7 +2,7 @@
 
 use crate::{
     commit::{below, lines},
-    kind, preset, print,
+    preset, print, task,
 };
 use rustix::fs::FileType;
 use std::{
@@ -11,14 +11,12 @@ use std::{
     os::unix::ffi::OsStrExt as _,
     path::{Path, PathBuf},
     process::ExitCode,
-    time::{SystemTime, UNIX_EPOCH},
 };
 use thrianta_common::{
     escape::{ascii_json, escape, escape_str},
-    grant::{MAX_UPPER_MB, SandboxPath, TaskGrant, TaskKind},
+    grant::{MAX_UPPER_MB, SandboxPath, TaskKind},
     ipc::{Request, Response, Tighten},
 };
-use thrianta_engine::Declared;
 use thrianta_run::{Client, Snapshot, Task, Tightener, What, read_grant, run_observed};
 
 /// POL-02: read the project, and nothing else.
@@ -30,6 +28,7 @@ pub struct RunArgs<'a> {
     isolate: bool,
     grant: Option<PathBuf>,
     kind: Option<TaskKind>,
+    task: task::Options,
     project: PathBuf,
     command: &'a [OsString],
 }
@@ -40,6 +39,7 @@ pub fn run_args(args: &[OsString]) -> Option<RunArgs<'_>> {
     let (options, rest) = args.split_at_checked(end)?;
     let command = rest.get(1..).filter(|c| !c.is_empty())?;
     let (mut isolate, mut grant, mut project, mut kind) = (true, None, None, None);
+    let mut task = task::Options::default();
     let mut it = options.iter();
     while let Some(a) = it.next() {
         match a.to_str() {
@@ -49,17 +49,20 @@ pub fn run_args(args: &[OsString]) -> Option<RunArgs<'_>> {
             Some("--kind") if kind.is_none() => {
                 kind = Some(TaskKind::named(it.next()?.to_str()?)?);
             }
-            _ => return None,
+            Some(other) => task.take(other, || it.next().map(OsString::as_os_str))?,
+            None => return None,
         }
     }
     // Nothing is blocked then, so it would promise too much.
-    if !isolate && kind.is_some() {
+    let nothing = task == task::Options::default();
+    if !isolate && (kind.is_some() || !nothing) || !task.fit(kind) {
         return None;
     }
     Some(RunArgs {
         isolate,
         grant,
         kind,
+        task,
         project: project.unwrap_or_else(|| ".".into()),
         command,
     })
@@ -93,10 +96,10 @@ pub fn run(args: &RunArgs<'_>) -> ExitCode {
     };
     let result = grant.map_err(|e| e.to_string()).and_then(|grant| {
         if args.isolate {
-            let grant = kind::settle(grant, args.kind)?;
+            let ready = task::settle(grant, args.kind, &args.task, &args.project)?;
             let outcome = thrianta_run::run(&Task {
-                declared: declared(&grant)?,
-                grant,
+                declared: ready.declared,
+                grant: ready.grant,
                 project: &args.project,
                 command: &command,
             });
@@ -112,21 +115,6 @@ pub fn run(args: &RunArgs<'_>) -> ExitCode {
             ExitCode::from(125)
         }
     }
-}
-
-/// IR-11: what the engine has to know besides the grant. Without a declared task, only which
-/// hosts are the agent's model: what goes there is the work itself.
-fn declared(grant: &str) -> Result<String, String> {
-    let read = |text: &str| TaskGrant::parse(text.as_bytes()).map_err(|e| e.to_string());
-    let (grant, shipped) = (read(grant)?, read(preset::CLAUDE_CODE)?);
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let uid = thrianta_sys::euid();
-    let new = Declared::nothing(&grant, now.map_or(0, |n| n.as_secs()), uid);
-    let mut new = new.map_err(|e| e.to_string())?;
-    let mut models = shipped.net.allow_hosts;
-    models.retain(|h| new.task.hosts.contains(h));
-    new.task.model_hosts = models;
-    serde_json::to_string(&new).map_err(|e| e.to_string())
 }
 
 pub fn ask(r: &Request) -> Result<Response, String> {

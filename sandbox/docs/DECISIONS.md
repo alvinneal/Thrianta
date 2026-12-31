@@ -2081,3 +2081,14 @@ Decided by Neal in the policy design; this is how.
 - **A grant that names a metadata service is still read,** and the entry does nothing. Refusing the grant would keep a daemon
   from starting after an upgrade if a sandbox with such a grant runs.
 - `decided-alone`: also the addresses for the credentials of containers on AWS, and those of Azure, Alibaba and Oracle.
+
+## 2027-01-01 `run --task`, answers for one time, and `.npmrc` (IR-8, IR-15, IR-16, LCH-19, DMN-13, NET-06)
+- **The client makes the grant from the task,** as the user. The daemon checks it like any other, so an error in it gives an
+  agent no more than a grant that the user writes.
+- `decided-alone`: **the yes for one time goes to the connection that waited first.** The others wait up to 10 s for it to be
+  in the log. Otherwise each of ten connections of `npm` would be a question, and eleven are too many (DMN-15).
+- `decided-alone`: `deny --task` is still taken for such a question, as it only makes things stricter. The prompt offers yes and
+  no.
+- `decided-alone`: **without `--task`, only the `.npmrc` at the top is read,** so that a start does not walk through the project.
+  Others count as secrets then.
+- `thrianta-ibac` is a direct dependency of the command line now. It was in the program already.

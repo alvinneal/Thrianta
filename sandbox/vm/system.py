@@ -363,6 +363,9 @@ def files():
     code, out = sh("thrianta-sandbox", "run", "--kind", "review", "--grant", MAY_WRITE, "--", "python3", "-c",
                    "try: open('/workspace/new', 'w')\nexcept OSError as e: print('errno', e.errno)", cwd=PROJECT)
     refused, said = sh("thrianta-sandbox", "run", "--grant", MAY_WRITE, "--", "echo", "STARTED", cwd=PROJECT)
+    code, out = sh("thrianta-sandbox", "run", "--kind", "change", "--grant", MAY_WRITE, "--task", "change src/a", "--path", "src/", "--yes", "--", "python3", "-c",
+                   "import os\nos.makedirs('/workspace/src', exist_ok=True); open('/workspace/src/a', 'w').close(); print('MADE')\ntry: open('/workspace/other', 'w')\nexcept OSError as e: print('errno', e.errno)", cwd=PROJECT)
+    check("the rules made for a task are those in force", code == 0 and "MADE" in out and "errno 1" in out, out)
     check("a script has to say whether it is a review", refused == 125 and "--kind review" in said and "STARTED" not in said, said)
     check("a review changes nothing, whatever the grant allows", code == 0 and "errno 1" in out, out)
     got = agent(claude, "move_git")
