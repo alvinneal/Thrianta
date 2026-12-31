@@ -3,6 +3,7 @@
 
 use crate::{
     bytes::RawBytes,
+    event::IbacRecord,
     grant::{HostPattern, HostRule},
 };
 use serde::{Deserialize, Serialize};
@@ -134,6 +135,10 @@ pub enum SlowPathRequest {
         /// The mode that the file has in the project. `None`: there is none.
         before: Option<u32>,
         runs: Runs,
+        /// IR-10: what it changes about packages, as whoever decides wants it. The launcher
+        /// has compared the contents, as the daemon does not read them (SEC-08).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        packages: Option<IbacRecord>,
     },
     /// CMT-07: all changes of a commit together, once, besides the question about each.
     /// The grant is about each of them, so it says nothing about this.
@@ -141,6 +146,10 @@ pub enum SlowPathRequest {
         changed: u32,
         /// Files. Those of a deleted directory count one by one.
         deleted: u32,
+        /// IR-10: what is in all contents together. Numbers, names of files and of hosts, and
+        /// never a line (SEC-12).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff: Option<IbacRecord>,
     },
 }
 
@@ -233,7 +242,9 @@ pub fn describe(requests: &[SlowPathRequest]) -> String {
             Exec { path } => format!("start {}", show(path)),
             Egress { target, .. } => format!("connect to {target}"),
             Commit { path, .. } => format!("apply the change of {} to your project", show(path)),
-            Whole { changed, deleted } => {
+            Whole {
+                changed, deleted, ..
+            } => {
                 format!("apply {changed} changes to your project, {deleted} of them deletions")
             }
         },

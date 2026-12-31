@@ -160,6 +160,8 @@ Nobody there to answer, as in a script? Set `unlisted = "deny"` and a short `ask
   yes to. Until then no agent starts in that project.
 - Values that look like passwords, tokens or private keys are shown as `***`, on both sides of a change. This finds
   known forms and names; a secret in an unusual place is shown.
+- New packages are listed apart, and need your yes. So does what makes the project less secure, such as a
+  check that is turned off, and with `run --task` whatever is outside of the task.
 - `commit ID PATH` applies a part, and the rest stays for later. If the agent made commits, `files` applies
   the files without its `.git`.
 - **You are asked about** git hooks and settings, CI, build files, manifests and lock files of

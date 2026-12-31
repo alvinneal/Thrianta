@@ -30,18 +30,22 @@ pub const TESTS: &[(&str, fn())] = &[
     ("cmt10_the_prompt", prompt),
     ("cmt11_discard_and_the_log", discard),
     ("cmt06_the_grant_is_asked_about", the_grant),
+    ("ir10_what_the_contents_say", contents),
+    ("ir10_outside_of_the_task", outside),
 ];
 
 /// Runs the agent, and returns the id of its sandbox if it left changes.
 fn leave(what: &str, grant: &str) -> Option<String> {
+    leave_with(what, grant, &[])
+}
+
+/// `options`: of `run`.
+fn leave_with(what: &str, grant: &str, options: &[&str]) -> Option<String> {
     let path = format!("{HOME}/commits.toml");
     fs::write(&path, grant).unwrap();
-    let o = command(&[
-        "run", "--grant", &path, "--", "python3", "-I", "-c", AGENT, what,
-    ])
-    .stdin(Stdio::null())
-    .output()
-    .unwrap();
+    let agent = ["--", "python3", "-I", "-c", AGENT, what];
+    let all = [&["run", "--grant", &path], options, &agent].concat();
+    let o = command(&all).stdin(Stdio::null()).output().unwrap();
     assert!(o.status.success(), "{what}: {}", text(&o));
     let left = states();
     assert!(left.len() <= 1, "{left:?}");
@@ -635,5 +639,78 @@ fn the_grant() {
         assert!(said.contains("changes applied"), "{said}");
         assert_ne!(read("agent.toml"), GRANT);
     }
+    finish(d);
+}
+
+/// IR-10, IR-17: a rule about one file, and one about all of them together.
+fn contents() {
+    let d = Daemon::start();
+    plant();
+    let before = tree(PROJECT);
+    let id = leave("contents", GRANT).unwrap();
+    let o = commit(&[&id, "--yes"]);
+    let said = text(&o);
+    println!("{said}");
+    assert!(
+        !o.status.success() && said.contains("nothing was applied"),
+        "{said}"
+    );
+    assert_eq!(tree(PROJECT), before);
+    for part in [
+        "New packages (1):\n  new left-pad 1.3.0",
+        "deps/new",
+        "content/weaker",
+        "src/login.py:2",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    // Only the lines of what needs an answer, and none in the log (SEC-12).
+    let log = fs::read_dir("/var/lib/thrianta/audit").unwrap();
+    for file in log {
+        let raw = fs::read(file.unwrap().path()).unwrap_or_default();
+        let raw = String::from_utf8_lossy(&raw);
+        assert!(
+            !raw.contains("verify=False"),
+            "a line of a file is in the log"
+        );
+    }
+    let said = answered(&["commit", &id], "yes");
+    assert!(said.contains("changes applied"), "{said}");
+    assert!(crate::daemon::replay() > 0);
+    finish(d);
+}
+
+/// IR-10: it is only listed, with its rule, but --yes does not take it over.
+fn outside() {
+    let d = Daemon::start();
+    plant();
+    let guide = format!("{PROJECT}/guide.md");
+    fs::write(&guide, "the speling\n").unwrap();
+    run("chown", &["1000:1000", &guide]);
+    let before = tree(PROJECT);
+    let task = ["--task", "correct the spelling", "--class", "docs", "--yes"];
+    let id = leave_with("outside", GRANT, &task).unwrap();
+    let o = commit(&[&id, "--yes"]);
+    let said = text(&o);
+    println!("{said}");
+    assert!(
+        !o.status.success() && said.contains("nothing was applied"),
+        "{said}"
+    );
+    assert_eq!(tree(PROJECT), before);
+    let (_, list) = said
+        .split_once("OUTSIDE OF THE SCOPE OF THE TASK (2):")
+        .expect(&said);
+    assert!(
+        list.contains("scope-drift/")
+            && list.contains("new src/other.py")
+            && !list.contains("guide.md"),
+        "{said}"
+    );
+    // What the task is about can go in without a question.
+    let o = commit(&[&id, "guide.md", "--yes"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let said = answered(&["commit", &id], "yes");
+    assert!(said.contains("changes applied"), "{said}");
     finish(d);
 }

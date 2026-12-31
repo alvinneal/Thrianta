@@ -11,6 +11,7 @@ mod advice;
 mod client;
 mod commit;
 pub mod gauge;
+mod looked;
 mod paths;
 mod relay;
 mod state;

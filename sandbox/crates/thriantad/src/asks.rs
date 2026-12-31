@@ -22,7 +22,7 @@ use thrianta_common::{
     event::{self, EventClass, Flags, Severity, Target},
     grant::{HostPattern, HostRule},
     id::{AskId, SandboxId, TaskId},
-    ipc::{Ask, MAX_BODY, Paused, PeerError, Response, Scope},
+    ipc::{Ask, MAX_BODY, Noted, Paused, PeerError, Response, Scope},
     kernel::KernelEvent,
     request::{Address, FileAction, SlowPathRequest, describe},
 };
@@ -519,6 +519,7 @@ fn decide(shared: &Shared, s: &Sandbox, requests: &[SlowPathRequest]) -> Decisio
         record: None,
         numbers: Vec::new(),
         once: false,
+        noted: Noted::default(),
     };
     let Some((policy, generation)) = lock(&s.rules).as_ref().map(Rules::policy) else {
         return all;

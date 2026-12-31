@@ -85,7 +85,11 @@ pub fn command(args: &[&str]) -> Command {
     let mut c = cli(USER, &[]);
     c.current_dir(PROJECT);
     match args.split_first() {
-        Some((&"run", rest)) if !rest.contains(&"--no-isolate") && !rest.contains(&"--kind") => {
+        Some((&"run", rest))
+            if !["--no-isolate", "--kind", "--class"]
+                .iter()
+                .any(|o| rest.contains(o)) =>
+        {
             c.args(["run", "--kind", "change"]).args(rest)
         }
         _ => c.args(args),

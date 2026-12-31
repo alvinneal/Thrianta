@@ -203,6 +203,7 @@ pub fn review(shared: &Shared, uid: u32, id: SandboxId, changes: &[SlowPathReque
             verdict: d.verdict,
             rules: d.rules,
             explanation: d.explanation,
+            noted: d.noted,
         }
     };
     let answers = changes.iter().map(&mut one).collect();

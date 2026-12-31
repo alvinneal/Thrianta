@@ -2092,3 +2092,13 @@ Decided by Neal in the policy design; this is how.
 - `decided-alone`: **without `--task`, only the `.npmrc` at the top is read,** so that a start does not walk through the project.
   Others count as secrets then.
 - `thrianta-ibac` is a direct dependency of the command line now. It was in the program already.
+
+## 2027-01-01 What a commit's contents say (IR-10, IR-17, CMT-07, CMT-10, SEC-08, SEC-12)
+- **The launcher compares, the daemon decides.** The daemon runs as root and does not read what an agent wrote. The launcher is
+  the user's, and so is the project: whoever controls it could write there without a commit. A result that does not fit its
+  type is a refusal, and a missing one about packages is a question.
+- **At most 16 MiB of all contents are kept at the same time.** The rules look at 8 MiB. What comes after that is reported as
+  not looked at, which is a question (`content/hidden`), and not left out.
+- `decided-alone`: a link in the place of a file about packages is a question, as nobody knows what it will lead to.
+- `decided-alone`: what the rules only note is a list called "Also". It does not repeat what is outside of the scope.
+- `thrianta-run` depends on `thrianta-ibac`, without its default features. It was in the program already.

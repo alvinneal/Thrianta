@@ -32,6 +32,8 @@ pub const MAX_DECLARED: usize = 256 * 1024;
 pub enum Failed {
     #[error("the task is not valid: {0}")]
     Declared(String),
+    #[error("what is known about a commit is not valid: {0}")]
+    Request(String),
     #[error("the engine cannot start: {0}")]
     Start(String),
     #[error("the engine did not answer in time")]

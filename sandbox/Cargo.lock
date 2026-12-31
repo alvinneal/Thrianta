@@ -1870,6 +1870,7 @@ dependencies = [
  "thiserror",
  "thrianta-commit",
  "thrianta-common",
+ "thrianta-ibac",
  "thrianta-sys",
 ]
 

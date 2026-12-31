@@ -21,6 +21,7 @@ use thrianta_common::{
     ipc::Reviewed,
     request::Verdict,
 };
+use thrianta_ibac::deps::Packages;
 use thrianta_run::{Choice, Facts, Failed, Item, Problem, Refusal, Review, Set, To};
 
 /// The kernel's limit, with room for escapes.
@@ -267,7 +268,13 @@ fn some_are_git(set: &Set) -> bool {
 /// How many things the user has to say yes to, besides the whole.
 fn questions(r: &Review) -> usize {
     let each = r.facts.iter().filter(|f| f.needs_answer()).count();
-    each.saturating_add(usize::from(r.whole.verdict != Verdict::Allow))
+    let whole = usize::from(r.whole.verdict != Verdict::Allow);
+    let all = each.saturating_add(whole);
+    // IR-10: what is outside of the task's scope is only listed. This is the only stop for it,
+    // also with --yes.
+    let noted = &r.whole.noted;
+    let more = !noted.outside.is_empty() || noted.look && all == 0;
+    all.saturating_add(usize::from(more))
 }
 
 fn nothing(set: &Set, id: SandboxId) -> String {
@@ -438,8 +445,61 @@ fn text(
     if !set.left_out.is_empty() {
         out.push_str(&left_out(set, id));
     }
+    packages(&mut out, set, facts);
+    notes(&mut out, set, facts, whole);
+    if !whole.noted.outside.is_empty() {
+        out.push('\n');
+        for line in whole.noted.outside.lines() {
+            let _ = writeln!(out, "{}", escape_str(line));
+        }
+    }
     attention(&mut out, id, set, facts, whole, lines);
     out
+}
+
+/// IR-10: new packages, and then other versions and the rest, each with its file.
+fn packages(out: &mut String, set: &Set, facts: &[Facts]) {
+    let (mut new, mut other) = (Vec::new(), Vec::new());
+    for (item, f) in set.items.iter().zip(facts) {
+        let of = match &f.packages {
+            Packages::Known(c) => c.packages.iter().filter(|p| p.is_new()).count(),
+            _ => 0,
+        };
+        // The new ones are the first (`Changed::packages`).
+        for (n, words) in f.packages.words().iter().enumerate() {
+            let line = format!("{}  ({})", escape_str(words), name(&item.path));
+            if n < of { &mut new } else { &mut other }.push(line);
+        }
+    }
+    listed(out, "New packages", &new);
+    listed(out, "Other changes of packages", &other);
+}
+
+/// What rules want to have said, and is no question.
+fn notes(out: &mut String, set: &Set, facts: &[Facts], whole: &Reviewed) {
+    let each = set.items.iter().zip(facts);
+    let each = each.flat_map(|(item, f)| {
+        let of = |n: &String| format!("{}: {}", name(&item.path), escape_str(n));
+        // Those are listed with their files below.
+        let outside = |n: &&String| !whole.noted.outside.contains(n.as_str());
+        let notes = f.reviewed.noted.notes.iter().filter(outside);
+        notes.map(of).collect::<Vec<_>>()
+    });
+    let whole = whole.noted.notes.iter().map(|n| escape_str(n));
+    listed(out, "Also", &each.chain(whole).collect::<Vec<_>>());
+}
+
+fn listed(out: &mut String, title: &str, all: &[String]) {
+    if all.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "\n{title} ({}):", all.len());
+    for line in all.iter().take(MAX_LISTED) {
+        let _ = writeln!(out, "  {line}");
+    }
+    if let more @ 1.. = all.len().saturating_sub(MAX_LISTED) {
+        let _ = writeln!(out, "  and {more} more");
+    }
 }
 
 /// What needs an answer, with what is in it.
@@ -552,6 +612,8 @@ pub fn discard(id: &str, yes: bool) -> Result<ExitCode, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use thrianta_common::ipc::Noted;
+    use thrianta_ibac::deps;
 
     fn id() -> SandboxId {
         SandboxId::from_random_bytes([7; 16])
@@ -582,15 +644,21 @@ mod tests {
                 verdict,
                 rules: vec!["r".into()],
                 explanation: String::new(),
+                noted: Noted::default(),
             },
             sensitive: sensitive.map(str::to_owned),
             secrets: vec![],
             more_secrets: 0,
             grant: false,
+            packages: Packages::None,
         }
     }
 
     fn shown(all: Vec<(Item, Facts)>) -> String {
+        shown_with(all, Noted::default())
+    }
+
+    fn shown_with(all: Vec<(Item, Facts)>, noted: Noted) -> String {
         let (items, facts): (Vec<_>, Vec<_>) = all.into_iter().unzip();
         let set = Set {
             items,
@@ -600,6 +668,7 @@ mod tests {
             verdict: Verdict::Allow,
             rules: vec![],
             explanation: String::new(),
+            noted,
         };
         let lines = |_: &Item, _| Ok(("  + evil\n".to_owned(), 0));
         text(id(), "/p", &set, &facts, &whole, &lines)
@@ -680,6 +749,30 @@ mod tests {
         assert!(text.lines().count() < 150, "{text}");
         // SEC-12: once, for the hook, and not for the file with the token.
         assert_eq!(text.matches("+ evil").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn ir10_packages_and_what_is_outside() {
+        let mut lock = facts(Verdict::Allow, None);
+        let old = br#"{"dependencies": {"react": "^18.0.0"}}"#;
+        let new = br#"{"dependencies": {"react": "^19.0.0", "left-pad": "1.3.0"}}"#;
+        lock.packages = deps::compare("package.json", Some(old), Some(new));
+        lock.reviewed.noted.notes.push("c/d: \x1b[2K".into());
+        let noted = Noted {
+            outside: "OUTSIDE OF THE SCOPE OF THE TASK (1):\n  a/b: text\n    new \x1bx\n".into(),
+            look: true,
+            ..Noted::default()
+        };
+        let text = shown_with(vec![(file("package.json"), lock)], noted);
+        let at = |what: &str| text.find(what).unwrap_or_else(|| panic!("{what}: {text}"));
+        let order = [
+            at("New packages (1):\n  new left-pad 1.3.0"),
+            at("Other changes of packages (1):\n  react ^19.0.0 (was ^18.0.0, MAJOR)"),
+            at("Also (1):\n  package.json: c/d: "),
+            at("OUTSIDE OF THE SCOPE OF THE TASK (1):\n  a/b: text\n"),
+        ];
+        assert!(order.is_sorted(), "{text}");
+        assert!(text.chars().all(|c| c == '\n' || !c.is_control()), "{text}");
     }
 
     #[test]

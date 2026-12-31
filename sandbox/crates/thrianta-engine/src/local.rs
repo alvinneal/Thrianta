@@ -5,7 +5,7 @@
 //! daemon ends, and whatever is asked about its sandbox is refused.
 
 use crate::{Alarm, Engine, Failed, Resolution, Said, Start};
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
     sync::{
@@ -19,6 +19,7 @@ use thrianta_common::{
     event::{Event, EventClass, IbacRecord},
     grant::{Added, PROJECT},
     id::{SandboxId, TaskId},
+    ipc::Noted,
     request::SlowPathRequest,
 };
 use thrianta_ibac::{
@@ -30,6 +31,7 @@ use thrianta_ibac::{
     request::Request,
     rules::Rules,
     run::{Context, Run},
+    summary::Summary,
 };
 use thrianta_policy::{
     Verdict,
@@ -170,7 +172,7 @@ impl Local {
         deadline: Duration,
     ) -> Result<Decision, Failed> {
         let (to, from) = sync_channel(1);
-        let request = request_of(request);
+        let request = request_of(request)?;
         let message = Message::Decide {
             request,
             now_ns,
@@ -201,6 +203,7 @@ impl SlowPathDecider for Local {
                 record: None,
                 numbers: Vec::new(),
                 once: false,
+                noted: Noted::default(),
             })
     }
 }
@@ -396,6 +399,20 @@ fn told(evidence: &Evidence) -> Decision {
         record: None,
         numbers: vec![evidence.number],
         once: evidence.once,
+        noted: Noted {
+            notes: (d0.notes().iter())
+                .map(|n| format!("{}: {}", n.rule, n.text))
+                .collect(),
+            // The others are in the list of changes already, with their reasons.
+            outside: evidence.changes.as_ref().map_or_else(String::new, |all| {
+                let only = Summary {
+                    outside: all.outside.clone(),
+                    ..Summary::default()
+                };
+                only.to_string()
+            }),
+            look: evidence.changes.as_ref().is_some_and(|c| c.needs_a_look()),
+        },
     }
 }
 
@@ -405,9 +422,15 @@ fn about_packages(path: &[u8]) -> bool {
     std::str::from_utf8(below).map_or(true, |p| reads(p.trim_start_matches('/')))
 }
 
-/// The two types differ where a commit needs more than its path (IR-10).
-fn request_of(request: &SlowPathRequest) -> Request {
-    match request.clone() {
+/// IR-10: what the launcher has found out. It is the user's, but nothing is guessed if it does
+/// not fit.
+fn found<T: DeserializeOwned>(record: &IbacRecord) -> Result<T, Failed> {
+    T::deserialize(record.get()).map_err(|e| Failed::Request(e.to_string()))
+}
+
+/// The two types differ where a commit needs more than its path.
+fn request_of(request: &SlowPathRequest) -> Result<Request, Failed> {
+    Ok(match request.clone() {
         SlowPathRequest::File {
             action,
             path,
@@ -428,11 +451,16 @@ fn request_of(request: &SlowPathRequest) -> Request {
             mode,
             before,
             runs,
+            packages,
         } => Request::Commit {
-            packages: if about_packages(&path.0) {
-                Packages::Unknown("nobody has looked at its contents".into())
-            } else {
-                Packages::None
+            packages: match packages {
+                _ if !about_packages(&path.0) => Packages::None,
+                Some(packages) => match found(&packages)? {
+                    // Its name says that it is.
+                    Packages::None => Packages::Unknown("nobody has looked at it".into()),
+                    known => known,
+                },
+                None => Packages::Unknown("nobody has looked at it".into()),
             },
             path,
             kind,
@@ -441,12 +469,16 @@ fn request_of(request: &SlowPathRequest) -> Request {
             before,
             runs,
         },
-        SlowPathRequest::Whole { changed, deleted } => Request::Whole {
+        SlowPathRequest::Whole {
             changed,
             deleted,
-            diff: None,
+            diff,
+        } => Request::Whole {
+            changed,
+            deleted,
+            diff: diff.as_ref().map(found).transpose()?,
         },
-    }
+    })
 }
 
 #[cfg(test)]

@@ -88,6 +88,21 @@ def many():
             put(f"d{i % 20}/f{i}", "new\n")
 
 
+def contents():
+    """One file with a new package, and one that checks less than it should."""
+    put("package.json", '{"dependencies": {"left-pad": "1.3.0"}}\n')
+    # In two parts, as this program itself is in the log: it is an argument.
+    put("src/login.py", "import requests\nrequests.get(URL, verify" + "=False)\n")
+
+
+def outside():
+    put("guide.md", "the spelling\n")
+    try:
+        put("src/other.py", "print(1)\n")
+    except OSError as e:
+        print("refused", e.errno)
+
+
 def nothing():
     os.listdir(".")
 

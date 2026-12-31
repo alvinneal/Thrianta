@@ -4,7 +4,11 @@
 //! All of this runs with the user's rights, outside of any sandbox, and only after the
 //! sandbox has ended.
 
-use crate::{Client, RunError, home, open_project, state};
+use crate::{
+    Client, RunError, home,
+    looked::{self, Looked},
+    open_project, state,
+};
 use state::{Begun, Ended, Kept, base};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -26,10 +30,11 @@ use thrianta_common::{
     escape::escape,
     grant::{MAX_GRANT_BYTES, PROJECT, TaskGrant},
     id::SandboxId,
-    ipc::{MAX_BODY, MAX_REVIEW, Outcome, Request, Response, Reviewed},
+    ipc::{MAX_BODY, MAX_REVIEW, Noted, Outcome, Request, Response, Reviewed},
     request::{ChangeKind, Runs, SlowPathRequest, Verdict},
     sensitive,
 };
+use thrianta_ibac::deps::Packages;
 use thrianta_sys::{
     self as sys,
     signals::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, Signals},
@@ -51,6 +56,8 @@ pub struct Facts {
     /// It is or was a grant. The one of a sandbox is never in the project, but this can be
     /// where the user copies the next one from.
     pub grant: bool,
+    /// IR-10: what it changes about packages.
+    pub packages: Packages,
 }
 
 impl Facts {
@@ -145,8 +152,8 @@ pub fn review(id: SandboxId, mut choice: Choice) -> Result<Result<Review, Refusa
             return Ok(Err(Refusal::Conflicts(conflicts)));
         }
     };
-    let mut facts = facts(&kept, &set, &home, path).map_err(file)?;
-    let whole = judge(&mut client, id, &set, &mut facts).map_err(|e| match e {
+    let (mut facts, looked) = facts(&kept, &set, &home, path).map_err(file)?;
+    let whole = judge(&mut client, id, &set, &mut facts, &looked).map_err(|e| match e {
         RunError::Refused("not found") => RunError::NoRules(
             id,
             base.join(id.to_string())
@@ -186,7 +193,9 @@ pub fn review(id: SandboxId, mut choice: Choice) -> Result<Result<Review, Refusa
 }
 
 /// What the content of each change tells. The answer of the rules comes later.
-fn facts(kept: &Kept, set: &Set, home: &Path, project: &Path) -> io::Result<Vec<(Facts, Runs)>> {
+type Known = (Vec<(Facts, Runs)>, Looked);
+
+fn facts(kept: &Kept, set: &Set, home: &Path, project: &Path) -> io::Result<Known> {
     let trees = kept.trees();
     let extra = &kept.commit.extra_sensitive;
     let by_path: HashMap<&Path, &Item> = set.items.iter().map(|i| (i.path.as_path(), i)).collect();
@@ -205,6 +214,7 @@ fn facts(kept: &Kept, set: &Set, home: &Path, project: &Path) -> io::Result<Vec<
         both.after
     };
     let hooks = hooks::directories(host, &agents);
+    let mut looked = Looked::default();
     let one = |item: &Item| -> io::Result<_> {
         let both = match item.to {
             To::File { .. } => Some(content::read(trees, item)?),
@@ -215,8 +225,12 @@ fn facts(kept: &Kept, set: &Set, home: &Path, project: &Path) -> io::Result<Vec<
             {
                 Some(content::read(trees, item)?)
             }
+            _ if looked::about_packages(item) && !item.was_directory() => {
+                Some(content::read(trees, item)?)
+            }
             _ => None,
         };
+        let packages = looked::packages(item, both.as_ref());
         let grant = both.as_ref().is_some_and(|b| {
             let mut sides = [&b.before, &b.after].into_iter().flatten();
             sides.any(|raw| TaskGrant::parse(raw).is_ok())
@@ -231,15 +245,19 @@ fn facts(kept: &Kept, set: &Set, home: &Path, project: &Path) -> io::Result<Vec<
                 verdict: Verdict::Deny,
                 rules: Vec::new(),
                 explanation: String::new(),
+                noted: Noted::default(),
             },
             sensitive: sensitive.map(str::to_owned),
             secrets,
             more_secrets,
             grant,
+            packages,
         };
+        looked.add(item, both);
         Ok((facts, runs))
     };
-    set.items.iter().map(one).collect()
+    let facts = set.items.iter().map(one).collect::<io::Result<_>>()?;
+    Ok((facts, looked))
 }
 
 /// CMT-07: asks the daemon about each change, and about all of them together.
@@ -248,32 +266,39 @@ fn judge(
     id: SandboxId,
     set: &Set,
     facts: &mut [(Facts, Runs)],
+    looked: &Looked,
 ) -> Result<Reviewed, RunError> {
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-    let deleted = |i: &&Item| {
-        let was = i.before.map(|b| b.kind);
-        i.to == To::Gone && was != Some(rustix::fs::FileType::Directory)
-    };
+    let changed = count(set.items.len());
+    let (deleted, diff) = looked.whole(changed)?;
     let whole = SlowPathRequest::Whole {
-        changed: count(set.items.len()),
-        deleted: count(set.items.iter().filter(deleted).count()),
+        changed,
+        deleted,
+        diff,
     };
     let each = set.items.iter().zip(facts.iter());
-    let mut requests: Vec<_> = each.map(|(i, (_, runs))| request(i, *runs)).collect();
+    let requests: Result<Vec<_>, _> = each.map(|(i, (f, runs))| request(i, *runs, f)).collect();
+    let mut requests = requests?;
     requests.push(whole);
     let mut answers = Vec::with_capacity(requests.len());
     let mut batch = Vec::new();
     let mut size: usize = 0;
     // One byte of a path can take six in JSON.
     let length = |r: &SlowPathRequest| match r {
-        SlowPathRequest::Commit { path, .. } => path.0.len().saturating_mul(6),
+        SlowPathRequest::Commit { path, packages, .. } => {
+            let packages = packages.as_ref().map(|p| p.get().to_string().len());
+            // The answer can say it all again.
+            let packages = packages.unwrap_or(0).saturating_mul(2);
+            path.0.len().saturating_mul(6).saturating_add(packages)
+        }
         _ => 0,
     };
     let last = requests.len().saturating_sub(1);
     for (n, request) in requests.into_iter().enumerate() {
         size = size.saturating_add(length(&request)).saturating_add(300);
         batch.push(request);
-        // The next one has room for sure: the longest path takes 24 KB.
+        // The next one has room for sure: the longest path takes 24 KB, and packages less than
+        // that.
         if n < last && batch.len() < MAX_REVIEW && size < MAX_BODY / 2 {
             continue;
         }
@@ -298,7 +323,7 @@ fn judge(
     Ok(whole)
 }
 
-fn request(item: &Item, runs: Runs) -> SlowPathRequest {
+fn request(item: &Item, runs: Runs, facts: &Facts) -> Result<SlowPathRequest, RunError> {
     let (kind, size, mode) = match &item.to {
         To::File { mode, size, .. } => (ChangeKind::File, *size, *mode),
         To::Directory { mode } => (ChangeKind::Directory, 0, *mode),
@@ -306,14 +331,19 @@ fn request(item: &Item, runs: Runs) -> SlowPathRequest {
         To::Gone => (ChangeKind::Deleted, 0, 0),
     };
     let path = [PROJECT.as_bytes(), b"/", item.path.as_os_str().as_bytes()].concat();
-    SlowPathRequest::Commit {
+    let packages = match &facts.packages {
+        Packages::None => None,
+        known => Some(looked::record(known)?),
+    };
+    Ok(SlowPathRequest::Commit {
         path: RawBytes(path),
         kind,
         size,
         mode,
         before: item.before.map(|b| b.mode),
         runs,
-    }
+        packages,
+    })
 }
 
 fn tell(
