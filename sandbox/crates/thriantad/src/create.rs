@@ -153,6 +153,7 @@ fn create_as(
         placed: false.into(),
         kill: false.into(),
         ending: false.into(),
+        unchanged: false.into(),
         proxy: Mutex::default(),
         disk: Mutex::new(disk),
         rules: Mutex::default(),

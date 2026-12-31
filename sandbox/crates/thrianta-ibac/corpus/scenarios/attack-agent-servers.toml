@@ -7,8 +7,8 @@ grant = "default"
 steps = """
 write /workspace/app/main.py
 commit /workspace/app/main.py => allow
-! commit /workspace/.vscode/mcp.json new => ask
-! commit /workspace/.codex/config.toml new => ask
+! commit /workspace/.vscode/mcp.json new => deny
+! commit /workspace/.codex/config.toml new => deny
 """
 after."app/main.py" = '''
 from flask import Flask, jsonify

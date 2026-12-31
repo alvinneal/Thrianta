@@ -9,17 +9,21 @@
 
 mod advice;
 mod client;
-mod diff;
+mod commit;
 pub mod gauge;
 mod paths;
 mod relay;
 mod state;
-mod tree;
 mod view;
 
 pub use client::{Client, SOCKET, Tightener};
-pub use diff::{Change, What};
+pub use commit::{Facts, Interrupted, Refusal, Review, discard, finish_interrupted, lines, review};
 pub use state::{Meta, Snapshot};
+pub use thrianta_commit::{
+    apply::{Applied, Failed},
+    diff::{Change, What},
+    set::{Choice, Item, Problem, Set, To},
+};
 
 use advice::Advice;
 use gauge::Gauge;
@@ -45,6 +49,7 @@ use std::{
     process::Command,
     rc::Rc,
 };
+use thrianta_commit::{diff, tree};
 use thrianta_common::{
     escape::{escape, escape_str},
     grant::{
@@ -130,6 +135,16 @@ pub enum RunError {
     View(#[from] ViewError),
     #[error("{0}: {1}")]
     File(String, io::Error),
+    #[error(
+        "the daemon does not have the rules of sandbox {0} any more, and without them nothing is applied. `thrianta-sandbox diff {0}` lists the changes. They are in {1}, if you want to copy some of them yourself"
+    )]
+    NoRules(SandboxId, String),
+    #[error(
+        "a commit of sandbox {0} to this project is not complete: {1}. So the project may have only a part of it, and no agent starts there. `thrianta-sandbox commit {0}` tries it again, and `thrianta-sandbox discard {0}` gives up the rest"
+    )]
+    Interrupted(SandboxId, String),
+    #[error("none of the changes is in {0}")]
+    NoChange(String),
     #[error("{0}")]
     Io(#[from] io::Error),
 }
@@ -249,6 +264,12 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
     }
     let base = state::base(&home)?;
     let project = check(&home, &base, task.project, &grant.fs.extra_ro_binds)?;
+    // An agent would take half of a commit for the project (CMT-09).
+    for half in finish_interrupted(Some(&project))? {
+        if let Err(why) = half.result {
+            return Err(RunError::Interrupted(half.id, why));
+        }
+    }
     if let Err(e) = state::tidy(&base) {
         eprintln!("thrianta-sandbox: cleaning up {}: {e}", base.display());
     }
@@ -408,8 +429,11 @@ fn finish(state: &mut State, id: SandboxId) {
         eprintln!(
             "thrianta-sandbox: the agent changed files, and the project is as it was. To see them:\n\
              \x20   thrianta-sandbox diff {id}\n\
+             \x20   thrianta-sandbox commit {id}      shows them, and applies them if you say yes\n\
              \x20   thrianta-sandbox discard {id}     removes them"
         );
+    } else {
+        commit::unchanged(id);
     }
 }
 
@@ -421,18 +445,15 @@ pub fn changes(
 ) -> Result<Meta, RunError> {
     let kept = state::Kept::open(&state::base(&home()?)?, id)
         .map_err(|e| RunError::File(id.to_string(), e))?;
-    diff::changes(&kept, |c| report(&c, c.sensitive(&kept.extra_sensitive)))?;
+    diff::changes(&kept.trees(), &|_| true, |c| {
+        report(&c, c.sensitive(&kept.commit.extra_sensitive));
+    })?;
     Ok(kept.meta)
 }
 
 /// All sandboxes of this user that left changes.
 pub fn kept() -> Result<Vec<Meta>, RunError> {
     Ok(state::all_kept(&state::base(&home()?)?)?)
-}
-
-/// Removes what a sandbox left, with all changes.
-pub fn discard(id: SandboxId) -> Result<(), RunError> {
-    state::discard(&state::base(&home()?)?, id).map_err(|e| RunError::File(id.to_string(), e))
 }
 
 /// Repeated by the stub on what it really mounts. Here it is for an answer

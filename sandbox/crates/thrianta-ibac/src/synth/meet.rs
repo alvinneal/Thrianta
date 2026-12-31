@@ -293,6 +293,7 @@ pub(super) fn grants(a: &TaskGrant, b: &TaskGrant) -> Result<TaskGrant, SynthErr
         max_files,
         max_bytes,
         extra_sensitive,
+        skip,
     } = commit;
     let c = &mut both.commit;
     c.max_files = c.max_files.min(*max_files);
@@ -300,6 +301,12 @@ pub(super) fn grants(a: &TaskGrant, b: &TaskGrant) -> Result<TaskGrant, SynthErr
     for entry in extra_sensitive {
         if !c.extra_sensitive.contains(entry) {
             c.extra_sensitive.push(entry.clone());
+        }
+    }
+    // What stays behind in one of them, stays behind.
+    for entry in skip {
+        if !c.skip.contains(entry) {
+            c.skip.push(entry.clone());
         }
     }
 

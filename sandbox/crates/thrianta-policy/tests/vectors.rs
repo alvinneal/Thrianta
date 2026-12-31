@@ -11,7 +11,7 @@
 use serde::Deserialize;
 use std::time::Instant;
 use thrianta_common::grant::{HostRule, SandboxPath, TaskGrant};
-use thrianta_policy::{Address, ChangeKind, Engine, FileAction, Request, Verdict};
+use thrianta_policy::{Address, ChangeKind, Engine, FileAction, Request, Runs, Verdict};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,6 +98,7 @@ fn ask(line: &str, f: impl FnOnce(&Request<'_>)) {
                 kind,
                 size: u64::MAX,
                 mode: 0o644,
+                runs: Runs::ByPath,
             });
         }
         _ => panic!("{line}"),
@@ -283,6 +284,7 @@ fn pol09_what_is_added_never_allows_more() {
                         kind: ChangeKind::File,
                         size: 1,
                         mode: 0o644,
+                        runs: Runs::ByPath,
                     },
                     1 => Request::Exec { path },
                     2 => Request::Socket { path },

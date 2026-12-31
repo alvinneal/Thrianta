@@ -91,6 +91,7 @@ fn asked(words: &[&str]) -> Option<Request> {
         },
         ["commit", path, options @ ..] => commit(path, options)?,
         ["remove", path] => Request::Commit {
+            runs: thrianta_common::request::Runs::ByPath,
             path: raw(path),
             kind: ChangeKind::Deleted,
             size: 0,
@@ -170,6 +171,7 @@ fn commit(path: &str, options: &[&str]) -> Option<Request> {
         }
     }
     Some(Request::Commit {
+        runs: thrianta_common::request::Runs::ByPath,
         path: RawBytes(path.as_bytes().to_vec()),
         kind: if path.ends_with('/') {
             ChangeKind::Directory

@@ -34,11 +34,13 @@ impl<'a> Request<'a> {
                 size,
                 mode,
                 before: _,
+                runs,
             } => Request::Commit {
                 path: &path.0,
                 kind: *kind,
                 size: *size,
                 mode: *mode,
+                runs: *runs,
             },
             SlowPathRequest::Whole { .. } => return None,
         })
@@ -138,7 +140,7 @@ mod tests {
     use thrianta_common::{
         bytes::RawBytes,
         grant::{HostRule, TaskGrant},
-        request::{Address, ChangeKind, FileAction},
+        request::{Address, ChangeKind, FileAction, Runs},
     };
 
     const GRANT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"a\"\n[fs]\nwrite = [\"/workspace/src/\"]\nask = [\"/workspace/package.json\"]\n[net]\nallow_hosts = [\"example.org:443\"]\nunlisted = \"deny\"\n";
@@ -194,6 +196,7 @@ mod tests {
             size: 1,
             mode: 0o644,
             before: None,
+            runs: Runs::ByPath,
         };
         let whole = SlowPathRequest::Whole {
             changed: 3,

@@ -47,14 +47,12 @@ of the group `thrianta`.
     thrianta-sandbox approve --wait      # the same, and stay for the next question
     thrianta-sandbox resume ID           # let a paused agent go on
     thrianta-sandbox diff                # sandboxes that left changes
-    thrianta-sandbox diff ID             # what the agent changed
-    thrianta-sandbox discard ID          # delete that
+    thrianta-sandbox diff ID [PATH]      # what the agent changed, with a path line by line
+    thrianta-sandbox commit ID [PATH…]   # show it, and apply it to the project if you say yes
+    thrianta-sandbox discard ID          # delete it
 
 The agent sees a copy of the project as `/workspace`, and the project itself
-stays as it is. Its changes are in `~/.local/state/thrianta/sandboxes/ID/upper`.
-Applying them for you comes in a later phase; until then, copy what you want from
-there. `diff` marks with a `!` what can make your machine run something: git hooks
-and settings, CI, build files. Read those before you copy them. The copy is instant and takes no space on btrfs and xfs. ext4 cannot do
+stays as it is until you say otherwise (see "Take over the changes"). The copy is instant and takes no space on btrfs and xfs. ext4 cannot do
 that, so there the agent sees the project itself, read-only, and you should not
 change it in the meantime.
 
@@ -135,6 +133,38 @@ also something that looks like a question from Thrianta. Thrianta never asks the
 
 Nobody there to answer, as in a script? Set `unlisted = "deny"` and a short `ask_timeout_s`.
 
+### Take over the changes
+
+    $ thrianta-sandbox commit 9a41…
+    Changes of sandbox 9a41…, for /home/me/my-project:
+      changed  src/login.rs
+      added    src/session.rs
+      changed! package.json
+    Together: 1 added, 2 changed, 14 KB
+
+    These need your answer:
+    ! package.json: can make your machine run something, or tells agents what to do (package.json)
+      line 6
+      -     "test": "jest"
+      +     "test": "jest --coverage"
+
+      yes    apply all of it, also what is marked with a !
+      no     apply nothing
+
+- **All or nothing.** If one change cannot be applied, none is. If you changed one of the files
+  yourself since the start, it is a conflict, and nothing is overwritten.
+- `commit ID PATH` applies a part, and the rest stays for later. If the agent made commits, `files` applies
+  the files without its `.git`.
+- **You are asked about** git hooks and settings, CI, build files, manifests and lock files of
+  packages, editor tasks, settings and instructions for agents, and lines that look like a key.
+  Of `package.json` and `pyproject.toml`, only parts that name commands count.
+- **Refused:** links that lead out of the project, devices, pipes and sockets, and more than 500 files or 50 MB
+  (`max_files`, `max_bytes` in `[commit]`). Setuid bits are taken off.
+- **Left out:** `node_modules`, virtual environments, caches and build results, as your tools can make them
+  again on your side. More names go into `skip` in `[commit]`.
+- `--yes` is for scripts. It applies only what needs no answer.
+- Read what you apply. The gate finds what runs by itself, not a mistake or a back door in ordinary code.
+
 ### Programs
 
 Which programs it may start. Without this, all that it can see:
@@ -188,7 +218,8 @@ key from a variable, and `git commit` a name:
 
 `packaging/grants` has a grant for Claude Code and one for Codex, each with the one
 host that it needs. They allow changes everywhere in the copy, except for
-`.git/hooks/` and `.git/config`, as git runs what is named there. Your hooks run
+`.git/hooks/`, `.git/config` and the settings of agents, such as `.mcp.json`, as git and agents run what is
+named there. Your hooks run
 when the agent commits. `git init`, `git config` and `git push -u` do not work in
 there for now, as they write to these. Both agents try to reach more hosts, which
 stays blocked. Tell them to skip their own permission questions and sandbox, which
@@ -339,14 +370,14 @@ version that cannot read the rules of a running sandbox does not take over, and 
 | `crates/thrianta-common` | events, TaskGrant, IPC messages, display escaping | in use |
 | `crates/thrianta-sys` | system calls; the only crate that may use `unsafe` | grows per phase |
 | `crates/thrianta-bpf` | BPF programs and loader | decide about files, programs, connections and mounts, and record |
-| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `approve`, `deny`, `tighten`, `resume`, `diff`, `discard` |
+| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `approve`, `deny`, `tighten`, `resume`, `diff`, `commit`, `discard` |
 | `crates/thriantad` | the privileged daemon | puts the rules in force, asks the user, records |
 | `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal, project copy |
 | `crates/thrianta-audit` | hash-chained log | unsigned (signatures: phase 5) |
 | `crates/thrianta-init` | first process in the sandbox: gives up privileges, filters system calls | in use |
 | `crates/thrianta-proxy` | the only way to the network, one process per sandbox | in use |
 | `crates/thrianta-policy` | what a grant allows, in Cedar and as rules for the kernel | in force |
-| `crates/thrianta-commit` | later | skeleton |
+| `crates/thrianta-commit` | checks what an agent changed, and applies it to the project as a whole | in use |
 | `packaging` | systemd units, AppArmor profile, installer | used in the test VMs only |
 | `tests/vm` | privileged tests, run only in a VM | |
 | `fuzz` | fuzz targets for every parser | |

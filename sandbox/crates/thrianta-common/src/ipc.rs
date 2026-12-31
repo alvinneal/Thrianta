@@ -6,7 +6,7 @@ use crate::{
     event::{Event, EventClass},
     grant::SandboxPath,
     id::{AskId, SandboxId},
-    request::SlowPathRequest,
+    request::{SlowPathRequest, Verdict},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
@@ -134,11 +134,72 @@ pub enum Request {
         sandbox_id: SandboxId,
         change: Tighten,
     },
+    /// CMT-07: what the grant of a sandbox that has ended says about its changes. Each is
+    /// [`SlowPathRequest::Commit`], and one is [`SlowPathRequest::Whole`]. At most
+    /// [`MAX_REVIEW`].
+    ReviewCommit {
+        sandbox_id: SandboxId,
+        changes: Vec<SlowPathRequest>,
+    },
+    /// CMT-11: what became of the changes. For the audit log.
+    CommitDone {
+        sandbox_id: SandboxId,
+        outcome: Outcome,
+        /// Of all changes, by the bytes and names that were shown. `None` if they could not
+        /// be read as a whole.
+        hash: Option<[u8; 32]>,
+    },
     Subscribe {
         sandbox_id: SandboxId,
         classes: Vec<EventClass>,
     },
     Health {},
+}
+
+/// Changes in one message.
+pub const MAX_REVIEW: usize = 500;
+
+/// The end of a commit, or of a discard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Outcome {
+    /// The user said yes, and nothing is applied yet. `Applied` or `Failed` follows, perhaps
+    /// much later: from the next command, if this one was killed.
+    Approved {
+        changed: u32,
+        /// Those that needed an answer.
+        approved: u32,
+    },
+    Applied {
+        changed: u32,
+        /// Those that needed an answer, and got a yes.
+        approved: u32,
+        /// Nothing is left to apply.
+        all: bool,
+    },
+    /// By the grant, or because something in it cannot be applied.
+    Refused,
+    /// The project was changed meanwhile (CMT-08).
+    Conflict,
+    /// The user said no.
+    Declined,
+    Failed {
+        /// The project is not as it was before.
+        partly: bool,
+    },
+    Discarded,
+    /// The agent changed nothing.
+    Unchanged,
+}
+
+/// What the grant says about one change, and whoever else decides (POL-06).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reviewed {
+    pub verdict: Verdict,
+    pub rules: Vec<String>,
+    /// For the user. Can be empty, and can quote the agent: whoever shows it escapes it.
+    pub explanation: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,6 +335,10 @@ pub enum Response {
         asks: Vec<Ask>,
     },
     Done {},
+    /// To `ReviewCommit`: one for each change, in the same order.
+    Reviewed {
+        changes: Vec<Reviewed>,
+    },
     /// The rules are in force. The number goes up with every change (POL-10).
     Tightened {
         generation: u32,

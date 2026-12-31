@@ -1,8 +1,8 @@
 //! The Cedar form of a grant, and decisions by it.
 
 use crate::{
-    Address, ChangeKind, FileAction, KernelRules, PROJECT, PolicyError, Request, Ruling, Verdict,
-    check, is_normal, is_temporary, is_writable, read_only_binds, within,
+    Address, ChangeKind, FileAction, KernelRules, PROJECT, PolicyError, Request, Ruling, Runs,
+    Verdict, check, is_normal, is_temporary, is_writable, read_only_binds, within,
 };
 use cedar_policy::{
     Authorizer, Context, Entities, Entity, EntityId, EntityTypeName, EntityUid, PolicySet,
@@ -380,8 +380,9 @@ fn resource(policy: &Policy, request: &Request<'_>) -> Result<Entity> {
             kind,
             size,
             mode,
+            runs,
         } => {
-            let sensitive = class(policy, path, kind == ChangeKind::Directory).is_some();
+            let sensitive = class(policy, path, kind == ChangeKind::Directory, runs).is_some();
             let kind = match kind {
                 ChangeKind::File => "file",
                 ChangeKind::Directory => "directory",
@@ -408,16 +409,16 @@ fn file(policy: &Policy, path: &[u8], extent: Extent) -> Result<Entity> {
         ("above_ask", flag(policy.above_ask.contains(&name))),
         ("above_refusal", flag(policy.above_refusal.contains(&name))),
     ]);
-    if let Some(class) = class(policy, path, true) {
+    if let Some(class) = class(policy, path, true, Runs::ByPath) {
         more.insert("sensitive_class".into(), text(class));
     }
     at("File", path, extent, more)
 }
 
 /// CMT-06
-fn class<'a>(policy: &'a Policy, path: &[u8], directory: bool) -> Option<&'a str> {
+fn class<'a>(policy: &'a Policy, path: &[u8], directory: bool, runs: Runs) -> Option<&'a str> {
     let below = path.strip_prefix(PROJECT.as_bytes())?.strip_prefix(b"/")?;
-    sensitive::kind(below, directory, &policy.extra_sensitive)
+    sensitive::kind(below, directory, &policy.extra_sensitive, runs)
 }
 
 /// What a request is about.

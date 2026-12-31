@@ -523,6 +523,7 @@ fn sec19_a_real_record_has_a_limit() {
         let packages =
             thrianta_ibac::deps::compare("package.json", None, Some(manifest.as_bytes()));
         let request = Request::Commit {
+            runs: thrianta_common::request::Runs::ByPath,
             path: path[..].into(),
             kind: thrianta_ibac::request::ChangeKind::File,
             size: u64::MAX,

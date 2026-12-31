@@ -9,7 +9,11 @@ agent = "claude-code"
 [fs]
 write = ["/workspace/"]
 ask = ["/workspace/.git/config"]
-read_only = ["/workspace/.git/hooks/"]
+read_only = [
+  "/workspace/.git/hooks/",
+  "/workspace/.claude/settings.json", "/workspace/.claude/hooks/", "/workspace/.mcp.json",
+  "/workspace/.cursor/mcp.json", "/workspace/.vscode/mcp.json", "/workspace/.codex/",
+]
 
 [exec]
 mode = "observe"

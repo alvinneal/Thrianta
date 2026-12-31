@@ -237,6 +237,7 @@ fn sec14_what_is_shown_is_escaped_and_short() {
     let mut vector = rules.rules[0].fires[0].clone();
     vector.task = TaskClass::General;
     let commit = Request::Commit {
+        runs: thrianta_common::request::Runs::ByPath,
         path: b"/workspace/package.json"[..].into(),
         kind: ChangeKind::File,
         size: 1,

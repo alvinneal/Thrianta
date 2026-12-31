@@ -199,6 +199,18 @@ impl Rules {
         })
     }
 
+    /// CMT-07: what is needed to judge the changes after the end. Without what the user said
+    /// yes to while the agent worked: that was about its copy, and not about the project.
+    pub fn for_commit(&self) -> io::Result<String> {
+        let source = Source {
+            programs: Vec::new(),
+            approved: Vec::new(),
+            hosts: Vec::new(),
+            ..self.source.clone()
+        };
+        Ok(serde_json::to_string(&source)?)
+    }
+
     /// For a decision that takes its time, with the number of these rules.
     pub fn policy(&self) -> (Arc<Policy>, u32) {
         (self.policy.clone(), self.source.generation)

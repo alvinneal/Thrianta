@@ -13,6 +13,7 @@ rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+thrianta-commit.workspace = true
 thrianta-common.workspace = true
 thrianta-sys.workspace = true
 

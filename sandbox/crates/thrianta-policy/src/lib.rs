@@ -13,7 +13,7 @@ pub use cedar::{Engine, Policy};
 pub use kernel::{KernelRules, Programs};
 
 use std::{fmt, net::IpAddr};
-pub use thrianta_common::request::{Address, ChangeKind, FileAction};
+pub use thrianta_common::request::{Address, ChangeKind, FileAction, Runs, Verdict};
 use thrianta_common::{
     escape::{DEFAULT_MAX, escape},
     grant::{AGENT_HOME, Fs, HostPath, HostRule, PROJECT},
@@ -36,14 +36,6 @@ pub enum PolicyError {
         /// The rule that Cedar decided by.
         rule: String,
     },
-}
-
-/// The strictest rule that matches decides (§7.2), so the order matters here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Verdict {
-    Allow,
-    Ask,
-    Deny,
 }
 
 /// A decision, and the rule that made it.
@@ -86,12 +78,13 @@ pub enum Request<'a> {
         target: &'a HostRule,
         address: Address,
     },
-    /// Phase 5: a change is to be applied to the project.
+    /// CMT-07: a change is to be applied to the project.
     Commit {
         path: &'a [u8],
         kind: ChangeKind,
         size: u64,
         mode: u32,
+        runs: Runs,
     },
 }
 

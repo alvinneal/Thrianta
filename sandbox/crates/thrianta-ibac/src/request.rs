@@ -12,7 +12,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
-pub use thrianta_common::request::{Address, ChangeKind, FileAction};
+pub use thrianta_common::request::{Address, ChangeKind, FileAction, Runs};
 use thrianta_common::{
     bytes::RawBytes,
     escape::{DEFAULT_MAX, escape},
@@ -53,6 +53,9 @@ pub enum Request {
         before: Option<u32>,
         /// From [`crate::deps::compare`].
         packages: Packages,
+        /// CMT-06: what only the project or the content tells about it.
+        #[serde(default, skip_serializing_if = "by_path")]
+        runs: Runs,
     },
     /// All changes of a commit together, once, besides the question about each. Made
     /// by [`Request::whole`].
@@ -64,6 +67,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         diff: Option<Facts>,
     },
+}
+
+fn by_path(runs: &Runs) -> bool {
+    *runs == Runs::ByPath
 }
 
 impl Request {
@@ -141,7 +148,9 @@ impl Request {
                 mode,
                 before: _,
                 packages: _,
+                runs,
             } => policy::Request::Commit {
+                runs: *runs,
                 path: &path.0,
                 kind: *kind,
                 size: *size,
@@ -265,6 +274,7 @@ mod tests {
                 address: Address::Unknown,
             },
             Request::Commit {
+                runs: thrianta_common::request::Runs::ByPath,
                 path,
                 kind: ChangeKind::Deleted,
                 size: u64::MAX,

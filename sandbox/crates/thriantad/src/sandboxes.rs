@@ -14,7 +14,7 @@ use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{self, Read as _, Write as _},
-    os::unix::fs::OpenOptionsExt as _,
+    os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -33,6 +33,10 @@ pub const MAX_SANDBOXES: usize = 256;
 /// What the names of the two files of a sandbox end with.
 const STATE: &str = "json";
 const RULES: &str = "rules";
+/// Where the rules of sandboxes are that have ended, for their changes (CMT-07).
+const ENDED: &str = "ended";
+/// Of one user. The oldest go.
+const MAX_ENDED: usize = 256;
 /// So that one user cannot use up the room of all others.
 const MAX_PER_USER: usize = 32;
 
@@ -73,6 +77,8 @@ pub struct Sandbox {
     pub kill: AtomicBool,
     /// Its processes are gone, and its network is being closed.
     pub ending: AtomicBool,
+    /// Its launcher says that the agent changed nothing, so nothing is kept for a commit.
+    pub unchanged: AtomicBool,
     /// Set once it has a network (DMN-17).
     pub proxy: Mutex<Option<Arc<Link>>>,
     /// Its limit and state now. Those in `meta` are from the start.
@@ -217,7 +223,84 @@ impl Registry {
         f.write_all(content)?;
         f.sync_all()?;
         fs::rename(&tmp, path)?;
-        File::open(&self.dir)?.sync_all()
+        File::open(path.parent().unwrap_or(&self.dir))?.sync_all()
+    }
+
+    /// CMT-07: keeps the rules of a sandbox that ends, as its changes are still to be judged
+    /// by them. Before [`Registry::remove`].
+    pub fn retire(&self, meta: &Meta, rules: &Rules) -> io::Result<()> {
+        let _live = lock(&self.live);
+        let ended = Ended {
+            v: META,
+            sandbox_id: meta.sandbox_id,
+            task_id: meta.task_id,
+            rules: rules.for_commit()?,
+        };
+        let dir = self.dir.join(ENDED);
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)?;
+        let name = ended_name(meta.uid, meta.sandbox_id);
+        self.write(&dir.join(name), &serde_json::to_vec(&ended)?)?;
+        let mut all = Vec::new();
+        for (uid, id, path) in self.all_ended()? {
+            if uid == meta.uid && id != meta.sandbox_id {
+                all.push((fs::metadata(&path)?.modified()?, path));
+            }
+        }
+        all.sort();
+        let more = all.len().saturating_add(1).saturating_sub(MAX_ENDED);
+        for (_, path) in all.into_iter().take(more) {
+            fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+
+    fn all_ended(&self) -> io::Result<Vec<(u32, SandboxId, PathBuf)>> {
+        let dir = match fs::read_dir(self.dir.join(ENDED)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            other => other?,
+        };
+        let mut all = Vec::new();
+        for entry in dir {
+            let path = entry?.path();
+            let name = path.file_name().and_then(|n| n.to_str());
+            if let Some((uid, id)) = name.and_then(|n| n.split_once('-'))
+                && let (Ok(uid), Ok(id)) = (uid.parse(), id.parse())
+            {
+                all.push((uid, id, path));
+            }
+        }
+        Ok(all)
+    }
+
+    /// DMN-08: one of another user looks the same as none at all.
+    /// The number is the user whose sandbox it was.
+    pub fn ended(&self, id: SandboxId, uid: u32) -> io::Result<Option<(u32, Ended)>> {
+        let mut all = self.all_ended()?.into_iter();
+        let Some((owner, _, path)) = all.find(|(of, i, _)| *i == id && (uid == 0 || *of == uid))
+        else {
+            return Ok(None);
+        };
+        let ended: Ended = serde_json::from_slice(&read(&path)?)?;
+        if ended.v != META || ended.sandbox_id != id {
+            return Err(io::Error::other("unknown version"));
+        }
+        Ok(Some((owner, ended)))
+    }
+
+    /// Nothing is left to commit.
+    pub fn forget_ended(&self, id: SandboxId, uid: u32) -> io::Result<()> {
+        for (of, i, path) in self.all_ended()? {
+            if i == id && (uid == 0 || of == uid) {
+                match fs::remove_file(path) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn forget(&self, id: SandboxId) -> io::Result<()> {
@@ -241,6 +324,9 @@ impl Registry {
         let mut out = Vec::new();
         for entry in fs::read_dir(&self.dir)? {
             let path = entry?.path();
+            if path.file_name().is_some_and(|n| n == ENDED) {
+                continue;
+            }
             let end = path.extension().and_then(|e| e.to_str());
             let id = path.file_stem().and_then(|s| s.to_str()?.parse().ok());
             match (end, id) {
@@ -306,6 +392,21 @@ impl Saved {
     }
 }
 
+/// What is kept of a sandbox that has ended.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ended {
+    v: u32,
+    pub sandbox_id: SandboxId,
+    pub task_id: TaskId,
+    /// As [`Rules::read`] takes them.
+    pub rules: String,
+}
+
+fn ended_name(uid: u32, id: SandboxId) -> String {
+    format!("{uid}-{id}")
+}
+
 fn visible(s: &Sandbox, uid: u32) -> bool {
     uid == 0 || s.meta.uid == uid
 }
@@ -355,6 +456,7 @@ mod tests {
             placed: true.into(),
             kill: false.into(),
             ending: false.into(),
+            unchanged: false.into(),
             proxy: Mutex::default(),
             disk: Mutex::new(Disk::new(Some(5))),
             rules: Mutex::default(),
@@ -417,6 +519,54 @@ mod tests {
         }
         assert!(!r.insert(sandbox(41, 1001)).unwrap());
         assert!(r.insert(sandbox(42, 1002)).unwrap());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// CMT-07: what a commit is judged by, after the end of its sandbox.
+    #[test]
+    fn cmt07_rules_of_ended_sandboxes() {
+        const TEXT: &str = "version = 1\n[task]\ndescription = \"\"\nagent = \"a\"\n";
+        let dir = std::env::temp_dir().join(format!("thrianta-ended-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let r = Registry::new(dir.clone());
+        let engine = Engine::new().unwrap();
+        let grant = thrianta_common::grant::TaskGrant::parse(TEXT.as_bytes()).unwrap();
+        let policy = engine.compile(&grant).unwrap();
+        let rules = Rules::new(TEXT, grant, policy);
+        let end = |n: u8, uid| {
+            let s = sandbox(n, uid);
+            r.retire(&s.meta, &rules).unwrap();
+            s.meta.sandbox_id
+        };
+        let (a, b) = (end(1, 1000), end(2, 1001));
+        let has = |id, uid| r.ended(id, uid).unwrap().is_some();
+        assert!(has(a, 1000) && has(b, 1001) && has(a, 0));
+        assert!(!has(a, 1001) && !has(b, 1000));
+        // It is no sandbox of a daemon that starts.
+        let after = Registry::new(dir.clone());
+        assert!(after.saved(&engine, |_| true).unwrap().is_empty());
+        r.forget_ended(a, 1001).unwrap();
+        assert!(has(a, 1000));
+        r.forget_ended(a, 1000).unwrap();
+        r.forget_ended(a, 1000).unwrap();
+        assert!(!has(a, 0) && has(b, 0));
+        // SEC-19: one user has so many, and the oldest go. Those of others stay.
+        let first = end(1, 1000);
+        let path = dir.join(ENDED).join(ended_name(1000, first));
+        let old = std::time::UNIX_EPOCH;
+        File::open(path).unwrap().set_modified(old).unwrap();
+        for n in 0..u16::try_from(MAX_ENDED).unwrap() {
+            let mut meta = sandbox(9, 1000).meta.clone();
+            let mut id = [7; 16];
+            id[..2].copy_from_slice(&n.to_be_bytes());
+            meta.sandbox_id = SandboxId::from_random_bytes(id);
+            r.retire(&meta, &rules).unwrap();
+        }
+        assert!(!has(first, 0) && has(b, 0));
+        assert_eq!(r.all_ended().unwrap().len(), MAX_ENDED + 1);
+        // What cannot be read is an error, and not the same as no rules.
+        fs::write(dir.join(ENDED).join(ended_name(1001, b)), "{").unwrap();
+        assert!(r.ended(b, 1001).is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 

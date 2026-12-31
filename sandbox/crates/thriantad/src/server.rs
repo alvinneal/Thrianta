@@ -3,6 +3,7 @@
 use crate::{
     Shared, asks,
     cgroup::in_slice,
+    commit,
     create::{CreateError, Created, create},
     disk,
     log::lock,
@@ -329,6 +330,14 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
                 let who = format!("uid {}, pid {pid}", peer.uid);
                 asks::resolve(shared, &of_peer, ask_id, approve, scope, (peer.uid, &who))
             }
+            Request::CommitDone {
+                sandbox_id,
+                outcome,
+                hash,
+            } => {
+                let who = format!("uid {}, pid {pid}", peer.uid);
+                commit::done(shared, peer.uid, sandbox_id, outcome, hash, &who)
+            }
             other => simple(shared, &peer, &other),
         };
         reply(&mut stream, id, &answer)?;
@@ -393,6 +402,10 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
             Some(s) => disk::resume(shared, &s, *upper_mb),
             None => error(PeerError::NotFound),
         },
+        Request::ReviewCommit {
+            sandbox_id,
+            changes,
+        } => commit::review(shared, peer.uid, *sandbox_id, changes),
         Request::ListAsks {} => Response::Asks {
             asks: asks::list(&shared.sandboxes.visible_to(peer.uid)),
         },
@@ -402,6 +415,7 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
         | Request::SetProject { .. }
         | Request::TightenPolicy { .. }
         | Request::ResolveAsk { .. }
+        | Request::CommitDone { .. }
         | Request::Subscribe { .. } => error(PeerError::InvalidRequest),
     }
 }

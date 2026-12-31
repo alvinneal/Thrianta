@@ -151,5 +151,8 @@ pub trait Engine: SlowPathDecider {
     /// Since the last call.
     fn alarms(&self) -> Vec<Alarm>;
 
+    /// Whether it follows this sandbox and has not lost track of it.
+    fn follows(&self, sandbox: SandboxId) -> bool;
+
     fn end(&self, sandbox: SandboxId);
 }

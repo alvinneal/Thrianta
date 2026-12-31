@@ -375,7 +375,7 @@ impl Monitor<'_> {
         }
         self.report_losses(std::slice::from_ref(s));
         // First, or a change of the rules could come after the end of them.
-        drop(lock(&s.rules).take());
+        let rules = lock(&s.rules).take();
         self.shared.observer.remove(s.cgroup.id)?;
         let why = format!("{why}{}", s.cgroup.limits_reached());
         s.cgroup.remove()?;
@@ -387,8 +387,21 @@ impl Monitor<'_> {
             Severity::Info,
             &why,
         );
-        self.shared.engine.end(s.meta.sandbox_id);
         self.shared.log.end_subscriptions(s.meta.sandbox_id);
+        let id = s.meta.sandbox_id;
+        let rules = rules.filter(|_| !s.unchanged.load(Ordering::Acquire));
+        match rules.map(|r| self.shared.sandboxes.retire(&s.meta, &r)) {
+            // What the agent has read and done matters for its changes too (IR-10).
+            Some(Ok(())) => self.shared.finished.keep(self.shared, id),
+            Some(Err(e)) => {
+                eprintln!(
+                    "thriantad: cannot keep the rules of sandbox {id}, so its changes cannot be \
+                     committed: {e}"
+                );
+                self.shared.engine.end(id);
+            }
+            None => self.shared.engine.end(id),
+        }
         // From here on it is over. A state file left behind is cleaned up at
         // the next start.
         if let Err(e) = self.shared.sandboxes.remove(s.meta.sandbox_id) {
