@@ -469,6 +469,10 @@ fn assignments(text: &[u8], shell: bool, out: &mut Ranges) {
         if colon || before.last().is_some_and(|b| space(*b)) {
             start = find(text, start, |b| !space(b));
         }
+        // `name := value`
+        if colon && at(text, i) == b'=' {
+            start = find(text, i.saturating_add(1), |b| !space(b));
+        }
         let end = if colon {
             colon_value(text, start)
         } else if from == 0 && !shell {
@@ -771,6 +775,7 @@ mod tests {
                 "  \"password\": \"***\",",
             ),
             ("password: hunter22".into(), "password: ***"),
+            ("secret := \"hunter22\"".into(), "secret := \"***\""),
             (
                 "url = https://me:pa55word@host.example/x".into(),
                 "url = https://me:***@host.example/x",
@@ -913,6 +918,10 @@ mod tests {
         let (upper, digits) = ("aB3dE5fG7hJ9kL1m", "a1b2c3d4e5f6a7b8c9d0");
         for (line, what) in [
             (format!("  \"api\": \"gh{}_{}\",", "p", digits), "a token"),
+            (
+                format!("let secret := '{digits}'"),
+                "a random value under the name of a secret",
+            ),
             (
                 format!("export X=AK{}{}", "IA", "ABCDEFGH12345678"),
                 "a token",

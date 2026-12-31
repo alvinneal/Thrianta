@@ -2028,3 +2028,5 @@ counted, by its content. That does not work here: `run` writes the kind of the t
 
 **Another value of `user.overlay.opaque` than `y` refuses everything** (CMT-02). It was taken for a directory that
 hides nothing. Newer kernels give `x` a meaning.
+
+**`name := value`** counts as an assignment when secrets are looked for and masked (CMT-07, CMT-10, EVT-05).
