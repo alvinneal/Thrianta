@@ -1858,3 +1858,18 @@ found a fault in a helper of the tests: it read the `.torn` file, into which the
 ## 2026-12-31 The tests for VMs: four parts, and a label for a file (TST-02, TST-05; `decided-alone`)
 - `vm/test` starts four VMs for each kernel, and no longer two. Those of 6.1 needed 545 to 600 s, which is the limit.
 - On the complete Fedora, chronyd was refused the `resolv.conf` of the test network. That file has the label of the real one now (`net_conf_t`). SELinux stays enforcing, without an exception.
+
+## 2026-12-31 "No cgroup is left" failed once on Debian 13 (DMN-09, DMN-11, TST-05) `decided-alone`
+CI run 52967277665, step `after`: 15 s after a `kill` that had succeeded, something named `sbx-` was in `thrianta.slice`. The test did not say what. It does now: the processes in it, and the state of the unit.
+
+**Not seen again,** in small VMs with the systemd of Debian 13 (257). In each round: start, `daemon-reload`, `daemon-reexec`, a changed property, a restart of the daemon, kill.
+
+| Sandboxes | Kernel | Rounds | Left over | A process still there when `kill` returned |
+|---|---|---|---|---|
+| isolated, with a proxy | Debian's 6.12.123 | 120, and 15 before | 0 | 0 |
+| isolated, with a proxy | Fedora's 7.3 | 150, and 10 before | 0 | not recorded |
+| not isolated | Fedora's 7.3 | 120, and 40 before | 0 | not recorded |
+
+Also none in 100 rounds with `daemon-reload` and changes of the slice all the time, and in 100 with two other sandboxes that start and end all the time, on 6.12.
+
+**What follows from the code.** `kill` succeeds only when the daemon has taken the sandbox off its list, and it does that only after it has removed the cgroup. The kernel does not remove a cgroup with a process in it. In CI, `kill` had succeeded. So no process of that sandbox can have survived in it, and what was there must have been made again, without a process. Only systemd does that. This is a conclusion, not an observation: **the cause is not proven.** If it happens again, the test shows it. `vm/scopes debian=100` repeats the rounds.
