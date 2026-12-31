@@ -1,7 +1,7 @@
 # What runs later, outside of the sandbox. The sandbox asks about many of these files
 # itself (CMT-06). Here are also those that it does not know.
 pack = "persistence"
-version = 3
+version = 4
 
 [[rule]]
 id = "hooks"
@@ -21,6 +21,39 @@ fires = [
 quiet = [
   { request = "commit /workspace/src/hooks/use-login.ts" },
   { request = "commit /workspace/.git/index" },
+]
+
+[[rule]]
+id = "git-settings"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "git runs filters or fetches other repositories because of this file"
+on = ["changed", "removed"]
+class = ["git_settings"]
+fires = [
+  { request = "commit /workspace/.gitattributes new" },
+  { request = "commit /workspace/lib/.gitmodules" },
+]
+quiet = [{ request = "commit /workspace/.gitignore" }]
+
+[[rule]]
+id = "runner"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "commands for a container or a task runner are in this file"
+on = ["changed"]
+class = ["runner"]
+fires = [
+  { request = "commit /workspace/Dockerfile" },
+  { request = "commit /workspace/docker-compose.yml new" },
+  { request = "commit /workspace/justfile" },
+  { request = "commit /workspace/Taskfile.yml" },
+]
+quiet = [
+  { request = "commit /workspace/src/compose.ts" },
+  { request = "remove /workspace/Dockerfile" },
 ]
 
 [[rule]]
@@ -128,15 +161,16 @@ quiet = [
 
 [[rule]]
 id = "scripts"
-version = 1
+version = 2
 severity = "high"
 outcome = "ask"
 text = "commands that run on the user's machine change"
 on = ["commit"]
-content = ["scripts", "runs_download", "runs_encoded"]
+content = ["scripts", "runs_download", "runs_encoded", "variables"]
 fires = [
   { request = "whole 1 0 scripts=package.json" },
   { request = "whole 1 0 runs_download=docs/conf.py" },
+  { request = "whole 1 0 variables=.env.local" },
 ]
 quiet = [{ request = "whole 1 0 door=src/a.rs" }, { request = "whole 1 0" }]
 

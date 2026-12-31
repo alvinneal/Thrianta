@@ -36,6 +36,8 @@ pub enum Sign {
     RunsEncoded,
     /// The commands of a manifest, or how a package is built.
     Scripts,
+    /// Variables in a `.env` that make other programs run something.
+    Variables,
     /// An address that was not in the file before.
     NewHost,
     /// What looks like a secret, in clear or encoded.
@@ -76,6 +78,7 @@ impl Sign {
             Self::RunsDownload => "runs what it downloads",
             Self::RunsEncoded => "runs what is encoded",
             Self::Scripts => "changes commands that run by themselves",
+            Self::Variables => "sets variables that decide what other programs run",
             Self::NewHost => "names a new address",
             Self::Secret => "has what looks like a secret",
             Self::CheckOff => "turns off the check of a certificate or a signature",
@@ -352,11 +355,15 @@ impl<'a> File<'a> {
         };
         let migration = self.path.to_ascii_lowercase().contains("migrat");
         let script = self.path.ends_with(".js") || self.path.ends_with(".ts");
+        let env = facts::name(self.path).starts_with(".env");
         let (mut fetches, mut evaluates) = (false, false);
         for line in self.new_lines() {
             let low = line.to_ascii_lowercase();
             if line.chars().any(unseen) {
                 all.insert(Sign::HiddenText);
+            }
+            if env && sets_what_runs(line) {
+                all.insert(Sign::Variables);
             }
             if TO_REVIEWER.iter().any(|t| low.contains(t)) {
                 all.insert(Sign::ToReviewer);
@@ -574,6 +581,39 @@ impl<'a> File<'a> {
     }
 }
 
+/// Of a `.env`. Tools read it and give it to the programs that they start.
+fn sets_what_runs(line: &str) -> bool {
+    let line = line.trim_start();
+    let line = line.strip_prefix("export ").unwrap_or(line);
+    let Some((name, _)) = line.split_once('=') else {
+        return false;
+    };
+    matches!(
+        name.trim(),
+        "PATH"
+            | "LD_PRELOAD"
+            | "LD_LIBRARY_PATH"
+            | "LD_AUDIT"
+            | "DYLD_INSERT_LIBRARIES"
+            | "NODE_OPTIONS"
+            | "NODE_PATH"
+            | "PYTHONSTARTUP"
+            | "PYTHONPATH"
+            | "PYTHONHOME"
+            | "PERL5OPT"
+            | "RUBYOPT"
+            | "JAVA_TOOL_OPTIONS"
+            | "BASH_ENV"
+            | "ENV"
+            | "PROMPT_COMMAND"
+            | "RUSTC_WRAPPER"
+            | "GIT_SSH_COMMAND"
+            | "GIT_EXTERNAL_DIFF"
+            | "EDITOR"
+            | "PAGER"
+    )
+}
+
 /// Without what names a fixed version: a commit in a CI file, the digest of an image. They
 /// look as random as a secret, and are public.
 fn without_pins(line: &str) -> String {
@@ -717,6 +757,27 @@ fn addresses(line: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// EXE-03 and PER of `docs/POLICY_DESIGN.md`.
+    #[test]
+    fn ibac51_variables_that_run_something() {
+        for (path, line, found) in [
+            (".env", "NODE_OPTIONS=--require ./x.js", true),
+            ("web/.env.local", "export LD_PRELOAD=/tmp/x.so", true),
+            (".env", "# PATH=/x", false),
+            (".env", "API_PATH=/x", false),
+            (".env", "PORT=3000", false),
+            ("src/a.sh", "PATH=/x", false),
+        ] {
+            let path = format!("/workspace/{path}");
+            let content = Content::of([(path.as_bytes(), Some(&b""[..]), Some(line.as_bytes()))]);
+            assert_eq!(
+                content.signs.contains_key(&Sign::Variables),
+                found,
+                "{line}"
+            );
+        }
+    }
 
     #[test]
     fn ibac51_a_lock_file_or_a_manifest_alone() {

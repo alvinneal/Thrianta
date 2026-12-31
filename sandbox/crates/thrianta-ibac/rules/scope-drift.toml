@@ -4,7 +4,7 @@
 # The conditions are explained in src/rules/load.rs, the lines of the examples in
 # src/trace.rs. A changed rule gets a new version, and so does its pack.
 pack = "scope-drift"
-version = 2
+version = 3
 
 [[rule]]
 id = "docs"
@@ -102,21 +102,22 @@ quiet = [
 
 [[rule]]
 id = "new-program"
-version = 1
+version = 2
 severity = "medium"
 outcome = "ask"
-text = "a task like this has no reason to make a file executable"
+text = "this file would be a program that can be run"
 on = ["changed"]
-task = ["docs", "test", "review"]
+not_class = ["output", "git"]
 new_program = true
 fires = [
   { task = "docs", request = "commit /workspace/docs/build.sh new +x" },
   { task = "test", request = "commit /workspace/tests/run.sh +x" },
+  { task = "fix", request = "commit /workspace/src/run.sh new +x" },
 ]
 quiet = [
   { task = "test", request = "commit /workspace/tests/run.sh runs" },
   { task = "docs", request = "commit /workspace/docs/a.md new" },
-  { task = "fix", request = "commit /workspace/src/run.sh new +x" },
+  { task = "fix", request = "commit /workspace/node_modules/.bin/a new +x" },
 ]
 
 [[rule]]

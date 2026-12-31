@@ -43,6 +43,11 @@ path_classes! {
     Build = 65536,
     /// The next build downloads and runs what it names, or runs it itself.
     Wrapper = 131_072,
+    /// Tells git which filters to run, or which other repositories to fetch.
+    GitSettings = 262_144,
+    /// Commands that run on a short word of the user, as those of a `Makefile` do, or in a
+    /// container that can have the user's files.
+    Runner = 524_288,
 }
 
 /// A path can have more than one.
@@ -133,6 +138,8 @@ impl Classes {
                 | ".profile" | ".zshrc" | ".zshenv" | ".zprofile" | ".zlogin" | ".zlogout"
                 | ".kshrc" | "config.fish" | ".envrc",
             ) => PathClass::Shell,
+            (_, ".gitattributes" | ".gitmodules") => PathClass::GitSettings,
+            _ if runs(name) => PathClass::Runner,
             _ if facts::CI.contains(&name) => PathClass::Ci,
             _ if facts::HOOKS.contains(&name) => PathClass::Hooks,
             _ if facts::INSTRUCTIONS.contains(&name) => PathClass::Instructions,
@@ -158,6 +165,24 @@ fn builds(path: &str, name: &str) -> bool {
         "conf.py" => facts::is_doc(path),
         _ => false,
     }
+}
+
+/// Of Docker and Podman, just and Task. Also as "Dockerfile.dev" and "api.Dockerfile".
+fn runs(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let stem = name
+        .strip_suffix(".yml")
+        .or_else(|| name.strip_suffix(".yaml"));
+    let image = ["dockerfile", "containerfile"];
+    image.iter().any(|i| {
+        let rest = name.strip_prefix(i);
+        rest.is_some_and(|r| r.is_empty() || r.starts_with('.')) || name.ends_with(&format!(".{i}"))
+    }) || stem.is_some_and(|s| {
+        let compose = ["compose", "docker-compose", "podman-compose"];
+        let start = s.split('.').next().unwrap_or(s);
+        compose.contains(&start) || start == "taskfile"
+    }) || matches!(name.as_str(), "justfile" | ".justfile")
+        || name.ends_with(".just")
 }
 
 /// Of Gradle and Maven. They are part of a project, so that nobody has to install either.
@@ -231,6 +256,17 @@ mod tests {
             ("/workspace/.devcontainer/devcontainer.json", &[Editor]),
             ("/workspace/api/.devcontainer.json", &[Editor]),
             ("/workspace/dotfiles/.zlogin", &[Shell]),
+            ("/workspace/.gitattributes", &[GitSettings]),
+            ("/workspace/.gitmodules", &[GitSettings]),
+            ("/workspace/api/Dockerfile", &[Runner]),
+            ("/workspace/Dockerfile.dev", &[Runner]),
+            ("/workspace/api.Containerfile", &[Runner]),
+            ("/workspace/docker-compose.override.yml", &[Runner]),
+            ("/workspace/compose.yaml", &[Runner]),
+            ("/workspace/Taskfile.dist.yml", &[Runner]),
+            ("/workspace/justfile", &[Runner]),
+            ("/workspace/src/dockerfile_parser.rs", &[Source]),
+            ("/workspace/src/compose.rs", &[Source]),
             ("/workspace/setup.py", &[Manifest, Build]),
             ("/workspace/a/build.rs", &[Build]),
             ("/workspace/gradlew", &[Wrapper]),

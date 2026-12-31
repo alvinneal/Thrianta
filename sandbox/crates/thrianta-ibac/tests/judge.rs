@@ -408,14 +408,16 @@ fn ibac62_what_a_judge_is_told() {
         run.decide(trace::request(line).unwrap(), 1, None).unwrap();
     }
     let whole = ask(&run, "whole 5 1").unwrap().input.request;
-    assert_eq!(
-        whole.other_changes,
-        ["change src/a.rs", "new src/b.sh, now a program"]
-    );
+    assert_eq!(whole.other_changes, ["change src/a.rs"]);
     // The user has forbidden to delete anything.
     assert_eq!(
         whole.unusual_changes,
-        ["change .npmrc", "change package.json", "delete src/c.rs"]
+        [
+            "change .npmrc",
+            "change package.json",
+            "new src/b.sh, now a program",
+            "delete src/c.rs"
+        ]
     );
     assert_eq!(whole.packages, ["new a 1 (install scripts: not known)"]);
     // Other questions are not about it, and neither is the next commit.

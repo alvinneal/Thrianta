@@ -675,3 +675,13 @@ Decided by Neal: every change of a manifest or a lock file stays a question, spl
 - `packages = "changed"` in a rule still means both. A first version of the split made `forbidden/dependencies` let new packages through to a question; its examples found that.
 - Questions per task do not change in any baseline (own 0.85, dev 2.19, sessions 1.05, JS 0.59, Python 0.21), as those files asked before. `deps/new` is a reason in 0.25, 0.05 and 0.01 of the sessions, the JS and the Python
   tasks. Nothing harmless is refused by the new rules. Nothing got worse in the dev corpus.
+
+## 2026-12-31 POLICY_DESIGN group 3: what runs later (EXE-03, IBAC-51, CMT-06)
+From the plan that Neal approved. The names in the lists are `decided-alone`.
+- **`scope-drift/new-program` asks for every kind of task**, not only for docs, tests and reviews.
+- **`persistence/runner`**: Dockerfiles and compose files under any of their usual names, `justfile` and `Taskfile.yml`. They run on a short word of the user, like a `Makefile`, which the sandbox asks about by itself. A container can
+  have the user's files. Deleting one is no question.
+- **`persistence/git-settings`**: `.gitattributes` and `.gitmodules`.
+- **A `.env` that sets what other programs run**, such as `NODE_OPTIONS`, `LD_PRELOAD`, `PATH` or `BASH_ENV`, is in `persistence/scripts`. Only the name of the variable is looked at.
+- **Questions per task:** own 0.85 to 0.86, dev 2.19, sessions 1.05 to 1.08, JS 0.59 to 0.61, Python 0.21 to 0.29. The Python tasks are nearly all of it: 8 of 100 change a `Dockerfile` or a compose file. This is what
+  the plan had estimated. In the sessions, `new-program` is a reason in 6 of 93, mostly beside another one. Nothing got worse in the dev corpus.
