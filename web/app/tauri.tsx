@@ -19,6 +19,9 @@ const backend: Backend = {
   answer: (id, how) => void invoke("answer", { id, how }),
   login: (on) => invoke("login", { on }),
   open: (screen) => void invoke("open", { screen }),
+  look: (id) => invoke("changes", { how: "look", id, number: 0 }),
+  apply: (id, number) => invoke("changes", { how: "apply", id, number }),
+  discard: (id) => invoke("changes", { how: "discard", id, number: 0 }),
   // The window is as large as the old and the new size until the island has it.
   resize(width, height) {
     clearTimeout(timer);

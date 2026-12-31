@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(all(debug_assertions, target_os = "macos"))]
+mod apply;
 mod desk;
 mod engine;
 #[cfg(unix)]
@@ -9,7 +11,7 @@ mod login;
 mod mac;
 #[cfg(debug_assertions)]
 mod sample;
-#[cfg(all(debug_assertions, unix))]
+#[cfg(all(debug_assertions, target_os = "macos"))]
 mod vm;
 
 use desk::{Answer, Desk, View};
@@ -56,6 +58,8 @@ struct App {
     engine: engine::Engine,
     desk: Mutex<Desk>,
     windows: Mutex<HashMap<String, Channel<Message>>>,
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    vm: std::sync::OnceLock<vm::Vm>,
     // ponytail: read once, so it is wrong if the main screen changes while the app runs
     notch: Option<Notch>,
 }
@@ -122,6 +126,33 @@ fn thrianta(
     app.engine
         .ask(&question.to_string())
         .map_err(|e| e.to_string())
+}
+
+/// The changes of a sandbox: `look` at them, `apply` what was shown under that
+/// number, or `discard` them. Not on the main thread, as it reads all files.
+#[tauri::command(async)]
+fn changes(
+    window: WebviewWindow,
+    app: State<App>,
+    how: &str,
+    id: &str,
+    number: u64,
+) -> Result<serde_json::Value, String> {
+    if window.label() != MAIN {
+        return Err("Only the main window asks this.".into());
+    }
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    if let Some(vm) = app.vm.get() {
+        let json = |v: serde_json::Result<_>| v.map_err(|e| e.to_string());
+        return match how {
+            "look" => json(serde_json::to_value(vm.review(id)?)),
+            "apply" => json(serde_json::to_value(vm.apply(id, number)?)),
+            "discard" => json(serde_json::to_value(vm.discard(id)?)),
+            _ => Err("There is no such command.".into()),
+        };
+    }
+    let _ = (app, how, id, number);
+    Err("The sandbox does not run.".into())
 }
 
 /// Whether the app starts with the login. With `on`, it changes that first.
@@ -304,17 +335,20 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|a| a == "--sample") {
         sample::play(app.handle().clone());
     }
-    #[cfg(all(debug_assertions, unix))]
+    #[cfg(all(debug_assertions, target_os = "macos"))]
     if let Some(at) = std::env::args().position(|a| a == "--sandbox") {
         let words: Vec<_> = std::env::args().skip(at + 1).take(2).collect();
         let [folder, project] = words.as_slice() else {
             return Err("--sandbox needs the folder of the VM and a project".into());
         };
         let vm = vm::Vm::start(folder.as_ref(), project.as_ref())?;
-        let (handle, project) = (app.handle().clone(), project.clone());
+        let _ = app.state::<App>().vm.set(vm); // only here
+        let handle = app.handle().clone();
         std::thread::spawn(move || {
-            let why = vm.serve(&handle.state::<App>(), &project);
-            eprintln!("The VM of the sandbox is gone: {why}");
+            let app = handle.state::<App>();
+            if let Some(vm) = app.vm.get() {
+                eprintln!("The VM of the sandbox is gone: {}", vm.serve(&app));
+            }
         });
     }
     Ok(())
@@ -323,7 +357,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 fn main() {
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            follow, answer, login, notch, open, resize, thrianta
+            follow, answer, changes, login, notch, open, resize, thrianta
         ])
         .setup(setup)
         .build(tauri::generate_context!())

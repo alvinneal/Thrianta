@@ -5,13 +5,15 @@
 //! Only for development so far, with `--sandbox FOLDER PROJECT`: the kernel and
 //! the system in the folder are not yet ones that we can ship.
 
-use crate::desk::{Answer, Kind, Question};
+use crate::apply::{self, Change, Mark, Project, To};
+use crate::desk::{Answer, Kind, Question, Ready};
 use crate::{App, lock, now};
-use serde::Deserialize;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -20,6 +22,8 @@ use std::{thread, time::Duration};
 
 const LONGEST: u64 = 16 << 20; // bytes in an answer. What the VM says is not trusted.
 const SOON: Duration = Duration::from_secs(20);
+const MOST_TOGETHER: usize = 256 << 20; // bytes of all new files of one review
+const LONGEST_SHOWN: u64 = 512 << 10; // bytes of a file whose lines are shown
 
 /// The question ids that wait for an answer. `None`: the VM is gone.
 type Waiting = Arc<Mutex<Option<HashMap<u64, Sender<Value>>>>>;
@@ -29,6 +33,113 @@ pub struct Vm {
     to: Mutex<ChildStdin>,
     waiting: Waiting,
     last: AtomicU64,
+    project: Project,
+    name: String, // of the project
+    started: i64,
+    /// When each sandbox was first seen, by the clock of the Mac: that of the VM
+    /// stands still while the Mac sleeps.
+    seen: Mutex<HashMap<String, i64>>,
+    /// What the person sees now. Only this can be applied.
+    shown: Mutex<Option<Review>>,
+}
+
+/// What the person sees, and what is written if they say yes.
+struct Review {
+    id: String,
+    number: u64,
+    hash: Value,
+    changes: Vec<Change>,
+}
+
+/// The same for the window.
+#[derive(Debug, Serialize)]
+pub struct Shown {
+    number: u64, // of this look at it. 0: nothing can be applied
+    refused: String,
+    about: Vec<(String, String)>,
+    whole: String,
+    left_out: Vec<(String, u64)>,
+    changes: Vec<One>,
+}
+
+#[derive(Debug, Serialize)]
+struct One {
+    path: String,
+    what: &'static str, // added, changed or deleted
+    note: String,
+    why: Vec<String>,
+    before: Option<String>, // of a text
+    after: Option<String>,
+}
+
+// As `Offer` in channel.rs.
+#[derive(Deserialize)]
+struct Offer {
+    hash: Value,
+    changes: Vec<Offered>,
+    whole: String,
+    left_out: Vec<(String, u64)>,
+}
+
+#[derive(Deserialize)]
+struct Offered {
+    path: String,
+    to: Type,
+    was: Option<Type>,
+    mode: u32,
+    size: u64,
+    target: String,
+    why: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Type {
+    File,
+    Directory,
+    Link,
+    Gone,
+}
+
+#[derive(Deserialize)]
+struct Refused {
+    why: String,
+    about: Vec<(String, String)>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Raw {
+    Text(String),
+    B64(String),
+}
+
+/// Seconds since 1970.
+fn clock() -> i64 {
+    (now() / 1000) as i64
+}
+
+fn as_text(raw: Vec<u8>) -> Option<String> {
+    let text = String::from_utf8(raw).ok()?;
+    (!text.contains('\0')).then_some(text)
+}
+
+/// Whether a link stays in the project, by its text alone.
+fn stays(path: &str, target: &str) -> bool {
+    let mut depth = Path::new(path).components().count().saturating_sub(1);
+    !target.is_empty()
+        && Path::new(target).components().all(|c| match c {
+            Component::Normal(_) => {
+                depth += 1;
+                true
+            }
+            Component::ParentDir if depth > 0 => {
+                depth -= 1;
+                true
+            }
+            Component::CurDir => true,
+            _ => false,
+        })
 }
 
 impl Drop for Vm {
@@ -83,10 +194,11 @@ impl Vm {
         c.arg("--system").arg(folder.join("system.img"));
         c.arg("--project").arg(project);
         c.args(["--channel", "--append", "loglevel=3 init=/init"]);
-        Self::with(c)
+        Self::with(c, project)
     }
 
-    fn with(mut c: Command) -> io::Result<Self> {
+    fn with(mut c: Command, project: &Path) -> io::Result<Self> {
+        let open = Project::open(project)?;
         let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
         let (Some(to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(io::ErrorKind::BrokenPipe.into());
@@ -99,6 +211,11 @@ impl Vm {
             to: Mutex::new(to),
             waiting,
             last: AtomicU64::new(0),
+            project: open,
+            name: project.display().to_string(),
+            started: clock(),
+            seen: Mutex::default(),
+            shown: Mutex::default(),
         })
     }
 
@@ -114,23 +231,270 @@ impl Vm {
         Ok(receive)
     }
 
-    fn ask(&self, what: Value) -> Result<Value, String> {
+    /// The kind of the answer, and the answer.
+    fn reply(&self, what: Value) -> Result<(String, Value), String> {
         let answer = self.send(what).map_err(|e| e.to_string())?;
-        let mut is = answer.recv_timeout(SOON).map_err(|e| e.to_string())?;
-        match is.get("error").and_then(Value::as_str) {
-            Some(e) => Err(e.into()),
-            None => Ok(is.as_object_mut().map_or(Value::Null, |o| {
-                std::mem::take(o)
-                    .into_iter()
-                    .next()
-                    .map_or(Value::Null, |(_, v)| v)
-            })),
+        let is = answer.recv_timeout(SOON).map_err(|e| e.to_string())?;
+        let (kind, value) = match is {
+            Value::Object(o) => o.into_iter().next().unwrap_or_default(),
+            Value::String(kind) => (kind, Value::Null),
+            _ => Default::default(),
+        };
+        match (kind.as_str(), value.as_str()) {
+            ("error", Some(e)) => Err(e.into()),
+            ("", _) => Err("The sandbox gave a strange answer.".into()),
+            _ => Ok((kind, value)),
         }
+    }
+
+    fn ask(&self, what: Value) -> Result<Value, String> {
+        self.reply(what).map(|(_, value)| value)
+    }
+
+    fn content(&self, id: &str, one: &Offered) -> Result<Vec<u8>, String> {
+        let raw = self.ask(json!({ "content": { "id": id, "path": one.path } }))?;
+        let raw: Option<Raw> = serde_json::from_value(raw).map_err(|e| e.to_string())?;
+        let raw = match raw {
+            Some(Raw::Text(text)) => text.into_bytes(),
+            Some(Raw::B64(text)) => STANDARD.decode(text).map_err(|e| e.to_string())?,
+            // ponytail: up to 8 MB a file. In parts, if somebody needs more.
+            None => {
+                return Err(format!(
+                    "{} is too large to be shown and applied here.",
+                    one.path
+                ));
+            }
+        };
+        if raw.len() as u64 == one.size {
+            Ok(raw)
+        } else {
+            Err(format!("{} is not what the sandbox said.", one.path))
+        }
+    }
+
+    /// Gets the changes, to be shown. What the person had seen before cannot be
+    /// applied any more.
+    pub fn review(&self, id: &str) -> Result<Shown, String> {
+        *lock(&self.shown) = None;
+        let mut shown = Shown {
+            number: 0,
+            refused: String::new(),
+            about: vec![],
+            whole: String::new(),
+            left_out: vec![],
+            changes: vec![],
+        };
+        let (kind, value) = self.reply(json!({ "review": id }))?;
+        if kind == "refused" {
+            let no: Refused = serde_json::from_value(value).map_err(|e| e.to_string())?;
+            (shown.refused, shown.about) = (no.why, no.about);
+            return Ok(shown);
+        }
+        let offer: Offer = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        (shown.whole, shown.left_out) = (offer.whole, offer.left_out);
+        // A little earlier: it ran for a moment before it was seen.
+        let since = lock(&self.seen).get(id).map_or(self.started, |s| *s) - 1;
+        let (mut changes, mut together) = (vec![], 0);
+        for one in offer.changes {
+            let was = match self.project.look(&one.path) {
+                Err(e) => {
+                    shown.about.push((one.path, e.to_string()));
+                    continue;
+                }
+                Ok(None) => None,
+                Ok(Some((mark, changed))) => {
+                    let folder = mark.kind == apply::Kind::Folder;
+                    if one.was.is_none() && !(folder && one.to == Type::Directory) {
+                        let why = "is new in the project since the agent started";
+                        shown.about.push((one.path, why.into()));
+                        continue;
+                    }
+                    if !folder && changed.0 >= since {
+                        let why = "was changed since the agent started";
+                        shown.about.push((one.path, why.into()));
+                        continue;
+                    }
+                    Some(mark)
+                }
+            };
+            if was.is_none() && one.was.is_some() && one.to != Type::Gone {
+                let why = "was removed since the agent started";
+                shown.about.push((one.path, why.into()));
+                continue;
+            }
+            let to = match one.to {
+                Type::File => To::File {
+                    content: self.content(id, &one)?,
+                    mode: one.mode,
+                },
+                Type::Directory => To::Folder,
+                Type::Link if stays(&one.path, &one.target) => To::Link {
+                    target: one.target.clone(),
+                },
+                Type::Link => {
+                    let why = format!("is a link that leads out of the project, to {}", one.target);
+                    shown.about.push((one.path, why));
+                    continue;
+                }
+                Type::Gone => To::Gone,
+            };
+            if let To::File { content, .. } = &to {
+                together += content.len();
+                if together > MOST_TOGETHER {
+                    return Err("These changes are too large to be shown here.".into());
+                }
+            }
+            shown.changes.push(self.one(&one, &to, was)?);
+            changes.push(Change {
+                path: one.path,
+                to,
+                was,
+            });
+        }
+        if !shown.about.is_empty() {
+            shown.refused = "The project is not what the agent started from".into();
+            return Ok(shown);
+        }
+        shown.number = self.last.fetch_add(1, Ordering::Relaxed) + 1;
+        *lock(&self.shown) = Some(Review {
+            id: id.into(),
+            number: shown.number,
+            hash: offer.hash,
+            changes,
+        });
+        Ok(shown)
+    }
+
+    fn one(&self, one: &Offered, to: &To, was: Option<Mark>) -> Result<One, String> {
+        let old = was.filter(|w| w.kind == apply::Kind::File);
+        let before = match old {
+            Some(_) => {
+                let read = self.project.read(&one.path, LONGEST_SHOWN);
+                read.map_err(|e| format!("{}: {e}", one.path))?
+            }
+            None => Some(vec![]),
+        };
+        let after = match to {
+            To::File { content, .. } if content.len() as u64 > LONGEST_SHOWN => None,
+            To::File { content, .. } => Some(content.clone()),
+            _ => Some(vec![]),
+        };
+        let is_file = old.is_some() || matches!(to, To::File { .. });
+        // Both or none: with one of them alone, it would look like all is new.
+        let texts = before
+            .and_then(as_text)
+            .zip(after.and_then(as_text))
+            .filter(|_| is_file);
+        let mut note = match to {
+            To::Folder => "folder".into(),
+            To::Link { target } => format!("a link to {target}"),
+            To::Gone if !is_file => "folder or link".into(),
+            To::File { content, .. } if texts.is_none() => {
+                format!(
+                    "cannot be shown as text, {} KB",
+                    content.len().div_ceil(1024)
+                )
+            }
+            _ => String::new(),
+        };
+        if let To::File { mode, .. } = to
+            && mode & 0o111 != 0
+            && old.is_none_or(|w| w.mode & 0o111 == 0)
+        {
+            note = [note.as_str(), "can be started as a program"]
+                .into_iter()
+                .filter(|n| !n.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+        }
+        let (before, after) = texts.unzip();
+        Ok(One {
+            path: one.path.clone(),
+            what: match (to, was) {
+                (To::Gone, _) => "deleted",
+                (_, None) => "added",
+                _ => "changed",
+            },
+            note,
+            why: one.why.clone(),
+            before,
+            after,
+        })
+    }
+
+    /// The person said yes to exactly what they saw. Gives how many changes there were.
+    pub fn apply(&self, id: &str, number: u64) -> Result<usize, String> {
+        // Taken: a second click finds nothing.
+        let review = lock(&self.shown)
+            .take_if(|r| r.id == id && r.number == number)
+            .ok_or("This is not what is shown any more. Look at it again.")?;
+        // The yes is in the log before it has any effect.
+        let (kind, value) = self.reply(json!({ "approve": { "id": id, "hash": review.hash } }))?;
+        if kind != "approved" {
+            return Err("The rules do not allow this any more, or the project was changed. Nothing was applied.".into());
+        }
+        let result = self.project.apply(id, &review.changes);
+        let told = self.ask(json!({ "applied": { "id": id, "hash": review.hash,
+            "changed": review.changes.len(), "approved": value, "worked": result.is_ok() } }));
+        match (result, told) {
+            (Ok(()), Ok(_)) => Ok(review.changes.len()),
+            (Ok(()), Err(e)) => Err(format!(
+                "All changes are in the project, but the log of the sandbox does not say so: {e}"
+            )),
+            (Err(f), _) if f.left.is_empty() => {
+                Err(format!("Nothing was applied. {}: {}", f.path, f.why))
+            }
+            (Err(f), _) => Err(format!(
+                "It failed at {}: {}. Not all could be put back: {}. The old files are in the folder .thrianta-{id} of the project.",
+                f.path,
+                f.why,
+                f.left.join(", ")
+            )),
+        }
+    }
+
+    /// Throws the changes away. The project stays as it is.
+    pub fn discard(&self, id: &str) -> Result<(), String> {
+        *lock(&self.shown) = None;
+        let done = self.ask(json!({ "run": ["discard", id, "--yes"] }))?;
+        match done["code"].as_i64() {
+            Some(0) => Ok(()),
+            _ => Err(done["err"]
+                .as_str()
+                .unwrap_or("It did not work.")
+                .trim()
+                .into()),
+        }
+    }
+
+    /// Notes new sandboxes, and shows those that are ready to be looked at.
+    fn ready(&self, app: &App) -> Result<(), String> {
+        let list = self.ask(json!({ "ask": { "type": "ListSandboxes" } }))?;
+        for s in list["sandboxes"].as_array().into_iter().flatten() {
+            if let Some(id) = s["sandbox_id"].as_str() {
+                lock(&self.seen).entry(id.into()).or_insert_with(clock);
+            }
+        }
+        let kept: Vec<String> =
+            serde_json::from_value(self.ask(json!("kept"))?).map_err(|e| e.to_string())?;
+        let ready: Vec<_> = kept
+            .into_iter()
+            .map(|id| Ready {
+                id,
+                project: self.name.clone(),
+            })
+            .collect();
+        app.change(|d| {
+            let new = d.view.ready != ready;
+            d.view.ready = ready;
+            ((), new)
+        });
+        Ok(())
     }
 
     /// Brings the questions of the sandboxes to the person, and the answers back,
     /// until the VM is gone. Without an answer, the daemon in the VM says no.
-    pub fn serve(&self, app: &App, project: &str) -> String {
+    pub fn serve(&self, app: &App) -> String {
         let mut open: HashMap<String, (String, Receiver<Answer>)> = HashMap::new();
         let why = loop {
             let asked = match self
@@ -141,6 +505,9 @@ impl Vm {
                 Ok(Err(e)) => break e.to_string(),
                 Err(e) => break e,
             };
+            if let Err(e) = self.ready(app) {
+                break e;
+            }
             // The daemon does not wait any longer, or the sandbox has ended.
             open.retain(|ask, (id, _)| {
                 let still = asked.iter().any(|a| a.ask_id == *ask);
@@ -151,8 +518,9 @@ impl Vm {
             });
             for a in asked {
                 let ask = a.ask_id.clone();
-                open.entry(ask)
-                    .or_insert_with(|| app.change(|d| (d.ask(question(a, project), now()), true)));
+                open.entry(ask).or_insert_with(|| {
+                    app.change(|d| (d.ask(question(a, &self.name), now()), true))
+                });
             }
             let mut said = vec![];
             for (ask, (_, answer)) in &open {
@@ -177,6 +545,7 @@ impl Vm {
         for (id, _) in open.values() {
             app.change(|d| (d.withdraw(id, now()), true));
         }
+        app.change(|d| (d.view.ready.clear(), true));
         why
     }
 }
@@ -240,7 +609,11 @@ asks = [{"ask_id": "7", "sandbox_id": "1", "agent": "a", "wants": "delete x", "k
 for line in sys.stdin:
     q = json.loads(line)
     w = q["what"]
-    if w == "asks":
+    if w == "kept":
+        r = {"kept": []}
+    elif w != "asks" and "ask" in w and w["ask"]["type"] == "ListSandboxes":
+        r = {"answer": {"type": "Sandboxes", "sandboxes": []}}
+    elif w == "asks":
         r = {"asks": asks}
     elif "run" in w:
         break
@@ -252,12 +625,28 @@ for line in sys.stdin:
 "#;
 
     #[test]
+    fn links_stay_in_the_project() {
+        for (path, target, good) in [
+            ("a", "b", true),
+            ("a", "./b/../c", true),
+            ("d/a", "../b", true),
+            ("a", "../b", false),
+            ("d/a", "../../b", false),
+            ("a", "/etc", false),
+            ("a", "", false),
+            ("d/a", "../x/../../b", false),
+        ] {
+            assert_eq!(stays(path, target), good, "{path} -> {target}");
+        }
+    }
+
+    #[test]
     fn a_question_from_the_vm_gets_its_answer() {
         let mut c = Command::new("python3");
         c.args(["-I", "-c", FAKE]);
-        let (vm, app) = (Vm::with(c).unwrap(), App::default());
+        let (vm, app) = (Vm::with(c, &std::env::temp_dir()).unwrap(), App::default());
         thread::scope(|threads| {
-            let ended = threads.spawn(|| vm.serve(&app, "p"));
+            let ended = threads.spawn(|| vm.serve(&app));
             let q = until("the first question", || first(&app));
             assert_eq!(
                 (q.title.as_str(), q.what.as_str()),
@@ -288,7 +677,7 @@ for line in sys.stdin:
             App::default(),
         );
         thread::scope(|threads| {
-            threads.spawn(|| vm.serve(&app, "p"));
+            threads.spawn(|| vm.serve(&app));
             for (how, end) in [(Answer::Deny, "kept\n"), (Answer::Once, "changed\n")] {
                 let agent = vm
                     .send(json!({ "run": ["run", "--kind", "change", "--grant", "/run/grant.toml",
@@ -307,10 +696,74 @@ for line in sys.stdin:
                 });
                 assert_eq!(done["ended"]["out"], end, "{done}");
             }
+            // The changes of the second agent wait to be looked at, and nothing is in the project.
+            let ready = until("the changes", || {
+                app.change(|d| (d.view.ready.first().cloned(), false))
+            });
+            assert_eq!(std::fs::read(project.join("kept")).unwrap(), b"kept\n");
+            assert!(vm.apply(&ready.id, 1).is_err(), "nobody has seen it");
+            let old = vm.review(&ready.id).unwrap();
+            let new = vm.review(&ready.id).unwrap();
+            assert_eq!(new.refused, "", "{new:?}");
+            let one = &new.changes[0];
+            assert_eq!(
+                (new.changes.len(), one.path.as_str(), one.what),
+                (1, "kept", "changed")
+            );
+            assert_eq!(
+                (one.before.as_deref(), one.after.as_deref()),
+                (Some("kept\n"), Some("changed\n"))
+            );
+            assert!(
+                vm.apply(&ready.id, old.number).is_err(),
+                "not the one that is shown"
+            );
+            assert_eq!(vm.apply(&ready.id, new.number), Ok(1));
+            assert_eq!(std::fs::read(project.join("kept")).unwrap(), b"changed\n");
+            assert!(vm.apply(&ready.id, new.number).is_err(), "a second click");
+            until("nothing is left of it", || {
+                app.change(|d| (d.view.ready.is_empty().then_some(()), false))
+            });
+
+            // Hidden dangers, a change of the person meanwhile, and throwing it away.
+            let run = |script: &str| {
+                vm.ask(
+                    json!({ "run": ["run", "--kind", "change", "--grant", "/run/grant.toml",
+                    "--project", "/mnt/project", "--", "/bin/bash", "-c", script] }),
+                )
+                .unwrap()
+            };
+            std::fs::write(project.join("mine"), "1").unwrap();
+            thread::sleep(Duration::from_secs(3));
+            let done = run(
+                "cd /workspace; mkdir .VSCODE; echo {} >.VSCODE/tasks.json; echo 2 >mine; sleep 1",
+            );
+            assert_eq!(done["code"], 0, "{done}");
+            let id = until("the next ones", || {
+                app.change(|d| (d.view.ready.first().map(|r| r.id.clone()), false))
+            });
+            let seen = vm.review(&id).unwrap();
+            let tasks = seen.changes.iter().find(|c| c.path == ".VSCODE/tasks.json");
+            assert!(!tasks.expect("the file").why.is_empty(), "{seen:?}");
+            std::fs::write(project.join("mine"), "3").unwrap();
+            assert!(
+                vm.apply(&id, seen.number).is_err(),
+                "it was changed after it was shown"
+            );
+            assert_eq!(std::fs::read(project.join("mine")).unwrap(), b"3");
+            assert!(!project.join(".vscode").exists());
+            let late = vm.review(&id).unwrap();
+            assert!(late.number == 0 && !late.refused.is_empty(), "{late:?}");
+            vm.discard(&id).unwrap();
+            until("it is gone", || {
+                app.change(|d| (d.view.ready.is_empty().then_some(()), false))
+            });
+            assert!(vm.review(&id).is_err());
+            let log = vm.ask(json!({ "run": ["ls"] })).unwrap();
+            assert_eq!(log["code"], 0);
             let mut child = lock(&vm.child);
             child.kill().unwrap();
         });
-        assert_eq!(std::fs::read(project.join("kept")).unwrap(), b"kept\n");
         std::fs::remove_dir_all(project).unwrap();
     }
 }

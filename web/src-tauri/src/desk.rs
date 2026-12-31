@@ -76,10 +76,18 @@ pub struct Task {
     pub allowed: u32,
 }
 
+/// Changes of a sandbox that has ended, for the person to look at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Ready {
+    pub id: String,
+    pub project: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct View {
     pub task: Option<Task>,
     pub questions: Vec<Question>,
+    pub ready: Vec<Ready>,
 }
 
 #[derive(Default)]

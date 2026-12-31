@@ -1,4 +1,4 @@
-import { Bot, CircleHelp, FileText, House, type LucideIcon, MonitorCog, Radar, ScrollText, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Bot, CircleHelp, FileText, GitCompareArrows, House, type LucideIcon, MonitorCog, Radar, ScrollText, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import type { ReactNode } from "react";
 import { ActivityPage } from "../src/activity";
 import { AgentsPage } from "../src/agents";
@@ -13,17 +13,18 @@ import { Answers } from "./answers";
 import { kinds } from "./island";
 import { type Backend, type Question, type Screen, clock, result, useNow, useView } from "./link";
 import { Rabbit } from "./rabbit";
+import { ReviewPage } from "./review";
 import { Recent, SystemPage } from "./screens";
 
 // The pages of the dashboard have their old names, because they link to each other.
 const screens: [name: string, icon: LucideIcon, pages: Record<string, string>][] = [
-  ["Home", House, { home: "Home" }], ["Question", CircleHelp, { question: "Question" }],
+  ["Home", House, { home: "Home" }], ["Question", CircleHelp, { question: "Question" }], ["Review", GitCompareArrows, { review: "Review" }],
   ["Discover", Radar, { agents: "Agents and access", changes: "Changes" }], ["Evidence", ScrollText, { activity: "Actions", problems: "Problems" }],
   ["Policies", SlidersHorizontal, { tools: "Tools", memory: "Memory" }], ["System", MonitorCog, { system: "Protection", coverage: "Not checked" }],
 ];
 
 export function Window({ backend }: { backend: Backend }) {
-  const { questions } = useView(), { data, problem, message } = useData(), address = useAddress(), { go } = address;
+  const { questions, ready } = useView(), waits: Record<string, number> = { Question: questions.length, Review: ready.length }, { data, problem, message } = useData(), address = useAddress(), { go } = address;
   const [name, , pages] = screens.find(([, , p]) => address.page in p) ?? screens[0], page = address.page in pages ? address.page : "home";
   const off = problem && (message ?? "Thrianta does not answer.");
   return (
@@ -33,7 +34,7 @@ export function Window({ backend }: { backend: Backend }) {
         {screens.map(([s, Icon, p]) => (
           <button key={s} type="button" onClick={() => go(Object.keys(p)[0])} aria-current={s === name ? "page" : undefined} className={"relative grid w-20 justify-items-center gap-1 rounded-xl text-xs font-medium hover:text-text " + (s === name ? "text-text" : "text-soft")}>
             <span className={"grid size-9 place-items-center rounded-full " + (s === name ? "bg-text text-panel" : "bg-raised")}><Icon className="size-[18px]" aria-hidden /></span>{s}
-            {s === "Question" && questions.length > 0 && <span className="absolute -top-1 right-3 min-w-5 rounded-full bg-accent text-center font-bold text-page">{questions.length}</span>}
+            {waits[s] > 0 && <span className="absolute -top-1 right-3 min-w-5 rounded-full bg-accent text-center font-bold text-page">{waits[s]}</span>}
           </button>
         ))}
       </nav>
@@ -43,7 +44,7 @@ export function Window({ backend }: { backend: Backend }) {
         {Object.keys(pages).length > 1 && <div role="group" aria-label={name} className="surface mb-6 inline-flex gap-1 rounded-full p-1">
           {Object.entries(pages).map(([id, title]) => <button key={id} type="button" aria-pressed={id === page} onClick={() => go(id)} className={"h-9 rounded-full px-4 text-sm font-medium whitespace-nowrap " + (id === page ? "bg-text text-panel" : "text-soft hover:text-text")}>{title}{id === "problems" && !!data?.problems.length && ` (${data.problems.length})`}</button>)}
         </div>}
-        {page === "question" ? <Asked backend={backend} />
+        {page === "question" ? <Asked backend={backend} /> : page === "review" ? <ReviewPage backend={backend} />
           : page === "home" ? <><Home go={go} side={data && <Stop paused={!!data.paused} />} />{data && <Pages page={page} data={data} address={address} backend={backend} />}</>
           : data ? <Pages page={page} data={data} address={address} backend={backend} /> : !off && <p className="text-soft">Reading what is on this computer.</p>}
       </main>
@@ -67,10 +68,11 @@ function Pages({ page, data, address: { params, go }, backend }: { backend: Back
 }
 
 function Home({ go, side }: { go: (s: Screen) => void; side: ReactNode }) {
-  const { task, questions: [q] } = useView(), now = useNow();
+  const { task, questions: [q], ready } = useView(), now = useNow();
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4"><Heading title="Home" about="What your agents do, and what waits for you." />{side}</div>
+      {ready.length > 0 && <div className="mb-4 flex items-center gap-4 rounded-2xl bg-good-wash px-4 py-3 text-good"><p className="min-w-0 flex-1"><strong className="block font-semibold">An agent has ended and left changes</strong><span className="text-sm">They are not in {ready[0].project} until you apply them.</span></p><Button main onClick={() => go("review")}>Review</Button></div>}
       {!task ? q ? <Waits q={q} go={go} /> : <p className="surface rounded-2xl px-6 py-3 text-sm text-soft"><strong className="mr-2 font-semibold text-text">No open questions</strong>When Thrianta has one, it is here and in the island.</p> : (
         <Panel title={task.text} side={<div className="flex items-center gap-3"><Badge status={q ? "asked" : task.flagged ? "failed" : "normal"}>{q ? "Waiting for you" : { running: "Running", paused: "Paused", ready: "Ready to review" }[task.status]}</Badge>{task.status === "running" && <span className="text-sm text-soft">{clock(now - task.since)}</span>}</div>}>
           <div className="mb-4"><Way><Plate icon={Bot} name={task.agent} about="works on a copy" /><Plate icon={ShieldCheck} look="text-accent" name="Thrianta" about={`${task.allowed} things allowed`} /><Plate icon={FileText} name={task.project} about="unchanged until you apply" /></Way></div>

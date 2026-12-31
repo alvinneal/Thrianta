@@ -10,8 +10,12 @@ export type Question = {
   ends: number; // when it is denied, in milliseconds since 1970
 };
 export type Task = { text: string; agent: string; project: string; status: "running" | "paused" | "ready"; since: number; files: number; flagged: number; allowed: number };
-export type View = { task: Task | null; questions: Question[] };
-export type Screen = "home" | "question";
+// Changes of a sandbox that has ended, and what they are, once somebody looks.
+export type Ready = { id: string; project: string };
+export type Change = { path: string; what: "added" | "changed" | "deleted"; note: string; why: string[]; before: string | null; after: string | null };
+export type Review = { number: number; refused: string; about: [string, string][]; whole: string; left_out: [string, number][]; changes: Change[] };
+export type View = { task: Task | null; questions: Question[]; ready: Ready[] };
+export type Screen = "home" | "question" | "review";
 
 export const show = (s: Screen) => { location.hash = "#/" + s; };
 
@@ -23,10 +27,14 @@ export type Backend = {
   resize(width: number, height: number): void; // of the island
   // Whether the app starts with the login, after a change if there is one. Null if it cannot.
   login(on?: boolean): Promise<boolean | null>;
+  look(id: string): Promise<Review>;
+  // With the number of the review: only what is on the screen is applied. Gives how many.
+  apply(id: string, number: number): Promise<number>;
+  discard(id: string): Promise<unknown>;
 };
 
 export const waitFor = 120_000; // a question that nobody answers is denied
-export const nothing: View = { task: null, questions: [] };
+export const nothing: View = { task: null, questions: [], ready: [] };
 
 // Agents and projects chose many of these texts. React shows them as text only,
 // and signs that are invisible or turn the text around are written out. A new
