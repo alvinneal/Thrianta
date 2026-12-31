@@ -107,8 +107,9 @@ fn create_as(
 
     // IR-11, and before anything can happen in it.
     let rules = Rules::new(text, grant.clone(), policy);
+    let task_id = TaskId::from_random_bytes(random()?);
     let context = isolated
-        .then(|| rules.start(shared, sandbox_id, peer_uid, task))
+        .then(|| rules.start(shared, (sandbox_id, task_id), peer_uid, task))
         .transpose()?;
     let (rules, context) = match context {
         Some((declared, context)) => (Some(rules.of_task(declared)), Some(context)),
@@ -132,7 +133,7 @@ fn create_as(
     let meta = Meta {
         v: META,
         sandbox_id,
-        task_id: TaskId::from_random_bytes(random().map_err(undo_observe)?),
+        task_id,
         uid: peer_uid,
         agent: grant.task.agent.clone(),
         created: now().as_secs(),

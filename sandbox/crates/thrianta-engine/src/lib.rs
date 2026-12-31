@@ -13,9 +13,9 @@ pub use thrianta_ibac::evidence::{Answer, Resolution};
 
 use serde::{Deserialize, Serialize};
 use thrianta_common::{
-    event::{Event, IbacRecord},
+    event::{Event, EventClass, IbacRecord},
     grant::{Added, TaskGrant},
-    id::SandboxId,
+    id::{SandboxId, TaskId},
 };
 use thrianta_ibac::{
     intent::{Hints, Intent, TaskClass},
@@ -93,6 +93,7 @@ impl Declared {
 pub struct Start {
     pub at_ns: u64,
     pub sandbox_id: SandboxId,
+    pub task_id: TaskId,
     pub uid: u32,
     /// The text of the grant.
     pub grant: String,
@@ -109,8 +110,16 @@ pub struct Alarm {
     pub sandbox_id: SandboxId,
     /// Escaped (SEC-14).
     pub text: String,
-    /// `None` if the engine itself is the reason.
-    pub record: Option<IbacRecord>,
+    /// The engine itself is the reason, so no [`Said`] tells of it.
+    pub lost: bool,
+}
+
+/// For the log: a decision, an answer to one, rules that became stricter, or an alarm.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub of: (SandboxId, TaskId),
+    pub class: EventClass,
+    pub record: IbacRecord,
 }
 
 /// [`SlowPathDecider::decide`] answers within [`local::DEADLINE`], or refuses.
@@ -126,13 +135,18 @@ pub trait Engine: SlowPathDecider {
         sandbox: SandboxId,
         added: Added,
         generation: u32,
-    ) -> Result<IbacRecord, Failed>;
+    ) -> Result<(), Failed>;
 
     /// In the order of the log. Never waits.
     fn observe(&self, event: &Event);
 
-    /// The user has answered. Returns the record for the log.
-    fn resolve(&self, resolution: Resolution) -> Option<IbacRecord>;
+    /// The user has answered. Never waits.
+    fn resolve(&self, resolution: Resolution);
+
+    /// What it has said since the last call, in the order in which it happened to each sandbox.
+    /// The log needs that order to make the decisions again (INV-4). What a call of `decide` or
+    /// `amend` led to is there when that call returns.
+    fn said(&self) -> Vec<Said>;
 
     /// Since the last call.
     fn alarms(&self) -> Vec<Alarm>;

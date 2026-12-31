@@ -128,6 +128,8 @@ is paused as a whole, and `run` says so. Answer in **another terminal**:
 - After more than 20 refused connections in a minute, the agent is paused until `resume`.
 - After more than 10 questions in a minute, all are refused, and the agent stays paused until
   `resume`. The same happens to an open question when the daemon is restarted.
+- After a restart of the daemon, a host outside of the grant is a question once more, also after
+  a yes for the task: what the agent has read before is not known any more.
 - `tighten ID --ask PATH` takes back a yes for the task.
 
 **Never answer a question in the agent's own terminal.** The agent can print anything there,

@@ -14,6 +14,8 @@ FROM localhost/thrianta-sbx-dev:fedora
 RUN dnf -y --setopt=install_weak_deps=False install qemu-img openssh-clients dosfstools mtools gnupg2 && dnf clean all
 # Fedora's image has no program to make an encrypted disk.
 RUN mkdir /luks && cd /luks && dnf -y download cryptsetup cryptsetup-libs --arch x86_64 && rpm -K ./*.rpm
+# One server that cannot be reached for a moment would stop the tests of all systems.
+RUN printf 'retry = 6\nretry-all-errors\nretry-delay = 10\nconnect-timeout = 20\n' >/root/.curlrc
 RUN mkdir /images && cd /images \
   && curl -fsSLo fedora https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2 \
   && echo "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0  fedora" | sha256sum -c

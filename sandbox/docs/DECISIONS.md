@@ -1750,6 +1750,7 @@ They start since the disk with the system has `bootindex=1`. That run was the fi
   child has another. Seen 4 times in 60,000 starts, without a sandbox. The kernel asks nobody about a process's own memory, and
   `process_vm_writev` does not write where the process itself could not. The test waits until the program runs.
 - `system.py` compared the exit code of the wrong command for "a review changes nothing".
+- **Also, one failed lookup of a server's name** ended the job before any system started. All downloads of the images are tried again now.
 
 ## 2026-12-31 The IBAC engine decides too (POL-11, DMN-21, IR-11)
 **Decided by the owner:** for v0 the engine runs in the daemon and not in a process of its own, without `unsafe`, with a hard limit for the time of
@@ -1768,3 +1769,47 @@ says that v0 is a preview and that the engine runs as root. How, `decided-alone`
 - **A yes counts for the reasons that the user saw,** as before. The daemon still remembers it, also for the engine, and tells the engine each time that it uses it.
 - **An alarm is a reason of its own to be paused.** `resume` ends it, unless a question is open.
 - **The state on the disk has version 3.** Nothing was released with 2.
+
+## 2026-12-31 One order for what the engine says (INV-4, IR-11, DMN-21; `decided-alone`)
+The replay of the 109 logs of a whole run of the VM tests made 118 decisions and alarms again, and 15 not, in two logs. With several questions at
+once, each thread wrote down its own decision, and not always in the order in which the engine had made them.
+- **The engine hands out all that it says in one queue:** decisions, answers, stricter rules and alarms. Whoever needs something in the log writes
+  down everything in the queue first. No sandbox waits for the decision of another, and the monitor waits for none.
+- **An answer can stand in the log a moment after `ask.resolved`,** as the monitor writes it down.
+- **Every test in the VM replays its log at its end now,** so this is tested with whatever the tests do.
+
+## 2026-12-31 Q10: a slice unit cannot be delegated, and one of its own removes our limits (DMN-09, LCH-18; open for Neal)
+Wanted: `thrianta.slice` as a unit with `Delegate=yes`. systemd does not have that. Its
+documentation says that delegation is "expressly not available on slice units", and
+systemd 262 says `Delegate= setting not supported for this unit type, ignoring`.
+
+Tried with `vm/experiments/slice.sh`, on systemd 262 only: a sandbox with a limit for memory and
+processes, then `daemon-reload`, `daemon-reexec`, other units that start, stop and get
+properties, and a restart of the daemon where the layout depends on it.
+
+| Layout | The limits of a running sandbox |
+|---|---|
+| `thrianta.slice` by hand, as today | stay, until someone sets a property of `thrianta.slice` with `systemctl` |
+| a unit `thrianta.slice`, sandboxes by hand below it | **gone after the first `daemon-reload`** |
+| the daemon has `Delegate=yes` and `KillMode=process` | **gone after a restart of the daemon** |
+| **F.** a service in `thrianta.slice` that only holds the delegated part | stay in all of it. If the holder is killed, the sandboxes end with it |
+| **H.** by hand, as `/sys/fs/cgroup/thrianta`, for which there can be no unit | stay in all of it |
+
+"Gone" means that the agent goes on without a limit, and nobody is told. So neither of these
+two can be used.
+- **F (recommended).** What systemd supports, and closest to what was decided. It costs one
+  more process that runs as root: `sleep infinity`, with no capabilities.
+- H. No further process. But systemd's documentation says not to make cgroups below the root,
+  so another version may treat them differently.
+
+Both change the path of the sandbox cgroups (§5 of the spec, DMN-07). Until this is decided, the
+layout is as before, and the README goes on saying not to install it.
+
+## 2026-12-31 The complete systems: what was wrong after the start, second part (DST-01, LCH-05, DMN-21; `decided-alone`)
+All seven start now, and 529 checks pass. Of the rest, one was a fault of the sandbox:
+- **openSUSE: an agent had no certificates, so it could not check any TLS connection.** They are in `/var/lib/ca-certificates`, where
+  `/etc/ssl/certs` leads to, and OpenSSL there reads that place itself. It is shown now, read-only. It holds public certificates only. Nothing else of `/var` is shown, and a test checks that.
+- **After a restart of the daemon, a host with a yes for the task is a question again.** The test expected the old behaviour. Since IR-11,
+  a yes is for the reasons that the user saw, and a new engine does not know what the agent has read. So this stays, and the test and the README say it.
+- **Tests only.** Fedora: `findmnt` was asked for the file system of a home that is mounted over another. Ubuntu 24.04: sudo complained that it could not find
+  its own machine with the name server of the test, and that was taken for output. Arch: Ctrl-C came before the test's program was ready for it.

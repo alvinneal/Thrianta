@@ -4,7 +4,7 @@
 //! A thread cannot be ended from outside. So one that hangs keeps its memory until the
 //! daemon ends, and whatever is asked about its sandbox is refused.
 
-use crate::{Alarm, Engine, Failed, Resolution, Start};
+use crate::{Alarm, Engine, Failed, Resolution, Said, Start};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -16,9 +16,9 @@ use std::{
     time::Duration,
 };
 use thrianta_common::{
-    event::{Event, IbacRecord},
+    event::{Event, EventClass, IbacRecord},
     grant::{Added, PROJECT},
-    id::SandboxId,
+    id::{SandboxId, TaskId},
     request::SlowPathRequest,
 };
 use thrianta_ibac::{
@@ -56,7 +56,7 @@ enum Message {
         at_ns: u64,
         added: Added,
         generation: u32,
-        to: SyncSender<Result<IbacRecord, Failed>>,
+        to: SyncSender<Result<(), Failed>>,
     },
     Resolve(Resolution),
 }
@@ -78,6 +78,25 @@ pub struct Local {
     workers: Mutex<HashMap<SandboxId, Worker>>,
     alarm: Mutex<Sender<Alarm>>,
     alarms: Mutex<Receiver<Alarm>>,
+    saying: Mutex<Sender<Said>>,
+    said: Mutex<Receiver<Said>>,
+}
+
+/// Where the thread of one sandbox puts what it has to say.
+struct Out {
+    of: (SandboxId, TaskId),
+    said: Sender<Said>,
+    alarm: Sender<Alarm>,
+}
+
+impl Out {
+    /// INV-4: what cannot be written down has not happened.
+    fn say(&self, class: EventClass, what: &impl Serialize) -> Result<(), Failed> {
+        let record = record(what)?;
+        let of = self.of;
+        let said = self.said.send(Said { of, class, record });
+        said.map_err(|_| Failed::Lost)
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -93,12 +112,15 @@ impl Local {
             rules: Rules::shipped().map_err(|e| start(e.to_string()))?,
         };
         let (alarm, alarms) = channel();
+        let (saying, said) = channel();
         Ok(Self {
             // For threads that nobody can wait for. There is one engine in a process.
             shipped: Box::leak(Box::new(shipped)),
             workers: Mutex::default(),
             alarm: Mutex::new(alarm),
             alarms: Mutex::new(alarms),
+            saying: Mutex::new(saying),
+            said: Mutex::new(said),
         })
     }
 
@@ -127,7 +149,7 @@ impl Local {
         let alarm = Alarm {
             sandbox_id: id,
             text: format!("{why}; whatever needs a decision is refused from now on"),
-            record: None,
+            lost: true,
         };
         let _ = lock(&self.alarm).send(alarm);
     }
@@ -187,6 +209,7 @@ impl Engine for Local {
         let Start {
             at_ns,
             sandbox_id,
+            task_id,
             uid,
             grant,
             added,
@@ -215,7 +238,12 @@ impl Engine for Local {
 
         let (to, queue) = sync_channel(QUEUE);
         let (ready, started) = sync_channel(1);
-        let (shipped, alarm) = (self.shipped, lock(&self.alarm).clone());
+        let shipped = self.shipped;
+        let out = Out {
+            of: (sandbox_id, task_id),
+            said: lock(&self.saying).clone(),
+            alarm: lock(&self.alarm).clone(),
+        };
         thread::Builder::new()
             .name("engine".into())
             .stack_size(STACK)
@@ -227,7 +255,7 @@ impl Engine for Local {
                     Ok((record, run)) => {
                         // Before the answer, nobody has the other end of the queue.
                         if ready.send(Ok(record)).is_ok() {
-                            work(run, &queue, &alarm);
+                            work(run, &queue, &out);
                         }
                     }
                     Err(e) => {
@@ -247,7 +275,7 @@ impl Engine for Local {
         sandbox: SandboxId,
         added: Added,
         generation: u32,
-    ) -> Result<IbacRecord, Failed> {
+    ) -> Result<(), Failed> {
         let (to, from) = sync_channel(1);
         let message = Message::Amend {
             at_ns,
@@ -268,11 +296,13 @@ impl Engine for Local {
         }
     }
 
-    fn resolve(&self, resolution: Resolution) -> Option<IbacRecord> {
-        let record = record(&resolution).ok();
-        let id = resolution.sandbox_id;
-        self.send(id, Message::Resolve(resolution)).ok()?;
-        record
+    fn resolve(&self, resolution: Resolution) {
+        // If this fails, it is lost, and that is an alarm.
+        let _ = self.send(resolution.sandbox_id, Message::Resolve(resolution));
+    }
+
+    fn said(&self) -> Vec<Said> {
+        lock(&self.said).try_iter().collect()
     }
 
     fn alarms(&self) -> Vec<Alarm> {
@@ -290,15 +320,16 @@ fn record(what: &impl Serialize) -> Result<IbacRecord, Failed> {
 }
 
 /// Until the sandbox has ended and nothing is left to read.
-fn work(mut run: Run<'_>, queue: &Receiver<Message>, alarm: &Sender<Alarm>) {
+fn work(mut run: Run<'_>, queue: &Receiver<Message>, out: &Out) {
     for message in queue {
         match message {
             Message::Event(event) => {
                 for found in run.observe(&event) {
-                    let _ = alarm.send(Alarm {
+                    let lost = out.say(EventClass::IbacAlarm, &found).is_err();
+                    let _ = out.alarm.send(Alarm {
                         sandbox_id: found.sandbox_id,
                         text: format!("{}: {}", found.finding.rule, found.finding.text),
-                        record: record(&found).ok(),
+                        lost,
                     });
                 }
             }
@@ -308,8 +339,10 @@ fn work(mut run: Run<'_>, queue: &Receiver<Message>, alarm: &Sender<Alarm>) {
                 to,
             } => {
                 let decision = run.decide(request, now_ns, None).ok();
-                // INV-4: what cannot be recorded is not decided.
-                let decision = decision.and_then(|e| Some(told(&e, record(&e).ok()?)));
+                let decision = decision.and_then(|e| {
+                    out.say(EventClass::IbacDecision, &e).ok()?;
+                    Some(told(&e))
+                });
                 let _ = to.send(decision);
             }
             Message::Amend {
@@ -321,15 +354,20 @@ fn work(mut run: Run<'_>, queue: &Receiver<Message>, alarm: &Sender<Alarm>) {
                 let mut context = run.context().clone();
                 (context.at_ns, context.added, context.generation) = (at_ns, added, generation);
                 let done = run.amend(context).map_err(|e| Failed::Start(e.to_string()));
-                let _ = to.send(done.and_then(|()| record(run.context())));
+                let _ =
+                    to.send(done.and_then(|()| out.say(EventClass::IbacContext, run.context())));
             }
-            Message::Resolve(resolution) => run.resolve(&resolution),
+            Message::Resolve(resolution) => {
+                run.resolve(&resolution);
+                // A number, a user and a time always fit.
+                let _ = out.say(EventClass::IbacResolution, &resolution);
+            }
         }
     }
 }
 
 /// For the daemon and the user.
-fn told(evidence: &Evidence, record: IbacRecord) -> Decision {
+fn told(evidence: &Evidence) -> Decision {
     let d0 = evidence.d0();
     Decision {
         verdict: match evidence.outcome() {
@@ -348,7 +386,8 @@ fn told(evidence: &Evidence, record: IbacRecord) -> Decision {
             let texts: Vec<_> = of_rules.map(|r| r.text.as_str()).collect();
             texts.join("; ")
         },
-        record: Some(record),
+        // It is among what the engine has said.
+        record: None,
         numbers: vec![evidence.number],
     }
 }
@@ -408,12 +447,8 @@ mod tests {
     use std::time::Instant;
     use thrianta_common::{
         bytes::RawBytes,
-        event::{
-            Attribution, Decision as Decided, EVENT_VERSION, EventClass, Flags, Severity, Source,
-            Target,
-        },
+        event::{Attribution, Decision as Decided, EVENT_VERSION, Flags, Severity, Source, Target},
         grant::{HostRule, TaskGrant},
-        id::TaskId,
         ipc::Scope,
         request::Address,
     };
@@ -439,6 +474,7 @@ mod tests {
         Start {
             at_ns: 1,
             sandbox_id: id(n),
+            task_id: TaskId::from_random_bytes([n; 16]),
             uid,
             grant: GRANT.into(),
             added: Added::default(),
@@ -511,15 +547,20 @@ mod tests {
         let first = ask();
         assert_eq!((first.verdict, &first.numbers), (Verdict::Ask, &vec![1]));
         assert!(first.rules.contains(&"net.unlisted".into()), "{first:?}");
-        assert!(first.record.is_some());
-        assert!(answer(1, Scope::Once).is_some());
+        answer(1, Scope::Once);
         assert_eq!(ask().verdict, Verdict::Ask);
-        assert!(answer(2, Scope::Task).is_some());
+        answer(2, Scope::Task);
         assert_eq!(ask().verdict, Verdict::Allow);
         // POL-08: other rules, and the number of the decisions goes on.
         let added = Added::default();
         assert!(engine.amend(7, id(1), added.clone(), 2).is_ok());
         assert_eq!(ask().numbers, [4]);
+        // INV-4: in the order in which it happened.
+        let said: Vec<_> = engine.said().iter().map(|s| (s.of.0, s.class)).collect();
+        let (made, answered) = (EventClass::IbacDecision, EventClass::IbacResolution);
+        let other = EventClass::IbacContext;
+        let expected = [made, answered, made, answered, made, other, made];
+        assert_eq!(said, expected.map(|class| (id(1), class)));
         assert!(engine.alarms().is_empty());
         // A number that does not go up is a fault, and from then on the answer is no.
         assert!(engine.amend(7, id(1), added, 2).is_err());
@@ -561,7 +602,7 @@ mod tests {
         assert!(matches!(ask(2, DEADLINE), Err(Failed::Lost)));
         let alarms = engine.alarms();
         assert_eq!(alarms.len(), 1);
-        assert!(alarms[0].sandbox_id == id(2) && alarms[0].record.is_none());
+        assert!(alarms[0].sandbox_id == id(2) && alarms[0].lost);
         engine.start(start(3, 1000)).unwrap();
         assert_eq!(ask(3, DEADLINE).unwrap().verdict, Verdict::Ask);
         engine.end(id(3));
@@ -584,7 +625,8 @@ mod tests {
         engine.observe(&refused(1, 21));
         let alarms = wait(&engine);
         assert_eq!(alarms.len(), 1);
-        assert!(alarms[0].record.is_some(), "{alarms:?}");
+        assert!(!alarms[0].lost, "{alarms:?}");
+        assert_eq!(engine.said().last().unwrap().class, EventClass::IbacAlarm);
     }
 
     #[test]
