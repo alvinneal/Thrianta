@@ -1843,3 +1843,13 @@ of a user. The sandbox cannot give more than the system does, and nothing is cha
 So the test asks the system first, without a sandbox. What that refuses, the sandbox has to refuse as well. Everything
 else is checked as before, and these two refusals are left out of "SELinux and AppArmor had nothing to refuse" in this step only, and only on such a system.
 A program that needs one of the two, some of them older, does not work on openSUSE, in a sandbox or not.
+
+## 2026-12-31 Standing decisions for v0 (decided by Neal)
+Written down in one place, as some of them were only said and others stood in other files.
+- **v0 is for Linux only,** and is planned for 2 January 2027 at the latest.
+- **Its scope is frozen.** Until the release: faults, tests, documents, and what the checklist in `RELEASING.md` names. Everything new is v0.1.
+- **Q10:** one transient scope per sandbox (built, see above). If it turns out not to work, layout F, the holder service. Never H, cgroups made by hand below the root.
+- **The desktop UI is v0.1.**
+- **The real signing key is created just before the first tag.** Until then, tests use keys that they make and throw away.
+- **Git history is not rewritten without asking first,** also not for commits that are not pushed.
+- **Commits have no attribution to Claude,** as author, co-author or in the message.
