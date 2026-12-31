@@ -1,0 +1,33 @@
+#!/bin/sh
+# Tests install.sh on a complete system in a VM: what it says when BPF LSM is off, the
+# commands that turn it on, installation, a task, update, removal.
+#   tests/install/vm images                 downloads the systems. Needs network
+#   tests/install/vm fedora|ubuntu WEB OLD NEW
+#     WEB has sandbox-vOLD and sandbox-vNEW, two signed releases as packaging/release makes them
+# Not on a laptop, like vm/system: in CI, or on a desktop.
+set -eu
+cd "$(dirname "$0")/../.."
+image=localhost/thrianta-sbx-install
+if [ "${1:-}" = images ]; then
+  source=vm/Containerfile.system
+  url() { sed -n "s|^.*curl -fsSLo $1 \(https://[^ ]*\) .*|\1|p" $source; }
+  sum() { sed -n "s|^.*echo \"\([0-9a-f]\{64\}\)  $1\".*|\1|p" $source; }
+  for os in fedora ubuntu; do
+    [ "$(url $os | wc -l) $(sum $os | wc -l)" = "1 1" ] || { echo "$source does not have the image of $os as expected" >&2; exit 1; }
+  done
+  exec podman build -t $image -f tests/install/Containerfile.vm \
+    --build-arg "FEDORA_URL=$(url fedora)" --build-arg "FEDORA_SHA256=$(sum fedora)" \
+    --build-arg "UBUNTU_URL=$(url ubuntu)" --build-arg "UBUNTU_SHA256=$(sum ubuntu)" tests/install
+fi
+[ $# = 4 ] || { sed -n '4,6s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+# The kinds of portable machines in the SMBIOS standard.
+case ${CI:+ci}$(cat /sys/class/dmi/id/chassis_type 2>/dev/null) in
+  8 | 9 | 10 | 11 | 14 | 30 | 31 | 32) echo "tests/install/vm: complete systems do not run on a laptop, only in CI or on a desktop" >&2; exit 1 ;;
+esac
+web=$(cd "$2" && pwd)
+# shellcheck disable=SC1091
+. vm/limits
+# shellcheck disable=SC2086,SC2154
+exec timeout 900 podman run $limits --rm --init --device /dev/kvm --network=none \
+  --cap-drop=all --security-opt=no-new-privileges --pids-limit=512 --memory=3g --cpus=3 \
+  -v "$PWD/tests/install:/test:ro,z" -v "$web:/web:ro,z" $image sh /test/vm-boot.sh "$1" "$3" "$4"

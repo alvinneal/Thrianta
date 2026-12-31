@@ -6,10 +6,14 @@ or the workflow cannot make a release that `install.sh` accepts.
 ## Once
 
     minisign -G -E -p sandbox/packaging/minisign.pub
+    minisign -S -s ~/.minisign/minisign.key -m sandbox/packaging/minisign.pub -t "the key of the Thrianta releases"
 
-Without `-E` if your minisign is older than 2.0 and does not know it. The key has to be an Ed25519 one:
-Debian, Ubuntu and openSUSE have minisign 0.11 and 0.12, which cannot check the new kind. Choose a
-password, keep a copy of `~/.minisign/minisign.key` offline, and commit only `minisign.pub`. There is no
+The first command asks for a password; `sign-release` refuses a key without one. The second one makes
+`minisign.pub.minisig`, with which CI proves that the minisign of each Tier 1 system can check this key.
+
+With minisign older than 2.0, leave `-E` out. The key has to be an Ed25519 one: Debian, Ubuntu and
+openSUSE have minisign 0.11 and 0.12, which cannot check the new kind. Keep a copy of
+`~/.minisign/minisign.key` offline, and commit only `minisign.pub` and `minisign.pub.minisig`. There is no
 way to replace a lost key for those who have an old `install.sh`; they need the new one.
 
 Best also protect the tags `sandbox-v*` in the settings of the repository, so only you can make them.
@@ -17,7 +21,7 @@ Best also protect the tags `sandbox-v*` in the settings of the repository, so on
 ## Each time
 
 1. Set `version` in `sandbox/Cargo.toml`, run `cargo check` for `Cargo.lock`, commit, push, and wait until the
-   workflow `sandbox` has passed for this commit.
+   workflows `sandbox` and `sandbox-release` have passed for this commit.
 2. `git tag -a sandbox-vX.Y.Z -m "Thrianta sandbox X.Y.Z"` and push the tag. The workflow `sandbox-release` makes a draft
    with the program, `install.sh`, `SHA256SUMS` and attestations. It fails if the tag and `Cargo.toml` differ, or without the public key.
 3. `sandbox/packaging/sign-release X.Y.Z`. It checks that the tag is the same commit here and on GitHub, that CI has tested it,
@@ -32,6 +36,6 @@ Without the signature, `install.sh` installs nothing. If something is wrong, del
 |---|---|
 | `install.sh` with made-up systems and wrong downloads, and the commands for minisign | `tests/install/test.sh`, all of Tier 1, containers in CI |
 | `packaging/release`, `packaging/sign-release` | `tests/install/sign.sh`, container in CI |
-| the program as it ships, installed, updated and removed by `install.sh` | `tests/install/real.sh`, on the machine of CI, if that can run it |
+| `install.sh` with the program as it ships: BPF LSM off and turned on, a task, update, removal | `tests/install/vm`, Fedora 45 and Ubuntu 26.04 in VMs, in CI |
 | the units and `packaging/install.sh` on complete systems | `make system-test`, in CI |
-| the commands that turn BPF LSM on | not tested |
+| the commands that turn BPF LSM on, on the other systems | not tested |

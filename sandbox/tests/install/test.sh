@@ -115,6 +115,12 @@ key=$(tail -n 1 ours.pub)
 for v in 1.0.0 1.10.0 1.9.0; do release $v; installer $v "$key"; done
 I=install-1.0.0.sh
 
+# The key of the releases, once there is one: this minisign can check what it signs.
+K=$src/packaging/minisign.pub
+if [ -e "$K" ]; then
+  ok "the key of the releases" test "$(minisign -V -Q -P "$(sed -n 2p "$K")" -x "$K.minisig" -m "$K")" = "the key of the Thrianta releases"
+fi
+
 # --- the machine
 system; expect "check" 0 "It can run the sandbox" sh $I check
 chmod 644 $I; expect "check without root" 0 "It can run the sandbox" as_tester "$T/$I check"
@@ -148,6 +154,10 @@ off "something else" gentoo "" "in your boot loader"
 off "Tumbleweed with GRUB" opensuse-tumbleweed "opensuse suse" "update-bootloader --add-option"
 mkdir -p fs/etc/sysconfig; echo 'LOADER_TYPE="grub2-bls"' >fs/etc/sysconfig/bootloader
 off "Tumbleweed with BLS" opensuse-tumbleweed "opensuse suse" "sdbootutil update-all-entries"
+expect "no list in the command line" 1 "BPF LSM is off" sh $I check
+ok "  so nothing about one" no grep -q "The last one counts" out
+echo "root=/dev/vda1 lsm=landlock,yama,bpfx quiet" >fs/proc/cmdline
+expect "a list in the command line" 1 "The last one counts" sh $I check
 expect "no installation then" 1 "Nothing was changed" sh $I --user tester
 ok "and nothing is" nothing
 # The line for GRUB is right for a shell, twice.

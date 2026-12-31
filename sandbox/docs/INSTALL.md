@@ -14,6 +14,13 @@ Tumbleweed.
 BPF LSM, which some distributions leave off. The installer does not change how your system starts:
 you run that command yourself, and restart.
 
+| the commands that turn BPF LSM on | |
+|---|---|
+| Fedora 45, Ubuntu 26.04 | the test in VMs does this: turned off, turned on with these commands, restarted. **It has not run yet** |
+| Rocky Linux, AlmaLinux; Ubuntu 24.04, Debian | the same commands as on Fedora or Ubuntu, not tested there |
+| Arch | from its documentation, not tested |
+| openSUSE Tumbleweed | **unverified**: only from the manual pages of `sdbootutil` and `update-bootloader`. Compare with the documentation of openSUSE before you use them, and keep a way to start the system without the change |
+
 You have to log in again afterwards, as you are now in the group `thrianta`. For somebody else:
 `sudo sh install.sh --user NAME`.
 
@@ -40,7 +47,7 @@ With the GitHub CLI you can also see from which commit GitHub has built it:
 | | |
 |---|---|
 | `/usr/bin/thrianta-sandbox` | the program |
-| `/usr/lib/systemd/system` | `thriantad.service`, `thrianta-proxy.socket`, `thrianta-proxy@.service` |
+| `/etc/systemd/system` | `thriantad.service`, `thrianta-proxy.socket`, `thrianta-proxy@.service` |
 | `/usr/lib/thrianta` | the version, and what removes it again |
 | `/etc/apparmor.d/thrianta-sandbox` | only where AppArmor restricts user namespaces |
 | `/var/lib/thrianta` | the log |

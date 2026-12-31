@@ -622,3 +622,12 @@ The task is Neal's: GitHub Releases, SHA-256 and minisign, a draft with attestat
 - `sign-release` does not trust the draft: it compares the commit, the attestations and `install.sh` with the repository here before it signs.
 - No hooks for tests in `install.sh`. The tests replace its constants in a copy.
 - **Not proven:** the commands that turn BPF LSM on, as containers have no boot loader. Those for openSUSE are from man pages.
+
+## 2026-12-31 `install.sh` in VMs, and the key of the releases (PKG-01, TST-05, SEC-12)
+Decided by Neal: `thrianta.slice` becomes a unit with `Delegate=yes` in v0 (Q10; the sandbox session builds it), the rule for registries stays, publishing and uploading always ask, the key has a password.
+- `tests/install/vm` replaces the installation on the machine of CI, which most likely has no BPF LSM. Fedora and Ubuntu, only in CI or on a desktop. It reads the images from `vm/Containerfile.system`, so there
+  is one place for them. It runs the commands that `install.sh check` prints, as they are printed.
+- The newer version for the update is a second build with the next number, not a changed copy of the first.
+- `sign-release` also wants this test to have passed for the commit, so the workflow runs for each change of `Cargo.toml`.
+- The key signs its own public file once. So the minisign of each Tier 1 system is tested with the real key, before there is a release.
+- The secret scan has a rule for secret keys of minisign, as gitleaks has none.

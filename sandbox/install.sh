@@ -148,6 +148,7 @@ M
 The kernel can only enforce the rules for an agent with it. It has to be named when the
 system starts. Now active: $modules
 $(boot_option "lsm=$modules,bpf")
+$(grep -qE '(^| )lsm=' "$fs/proc/cmdline" 2>/dev/null && say "There is a list in the command line already (cat /proc/cmdline). The last one counts, so if this does not help, change that one.")
 Then restart, and run this again. To undo it, take the option out again the same way.
 M
         ;;
