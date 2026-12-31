@@ -564,10 +564,9 @@ fn cmt03_limits() {
     let why = whys(&with(32, 240).unwrap_err());
     assert!(why.contains("241 bytes"), "{why}");
     // One that says it is huge takes neither time nor memory.
-    fs::File::create(c.upper("sparse"))
-        .unwrap()
-        .set_len(1 << 60)
-        .ok();
+    // ext4 has room for 16 TiB in one file.
+    let sparse = fs::File::create(c.upper("sparse")).unwrap();
+    sparse.set_len(1 << 43).unwrap();
     assert!(with(500, 1000).is_err());
 }
 
