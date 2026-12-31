@@ -2,7 +2,7 @@ name: sandbox
 
 on:
   push:
-    branches: [main, dev, sandbox]
+    branches: [main, dev, sandbox, ibac]
     paths: ["sandbox/**", ".github/workflows/sandbox.yml"]
   pull_request:
     paths: ["sandbox/**", ".github/workflows/sandbox.yml"]
@@ -10,11 +10,12 @@ on:
 permissions:
   contents: read
 
-# The same containers and VMs as on a developer machine; see sandbox/README.md.
+# The same containers and VMs as on a developer machine; see sandbox/README.md. Two jobs
+# at once: the complete systems of Tier 1 (DST-01) take as long as everything else.
 jobs:
-  check:
+  systems:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: sandbox
@@ -24,10 +25,24 @@ jobs:
           persist-credentials: false
       - name: Allow KVM for the test VMs
         run: sudo chmod 0666 /dev/kvm
-      - run: make images
+      - run: df -h / /mnt && make images IMAGES="static fedora system" && df -h / /mnt
+      - run: make fetch
+      - run: make system-test
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: sandbox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Allow KVM for the test VMs
+        run: sudo chmod 0666 /dev/kvm
+      - run: make images IMAGES="static fedora ubuntu k61 el10"
       - run: make fetch
       - run: make fmt clippy test
       - run: make deny audit
       - run: make vm-test
-      - run: make system-test
       - run: make fuzz-smoke

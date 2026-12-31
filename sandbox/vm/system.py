@@ -4,7 +4,12 @@ import json, os, re, shutil, subprocess, sys, time
 if open("/sys/class/dmi/id/product_name").read().strip() != "thrianta-vmtest":
     sys.exit("refusing to run: this is not a Thrianta test VM")
 T = os.path.expanduser("~/t")
-OS = next(l.strip().split("=")[1].strip('"') for l in open("/etc/os-release") if l.startswith("ID="))
+RELEASE = dict(l.strip().split("=", 1) for l in open("/etc/os-release") if "=" in l)
+OS = RELEASE["ID"].strip('"')
+# DST-01: the file system of the home, and whether it is encrypted.
+HOME_ON = {"fedora": ("btrfs", True), "ubuntu": ("ext4", False), "debian": ("ext4", False), "arch": ("btrfs", False),
+           "rocky": ("xfs", False), "opensuse-tumbleweed": ("btrfs", False)}
+SELINUX = os.path.exists("/sys/fs/selinux/enforce")
 PROGRAM = "/usr/bin/thrianta-sandbox"
 failed = 0
 
@@ -77,7 +82,14 @@ def before():
     print("LSMs:", root("cat", "/sys/kernel/security/lsm")[1])
     # What makes this a complete system. If one of these fails, the rest proves little.
     check("systemd manages the system", sh("systemctl", "is-system-running", "--wait")[1] == "running", sh("systemctl", "--failed")[1])
-    if OS == "fedora":
+    home = json.loads(sh("findmnt", "-J", "-o", "FSTYPE,SOURCE", "-T", os.path.expanduser("~"))[1])["filesystems"][-1]
+    device = home["source"].split("[")[0]  # btrfs adds the subvolume
+    encrypted = "crypt" in sh("lsblk", "-snro", "TYPE", device)[1].split()
+    check(f"the home is on {HOME_ON[OS][0]}{', encrypted' * HOME_ON[OS][1]}", (home["fstype"], encrypted) == HOME_ON[OS], [home, encrypted])
+    if RELEASE.get("VERSION_ID") == '"24.04"':
+        check("this is Ubuntu's HWE kernel", int(os.uname().release.split(".")[0]) >= 7, os.uname().release)
+    check("SELinux or AppArmor is there", SELINUX or OS in ("debian", "arch") or os.path.exists("/sys/kernel/security/apparmor"))
+    if SELINUX or OS in ("fedora", "rocky"):
         check("SELinux is enforcing", open("/sys/fs/selinux/enforce").read() == "1")
         label = open("/proc/self/attr/current").read().strip("\0\n")
         check("the user has the usual SELinux domain", label.startswith("unconfined_u:unconfined_r:unconfined_t"), label)
@@ -88,12 +100,12 @@ def before():
     check("doctor warns that the user can change this copy", doctor(f"{T}/thrianta-sandbox")["program_file"] == "warn")
 
     # Proves that denials() can see one, or finding none later means nothing.
-    if OS == "fedora":
+    if SELINUX:
         # Shows also what the policy refuses silently.
         check("SELinux reports everything", root("semodule", "-DB")[0] == 0)
         sh("cp", "/usr/bin/runcon", f"{T}/thrianta-control")
         root(f"{T}/thrianta-control", "system_u:system_r:httpd_t:s0", "/usr/bin/true")
-    if OS in ("fedora", "ubuntu"):  # on Ubuntu, doctor above was refused: not at the path in our profile
+    if SELINUX or OS == "ubuntu":  # on Ubuntu, doctor above was refused: not at the path in our profile
         check("a refusal is noticed", wait(denials, 45), root("journalctl", "-b", "-n", "20", "--no-pager")[1])
     open(f"{T}/refused-before", "w").write(str(len(denials())))
 
@@ -205,7 +217,7 @@ def isolated():
     check("the changes are kept", len(kept) == 1 and open(f"{state}/{kept[0]}/upper/new/dir/f").read() == "made by the agent", kept)
 
     copied = json.load(open(f"{state}/{kept[0]}/meta.json"))["snapshot"]
-    check("the project is copied where the file system can", copied == {"btrfs": "reflink"}.get(sh("findmnt", "-no", "FSTYPE", "-T", home)[1], "live"), copied)
+    check("the project is copied where the file system can", copied == {"btrfs": "reflink", "xfs": "reflink"}.get(sh("findmnt", "-no", "FSTYPE", "-T", home)[1], "live"), copied)
     r = subprocess.run(["thrianta-sandbox", "run", "--grant", MAY_WRITE, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/own_servers.py").read(), "127.0.0.1:22", "1.1.1.1:443", "2606:4700::7:443"],
                        cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     got = json.loads(r.stdout) if r.stdout.startswith("{") else {"own": {"": r.stderr}, "other": {}}
@@ -426,6 +438,7 @@ description = ""
 agent = "test"
 [net]
 allow_hosts = ["good.example:443", "good.example:80", "rebind.example:8443", "own.example:8443", "loop.example:8443"]
+unlisted = "deny"
 """)
     log = lambda: root("journalctl", "-u", "thriantad", "-u", "thrianta-proxy@*", "-u", "thrianta-proxy.socket", "--no-pager", "-n", "40")[1]
     asked = "good.example:443 other.example:443 own.example:8443 loop.example:8443 169.254.169.254:80"
@@ -486,6 +499,70 @@ for id in sys.stdin:
     check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
 
 
+def asks():
+    """DMN-13 to DMN-15, PRX-03: questions, answered by the user in another terminal, by nobody, and by another user."""
+    internet = subprocess.Popen(["sudo", "python3", "-I", f"{T}/src/tests/vm/src/internet.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    check("the test network is up", internet.stdout.readline() == "ready\n")
+    log = lambda: root("journalctl", "-u", "thriantad", "-u", "thrianta-proxy@*", "--no-pager", "-n", "40")[1]
+    root("rm", "-rf", PROJECT); os.makedirs(f"{PROJECT}/ask")
+    for name in ("ask/a", "ask/b"): open(f"{PROJECT}/{name}", "w").write("of the user")
+    grant = os.path.expanduser("~/asks.toml")
+    open(grant, "w").write('version = 1\n[task]\ndescription = ""\nagent = "test"\n[fs]\nwrite = ["/workspace/src/"]\nask = ["/workspace/ask/"]\n'
+                           '[options]\nask_timeout_s = 20\n')
+    p = subprocess.Popen(["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-u", "-c", open(f"{T}/src/tests/vm/src/asks.py").read()],
+                         cwd=PROJECT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    ready = p.stdout.readline()
+    check("an agent starts", ready == '"ready"\n', "" if ready else p.communicate()[1] + log())
+    tell = lambda *step: p.stdin.write(json.dumps(step) + "\n")
+    said = lambda: json.loads(p.stdout.readline() or "null")
+    question = lambda: re.search(r"^Question (\w+)\n(?:.*\n)*?  It wants to (.*)$", sh("thrianta-sandbox", "approve")[1], re.M)
+
+    tell("write", "ask/a")
+    q = wait(question)
+    check("a change that needs an answer is a question", q and q[2] == "write to /workspace/ask/a", sh("thrianta-sandbox", "approve")[1] + log())
+    id = sandboxes().split()[0]
+    check("and the agent is paused", "PAUSED" in sandboxes() and "1" in root("sh", "-c", "cat /sys/fs/cgroup/thrianta.slice/sbx-*/cgroup.freeze")[1].split(), sandboxes())
+    other = sh("sudo", "-u", "nobody", "thrianta-sandbox", "approve", q[1])
+    check("another user cannot answer", other[0] != 0 and wait(question), other)
+    code, out = sh("thrianta-sandbox", "approve", q[1])
+    check("the user can say yes", code == 0 and said() == "EPERM", out)
+    tell("write", "ask/a")
+    check("then it is allowed", said() == "ok", log())
+    tell("write", "ask/b")
+    q = wait(question)
+    code, out = sh("thrianta-sandbox", "deny", q[1], "--task")
+    check("or no", code == 0 and said() == "EPERM", out)
+    tell("write", "ask/b")
+    check("for the whole task", said() == "EPERM" and not question())
+
+    tell("tunnel", "good.example:443")
+    q = wait(question)
+    check("an unlisted host is a question", q and q[2] == "connect to good.example:443", log())
+    code, out = sh("thrianta-sandbox", "approve", q[1], "--task")
+    check("the connection waits for the yes", code == 0 and said() == "200", out + log())
+    tell("tunnel", "six.example:443")
+    begun = time.monotonic()
+    check("silence is a no", wait(question) and said() == "403" and 15 < time.monotonic() - begun < 40, log())
+
+    tell("write", "ask/new")
+    check("one more question", wait(question), log())
+    root("systemctl", "restart", "thriantad")
+    wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
+    check("a restart is a no, and the agent stays paused", "PAUSED: the daemon was restarted" in sandboxes() + sh("thrianta-sandbox", "ls")[1] and not question(), log())
+    code, out = sh("thrianta-sandbox", "resume", id)
+    check("until the user lets it go on", code == 0 and said() == "EPERM", out)
+    tell("tunnel", "good.example:443")
+    check("what was allowed for the task still is", said() == "200", log())
+    p.stdin.close()
+    check("the agent ends", p.wait(20) == 0, log())
+    of = [e["decision"] for e in events() if e["class"] == "ask.resolved" and e.get("sandbox_id") == id]
+    check("the log has every answer", of == ["ask_approved", "ask_denied", "ask_approved", "ask_denied", "ask_denied"], of)
+    internet.stdin.close(); internet.wait(20)
+    root("rm", "-rf", PROJECT, os.path.expanduser("~/.local/state/thrianta/sandboxes")); os.makedirs(PROJECT)
+    new = denials()[int(open(f"{T}/refused-before").read()):]
+    check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
+
+
 def limits():
     """What an agent can use up, and what is left when parts are killed (E16 to E18)."""
     grant = os.path.expanduser("~/limits.toml")
@@ -496,12 +573,16 @@ def limits():
     p = start("import os\nprint('ready', flush=True)\nwhile True:\n try: os.fork()\n except OSError: pass")
     check("a fork bomb starts", p.stdout.readline() == "ready\n")
     id = sandboxes().split()[0]
-    refused = lambda: int(root("cat", f"/sys/fs/cgroup/thrianta.slice/sbx-{id}/pids.events")[1].split()[1])
-    check("it is stopped at its limit", wait(lambda: refused() > 100), refused())
+    # The limit for memory can end it as well, before this does: see tests/vm/src/limits.rs.
+    def at_limit():
+        code, out = root("cat", f"/sys/fs/cgroup/thrianta.slice/sbx-{id}/pids.events")
+        return p.poll() is not None or code == 0 and int(out.split()[1]) > 100
+    check("it is stopped at its limit", wait(at_limit))
     begun = time.monotonic()
     for _ in range(20): sh("true")
     check("the system still works", time.monotonic() - begun < 10 and sh("systemctl", "is-active", "thriantad")[1] == "active")
-    check("and it can be ended", sh("thrianta-sandbox", "kill", id)[0] == 0 and p.wait(20) == 137)
+    killed = sh("thrianta-sandbox", "kill", id)[0] == 0
+    check("and it can be ended", p.wait(20) == 137 and wait(lambda: killed or "memory limit" in end()), end())
     p.communicate()
     check("the log says why", wait(lambda: "process limit" in end()), end())
     code, out = sh(*run, """
@@ -558,6 +639,73 @@ print("killed by", os.wait()[1])""", cwd=PROJECT)
     check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
 
 
+def upgrade():
+    """E22, DMN-03: another version is installed while an agent runs, also one that does not work."""
+    def build(name, old, new):
+        """This program, with something changed in its kernel programs."""
+        data = bytearray(open(PROGRAM, "rb").read())
+        # The object file for the machine "BPF" that has our hook for files.
+        at = next(m.start() for m in re.finditer(rb"\x7fELF.{12}\x01\x00\xf7\x00", bytes(data), re.S)
+                  if b"thr_file_open" in data[m.start():m.start() + 4_000_000])
+        end = data.find(b"\x7fELF", at + 4)
+        part = bytes(data[at:end if end > 0 else len(data)])
+        assert old in part and len(old) == len(new)
+        data[at:at + len(part)] = part.replace(old, new)
+        path = f"{T}/{name}"
+        open(path, "wb").write(data); os.chmod(path, 0o755)
+        return path
+    def put(path):
+        return root("sh", f"{T}/src/packaging/install.sh", "install", path, "dev")
+    pins = lambda: sorted(l for l in root("ls", "/sys/fs/bpf/thrianta")[1].split())
+    content = lambda path: open(path, "rb").read()
+    log = lambda: root("journalctl", "-u", "thriantad", "--no-pager", "-n", "30")[1]
+    root("rm", "-rf", PROJECT); os.makedirs(f"{PROJECT}/free")
+    open(f"{PROJECT}/README", "w").write("x"); open(f"{PROJECT}/delete-me", "w").write("x")
+    grant = os.path.expanduser("~/knock.toml")
+    open(grant, "w").write('version = 1\n[task]\ndescription = ""\nagent = "test"\n[fs]\nwrite = ["/workspace/free/"]\n'
+                           '[exec]\nmode = "allowlist"\nallow = ["/usr/bin/python3"]\njit = ["/usr/bin/python3"]\n')
+    knock = open(f"{T}/src/tests/vm/src/knock.py").read()
+    p = subprocess.Popen(["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-c", knock], cwd=PROJECT,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    def rounds():
+        """How often it has tried. -1 if it has ended."""
+        try:
+            p.stdin.write("\n")
+            return int(p.stdout.readline())
+        except (BrokenPipeError, ValueError):
+            print("the agent has ended:", p.wait(20), p.stderr.read())
+            return -1
+    was, first = pins(), rounds()
+    other = build("other", b"Dual BSD/GPL", b"Dual MIT/GPL")
+    code, out = put(other)
+    now = pins()
+    check("a new version takes over while an agent runs", code == 0 and content(PROGRAM) == content(other) and len(now) == len(was) == 1 and now != was
+          and rounds() > first, [out, was, now, log()])
+    broken = build("broken", b"lsm/path_rename", b"lsm/path_renamx")
+    code, out = put(broken)
+    check("one that does not work is refused, and the old one is back", code == 1 and "the version from before is back" in out
+          and content(PROGRAM) == content(other) and pins() == now and root("test", "-e", "/var/lib/thrianta/previous")[0] != 0, [code, out, pins()])
+    check("the daemon runs", wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0) and len(sandboxes().split()) > 3, log())
+    sbx, notes = sandboxes().split()[0], "/workspace/free/notes"
+    code, out = sh("thrianta-sandbox", "tighten", sbx, "--deny", notes)
+    check("rules are made stricter", code == 0 and "version 2" in out, out)
+    code, out = put(f"{T}/thrianta-sandbox")
+    code2, out2 = sh("thrianta-sandbox", "tighten", sbx, "--deny", notes)
+    check("the next version knows them", code == 0 and pins() == was and code2 == 0 and "version 2" in out2, [out, out2])
+    second = rounds()
+    check("the agent goes on", second > 0 and wait(lambda: rounds() > second + 100))
+    try:
+        p.stdin.close()
+    except BrokenPipeError:
+        pass
+    workers = p.stdout.readline()
+    code = p.wait(30)
+    check("nothing that is refused was possible for a moment", code == 0 and [w["wrong"] for w in json.loads(workers or "[]")] == [{}, {}], [code, workers, p.stderr.read()])
+    new = denials()[int(open(f"{T}/refused-before").read()):]
+    check("an upgrade is nothing that SELinux or AppArmor refuses", not new, "\n     ".join(new[:10]))
+    root("rm", "-rf", PROJECT, os.path.expanduser("~/.local/state/thrianta/sandboxes")); os.makedirs(PROJECT)
+
+
 def remove():
     code, out = root("sh", f"{T}/src/packaging/install.sh", "remove")
     check("remove", code == 0, out)
@@ -567,5 +715,5 @@ def remove():
     check("nothing is left but the log", not left and root("test", "-d", "/var/lib/thrianta/audit")[0] == 0, left)
 
 
-{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "files": files, "programs": programs, "network": network, "limits": limits, "remove": remove}[sys.argv[1]]()
+{"before": before, "namespaces": namespaces, "lockdown": lockdown, "install": install, "after": after, "isolated": isolated, "files": files, "programs": programs, "network": network, "asks": asks, "limits": limits, "upgrade": upgrade, "remove": remove}[sys.argv[1]]()
 sys.exit(1 if failed else 0)

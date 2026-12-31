@@ -3,15 +3,15 @@
 //! recorded before the record that it ended.
 
 use crate::{
-    Shared, disk, intent,
-    log::{now, now_ns},
+    Shared, asks, disk, intent,
+    log::{lock, now, now_ns},
     proxy,
     sandboxes::Sandbox,
 };
 use std::{
     cell::RefCell,
     collections::HashMap,
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -148,7 +148,7 @@ fn refused_code(program: &RawBytes) -> Target {
 }
 
 struct Monitor<'a> {
-    shared: &'a Shared,
+    shared: &'a Arc<Shared>,
     processes: Processes,
     /// Lost events already reported, by cgroup.
     reported: HashMap<u64, u64>,
@@ -163,7 +163,7 @@ struct Ending {
     complained: bool,
 }
 
-pub fn run(shared: &Shared) -> Result<(), BpfError> {
+pub fn run(shared: &Arc<Shared>) -> Result<(), BpfError> {
     let batch: RefCell<Batch> = RefCell::default();
     let ring = shared
         .observer
@@ -179,8 +179,12 @@ pub fn run(shared: &Shared) -> Result<(), BpfError> {
     let mut time = clock();
     loop {
         let live = shared.sandboxes.all();
+        let now_ns = thrianta_sys::monotonic_ns();
         let read = ring.consume_raw_n(BATCH);
         m.write(batch.take(), &live);
+        if usize::try_from(read).is_ok_and(|n| n < BATCH) {
+            shared.reached_ns.store(now_ns, Ordering::Release);
+        }
         for s in &live {
             if let Some(why) = s.ended(now().as_secs()) {
                 m.end(s, why, || {
@@ -202,6 +206,7 @@ pub fn run(shared: &Shared) -> Result<(), BpfError> {
             }
             for s in &live {
                 disk::watch(shared, s);
+                asks::watch(shared, s);
             }
             shared.log.sync();
             if let Err(e) = shared.observer.check() {
@@ -253,8 +258,9 @@ impl Monitor<'_> {
             .find(|s| s.cgroup.id == cgroup)
     }
 
-    fn write_one(&mut self, s: &Sandbox, e: KernelEvent) {
+    fn write_one(&mut self, s: &Arc<Sandbox>, e: KernelEvent) {
         let exe = self.processes.exe(&e);
+        let asked = asks::requests(&e).map(|requests| (requests, exe.clone()));
         // From here on, `e.argv` must not be used (SEC-12).
         let recorded = self.shared.argv_key.record(&e);
         let (sandbox_id, task_id) = s.ids();
@@ -288,7 +294,12 @@ impl Monitor<'_> {
             rule_id: e.rule.map(str::to_owned),
             severity: severity(e.class, e.decision),
             flags: recorded.flags,
+            ibac: None,
         });
+        // DMN-13
+        if let Some((requests, program)) = asked {
+            asks::refused(self.shared, s, e.ts_mono_ns, requests, program);
+        }
     }
 
     /// AUD-04: says explicitly what is missing from the log.
@@ -364,6 +375,7 @@ impl Monitor<'_> {
         if s.cgroup.populated()? {
             return Ok(false);
         }
+        asks::end(self.shared, s);
         if !proxy::end(s, since) {
             return Ok(false);
         }
@@ -378,6 +390,8 @@ impl Monitor<'_> {
             }
         }
         self.report_losses(std::slice::from_ref(s));
+        // First, or a change of the rules could come after the end of them.
+        drop(lock(&s.rules).take());
         self.shared.observer.remove(s.cgroup.id)?;
         let why = format!("{why}{}", s.cgroup.limits_reached());
         s.cgroup.remove()?;

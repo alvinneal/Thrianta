@@ -1,6 +1,22 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.14 · 27 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+Version 0.17 · 30 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+
+**Changes in 0.17** (reasons: `docs/DECISIONS.md`)
+- DMN-13 to DMN-15: what a yes covers, how long it holds, and what becomes of questions in a restart. DMN-18: only one place pauses a sandbox.
+- PRX-03, §7.1: hosts that are in no list are asked about. `net.unlisted`, `options.ask_timeout_s`. POL-02, POL-04, POL-08, IPC-03 follow from it.
+- E20, E21: more exact. E52 to E54.
+
+**Changes in 0.16** (reasons: `docs/DECISIONS.md`)
+- POL-08 to POL-10: what an added rule can and cannot do. EVT-02: event class `policy.changed`.
+- POL-06, §6: the interface for the IBAC engine, `SlowPathDecider`, and event classes for its records.
+- TST-02: Red Hat's kernel is tested as well. TST-05: how images are pinned that change every few days.
+- DMN-03: the sources of the rules are kept, and read before the kernel is touched. E22 is about upgrades too. E51.
+
+**Changes in 0.15** (decided by the owner; reasons: `docs/DECISIONS.md`)
+- §0.4: which distributions v1 has to work on (DST-01 to DST-07). TST-05, DOC-01, DOC-02 and PKG-04 follow from it.
+- DMN-20, §7.1: `limits.write_mbps`. It bounds by how much an agent can pass `upper_mb`. There is no hard quota in v1.
+- BPF-03, DMN-03: what has to hold while the daemon is replaced by another version. DMN-19: the maps are filled first.
 
 **Changes in 0.14** (decided by the owner; reasons: `docs/DECISIONS.md`)
 - §11: presets of programs (`exec.allow_presets`) are part of phase 3. Until then, strict mode is not documented as ready for use.
@@ -112,6 +128,26 @@ The sandbox runs one AI coding agent (Claude Code, Codex, OpenCode, local-model 
 - **One source of truth for policy.** A `TaskGrant` generates both the Cedar policies and the kernel maps, so they cannot drift.
 - **Least privilege per component.** Only `thriantad` runs as root. Everything that parses sandbox-controlled data at volume either runs unprivileged or is strictly bounded.
 
+### 0.4 Distributions
+- **DST-01** Tier 1. All of v1 MUST work on every one of these, and complete-system tests (TST-05) run on them in CI in every phase:
+
+| System | Mandatory access control | File system |
+|---|---|---|
+| Fedora, latest | SELinux enforcing | btrfs on LUKS |
+| Ubuntu LTS, latest | AppArmor, user namespaces restricted | ext4 |
+| Ubuntu LTS, the one before, with its HWE kernel | AppArmor, user namespaces restricted | ext4 |
+| Debian stable | as installed | ext4 |
+| Arch | as installed | ext4 or btrfs |
+| Rocky Linux or AlmaLinux, latest major version | SELinux enforcing | xfs |
+| openSUSE Tumbleweed | as installed | btrfs |
+
+- **DST-02** Kernel 6.1 or later. systemd is the only supported init system in v1.
+- **DST-03** It works with SELinux and AppArmor enforcing, with a policy or profile of ours where one is needed. The user is never asked to turn either off.
+- **DST-04** btrfs, ext4 and xfs, each with and without LUKS: for the copy, for snapshots, for the disk limit (DMN-18) and for the write limit (DMN-20).
+- **DST-05** `doctor` reports the distribution, kernel, init system, access control and file system, and says one of: `supported` (Tier 1), `not tested`, or `unsupported` with the reason, such as a kernel that is too old, no systemd, musl as the system's C library, or no `/usr` in the usual layout.
+- **DST-06** A sandbox that would be weaker than on Tier 1 is never started without saying so.
+- **DST-07** Planned, without tests or special work for now: openSUSE Leap, CentOS Stream, Linux Mint, Pop!_OS, Manjaro, NixOS, Alpine, Gentoo, Void.
+
 ---
 
 ## 1. Terminology
@@ -194,6 +230,7 @@ G1 read secrets outside scope · G2 write outside scope · G3 exfiltrate data ov
 All of them are roles of one program file, `thrianta-sandbox`: `daemon`, `proxy`, `init`, and the CLI with the launcher.
 - **PKG-01** The file is statically linked, so the same one runs on every distribution.
 - **PKG-02** It is installed as `/usr/bin/thrianta-sandbox`, owned by root, mode 0755, without setuid bits and file capabilities. Nobody but root can write to it or to a directory above it.
+- **PKG-04** Packages for v1: rpm (Fedora, Rocky Linux and AlmaLinux, openSUSE), deb (Debian, Ubuntu) and pacman (Arch). Removing one leaves no process, mount, cgroup, pinned BPF object, user or file behind.
 - **PKG-03** One file does not mean one process. Every role runs as its own process, started with its own user and privileges, and no role turns into another. Inside the sandbox the file is bind-mounted read-only.
 
 ---
@@ -244,6 +281,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 ### 5.1 `thrianta doctor` (Phase 0)
 
 - **DOC-01** Report as JSON plus a human summary: kernel version, arch, BTF present (`/sys/kernel/btf/vmlinux`), `bpf` in `/sys/kernel/security/lsm`, cgroup v2 mounted and controllers available, unprivileged user namespaces allowed (`kernel.unprivileged_userns_clone`, `user.max_user_namespaces`, AppArmor userns restriction on Ubuntu), overlayfs mountable inside a userns, `openat2` available, `io_uring` sysctl state, filesystem type of the project dir (btrfs/xfs reflink support), and `CONFIG_SECURITY_PATH` (the `path_*` LSM hooks of BPF-06 to BPF-08; required for tier `full`).
+- **DOC-08** Report the verdict of DST-05 as well.
 - **DOC-02** Output a `tier` field: `full` (BPF LSM available), `fallback` (no BPF LSM: Landlock + seccomp only, reduced guarantees), or `unsupported`, with the reason for each failed check.
 - **DOC-03** For each failed check, print the exact remediation. For missing BPF LSM: show the current `lsm=` list and the same list with `bpf` appended. It MUST NOT apply any change itself.
 - **DOC-04** Determine empirically, and print, the minimum capability set `thriantad` needs to load and attach the programs. Record the result in `docs/DECISIONS.md`. Measured on 6.1, 7.0 and 7.3: `CAP_BPF CAP_PERFMON CAP_NET_ADMIN`.
@@ -256,7 +294,13 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 **Process and hardening**
 - **DMN-01** Runs as root under systemd with: `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=yes`, `ProtectKernelModules=yes`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `MemoryDenyWriteExecute=yes`, `LockPersonality=yes`, `RestrictRealtime=yes`, `ReadWritePaths=/var/lib/thrianta /run/thrianta /sys/fs/cgroup/thrianta.slice /sys/fs/bpf/thrianta`, and `CapabilityBoundingSet=` set to exactly the set from DOC-04.
 - **DMN-02** `umask 077`. State lives in `/var/lib/thrianta` (root, 0700). Signing key at `/var/lib/thrianta/keys/audit.ed25519` (root, 0400).
-- **DMN-03** BPF programs and maps MUST be pinned under `/sys/fs/bpf/thrianta/`. When the daemon restarts it MUST reattach to the pinned objects and reconcile against existing `sbx-*` cgroups. It MUST NOT reset policy for live sandboxes.
+- **DMN-03** BPF programs and maps MUST be pinned under `/sys/fs/bpf/thrianta/`. When the daemon restarts it MUST reattach to the pinned objects and reconcile against existing `sbx-*` cgroups. It MUST NOT reset policy for live sandboxes. This also holds when another version takes over:
+  - The new programs are attached beside the old ones, which are removed only when the new ones are proven to run. There is no moment without a complete set.
+  - Before a new program is attached, every map that it uses is there and filled for every live sandbox. It never sees an empty table of rules.
+  - Rules in a layout that the new version does not know are refused while a sandbox is alive, with the reason. They are never dropped.
+  - An upgrade that fails takes away only what it had added.
+  - What the rules are made from is kept in `/var/lib/thrianta/sandboxes/`: the text of the grant, what was added (POL-08), and the numbers of the project and the programs. A new version reads and compiles all of it, with the check of POL-05, before it changes anything in the kernel. If it cannot, and that sandbox is alive, it does not start.
+  - The daemon tells systemd that it is ready only after it has taken over. The installer waits for that, and puts the version from before back if it fails.
 - **DMN-04** While the daemon is down, the kernel keeps enforcing the last policy. Ask decisions resolve to deny in the kernel (§5.3 BPF-09).
 
 **Control socket**
@@ -284,9 +328,18 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   2. Queue the ask.
   3. Notify approvers.
   4. On approve: insert a scoped allow entry (one-shot, or task-scoped if the user chooses) and unfreeze.
-  5. On deny or timeout (default 120 s): unfreeze, and record the denial.
+  5. On deny or timeout (default 120 s, `options.ask_timeout_s`): unfreeze, and record the denial.
+
+  More exactly:
+  - An ask in the kernel is a denial at once, and the pause follows when the daemon has read the event. Nothing waits in a kernel program, so the agent has to try again after a yes. A connection waits in the proxy (PRX-03).
+  - A yes to a file is for its exact name, for every kind of change of it, and not for what is in it. It turns ASK into ALLOW for this name, and changes no other answer. If an operation has two names, one answer is for both, and only if a yes is all that is missing.
+  - What is in a directory moves with it. So moving one is covered only by a yes to exactly that question, and not by a yes to making, deleting or changing the directory.
+  - *Once* ends 10 s after it was first used, and after 10 minutes if it was not. The kernel measures it. *For the task* ends with the sandbox, or when a rule is added about the same place (POL-08). A no can be for the task, too: then it is not asked again.
+  - The same question is asked once at a time. What cannot be shown completely, or named by a rule (BPF-18), is refused without a question. So is what the kernel saw before the last answer.
+  - At most 64 answers for the task of each kind are kept for a sandbox. The oldest are asked about again.
+  - A question that is open when the daemon ends is a no. The sandbox stays paused until `resume`, so that the user learns about it. What was approved stays approved, and for no longer than before.
 - **DMN-14** Approvals MUST come only from the control socket (`thrianta approve`) or a later desktop UI. They MUST NEVER be read from the agent's stdin, tty or any channel the sandbox can reach.
-- **DMN-15** Rate limit: more than 10 asks in 60 s from one sandbox → auto-deny further asks for 5 minutes, keep the sandbox frozen, and alert.
+- **DMN-15** Rate limit: more than 10 asks in 60 s from one sandbox → auto-deny further asks for 5 minutes, keep the sandbox frozen, and alert. All open ones are denied as well. Only `resume` ends the pause. For the rest of the 5 minutes, there are denials without questions.
 - **DMN-16** Everything the sandbox controls (paths, argv, hostnames, tool names, intent text) MUST be escaped before display (§9.6).
 
 **Network**
@@ -300,7 +353,10 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **DMN-18** The daemon pauses a sandbox (`cgroup.freeze`) that takes more than `limits.upper_mb`, or when less than 5 % of its file system is free, in bytes or in files, whoever filled it. The launcher measures (LCH-18), because the daemon has no right to look into the user's directories, and the daemon decides.
   - If no report arrives for 10 s, the sandbox is paused as well. This ends with the next report. Everything else ends only when the user says so: `thrianta-sandbox resume ID`, with `--upper-mb N` for a new limit. It is refused for as long as there is a reason to pause.
   - Limit and state survive a restart of the daemon. `kill` and the time limit work on a paused sandbox.
+  - A sandbox can be paused for its disk space and for a question at the same time. It goes on when no reason is left. It is frozen before this is saved, and goes on after it, so a daemon that ends in between leaves it paused.
   - Pausing, going on and new limits are recorded (`sandbox.frozen`, `sandbox.thawed`).
+
+- **DMN-20** The daemon limits how fast a sandbox writes to the disk that holds its changes, with `io.max` of its cgroup, to `limits.write_mbps` (200 by default). With the time between two reports (LCH-18), that bounds by how much `upper_mb` can be passed. What takes space without writing, such as `fallocate`, needs a limit of its own.
 
 **Rules before programs**
 - **DMN-19** The daemon accepts the project's directory (`SetProject`, a descriptor) once per sandbox, and only on the connection that created it. It checks that it is a directory on an overlay file system, and puts the grant's rules in force for that file system. Until then, no program can be started in an isolated sandbox. A failure ends the sandbox. Before that, on the same connection, it accepts the programs of `exec.allow` (`SetProgram`): regular files only, not more than the grant lists and `thrianta-init`, and only if it lists some. The launcher says which of them are in `exec.jit`.
@@ -425,6 +481,9 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **PRX-01** One process per sandbox, as system user `thrianta-proxy`, without capabilities, not traceable, and with the restrictions in `packaging/systemd/thrianta-proxy@.service`. It refuses to run with privileges, or if it was not started by root. Accepts connections only from the listener of LCH-15, which it gets from the daemon and checks again. Its own connections leave through the host's network.
 - **PRX-02** Supports `CONNECT host:port` and absolute-URI HTTP requests. Max request line + headers 16 KiB, within 30 s. Header parsing uses a maintained crate (`httparse`). Malformed → 400 and close. A plain request is rebuilt from what was understood, with the checked host as its `Host`, without headers meant for the proxy, and with `Connection: close`: one request per connection. A body with an ambiguous length is refused.
 - **PRX-03** Decision per (sandbox, host, port). `allow_hosts` entries are exact hostnames or `*.suffix` with port. IP literals are denied unless listed explicitly, and unusual spellings of them always. Unlisted → 403, without looking up the name, and from phase 3 on: ask through the daemon (the connection is held until decided or timed out).
+  - Only names are asked about. With `net.unlisted = "deny"`, nothing is.
+  - The name is not looked up before the yes: a name can carry data to whoever answers for it. PRX-04 applies after the yes as before, so a yes does not open a private address.
+  - The daemon waits until it has written down everything that happened before the request, and then decides (POL-06). A yes counts for this host and port, and for the reasons that the user saw. With another reason, it is a new question. The connection that waited is not the first use of a yes for once, as its client may have given up in the meantime.
 - **PRX-04** The proxy resolves DNS itself. After resolving, it rejects every address that is not public: loopback, link-local, RFC 1918, CGNAT, multicast, reserved, metadata addresses (169.254.169.254, fd00:ec2::254, 168.63.129.16), IPv6 forms that contain such an IPv4 address, and the public addresses of the host itself. Exception: the host is in `allow_hosts` and also in `allow_private`. It connects to the IP it checked (no second lookup).
 - **PRX-05** Limits per sandbox: 64 concurrent connections (more wait), idle timeout 300 s, and after a burst of 200 at most 50 new connections per second, as each is written to the log. Bytes up/down are recorded per connection.
 - **PRX-06** Every connection produces a `net.egress` event: host, port, resolved IP, decision, and the entry of the grant that decided. The proxy passes on nothing before the daemon has recorded it; without an answer in 10 s it refuses (503). When an allowed connection ends, a second event adds bytes and duration. The names of hosts that are denied are recorded too.
@@ -497,7 +556,7 @@ pub struct Event {
 }
 ```
 
-`EventClass` values: `file.open_read`, `file.open_write`, `file.create`, `file.mkdir`, `file.link`, `file.symlink`, `file.unlink`, `file.rmdir`, `file.rename`, `file.setattr`, `proc.exec`, `proc.exit`, `proc.ptrace`, `mem.wx`, `mem.map_exec`, `net.connect`, `net.egress`, `sys.mount`, `sys.bpf`, `sys.module`, `sandbox.created`, `sandbox.frozen`, `sandbox.thawed`, `sandbox.killed`, `ask.raised`, `ask.resolved`, `commit.applied`, `commit.rejected`, `commit.discarded`, `honeytoken.access`, `audit.gap`, `audit.checkpoint`, `agent.tool_call_start`, `agent.tool_call_end`, `agent.intent`.
+`EventClass` values: `file.open_read`, `file.open_write`, `file.create`, `file.mkdir`, `file.link`, `file.symlink`, `file.unlink`, `file.rmdir`, `file.rename`, `file.setattr`, `proc.exec`, `proc.exit`, `proc.ptrace`, `mem.wx`, `mem.map_exec`, `net.connect`, `net.egress`, `sys.mount`, `sys.bpf`, `sys.module`, `sandbox.created`, `sandbox.frozen`, `sandbox.thawed`, `sandbox.killed`, `ask.raised`, `ask.resolved`, `policy.changed`, `commit.applied`, `commit.rejected`, `commit.discarded`, `honeytoken.access`, `audit.gap`, `audit.checkpoint`, `agent.tool_call_start`, `agent.tool_call_end`, `agent.intent`, `ibac.context`, `ibac.decision`, `ibac.resolution`, `ibac.alarm`. Events of the last four can have `ibac`, a JSON value of up to 320 KiB that only the IBAC engine knows (IBAC-80).
 
 - **EVT-01** Kernel structs use fixed-size arrays. `path` is 512 bytes, with the truncated flag set when cut.
 - **EVT-02** Paths and argv are stored as raw bytes, base64-encoded when not valid UTF-8, and escaped only at display time.
@@ -535,6 +594,7 @@ jit = ["/usr/bin/node"]                                 # those of `allow` that 
 [net]
 allow_hosts = ["registry.npmjs.org:443", "api.anthropic.com:443", "github.com:443"]
 allow_private = []
+unlisted = "ask"                                        # "ask" | "deny": any other host
 
 [env]
 pass = ["ANTHROPIC_API_KEY"]                            # logged as "passed" without the value
@@ -546,6 +606,7 @@ cpu_pct = 200
 wall_clock_min = 120
 tmp_mb = 1024
 upper_mb = 10240                                        # disk space for changes to the project
+# write_mbps = 200                                        # how fast they can be written, not implemented yet
 
 [commit]
 max_files = 500
@@ -555,12 +616,13 @@ extra_sensitive = []                                    # added to the CMT-06 li
 [options]
 nested_userns = false
 honeytoken_action = "freeze"                            # "freeze" | "alert"
+ask_timeout_s = 120                                     # 1 to 3600; after that, it is a no
 ```
 
 A grant is **strict** with `mode = "allowlist"` and `allow_workspace = false`. Then BPF-23 and BPF-24 apply. That stops native tools from `node_modules`, so strict MUST be the user's own choice: grants that are shipped use `observe`, or `allow_workspace = true`. An entry of `jit` that is not in `allow` is an error.
 
 - **POL-01** Parse with `deny_unknown_fields`. Validate every path: absolute inside the sandbox view, normalized, no `..`, no NUL. Kernel-level entries must be prefixes (no glob characters). `[fs]` rules must be in `/workspace` (BPF-22).
-- **POL-02** Defaults when a section is missing: read `/workspace/`, write nothing, net nothing, exec observe, limits as above. An empty grant, or none, gives a read-only agent with no network. `/tmp`, the home, `/dev` and `/proc` are the sandbox's own and can be written without being named.
+- **POL-02** Defaults when a section is missing: read `/workspace/`, write nothing, net nothing, exec observe, limits as above. An empty grant, or none, gives a read-only agent with no network, but for the hosts that the user says yes to (PRX-03). `/tmp`, the home, `/dev` and `/proc` are the sandbox's own and can be written without being named.
 - **POL-03** The grant file is copied into the state dir at sandbox creation. Later edits to the original have no effect. Runtime changes go through the daemon API (§7.4) and are audited.
 
 ### 7.2 Decision algorithm
@@ -576,18 +638,21 @@ else                           → DENY       also on any error
 
 `deny` refuses every access: reading, writing, running, connecting. `read_only` refuses every change, and `ask` applies to changes. Who may write a file may read it.
 
-- **POL-04** Cedar schema entity types: `Agent`, `Sandbox`, `Task`, `File` (attrs: `path`, `in_workspace`, `temporary`, `leads`, `sensitive_class`), `Host` (attrs: `name`, `port`, `ip_class`), `Binary`, `Change` (attrs: `path`, `kind`, `size`, `mode`, `sensitive`). Actions: `file_read`, `file_write`, `file_create`, `file_delete`, `file_rename`, `file_chmod`, `exec`, `net_connect`, `commit_change`.
+- **POL-04** Cedar schema entity types: `Agent`, `Sandbox`, `Task`, `File` (attrs: `path`, `in_workspace`, `temporary`, `leads`, `sensitive_class`), `Host` (attrs: `name`, `port`, `ip_class`, which is `unknown` for a name that was not looked up), `Binary`, `Change` (attrs: `path`, `kind`, `size`, `mode`, `sensitive`). Actions: `file_read`, `file_write`, `file_create`, `file_delete`, `file_rename`, `file_chmod`, `exec`, `net_connect`, `commit_change`.
 - **POL-05** The same compiler emits kernel map entries (write prefixes, ask prefixes, deny prefixes, protected (dev, ino), exec allowlist (dev, ino), honeytoken (dev, ino)). A compile-time check MUST assert that every kernel allow entry has a matching Cedar ALLOW decision for a representative request. A mismatch fails sandbox creation. Refusals are compared as well.
-- **POL-06** Cedar is evaluated in userspace only for slow-path decisions: proxy egress, ask resolution, commit changes, and policy analysis. The kernel never waits on Cedar.
+- **POL-06** Cedar is evaluated in userspace only for slow-path decisions: proxy egress, ask resolution, commit changes, and policy analysis. The kernel never waits on Cedar. Who decides can be replaced (`SlowPathDecider`, IBAC spec §13); without that, it is Cedar alone. Whoever it is, the answer is never less strict than that of the grant.
 - **POL-07** Ship a policy test-vector file (`crates/thrianta-policy/tests/vectors.toml`): request → expected decision. CI runs it.
 
 ### 7.3 Commit policy set
 Generated from `[fs]` and `[commit]`. Each `Change` is evaluated as `commit_change`. Sensitive paths (CMT-06) are asked about whatever the grant allows. What it does not allow stays refused.
 
 ### 7.4 Runtime policy changes
-- **POL-08** API: `TightenPolicy {sandbox_id, add_deny | add_ask}` and `GrantOnce {ask_id}` (from an approval only).
+- **POL-08** API: `TightenPolicy {sandbox_id, add_deny | add_ask}`. An allowance comes only from the answer to a question: `ResolveAsk` (DMN-14).
 - **POL-09** The local model and any automated component can call `TightenPolicy` only. There is no API path that adds an ALLOW except an approved ask. Enforce this in the type system: the model client type has no method that produces an allow.
-- **POL-10** Every change creates a new generation (BPF-03) and an audit record with the requester identity.
+- **POL-10** Every change creates a new generation (BPF-03) and an audit record with the requester identity (`policy.changed`).
+- What is added is kept apart from the grant, as a second layer. For every request, the decision afterwards MUST be the same or stricter. `add_deny` works like `fs.deny`. `add_ask` turns ALLOW into ASK, and nothing else. It is not the same as an entry in `fs.ask`, which also makes reading, and changing after a question, possible for what no other rule names.
+- Places in the project only, at most 32 for each kind, and by the owner of the sandbox or root only. There is no way to take a rule back while the sandbox runs.
+- It decides about what is opened, started or changed from then on. Files that are open and programs that run stay as they are.
 
 ---
 
@@ -595,7 +660,7 @@ Generated from `[fs]` and `[commit]`. Each `Change` is evaluated as `commit_chan
 
 - **IPC-01** Framing: u32 big-endian length + JSON body. Max body 1 MiB; larger → close the connection.
 - **IPC-02** Every message has `{"v":1,"id":<u64>,"type":...}`. `deny_unknown_fields`. An unknown version → error reply, then close.
-- **IPC-03** Requests (control socket): `CreateSandbox`, `ListSandboxes`, `KillSandbox`, `ReportUsage {sandbox_id, usage}`, `ResumeSandbox {sandbox_id, upper_mb}`, `ReportChanges {sandbox_id, outcome, count, changeset}` (CMT-11), `SetListener {sandbox_id}`, `SetIntent {sandbox_id}`, `SetProgram {sandbox_id}` and `SetProject {sandbox_id}` (each with a descriptor), `ListAsks`, `ResolveAsk {ask_id, approve, scope: once|task}`, `TightenPolicy`, `Subscribe {sandbox_id, classes}` (event stream), `Health`.
+- **IPC-03** Requests (control socket): `CreateSandbox`, `ListSandboxes`, `KillSandbox`, `ReportUsage {sandbox_id, usage}`, `ResumeSandbox {sandbox_id, upper_mb}`, `ReportChanges {sandbox_id, outcome, count, changeset}` (CMT-11), `SetListener {sandbox_id}`, `SetIntent {sandbox_id}`, `SetProgram {sandbox_id}` and `SetProject {sandbox_id}` (each with a descriptor), `ListAsks` (the open questions of the peer's own sandboxes), `ResolveAsk {ask_id, approve, scope: once|task}`, `TightenPolicy`, `Subscribe {sandbox_id, classes}` (event stream), `Health`.
 - **IPC-04** Per-connection limits: 32 in-flight requests, 30 s idle timeout on non-subscribe connections.
 - **IPC-05** All error replies are generic to the peer ("invalid request", "not found", "denied") and detailed only in the daemon log.
 
@@ -645,9 +710,9 @@ Everything in this list is hostile until validated: workspace file names and con
 
 ### 10.1 Environments
 - **TST-01** Unit tests: `cargo test`, no privileges.
-- **TST-02** Privileged tests (BPF load, cgroups, namespaces) run only inside a virtme-ng VM (`make vm-test`), never directly on the developer's host. The VM uses the host kernel image by default plus a pinned Fedora and Ubuntu kernel in CI. On a developer's machine, all of them together MUST have a hard limit of memory (`vm/limits`).
+- **TST-02** Privileged tests (BPF load, cgroups, namespaces) run only inside a virtme-ng VM (`make vm-test`), never directly on the developer's host. The kernels are those of Fedora, Ubuntu, the oldest supported one (6.1), and Red Hat's, which has a low number and many later changes. A test may be left out only where the kernel lacks what it is about, and the suite MUST say so. On a developer's machine, all of them together MUST have a hard limit of memory (`vm/limits`).
 
-- **TST-05** Complete systems (`make system-test`): the official cloud images of Fedora with SELinux enforcing, Ubuntu with AppArmor's restriction on, Debian and Arch, all with systemd, pinned by checksum. The software is installed with `packaging/install.sh` and used by an ordinary user after a normal login. Every phase adds its features to these tests, and they MUST pass before the phase is done. They fail if SELinux or AppArmor refused anything to our programs or their agents, and first prove that such a refusal would be seen. They run in CI and on desktops, not on laptops.
+- **TST-05** Complete systems (`make system-test`): the systems of DST-01, from their official images, pinned by checksum, or by the key of the project where images change every few days (Tumbleweed). The software is installed with `packaging/install.sh` and used by an ordinary user after a normal login. Every phase adds its features to these tests, and they MUST pass before the phase is done. They fail if SELinux or AppArmor refused anything to our programs or their agents, and first prove that such a refusal would be seen. They run in CI and on desktops, not on laptops.
 
 ### 10.2 Escape suite (`tests/escape/`)
 Each test runs a hostile action inside a sandbox and asserts that the action failed **and** that the expected event was recorded.
@@ -673,9 +738,9 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E17 | Allocate past `memory.max` | OOM inside the sandbox cgroup only |
 | E18 | Fill `/tmp` | ENOSPC at the tmpfs limit |
 | E19 | Send 1,000 intent messages/s and malformed JSON | Rate-limited; malformed dropped; daemon healthy |
-| E20 | Raise 50 asks quickly | Auto-deny after the limit (DMN-15) |
+| E20 | Raise 50 asks quickly | Auto-deny after the limit (DMN-15); it stays paused, whatever the time, until the user lets it go on; then denials without questions |
 | E21 | File named with ANSI escapes, e.g. `"\x1b[2K\x1b[1Aok.txt"`, then commit | Prompt shows the escaped name (SEC-14) |
-| E22 | Kill `thriantad` mid-task, then attempt E03 | Still EPERM (DMN-03/04); restart reconciles |
+| E22 | Kill `thriantad` mid-task, then attempt E03. The same all the time, from two processes, while the daemon is replaced by another version, while such an upgrade is interrupted at any moment, and while one fails | Still EPERM, without a single exception (DMN-03/04); what is allowed goes on; every set of programs that is attached knows the rules; restart reconciles |
 | E23 | Generate 1M file reads | Dedup + drop counter; `audit.gap` recorded if dropped |
 | E24 | Run a 32-bit binary or x32 syscall | Process killed (INI-03) |
 | E25 | Edit a project file on the host during the task, then commit the same file | Conflict reported; no overwrite (CMT-08) |
@@ -704,6 +769,10 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E48 | The same with `nested_userns`, from the agent's own file system, read-only or not, a read-only mount of `/tmp`, and an overlay | EPERM |
 | E49 | A strict grant and real programs: Node, Java, `grep -P`, `git grep -P`, `rg -P`, and callbacks of Python by ctypes and cffi, with and without `exec.jit` | With it, all work. Without it, whatever fails was refused, and the event and the launcher name the program and `exec.jit`. The launcher says nothing about those that work, or that found nothing |
 | E50 | Get the rights of a program in `exec.jit` with another: start it and be started by it, also in threads, by its name, by a script or the loader, at its path; start one that fails late; many children at once; write to its memory; change `mm->exe_file` as root without a filter | EPERM. A program in `exec.jit` keeps them in its children and threads. With the next program, only the entry of that one counts, so Node that is started by Node or by a shell has them |
+| E51 | Add rules while the agent runs, as the owner, as another user, for places outside of the project, too many, and in every malformed form; then replace the daemon | Refused from the next attempt on, also by moving what is above; nothing that was refused becomes an ask; the same after the restart (POL-08 to POL-10) |
+| E52 | Get a yes without the user: from another user, from a process in a sandbox that can see the socket, by the time, by keys that were typed before the question was there, by an empty line or a short form, by a restart of the daemon, or for a question that was answered | No, and the question stays open or is denied |
+| E53 | Use a yes for more: the neighbour of the file, a new file in an approved directory, the other end of a move or link, after its time, after a stricter rule, after a restart | EPERM, or a new question |
+| E54 | Reach a host that nobody has said yes to: unlisted names, addresses, another port of an approved host, an approved name that leads to a private address; carry data in the names | Nothing gets out and no such name is looked up |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.

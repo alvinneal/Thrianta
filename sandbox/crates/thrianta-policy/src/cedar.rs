@@ -1,8 +1,8 @@
 //! The Cedar form of a grant, and decisions by it.
 
 use crate::{
-    ChangeKind, FileAction, KernelRules, PROJECT, PolicyError, Request, Ruling, Verdict, check,
-    is_normal, is_temporary, is_writable, read_only_binds, within,
+    Address, ChangeKind, FileAction, KernelRules, PROJECT, PolicyError, Request, Ruling, Verdict,
+    check, is_normal, is_temporary, is_writable, read_only_binds, within,
 };
 use cedar_policy::{
     Authorizer, Context, Entities, Entity, EntityId, EntityTypeName, EntityUid, PolicySet,
@@ -14,7 +14,7 @@ use std::{
     str::FromStr as _,
 };
 use thrianta_common::{
-    grant::{ExecMode, HostPattern, HostRule, SandboxPath, TaskGrant},
+    grant::{ExecMode, HostPattern, HostRule, SandboxPath, TaskGrant, Unlisted},
     sensitive,
 };
 
@@ -150,6 +150,10 @@ fn above(rules: &[SandboxPath]) -> BTreeSet<String> {
         .collect()
 }
 
+fn denied(grant: &TaskGrant) -> Vec<SandboxPath> {
+    [&grant.fs.deny[..], &grant.added.deny].concat()
+}
+
 fn task(grant: &TaskGrant) -> Result<Entity> {
     let listed = |rules: &[SandboxPath]| -> Vec<String> {
         rules
@@ -169,9 +173,11 @@ fn task(grant: &TaskGrant) -> Result<Entity> {
         ("write", place(&listed(&grant.fs.write))?),
         ("ask", guarded(&grant.fs.ask)?),
         ("read_only", guarded(&grant.fs.read_only)?),
-        ("deny", guarded(&grant.fs.deny)?),
+        ("deny", guarded(&denied(grant))?),
+        ("added_ask", guarded(&grant.added.ask)?),
         ("hosts", host(&grant.net.allow_hosts)?),
         ("private_hosts", host(&grant.net.allow_private)?),
+        ("ask_unlisted", flag(grant.net.unlisted == Unlisted::Ask)),
         ("any_program", flag(exec.mode == ExecMode::Observe)),
         ("programs", place(&listed(&exec.allow))?),
         ("writable_programs", flag(exec.allow_workspace)),
@@ -225,8 +231,8 @@ impl Engine {
             kernel: KernelRules::of(grant)?,
             extra_sensitive: grant.commit.extra_sensitive.clone(),
             read_only_binds: read_only_binds(fs),
-            above_ask: above(&fs.ask),
-            above_refusal: above(&[&fs.read_only[..], &fs.deny].concat()),
+            above_ask: above(&[&fs.ask[..], &grant.added.ask].concat()),
+            above_refusal: above(&[&fs.read_only[..], &denied(grant)].concat()),
             entities: entities().map_err(|e| PolicyError::Grant(e.to_string()))?,
         };
         check::agree(self, &policy, grant)?;
@@ -360,8 +366,14 @@ fn resource(policy: &Policy, request: &Request<'_>) -> Result<Entity> {
             let own = ip.to_canonical().is_loopback();
             host(&target, if own { "loopback" } else { "private" })
         }
-        Request::Proxy { target, public } => {
-            host(target, if public { "public" } else { "private" })
+        Request::Proxy { target, address } => {
+            let class = match (address, &target.host) {
+                (Address::Public, _) => "public",
+                (Address::Unknown, HostPattern::Exact(_)) => "unknown",
+                // Whoever names an address has nothing to look up, and has to list it.
+                (Address::Private | Address::Unknown, _) => "private",
+            };
+            host(target, class)
         }
         Request::Commit {
             path,

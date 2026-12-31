@@ -1671,3 +1671,188 @@ half a line. The test after a real sandbox (`aud03_to_05_the_log_is_signed`) and
 - systemd keeps the listener while the daemon restarts, as `intent-<sandbox_id>`. Without it (a daemon started by
   hand) the log says that tool calls are not recorded any more.
 - Not built: cgroups for tool calls, the shim, and matching kernel events to calls (ADP-03, ADP-04).
+## 2026-12-30 Each git worktree builds in its own volumes (TST-02) `decided-alone`
+The IBAC engine is built at the same time, in a worktree of its own. Every worktree is at `/src` in
+its containers, so with shared volumes cargo takes what one has built for the other's, and the test VMs
+could run the wrong program. A linked worktree now has its name in the names of its volumes
+(`vm/limits`). Downloads (`thrianta-sbx-cargo`), images and the memory limit stay shared.
+
+## 2026-12-30 What is left for v1, and how it is decided (owner)
+- **Order:** phase 3 step 4; the interface for the IBAC engine (`SlowPathDecider`, without the engine);
+  asks; presets of programs and strict grants for Claude Code and Codex; phase 5 with a hard limit for
+  the disk; phase 4; install, commands and README; measurements; then an escape test for every goal of
+  an attacker (§2.3) that has none.
+- **New for step 4:** while the daemon is replaced by another version, there is no moment without the
+  kernel's programs, and a test tries a denied write all the time. Rules in another layout are read or
+  refused while sandboxes are alive, never dropped. An upgrade that fails is undone.
+- **`decided-alone`** marks what was decided without asking. Only these are asked: weakening a MUST or an
+  escape test, a new privilege or code that runs as root, anything that fails open, a new dependency in
+  code that runs as root or parses hostile input, a target missed by more than 5 points, anything on
+  the owner's machine outside of the repository and the test VMs.
+- Other questions are collected in the next entry, and new ones get entries of the same name.
+
+## 2026-12-30 Open for Neal
+1. **Hard disk limit: both ways need root** (DMN-18, LCH-18). The daemon has no right to mount or to set
+   quotas, and should not get one.
+   - a) Quota of btrfs. Root has to switch quotas on for the whole file system that holds the home.
+     Works only on btrfs, so not on a default Debian or Ubuntu.
+   - b) An image file with a fixed size, mounted for each sandbox. The same on every distribution. Needs a
+     small program that runs as root, only mounts and unmounts, and is started by systemd for each
+     sandbox, as the proxy is. The image has to belong to root, or a user could give the kernel a
+     broken file system to read.
+   - c) No hard limit. What there is now stays: paused at most about half a second after the limit.
+   - Leaning towards b). Nothing is built before the answer. Needed when phase 5 is reached.
+
+## 2026-12-30 The disk limit in v1: no hard quota, but a limit for the speed (DMN-20, owner)
+Answers the open question 1.
+- No image file and no new code that runs as root. The limit of now stays, which pauses a sandbox
+  after it has passed `upper_mb`. What it can pass it by is bounded by how fast it can write:
+  `io.max` of its cgroup, set by the daemon, `limits.write_mbps` in the grant, 200 by default.
+- To measure when it is built: btrfs, ext4 and xfs, each with and without LUKS, and the worst case seen.
+- **To look at then:** `fallocate` takes space at once and writes nothing, so `io.max` does not see it.
+  What is still in memory counts for `limits.memory_mb`, not for the disk. Metadata is written by the
+  kernel itself, and is perhaps not counted for the sandbox.
+- **A possible later option:** an image file with a fixed size, mounted by the daemon itself, which belongs
+  to root and lies in `/var/lib/thrianta`.
+
+## 2026-12-30 Distributions of v1 (DST-01 to DST-07, TST-05, PKG-04, owner)
+Seven systems, for everything from now on and for what is already built. The list is in spec §0.4.
+- Today CI has four of them, and none has LUKS or xfs: Fedora 45 (btrfs), Ubuntu 26.04 (ext4), Debian 13
+  (ext4) and Arch (btrfs). Missing: LUKS on Fedora, the Ubuntu LTS before with its HWE kernel, Rocky Linux
+  or AlmaLinux, and openSUSE Tumbleweed.
+- The missing ones come right after step 4 of phase 3, and not at the end, as each can show a mistake
+  in what the later steps build on. `decided-alone`
+- The time of a CI run with all of them is reported. Above about 45 minutes, a split is proposed.
+- The IBAC engine follows the same list, with its packages and the user `thrianta-judge`.
+
+## 2026-12-30 Phase 3, step 4: a new version takes over from the old one (BPF-03, DMN-03, E22)
+- **The maps outlive the programs.** Everything that has to stay while the programs are replaced is in one file,
+  `bpf/state.h`. The new programs are loaded with the maps of the old ones, so they know every rule before
+  the first of them is attached. Nothing is copied, and no table is ever empty. They are attached beside the old
+  ones, proven to run (DOC-02), and only then the old ones go. The strictest answer of both counts meanwhile.
+- **The layout has a number** (`LAYOUT`), and a test holds the checksum of the file, so that it cannot change unnoticed.
+  The loader also compares type, sizes and flags of every map. With a difference and a live sandbox, the
+  daemon does not start, names the map, and leaves everything as it was. Without a live sandbox it starts fresh.
+- **What is kept is the source of the rules, not the rules:** the grant and what was added. Another version may
+  need other rules for the same grant. It compiles them itself, with the check of POL-05, before it changes
+  anything in the kernel. `decided-alone`
+- **An unreadable state file stops the start only if that sandbox is alive.** One of a sandbox that has ended is removed,
+  with a line in the log. `decided-alone`
+- **Recorded twice:** while both sets are attached, both report. The log says so. Losing records would be worse.
+- **The installer keeps the program and units from before** until the new daemon says that it is ready
+  (`Type=notify`), and puts them back if it does not. An installation that was interrupted is no exception: what was
+  kept then is what counts, not the files that were never tried. `decided-alone`
+- **How it was tested:** two processes try ten refused actions all the time, on 6.1, 7.0 and 7.3, during eight upgrades,
+  24 that were interrupted at some moment, and three that failed. Not one got through. The other versions are
+  this program with a change in its kernel programs, so CI needs no second build.
+- **The test was tested.** With a version that detaches first, it fails at once. With one that attaches programs with empty
+  tables and fills them later, trying did **not** find the gap: the kernel detaches the old programs a little
+  later, and by then the tables were full. So there is a second check, which does not depend on
+  timing. After every interruption, each set with an attached program has to know the rules. That one finds it.
+- **A mistake that this found:** Cedar refuses to decide when less than 100 KB of stack are left. For the first
+  thread of a process, musl names only the part in use so far. So the daemon could not compile a
+  grant at its start. It failed closed. Policies are now read in a thread with a stack of known size.
+
+## 2026-12-30 Rules that are added while a sandbox runs (POL-08 to POL-10, E51) `decided-alone`
+- **A layer of its own.** `fs.ask` in a grant also makes something possible: what only `fs.ask` names can be read, and
+  changed after a question. So adding to that list could turn a refusal into an ask. What is added has its
+  own mark in the kernel and its own rule in Cedar, `fs.ask (added)`, which counts only where the grant allows a
+  change. The IBAC engine's side found the same (its request IR-1).
+- **Tested as a property,** with random grants and up to three additions: no answer becomes less strict, and both forms agree.
+- **Kept before it is in force.** A daemon that is ended in between puts it in force at its next start. The other order could
+  lose a rule that somebody was told is in force.
+- **Files that are open stay open,** and programs that run go on. To close them would need a look into every process, and
+  still leave what was read. The command says so. Whoever wants more can end the sandbox.
+- **For a client that is no person** there is a type of its own, `Tightener`, whose only method is this. `thrianta-run` has it.
+- 32 additions for each kind, as for each list in a grant (BPF-18). More are refused, never dropped.
+
+## 2026-12-30 The systems of Tier 1 in the tests (DST-01, DST-04, TST-02, TST-05) `decided-alone`
+- **Rocky Linux 10,** and not AlmaLinux: it is the one closer to Red Hat's own packages, which is what the test stands for.
+- **Its kernel also runs the complete suite of attacks** in a bare VM. It is called 6.12, but has much from later kernels, and
+  such a mixture is where kernel programs break. It has no 9P, so its VM gets its files by virtiofs, whose server
+  refuses to start as root without capabilities. So it runs as an ordinary user, in a container that has none either.
+- **It has no btrfs.** The tests that are about btrfs are left out there, and the suite says so. On any other kernel, a missing
+  btrfs is a failure.
+- **xfs** was said to work, and had never been tested. Now it is, on every kernel, in the same way as btrfs and ext4.
+- **Ubuntu 24.04 with its HWE kernel:** the cloud image comes with the first kernel of that version. So the test installs the
+  packages of the newer one, whose signatures `apt` has checked, and starts the system again.
+- **Fedora with LUKS:** no ready image has it. The home moves to a second, encrypted disk with btrfs before the first
+  login. The project and all changes are there. The root file system is not encrypted.
+- **openSUSE Tumbleweed** has a new image every few days, and removes the old ones. A checksum would be out of date at
+  once, so the key of the project is pinned, which signs the checksum. What is tested there can change
+  between two runs, as it does for its users.
+- **CI runs two jobs at once,** the complete systems and everything else. With seven systems, one job would take more than an
+  hour: with four, it took 33 minutes. It also runs for the branch `ibac` (its request IR-5).
+
+## 2026-12-30 The interface for the IBAC engine (POL-06, IBAC spec §13, IR-3, IR-4, IR-10, IR-11) `decided-alone`
+- **`SlowPathDecider` has one method, `decide`.** The default is `CedarOnly`: what the grant says, as before.
+- **The daemon does not rely on a decider being right.** `slow::decide` asks the grant as well, and the stricter answer
+  counts. So a mistake in the engine or in a model can refuse too much, and never allow what the grant refuses.
+- **An error is a refusal. A panic ends the daemon,** as everywhere in it (SEC-03): then nobody gets an answer, and what waits
+  stays refused. IR-3 asked for a refusal after a panic. A release build has nothing that could catch one.
+- **The decider gets the time and the last event number, and reads no clock.** So a decision can be made again from the log.
+- **The records of the engine are a JSON value in an event,** which nothing else looks into. Keys are sorted when it is
+  made, because the log needs one form. The limit is 320 KiB: a grant and an intent of 64 KiB each, escaped. A
+  line of the log can have 512 KiB for that, instead of 64. Whatever is larger is refused where it is made.
+- **Left for later:** the calls that need asks (`observe` with its alarm, the change of a policy, the user's answer) come with
+  the asks, where something can call and test them. The changed packages of a commit come with phase 5.
+- `serde` is now named in `thrianta-policy`. It is no new code for the daemon, which has it from `thrianta-common`.
+
+## 2026-12-30 E16 is explained: page tables of refused processes (closes the two entries of 2026-12-25)
+It happened again, on Linux 7.0, and this time the report was there: "the agent exited; 6000 new processes refused at
+the process limit; 6 processes killed at the memory limit". The sandbox had reached both limits, and both held.
+- **What filled the memory** (`vm/experiments/fork_bomb.py`, eight runs of 6 s on Linux 7.0, 150 processes): the processes
+  themselves have 23 MB. The kernel prepares a process completely, with its page tables, before it looks at the limit
+  for processes. When it refuses, it frees them, but later. At about 13,000 refusals a second, 490 to 1000 MB waited to
+  be freed, most of it page tables. All of it counts as memory of the sandbox.
+- **So the limit for memory is what protects the machine from this,** and not the one for processes alone. Every sandbox has both.
+- **It was a fault of the test.** It read a file of the sandbox after the sandbox had ended. "It was not the memory limit", in
+  the first entry, was wrong: that was measured when the kernel kept up.
+- **The test now has two bombs.** One at full speed, which only `kill` or the limit for memory may end, and the log has to say
+  which. One that waits for half a second after each refusal, which has to stay at the limit until `kill`. The checks are
+  those from before: never more than 150 processes, and others can start processes all the time.
+- More memory for the test would not have helped: with 1000 MB, two of the eight runs reached the limit.
+
+## 2026-12-30 Questions to the user (DMN-13 to DMN-16, PRX-03, E20, E21, E52 to E54) `decided-alone`
+- **A yes is for a name, and for every kind of change of it.** Saving a file is more than one call: open, cut off, write,
+  set the mode, or a new file moved over the old one. With one question for each call, people would stop reading them.
+  Each kind can do what the others can: who may write a file can also empty it.
+- **Moving a directory is an exception.** What is in it comes along without a question. With a yes to making the directory
+  `x`, the agent could have moved a full one onto it. So the question says "with everything in it", and only a yes to
+  that one counts.
+- **Once means: until 10 seconds after it was first used.** For the same reason it cannot be one call. Not used at all, it ends
+  after 10 minutes. The prompt says so. The kernel's program ends it itself, so a slow or dead daemon does not make it longer.
+- **In the kernel, a yes is a number in the rules and a time in a second map.** New rules can then be written at any
+  time without renewing a yes. Numbers are not used again. It is no part of the grant, so Cedar and the kernel still agree (POL-05).
+- **A yes is saved before it holds, and the sandbox goes on after that.** If the daemon ends in between, the next one knows
+  that there was a yes, and writes that down.
+- **`tighten` ends what was approved for the same place.** That is also the way to take a yes back.
+- **One place pauses a sandbox,** for all reasons. Before, a sandbox that was over its disk limit and had a question
+  could have gone on after the answer.
+- **Hosts that are in no list are asked about by default,** as PRX-03 says. Nothing gets out without a yes, and not even the
+  name is looked up. `net.unlisted = "deny"` is for runs that nobody watches: a question there would stop the
+  agent for two minutes each time.
+- **An address is never asked about.** `93.184.215.14` tells nobody whom the agent wants to talk to.
+- **The proxy asks, and the daemon decides,** after its log has come to the time of the request. The IBAC engine needs that: what
+  the agent has read a moment before can matter. At most 10 hosts of a sandbox are thought about at once.
+- **The launcher says that the agent is paused, and where to answer. It does not say what is asked.** The agent can
+  write anything to that terminal, so a question there could be imitated. There is only one place where one is real.
+- **`approve` takes whole words, has no default, and forgets what was typed before the question was there.**
+- **The pause begins up to about 20 ms after the refusal,** when the daemon reads the event. Until then the agent goes on
+  with what it is allowed anyway. What was refused stays refused, so nothing depends on this time.
+- **The kernel asks about creating a file before it has looked whether there is one.** So the first event for an existing file can
+  say "create". The question is corrected by the next event, as a user must not take overwriting for a new file.
+- `thrianta-cli` uses `rustix` directly now, to discard what was typed too early. It is in the program already.
+- **What this does not solve:** a program that does not try again after a refusal needs to be told to. And whoever says yes
+  for the task to `package.json` has said yes to everything that the agent writes there later. The commit asks again (CMT-06).
+- Answers "no, for the task" are forgotten when the daemon is restarted. Then it is asked again.
+
+## 2026-12-31 The commit gate, signed log and tool calls together with the questions (merge)
+Both sides changed the same places, but nothing contradicts. What to know:
+- `Log::last` can be the number of a checkpoint. Nobody waits for that number, so this is harmless.
+- The largest record with `ibac` still fits with a checkpoint in front of it.
+
+**Open:**
+- `commit` reads the grant as it was at the start. A path that `tighten` added while the sandbox ran is not refused
+  there, if the agent had changed it before. The user still sees it in the list and has to say yes.
+- `commit` does not ask the `SlowPathDecider` yet (CMT, IBAC-64), so no engine or judge sees a commit.

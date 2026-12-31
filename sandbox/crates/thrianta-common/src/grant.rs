@@ -63,6 +63,20 @@ pub struct TaskGrant {
     pub commit: Commit,
     #[serde(default)]
     pub options: Options,
+    #[serde(skip)]
+    pub added: Added,
+}
+
+/// POL-08: rules that were added while the sandbox runs. They are no part of a grant
+/// file. There is no kind that allows something (POL-09).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Added {
+    /// What the grant allows to change here is asked about. Nothing else becomes
+    /// possible by this, unlike with `fs.ask`.
+    pub ask: Vec<SandboxPath>,
+    /// As in `fs.deny`.
+    pub deny: Vec<SandboxPath>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -143,8 +157,18 @@ impl Exec {
 #[serde(default, deny_unknown_fields)]
 pub struct Net {
     pub allow_hosts: Vec<HostRule>,
+    pub unlisted: Unlisted,
     /// Hosts allowed to resolve to a private address (PRX-04).
     pub allow_private: Vec<HostRule>,
+}
+
+/// What happens with a host that is not in `allow_hosts` (PRX-03).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Unlisted {
+    #[default]
+    Ask,
+    Deny,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -210,11 +234,23 @@ pub enum HoneytokenAction {
     Alert,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Options {
     pub nested_userns: bool,
     pub honeytoken_action: HoneytokenAction,
+    /// How long the agent waits for an answer. After that, it is a no (DMN-13).
+    pub ask_timeout_s: u32,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            nested_userns: false,
+            honeytoken_action: HoneytokenAction::default(),
+            ask_timeout_s: 120,
+        }
+    }
 }
 
 /// An absolute, normalized path as seen inside the sandbox. A trailing slash
@@ -507,14 +543,47 @@ fn check_hostname(h: &str) -> Result<(), &'static str> {
 impl TaskGrant {
     /// Parses and validates a grant file. Any doubt is an error (SEC: fail closed).
     pub fn parse(raw: &[u8]) -> Result<Self, GrantError> {
+        Self::parse_with(raw, Added::default())
+    }
+
+    /// The grant of a sandbox that runs already.
+    pub fn parse_with(raw: &[u8], added: Added) -> Result<Self, GrantError> {
         if raw.len() > MAX_GRANT_BYTES {
             return Err(GrantError::TooLarge);
         }
         let text = std::str::from_utf8(raw).map_err(|_| GrantError::NotUtf8)?;
-        let grant: Self =
+        let mut grant: Self =
             toml::from_str(text).map_err(|e| GrantError::Syntax(e.message().to_owned()))?;
+        grant.added = added;
         grant.validate()?;
         Ok(grant)
+    }
+
+    /// POL-08. `None` if this is refused already.
+    pub fn add_deny(&self, path: SandboxPath) -> Result<Option<Self>, GrantError> {
+        let known = self.fs.deny.iter().chain(&self.added.deny);
+        self.add(known, path, |added| &mut added.deny)
+    }
+
+    /// POL-08. `None` if this is asked about already.
+    pub fn add_ask(&self, path: SandboxPath) -> Result<Option<Self>, GrantError> {
+        let known = self.fs.ask.iter().chain(&self.added.ask);
+        self.add(known, path, |added| &mut added.ask)
+    }
+
+    fn add<'a>(
+        &self,
+        mut known: impl Iterator<Item = &'a SandboxPath>,
+        path: SandboxPath,
+        list: impl FnOnce(&mut Added) -> &mut Vec<SandboxPath>,
+    ) -> Result<Option<Self>, GrantError> {
+        if known.any(|rule| rule.guards(&path.0)) {
+            return Ok(None);
+        }
+        let mut new = self.clone();
+        list(&mut new.added).push(path);
+        new.validate()?;
+        Ok(Some(new))
     }
 
     fn validate(&self) -> Result<(), GrantError> {
@@ -529,7 +598,11 @@ impl TaskGrant {
         if agent.is_empty() || agent.len() > 64 || !agent.bytes().all(agent_ok) {
             return bad("task.agent", "use 1 to 64 of a-z, 0-9 and -");
         }
-        for (field, list) in self.fs.rules() {
+        let added = [
+            ("added asks", &self.added.ask),
+            ("added refusals", &self.added.deny),
+        ];
+        for (field, list) in self.fs.rules().into_iter().chain(added) {
             if list.len() > MAX_PREFIXES {
                 return bad(field, "more than 32 entries");
             }
@@ -634,6 +707,7 @@ impl TaskGrant {
             ("limits.wall_clock_min", l.wall_clock_min, 1, 7 * 24 * 60),
             ("limits.tmp_mb", l.tmp_mb, 1, 1 << 20),
             ("limits.upper_mb", l.upper_mb, 1, MAX_UPPER_MB),
+            ("options.ask_timeout_s", self.options.ask_timeout_s, 1, 3600),
         ] {
             if !(min..=max).contains(&value) {
                 return bad(field, "out of range");
@@ -707,6 +781,10 @@ mod tests {
         assert!(g.fs.write.is_empty() && g.fs.ask.is_empty() && g.net.allow_hosts.is_empty());
         assert!(g.env.pass.is_empty() && !g.options.nested_userns && !g.exec.allow_workspace);
         assert_eq!(g.options.honeytoken_action, HoneytokenAction::Freeze);
+        assert_eq!(
+            (g.net.unlisted, g.options.ask_timeout_s),
+            (Unlisted::Ask, 120)
+        );
         // A section that is present but empty means the same.
         assert_eq!(
             parse("[fs]\n[exec]\n[net]\n[limits]\n[options]\n").unwrap(),

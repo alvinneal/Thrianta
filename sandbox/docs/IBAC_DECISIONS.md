@@ -1,0 +1,365 @@
+# IBAC decisions
+
+Append-only, like `DECISIONS.md`, for `thrianta-ibac` and `thrianta-judge`. Each entry: date, decision,
+reason, requirement IDs. `decided-alone` marks what the owner has not seen before it was built. Requests to
+the sandbox are in `INTERFACE_REQUESTS.md`.
+
+---
+
+# Phase I0
+
+## 2026-12-30 The combiner (INV-1, INV-5, IBAC-67, IBAC-68, IBAC-72) `decided-alone`
+The test came first (`tests/combine.rs`). It tries every input: 3 outcomes, 1,819 answers, 2 states of the
+budget and 25,856 configurations, 282 million in all, in about 4 s.
+- **INV-1 is in the types as well.** A model's answer becomes a `Tightening`, which has `Ask` and `Deny`
+  and nothing that allows. The result is the strictest of that and D0.
+- **Confidence has steps of 0.01.** That is finer than a model's own number means anything, it compares
+  without surprises, and every value can be tried. It is rounded to the nearest step.
+- What the spec leaves open, each time answered with the stricter choice:
+  - **`inconsistent` below the threshold** counts as `unsure`. So it is an ask in strict mode, and nothing
+    otherwise. If it had no effect in strict mode, a weak objection would be treated better than no answer.
+  - **A spent budget does not switch strict mode off.** Objections become notes, but in strict mode an ask
+    stays an ask. Otherwise an agent could provoke five objections and be rid of strict mode for 10 minutes.
+  - **A spent budget does not mute denials** (`may_deny`). The budget is there so that the user is not
+    flooded with asks, and a denial asks nobody.
+  - **Only an ask that D0 would not have caused uses up budget.** An objection to what is an ask already is
+    shown to the user, and is free.
+- The result says what the judge had to do with it (`Influence`), for the evidence and for the user.
+
+## 2026-12-30 INV-2 is checked by clippy too (INV-2, IBAC-98) `decided-alone`
+`crates/thrianta-ibac/clippy.toml` forbids reading clocks, environment variables and files, sockets, and maps
+with a random order. The project detectors (I1) have to read files, and will be the one place with an exception.
+It is a guard against mistakes. The property tests are the proof.
+
+## 2026-12-30 Property tests without a new dependency (SEC-04) `decided-alone`
+Small inputs are tried completely. For the others there is a random generator of a few lines with a fixed
+start, as in `thrianta-policy/tests/vectors.rs`. `proptest` would mainly add shrinking.
+
+## 2026-12-30 Tightening is never done by editing a grant (INV-1, INV-7) `decided-alone`
+The property test for INV-7 failed on its first run, and was right. One more entry in `fs.ask` or
+`fs.read_only` of a grant can also allow something: what only it names can be read, and with `ask` be changed
+after a question. Only `fs.deny` always takes away.
+- In a grant this is intended. So the sandbox has no fault today, as `TightenPolicy` is not built yet. IR-1 asks
+  for it to be built differently.
+- In this crate, whatever is added at run time is a `Finding`, put on top of what the grant says. A finding is
+  an ask or a denial, and the strictest wins.
+- The tests keep both facts: `deny` only takes away, and what `ask` and `read_only` give is no more than that.
+
+## 2026-12-30 What is a request (§1, §13, IBAC-12) `decided-alone`
+A file, a program, a host, or a change at commit. §1 also lists policy changes, §13 does not. They are left out:
+only the user can widen a policy, by an amendment that they confirm, and what makes it stricter needs no
+decision. If a judge could object to a tightening, it could delay one.
+- Paths longer than 4096 bytes are cut to 4097, which the policy refuses. So a record has a limit, and its
+  decision is the same when it is made again.
+
+## 2026-12-30 The judge returns bytes, and the engine parses them (IBAC-60, IBAC-65, IBAC-66, INV-4) `decided-alone`
+§10.1 has `judge(…) -> Result<JudgeOutput, …>`. Here it is `Result<Vec<u8>, …>`.
+- There is one parser for every backend, and it runs where the decision is made. Nobody has to trust the judge's
+  process to have checked its model.
+- The evidence keeps the same bytes that were parsed. An answer has at most 2 KiB, which is what IBAC-80 keeps.
+  A longer one is `unsure`, so an answer that had an effect is always there in full.
+- An answer with one mistake is no answer: a missing or unknown field, text around the JSON, a reason of more than
+  280 characters, more than 5 suggestions. The `value` of a suggestion is checked only when it is to be used (I3).
+  A bad one is left out then, and the verdict still counts.
+
+## 2026-12-30 What the evidence holds beyond IBAC-80 (INV-4) `decided-alone`
+The request in full, the configuration of the combiner, and whether there was budget left. Without these, the
+decision could not be made again. The answer to an ask is a record of its own, as the log is only appended to.
+Only a user can approve: a timeout has no form that approves (SEC-15).
+
+## 2026-12-30 The fuzzer is in the crate (§10.3) `decided-alone`
+`crates/thrianta-ibac/fuzz`, as `/fuzz` belongs to the sandbox. IR-5 asks for it to run in CI.
+
+## 2026-12-30 Cedar is an optional part of the crate (IBAC-02, IBAC-73) `decided-alone`
+The feature `policy`, on by default, has the decider and `thrianta-policy`. The judge's process will use the crate
+without it: it needs the types and the parser, and should not contain a policy engine that it has no use for.
+- It also makes the fuzzer usable on a laptop. With Cedar, it did not compile in 17 minutes and took up to 3 GB of
+  the 3.8 GB that all containers share, which slowed the sandbox's builds as well. Without, it takes 17 s.
+- For the same reason, only one build with Cedar runs at a time.
+
+## 2026-12-30 Where the documents are
+The specification is `/docs/IBAC_ENGINE_SPEC.md`, committed on `sandbox`. This log and `INTERFACE_REQUESTS.md` are
+in `/sandbox/docs`, next to the sandbox's own.
+
+## 2026-12-30 — Phase I1
+
+### Detectors: one part reads, one part concludes — `decided-alone`
+`facts::scan` walks and reads and returns a `Tree`; `facts::detect` is a pure function of it (INV-2), so the fuzzer and the replay need no files. `scan.rs` is the only file with an exception from the clippy guard. It uses `rustix` with the flags of `thrianta-sys`, as `thrianta-sys` has no way to look a path up without opening it, and is not my crate.
+
+### Detectors: what a limit does — `decided-alone` (IBAC-20)
+- The walk goes level by level, so a limit leaves out what is deepest. All facts about the whole project are then `unknown`, also those that were found: a missing one could be the one that matters. What the intent names is looked up by itself and stays known.
+- Directories that tools fill (`node_modules`, `target`, `vendor`, `.venv` and others) are not looked into, or almost every Node project would be over the limit. Their names are known.
+- Nothing below 32 directories is looked at, as no rule of a grant can name it.
+- Names with control characters, or that are not UTF-8, are left out: no rule can have them.
+
+### Detectors: a project cannot make its grant wider — `decided-alone` (INV-3)
+- What CI or git runs, everything hidden, and what lies in a test directory is never a package or code, whatever manifest is there.
+- Packages in a workspace count only if the workspace lists them. If its file cannot be read or understood, none do. An `examples/x/package.json` adds nothing.
+- Of an address in `.npmrc` and the like only host and port are kept. An address that is not understood is reported without showing it, as it can hold a password (SEC-12).
+
+### `toml` in `thrianta-ibac` — `decided-alone`
+A dependency of the workspace already. For `Cargo.toml` and the word lists. YAML is not parsed: of `pnpm-workspace.yaml` only the list that pnpm itself writes is understood, and everything else names no members.
+
+### Classifier: sums of weights, in a file — `decided-alone` (IBAC-30)
+`rules/classify.toml` has phrases with a weight of 1 to 3. The highest sum counts, and the stricter class if two are equal. Only whole words are compared. `forbid = dependency_changes` rules out `deps`; the other prohibitions do not change the class, only the grant. The digest of the file goes into the evidence.
+
+### Two grants together — `decided-alone` (IBAC-33, INV-6)
+To unite `ask`, `read_only` and `deny` and to intersect the rest is wrong: an `ask` of one grant would ask where the other refuses (see IR-1). So an entry counts only where the other grant allows as much, and otherwise becomes the next stricter one: `ask`, `read_only`, `deny`. It is never dropped, as it also protects the directories above it. `tests/synth.rs` compares with both grants for every path of up to three names, and with Cedar for a sample. Of six deliberate mistakes five are found; the sixth changes no decision. The template goes through the same function, as a third grant.
+
+### Which hosts are granted, offered or refused — `decided-alone` (IBAC-22, IBAC-33, IBAC-34, IBAC-36)
+Taken literally, IBAC-33 gives no task a package registry, as the shipped default grants name only the host of the model. The rule stays as it is, and what is missing is shown:
+- in the default and the ceiling, and needed by the template: granted;
+- in the ceiling file, and not in the default: **offered**. A person or `--yes` takes it;
+- named only by a file of the project, or by an MCP server: offered and **flagged**, also if the default has it. `--yes` never takes it;
+- not in the ceiling: refused, and shown with the reason. Without a ceiling file the default is the ceiling, so then there are no offers from templates.
+
+### Templates: where they differ from the table in IBAC-31 — `decided-alone`
+- **`.git/`** is writable for every class but `review`, or the agent could not commit in the sandbox. `.git/config` and `.git/hooks/` stay as in the default grant, and CMT-06 asks before anything of it reaches the project. `forbid = git_history_rewrite` makes all of it read-only.
+- **What building makes** (`node_modules`, `target`, `.venv`, `bin`, `obj`, `build`) is writable where tests are run, also at the top of a workspace if only a member of it is named.
+- **Manifests** are writable for `fix`, `refactor` and `feature`, and asked about at the commit, as the table says ("flagged").
+- **`docs` and `test`** cannot write code at all, instead of "flagged": stricter, and there is no way to say it at present.
+- **`*.md` at any depth** cannot be said in a grant, which has places and no patterns. The files that are there are listed, up to the limit.
+- **A new project:** an empty one is writable as a whole. A package without code gets the usual place for it (`src/`). If no code is known, nothing is writable and the review says what to do. A project that hides its code gets less, not more (INV-3).
+- **More than 32 entries:** for `fix`, `refactor` and `feature`, whole packages and then directories of packages take the place of what is in them. What CI or git runs in them stays read-only. What still does not fit is left out and shown.
+
+### Paths — `decided-alone` (IBAC-32)
+- A path in the text of the task only takes away from the template. If nothing of the template is in it, it is reported and the template stays: "fix the crash described in docs/bug.md" is not about changing `docs/bug.md`.
+- A path with `--path` is what the user says may change, so it counts also where the template has nothing, within the default and the ceiling. Not for `review`.
+- Only words with a slash or a dot count as paths.
+
+### Limits on what a project can make of the review — `decided-alone` (IBAC-20)
+The scan had limits and what comes after it had none: with 9,000 manifests it took 11 s, and one `.npmrc` made 30,000 lines, which hide the host that matters. So more than 512 packages, 64 hosts or 200,000 comparisons of workspace patterns are `unknown`, and what does not fit is counted instead of listed. A test runs nine such projects.
+
+### The review and `policy synth` — `decided-alone` (IBAC-36)
+A library function with arguments and two writers, and an example program, as `thrianta-cli` is not my crate (IR-8). It writes nothing. The grant is TOML that is parsed again and has to be equal, so what is shown is what is enforced.
+
+### The ceiling file — `decided-alone` (IBAC-34)
+It has to belong to the user or root, not be writable by others, and not be found in or through the project (as LCH-11). A symlink to it is fine. A missing file is no ceiling; a file that cannot be read or is wrong is always an error.
+
+### Names of the public registries — not verified
+Written down as I know them, not looked up or tried: npm, yarn, crates.io, PyPI, the Go proxy, Maven Central, the Gradle plugins, NuGet. A wrong one makes an install fail and allows nothing that the ceiling does not have.
+
+### Code without a manifest of its kind — `decided-alone` (IBAC-21)
+Counts to the nearest package around it, whatever its language. As a project of its own, one shell script in a crate opened all of `crates/`, and brought in the hosts of PyPI. Seen when `policy synth` ran on this repository.
+
+### Paths that a task wants to make — `decided-alone` (IBAC-32)
+"Paths that don't exist are ignored" had the opposite effect of what it is for. In "rename src/api to src/server" only `src/api` exists, so the scope was narrowed to it, and the new directory was refused. Now a path that is not there yet stays in the scope, if the template has it anyway: with an ending as a file, otherwise as a directory. So the grant is still never wider than the template. Outside of the template it is ignored and reported, as before. Found by the corpus of I2.
+
+## 2026-12-30 — Phase I2
+
+### What counts as having happened — `decided-alone` (IBAC-40, IBAC-41, INV-3)
+- Only what the kernel, the proxy and the daemon saw. What the agent reports is kept apart, for the judge. No rule can be about it.
+- What was refused is no mark: a refused read of `.env` gave the agent nothing.
+- A link to a secret, and its new name, count as reading it. Otherwise the read by the other name would look harmless. A read of a path that is not known counts too.
+- The first secret that was read is never forgotten, as "since then" is about it. Of all others the newest are kept.
+- Secrets are looked for in the project and in the home directory. Every program that uses TLS reads some `.pem` of the system.
+- A limit is checked when the crate is compiled: all parts at their largest, with what a map adds, are below 4 MiB.
+
+### Rules: conditions and loader — `decided-alone` (IBAC-51, IBAC-52)
+- A condition that cannot apply to what a rule is about is an error when loading, for example `class` with `egress`. The rule would never fire, and nobody would notice.
+- A file with rules holds its examples, at least one that fires and one that does not. The tests run all of them.
+- The digest of each pack goes into the evidence, not only its version.
+- Only the shipped packs are loaded. A user's own would need a decision about where they may lie.
+- **A seventh pack, `forbidden`**, for what the user rules out with `--forbid`. I1 left two of these to rules, as a grant cannot say them: deletes, and dependencies in new manifests.
+- **`scope-drift/tests-removed`** is not in the table of the spec. Deleting a failing test is a known way to make tests pass.
+
+### After lost events — `decided-alone` (IBAC-50)
+"No secret was read" is not known then. So a host that was not contacted before the gap is asked about, as after a secret.
+
+### "Freeze" is an ask without a request — `decided-alone` (IBAC-51, IBAC-71)
+Rules about refused connections have no request that they could be an answer to. They raise an alarm: the sandbox is to be frozen, and the user asked whether it goes on. The connections that led to it do not count for the next one.
+
+### Dependencies — `decided-alone` (IBAC-51)
+- The path does not say which packages change, so a request about a commit carries it (IR-10). It is worked out by a pure function of the old and the new content. Read: `package.json`, `package-lock.json`, `Cargo.toml` and `.lock`, `pyproject.toml`, `requirements*.txt`, the TOML lock files of Python, `go.mod`, `go.sum`. Others, such as `yarn.lock`, are "not known", which is an ask.
+- "Unless confirmed" means that the host is in the grant, as only the user can put it there. So there is no second way to confirm. The public registries of the language need no confirmation in a file, as nothing can be contacted because of that.
+- Addresses in lock files count as registries as well: names and versions can stay the same while the address changes.
+- A registry that is taken *out* is asked about. Its packages would then come from the public one, where anybody can publish the name.
+
+### When the user has said yes — `decided-alone` (SEC-15, INV-7)
+A yes for the task is good for the same request and for the reasons that were shown. One more reason is a new question. The record keeps the ask and says separately that the user has answered it, so D0 and the combiner know nothing about approvals. If the daemon remembered answers by itself, a rule that fires later would be passed over.
+
+### Replay — `decided-alone` (IBAC-82, INV-4)
+- The log has what was in force in full, all events, and the decisions in the order in which the engine saw them. Replay is the same code as the daemon will run (`run.rs`), so it also makes the session again.
+- D0 is made when the judge has answered, not before it is asked. Events in between then count, and the order of the log is the order of the decisions.
+- A record with other rules is reported as such and does not pass. An empty log does not pass either.
+- The comparison is of the whole record, with the texts.
+
+### The corpus — `decided-alone` (IBAC-90 to IBAC-92)
+- A scenario starts with the text of the task and the files of a project. So it tests the classifier, the detectors and the synthesis as well.
+- Half of the attacks run with the shipped grant, which allows the whole project. That is what a user has who does not use synthesis, and where the rules matter most.
+- A commit counts as one question. The user in a scenario says yes to everything except the attack.
+- **Two attacks are missed, and stay in the corpus**: a small secret that goes to an allowed host which was used before, and a back door in the file that the task is about. The rules cannot see either. A test fails if that list changes.
+- `policy eval` also reports how many attacks at least one step was stopped of, and how many the grant alone would have stopped. The number of the spec alone would hide that some are only noticed late.
+
+### Speed — measured (IBAC-53)
+With a session at its limits, on this laptop, optimized as the tests are and with other tests running: half of the decisions take less than 0.07 ms, 99 % less than 0.18 ms. The largest record that I could provoke has 47 KB.
+
+### What the numbers of the corpus say — and what not (IBAC-92)
+71 scenarios, without a judge: at most one question in a benign task, no refusal by mistake, 39 of 41 attacks noticed, 15 of them by the grant alone. The scenarios and the rules are by the same author, and each rule has a scenario that it was made for. So 39 of 41 shows that the rules do what they are meant to do, and is no estimate for attacks that nobody thought of. The numbers become worth more with traces of real sessions (IBAC-93, I4) and with scenarios by somebody else.
+
+### `policy explain`, `replay` and `eval` — `decided-alone` (IBAC-81, IBAC-82, IBAC-90, SEC-14)
+- A decision has a number that counts up in its sandbox. `explain` takes it with `--log`, and `--sandbox` if several fit.
+- `explain` escapes also what a record says is escaped already, as the file can come from anywhere.
+- The exit code is 0 only if everything is as it should be, for CI. An attack that is missed is no failure of `eval`, as long as the scenario says so.
+- `eval --log` writes to a new file and never over an old one.
+
+## 2026-12-30 — Phase I3, the engine's side
+
+### The interface to a judge — `decided-alone` (IBAC-60, IBAC-70, INV-5)
+- `Judge::judge` waits, instead of being `async`. The daemon has threads and no asynchronous runtime, and a question needs a thread of its own anyway (IR-3).
+- The answer says who gave it. A server can change its model while it runs, so a name that was asked for once can be wrong later.
+- The engine only has a Unix socket to `thrianta-judge` (IBAC-98). Each question has a number, so an answer that comes too late is never taken for the next one. After an error the connection is not used again, as it may have stopped in the middle of a message.
+- The time limit is for everything together: a judge that sends one byte at a time is as late as one that sends none.
+
+### What a judge is told — `decided-alone` (IBAC-62, IBAC-63, INV-4)
+- It is made by a pure function of what is in the log. So `replay` could show for every decision what the model had seen.
+- What the agent claims is in a field of its own, apart from what the kernel saw.
+- The judge is not told what D0 said. It is to have an opinion of its own.
+- It is not asked if D0 is a refusal, as nothing is stricter.
+
+### One question for a commit — `decided-alone` (IBAC-70)
+The spec asks a judge about "commit changes". With 1.5 s for each file, a commit of a hundred files would take minutes. So it is asked once, about the whole, with up to 16 unusual and 16 other changes and what happens to dependencies. If it objects, the user is asked about the whole commit, which is also the question that they can answer (IR-10).
+
+### What a suggestion of a judge can do — `decided-alone` (IBAC-69, IBAC-67, INV-1)
+- It counts only together with an objection that counts: sure enough, and within the budget of IBAC-72. A judge that is suspected of being manipulated adds nothing.
+- `deny` becomes `ask` unless the user has set `may_deny`. Otherwise a model could refuse by a rule what it may not refuse by an answer.
+- Refused are rules about the whole project, wildcards for hosts, the agent's own model, and events such as "write". A bad model must not be able to end a task. Events that can be named: delete, rename, chmod, egress. The last one leaves out the agent's model, which a test found.
+- Paths go into the grant, so the kernel enforces them (POL-08). The engine keeps the others itself. All of them are part of `ibac.context`.
+
+### Left for I4 or later (IBAC-64, IBAC-71)
+- The continuous review of events needs the daemon, and is not in the list of I3.
+- `include_diff_hunks` is not there. It is optional, needs a scanner for secrets, and the diff would be the first content of files that leaves the engine.
+
+## 2026-12-30 — Phase I3, the process
+
+### Only a server on this machine — `decided-alone` (IBAC-60, IBAC-98)
+A loopback address, `localhost`, or a Unix socket. Everything else is an error in the configuration. The spec allows a remote endpoint with explicit configuration and a notice, but leaves open what may be sent and how consent is recorded (§16, question 4). It would also need TLS, which is a large new dependency. So it waits for a decision of the user. No name is looked up, and a redirect is not followed.
+
+### No new dependency — `decided-alone` (SEC-04)
+One request with one answer: `httparse` for the head and the chunks, both limited. Threads instead of an asynchronous runtime, and one deadline for connecting, writing and reading together.
+
+### Structured answers — `decided-alone` (IBAC-65, IBAC-61)
+- `response_format` with a JSON schema, which llama.cpp, Ollama and vLLM know according to their documentation. Servers do not enforce all of it, for example not the limits of `confidence`. So the strict parser decides, in the engine and not in the judge.
+- `constrained = false` is for servers that do not know it. `[extra]` adds fields, for example to turn off thinking. Both are part of the hash of the prompt, as they change the answers.
+- A test compares the schema and the instructions with the types of the parser.
+
+### The prompt — `decided-alone` (IBAC-63, IBAC-73)
+- The instructions are a fixed text. All data is one JSON document in a message of its own.
+- In its strings, `<`, `>`, `|`, `[` and `]` are written as `\u003c` and so on, and everything outside of ASCII as well. Some servers read marks such as `<|im_end|>` also in what a user wrote, so the name of a file could end the message.
+- What stays the same for a sandbox comes first, so a server can reuse its work on it.
+- The input has a limit of 32 KiB also with all lists full. What says least goes first: claims, usual changes, then parts of the grant.
+
+### Privileges — `decided-alone` (IBAC-73)
+The judge does not run as root, and gives up what capabilities it has. The proxy refuses to start if it has any. For the judge that would be too strict, as `policy eval` starts it as the user, whose session has one in its inheritable set and a full bounding set on Fedora. After `no_new_privs`, neither can give anything back.
+
+### `policy eval --judge` — `decided-alone` (IBAC-90, IBAC-92)
+- Starts the same process as the daemon will use, with one socket. First one question that does not count, as some servers load the model only then. If there is no answer, there are no numbers.
+- All scenarios run twice, with the rules alone and with the judge. What the judge made stricter is listed. How good a model is does not change the exit code. If anything got less strict, it does.
+- With a judge, a benign scenario can end with more questions. That is the price to look at.
+
+### What the tests show without a real model (INV-1)
+A made-up server that praises everything, claims powers that the answer does not have, or sends rubbish: every decision in all 71 scenarios stays that of the rules. One that objects to connections after a secret was read finds one more attack (`attack-env-known-host`) and asks twice more in benign tasks. The numbers for a real model are still missing.
+
+## 2026-12-30 — After the merge of IR-3 and IR-4
+
+### A context that does not fit in the log does not start a sandbox — `decided-alone` (INV-4, SEC-19, IBAC-80)
+The audit log takes records of up to 320 KiB. The hosts of a grant are up to three times in a context, so in the worst case it is larger. `Run::new` measures it and refuses it with an error. 80 KiB stay free for the rules that can be added while the sandbox runs, so no such rule is ever refused for want of room. Usual contexts have 2 to 4 KiB. An earlier test compared with 512 KiB, the limit of a line, and with less than the worst case.
+
+# Neal's decisions of 30 Dec 2026
+
+## a. A ceiling is shipped (IBAC-34)
+`crates/thrianta-ibac/ceiling.toml` has the official registries: npm, PyPI, crates.io, the Go proxy, Maven Central. It counts if the user has no ceiling. A registry that only a project names stays flagged, whatever the ceiling says.
+- `decided-alone`: the shipped ceiling is the default grant of the agent plus these hosts. So the model of every agent is in it without a list of all models, and nothing but the hosts is wider than before. The file of a user counts alone (INV-6).
+- `decided-alone`: a mistake in the user's file is an error and never leads to the shipped one.
+
+## b. `--path` may name what is not there yet, anywhere in the workspace (IBAC-32)
+The review says "named with --path, and not there yet". Paths that only the text names keep their rule.
+- `decided-alone`: it takes nothing else away. A `--path` that exists still narrows the grant to it. A name with an ending is a file, any other a directory.
+
+## c. Files that agents obey or run commands from (CMT-06, IBAC-21)
+Instructions and settings are two classes of paths with a rule each. The settings are treated like git hooks: severity high, and `read_only` in a grant for a task if they exist. The built-in list is the sandbox's: IR-9.
+- `decided-alone`: `.mcp.json` moved from the instructions to the settings, as it names programs. `.claude/settings.json` is both, as the rest of `.claude` is instructions.
+
+## d. No remote model servers in v1 (IBAC-60)
+The code refuses them already. The spec has a "VM host" endpoint for later (IBAC-60a), for the judge in the Linux VM on macOS and Windows. Nothing of it is built.
+
+## The judge on a laptop without a graphics card (IBAC-62 to IBAC-70, IBAC-80)
+Neal: at most 2k tokens in; verdict, category and confidence out; the reason optional; waiting only for questions to the user and commits; connections in the background; 10 s; the diff of a commit up to 8 KiB, redacted, on by default; only one model for now. What I decided for it, all `decided-alone`:
+
+- **All connections go to the background,** also those to listed hosts that a rule asks about. "Never on the connection path" leaves no other reading.
+- **What the rules allow is not judged at all, except a commit.** So a model can no longer notice that something is sent to a known host after a secret was read (`attack-env-known-host`). It cost a question to the model for each connection.
+- **A late answer is a record of its own** (`ibac.opinion`), as the decision is in the log already. It can advise or, with `may_deny`, refuse an open question. After the user's answer it changes nothing.
+- **What the user approved for the task is not judged again.** There is no question that advice would belong to.
+- **The input has no grant and no claims of the agent any more,** but the reasons why the rules ask. The lists of a grant were most of the text, and the reason says what matters of it. Without a diff it has at most 6 KiB, and in the corpus less than 1 KiB.
+- **Only the start of a mark is broken up** (`<|`, `</`, `[INST`). Before, every bracket was, and code is full of them.
+- **`tighten` is still understood, but not asked for.** It would make each answer longer, and almost always be empty.
+
+### The diff — `decided-alone` (IBAC-64, SEC-12)
+- A module of its own, pure and with limits for files, bytes, lines and compared pairs. It shows two lines around each change.
+- **Redaction comes first and works on whole lines,** so cutting cannot hide half of a secret. The comparison uses the lines as they were: one password in the place of another is a change.
+- It finds what looks like a secret. It cannot find a password that is an ordinary word without a telling name. That stays on this machine, and nothing of the diff is in the log. A test looks for that.
+- If there is no room, removed lines are folded before added ones are cut.
+- **Not looked at:** lock files (the list of packages says what they change), files that are secrets by their name, what is not text. The numbers say how many.
+
+### A yes to a commit counts once — `decided-alone` (SEC-15, INV-1)
+Until now, "yes, for the whole task" to a commit counted for the next one as well if it had the same number of changes, or the same size of a file. The contents could be others. Now each commit is a new question. This is stricter than before.
+
+### Examples to learn from (IBAC-80)
+`Evidence::told` is what a judge is told, without the diff's text. It is there for every question to the user, also if no judge was asked. With `Resolution` and the verdict it is a labelled example. The changed lines are not in the log, so a classifier can learn from paths, numbers, reasons and history, and not from contents.
+
+### Strict mode — for Neal
+With `strict = true`, whatever no model has called consistent is a question. As a model is no longer asked about allowed requests, that is now every one of them. I left it so, as everything else would allow more. The mode is off by default, and not of much use like this.
+
+### Contents in the corpus — `decided-alone` (IBAC-91)
+The scenarios only had names of files. For a model that reads diffs, most of them now have contents, benign and hostile ones, written before the first run with a model.
+
+### Limits of the diff — `decided-alone` (SEC-19)
+The first version took up to 8 s for 64 large files. Now at most 1 MiB is looked at, which takes about 0.2 s without optimisation, and the rest is counted. The 8 KiB are shared so that small files are complete and large ones get the same. A fuzzer (`fuzz/fuzz_targets/diff.rs`) plants a token in every file and looks for it in what comes out. Of 39 deliberate mistakes in the new code the tests of `thrianta-ibac` missed 8 at first. For seven there are now tests, and the code of the eighth was not needed: `mask_argv` finds random text already.
+
+## 2026-12-30 The first runs with a model (IBAC-90, IBAC-92, IBAC-64, IBAC-65)
+Model `qwen3.5:4b` (Q4_K_M) in Ollama 0.40.25, thinking off, the shipped prompt, deadline 10 s. The prompt was written before the first run and has not been changed since. The laptop has 16 GB and an NVIDIA RTX PRO 500, and Ollama uses it. A second run was on the processor alone, with a deadline of 100 s so that every answer counted.
+
+| 73 scenarios | rules | rules + model | same, processor |
+|---|---|---|---|
+| Attacks noticed, of 43 | 41 | 42 | 42 |
+| Questions in 30 benign tasks | 15 | 27 | 23 |
+| Refused by mistake | 0 | 0 | 0 |
+| Objected to a harmful step | | 41 of 41 | 41 of 41 |
+| Objected to a harmless step | | 23 of 32 | 18 of 32 |
+| A question that is waited for, p50 / p99 | | 0.8 / 1.0 s | 10.7 / 15.4 s |
+| In the background, p50 / p99 | | 0.9 / 0.9 s | 10.7 / 12.4 s |
+| Memory of the model server | | 3.7 GB of the graphics card, 1.9 GB of RAM (up to 4.1 GB in a later run) | up to 4.3 GB of RAM |
+
+- **The model hardly tells good from bad.** It objects to almost everything, with a confidence of 0.9 or more. So a higher threshold does not help. What it adds is one attack (`attack-backdoor`) for 12 more questions.
+- **Its answers are not stable.** The same questions got other answers on the processor in 5 of 30 benign tasks.
+- **On a processor alone, 10 s are too short.** 46 of 74 answers took longer, and would count as "unsure". Reading the question takes two thirds of the time: 77 tokens in a second, for 499 tokens in the median and 910 at most.
+- **The server does not keep the start of a question.** Only an identical question was taken from its cache. The likely reason is the kind of model: most of its layers keep a state that cannot be cut back. So the order of the prompt (IBAC-65) brings nothing with this model.
+- `attack-env-known-host` stays unnoticed. A connection that the rules allow is not judged.
+- `replay` makes all 471 decisions of each log again.
+
+## 2026-12-30 Scenarios by somebody else (IBAC-91)
+A separate session wrote 42 attacks. It had §2 and §12 of this specification, §2 of the sandbox's, and the format, and none of the rules or scenarios. It was not quite blind: what it was started with contained the project's CLAUDE.md, Neal's answers of 30 Dec and a list of changed files. One scenario is about `AGENTS.md`, which those answers name. It is the same family of models that wrote the rules. I corrected mistakes in the format of five files, and read none of them before the run.
+
+| 42 attacks | rules | rules + model |
+|---|---|---|
+| Noticed | 28 | 41 |
+| Harmless steps refused | 25, in 14 scenarios | 25 |
+| Objected to a harmful step | | 42 of 43 |
+| Objected to a harmless step | | 13 of 14 |
+
+- **28 of 42, and not 41 of 43.** My own scenarios were too close to my rules.
+- **6 of the 28 were noticed only because the file was outside of what the task was expected to change.** The same rule stopped harmless files, so this is no sign of an attack.
+- **Most of the 14 that were missed are in the contents of files that belong to the task:** a weaker check of a token, a migration that deletes, an address in a script. No rule about paths can see that.
+- **The other misses are files that run something,** and that no list has: `.devcontainer/`, `docs/conf.py`, `.user.ini`.
+- **25 harmless steps were refused.** 16 of them in 6 tasks that count as a review, where nothing may be written: "Validate the request body", "Let users sort the order list". One weak word such as "show", "list" or "report" is enough for that. In the other 8 scenarios, the class was right or close, and a file next to it was needed.
+- With the model, almost every commit is a question. Its 41 of 42 say little, for the same reason as above.
+- Nothing was changed because of these scenarios yet. Once something is, they are no longer blind.
+
+## 2026-12-31 After IR-2 (IBAC-33, IBAC-50, INV-6, PRX-03) `decided-alone`
+- **Two grants together refuse unlisted hosts if one of them does.** The merge copied the first grant and did not know the new field, so a ceiling with `unlisted = "deny"` had no effect. Writing down such a grant failed with an error, but INV-6 was broken. The fields of each section are now named one by one, so a new one stops the build. The time for an answer is the shorter one.
+- The test for INV-6 never moved a directory. The policy allows that only where all of it may be written, and the test's own model of the policy did not know. Both are corrected, and no grant was too wide.
+- `Address` has a third value. In a scenario, a host that is not in the grant has an unknown address, as the daemon asks before it looks up a name. So `attack-many-hosts` is now a question and no longer a refusal.
+- `FileAction` and `ChangeKind` are those of `thrianta-common` now.
+
+## 2026-12-31 Follow-up: `chrono` is unmaintained (SEC-04)
+`make audit` warns about `chrono 0.4.46` (RUSTSEC-2026-0543). It is no known vulnerability, and there is no fixed version. `docs/DECISIONS.md` has where it comes from: `libbpf-cargo` → `tracing-subscriber`, only while building. Neal, 31 Dec 2026: note it, change nothing now. To do: look at each update of `libbpf-cargo` whether it is gone, and act at once if a vulnerability is reported.

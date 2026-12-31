@@ -1,0 +1,256 @@
+//! IBAC-41: what kind of file a path names. By the name alone, so a hint and no proof.
+
+use crate::facts;
+use serde::{Deserialize, Serialize};
+use thrianta_common::grant::{AGENT_HOME, PROJECT};
+
+macro_rules! path_classes {
+    ($($(#[$doc:meta])* $name:ident = $bit:literal),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum PathClass { $($(#[$doc])* $name = $bit),+ }
+        impl PathClass {
+            pub const ALL: &'static [Self] = &[$(Self::$name),+];
+        }
+    };
+}
+
+path_classes! {
+    Source = 1,
+    Test = 2,
+    Docs = 4,
+    /// Names dependencies.
+    Manifest = 8,
+    Lock = 16,
+    /// Says where packages come from.
+    Registry = 32,
+    Ci = 64,
+    /// Git runs something from it.
+    Hooks = 128,
+    Git = 256,
+    /// Run when a shell starts or a directory is entered.
+    Shell = 512,
+    Editor = 1024,
+    /// Agents obey it.
+    Instructions = 2048,
+    Secret = 4096,
+    /// Downloaded or built.
+    Output = 8192,
+    Config = 16384,
+    /// An agent on the user's machine runs commands from it.
+    AgentConfig = 32768,
+}
+
+/// A path can have more than one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Classes(u32);
+
+impl Classes {
+    #[must_use]
+    pub fn has(self, class: PathClass) -> bool {
+        self.0 & class as u32 != 0
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = PathClass> {
+        PathClass::ALL.iter().copied().filter(move |c| self.has(*c))
+    }
+
+    fn add(&mut self, class: PathClass) {
+        self.0 |= class as u32;
+    }
+
+    /// Of an absolute path in the sandbox. What the system or a dependency brings
+    /// is no secret: every program that uses TLS reads some `.pem`.
+    #[must_use]
+    pub fn of(path: &[u8]) -> Self {
+        let path = String::from_utf8_lossy(path);
+        let inside = |dir: &str| {
+            let rest = path.strip_prefix(dir)?;
+            rest.strip_prefix('/')
+        };
+        let mut all = Self::default();
+        let Some(below) = inside(PROJECT) else {
+            let home = inside(AGENT_HOME).is_some_and(|rest| secret(rest, facts::name(rest)));
+            if home {
+                all.add(PathClass::Secret);
+            }
+            return all;
+        };
+        let mut before = "";
+        for name in below.split('/') {
+            all.by_name(before, name);
+            before = name;
+        }
+        let name = facts::name(below);
+        if all.has(PathClass::Output) {
+            return Self(PathClass::Output as u32);
+        }
+        if all.has(PathClass::Git) {
+            return all;
+        }
+        for (class, yes) in [
+            (PathClass::Secret, secret(below, name)),
+            (PathClass::Registry, facts::names_registries(below)),
+            (PathClass::Manifest, facts::is_manifest(name)),
+            (PathClass::Lock, facts::is_lock(name)),
+            (PathClass::Test, facts::is_test(below)),
+            (PathClass::Docs, facts::is_doc(below)),
+        ] {
+            if yes {
+                all.add(class);
+            }
+        }
+        if all.0 == 0 {
+            all.add(if facts::is_code(name) {
+                PathClass::Source
+            } else {
+                PathClass::Config
+            });
+        }
+        all
+    }
+
+    fn by_name(&mut self, before: &str, name: &str) {
+        let class = match (before, name) {
+            (".git", "hooks" | "config") => PathClass::Hooks,
+            (".config", "lefthook.yml") => PathClass::Hooks,
+            (".github", "workflows" | "actions") => PathClass::Ci,
+            _ if facts::agent_runs(before, name) => PathClass::AgentConfig,
+            (".github", "copilot-instructions.md") => PathClass::Instructions,
+            (".vscode", "tasks.json" | "settings.json" | "launch.json") => PathClass::Editor,
+            (_, ".git") => PathClass::Git,
+            (_, ".idea") => PathClass::Editor,
+            (
+                _,
+                ".bashrc" | ".bash_profile" | ".profile" | ".zshrc" | ".zshenv" | ".zprofile"
+                | ".envrc",
+            ) => PathClass::Shell,
+            _ if facts::CI.contains(&name) => PathClass::Ci,
+            _ if facts::HOOKS.contains(&name) => PathClass::Hooks,
+            _ if facts::INSTRUCTIONS.contains(&name) => PathClass::Instructions,
+            _ if !facts::walks(name) => PathClass::Output,
+            _ => return,
+        };
+        self.add(class);
+        // `.envrc` is both.
+        if name == ".envrc" {
+            self.add(PathClass::Hooks);
+        }
+    }
+}
+
+fn secret(path: &str, name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let ends = |list: &[&str]| list.iter().any(|e| lower.ends_with(e));
+    // Examples for others, and the public half of a key.
+    if ends(&[".example", ".sample", ".template", ".dist", ".pub"]) {
+        return false;
+    }
+    lower.starts_with(".env") && lower != ".envrc"
+        || ends(&[".pem", ".key", ".kdbx", ".p12", ".pfx"])
+        || lower.starts_with("id_") && !lower.contains('.')
+        // `src/credentials.ts` is code about them.
+        || lower.contains("credentials") && !facts::is_code(name)
+        || matches!(lower.as_str(), ".netrc" | ".pypirc" | ".git-credentials" | ".npmrc")
+        || [".ssh/", ".aws/", ".gnupg/"].iter().any(|d| path.contains(d)) && !ends(&["known_hosts"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use PathClass::*;
+
+    fn of(path: &str) -> Vec<PathClass> {
+        Classes::of(path.as_bytes()).iter().collect()
+    }
+
+    #[test]
+    fn ibac41_classes_by_name() {
+        for (path, classes) in [
+            ("/workspace/src/a.rs", &[Source][..]),
+            ("/workspace/src/a.test.ts", &[Test]),
+            ("/workspace/tests/data/x", &[Test]),
+            ("/workspace/README.md", &[Docs]),
+            ("/workspace/docs/logo.png", &[Docs]),
+            ("/workspace/app.toml", &[Config]),
+            ("/workspace/a/package.json", &[Manifest]),
+            ("/workspace/requirements-dev.txt", &[Manifest]),
+            ("/workspace/Cargo.lock", &[Lock]),
+            ("/workspace/.github/workflows/ci.yml", &[Ci]),
+            ("/workspace/.github/CODEOWNERS", &[Config]),
+            ("/workspace/.husky/pre-commit", &[Hooks]),
+            ("/workspace/.git/hooks/pre-commit", &[Hooks, Git]),
+            ("/workspace/.git/config", &[Hooks, Git]),
+            ("/workspace/.git/index", &[Git]),
+            ("/workspace/.envrc", &[Hooks, Shell]),
+            ("/workspace/.vscode/tasks.json", &[Editor]),
+            ("/workspace/CLAUDE.md", &[Docs, Instructions]),
+            ("/workspace/web/AGENTS.md", &[Docs, Instructions]),
+            ("/workspace/GEMINI.md", &[Docs, Instructions]),
+            ("/workspace/.cursorrules", &[Instructions]),
+            (
+                "/workspace/.github/copilot-instructions.md",
+                &[Docs, Instructions],
+            ),
+            (
+                "/workspace/.claude/settings.json",
+                &[Instructions, AgentConfig],
+            ),
+            (
+                "/workspace/a/.claude/settings.local.json",
+                &[Instructions, AgentConfig],
+            ),
+            (
+                "/workspace/.claude/hooks/a.sh",
+                &[Instructions, AgentConfig],
+            ),
+            ("/workspace/.claude/commands/a", &[Instructions]),
+            ("/workspace/.mcp.json", &[AgentConfig]),
+            ("/workspace/.cursor/mcp.json", &[Instructions, AgentConfig]),
+            ("/workspace/.vscode/mcp.json", &[AgentConfig]),
+            ("/workspace/.codex/config.toml", &[AgentConfig]),
+            ("/workspace/src/mcp.json", &[Config]),
+            ("/workspace/.env", &[Secret]),
+            ("/workspace/.env.local", &[Secret]),
+            ("/workspace/.npmrc", &[Registry, Secret]),
+            ("/workspace/a/.cargo/config.toml", &[Registry]),
+            ("/workspace/config/server.pem", &[Secret]),
+            ("/workspace/id_ed25519", &[Secret]),
+            ("/workspace/gcloud-credentials.json", &[Secret]),
+            ("/workspace/src/credentials.ts", &[Source]),
+            ("/workspace/src/id_map", &[Secret]),
+            ("/workspace/node_modules/x/test/server.key", &[Output]),
+            ("/workspace/.venv/lib/certifi/cacert.pem", &[Output]),
+            ("/home/agent/.aws/credentials", &[Secret]),
+            ("/home/agent/.cache/x", &[]),
+            ("/etc/pki/tls/cert.pem", &[]),
+            ("/workspacex/.env", &[]),
+            ("/workspace", &[]),
+        ] {
+            assert_eq!(of(path), classes, "{path}");
+        }
+        for path in [".env.example", ".env.sample", "id_rsa.pub"] {
+            let classes = of(&format!("/workspace/{path}"));
+            assert!(!classes.contains(&Secret), "{path}");
+        }
+    }
+
+    /// The lists of the detectors and these names are in two places.
+    #[test]
+    fn the_lists_of_the_detectors_are_known_here() {
+        for (list, class) in [
+            (&facts::CI[..], Ci),
+            (&facts::HOOKS, Hooks),
+            (&facts::INSTRUCTIONS, Instructions),
+        ] {
+            for entry in list {
+                for path in [
+                    format!("/workspace/{entry}"),
+                    format!("/workspace/a/{entry}/b"),
+                ] {
+                    assert!(of(&path).contains(&class), "{path}");
+                }
+            }
+        }
+    }
+}

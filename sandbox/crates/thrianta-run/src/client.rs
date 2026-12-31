@@ -9,7 +9,7 @@ use std::{
 use thrianta_common::{
     event::EventClass,
     id::SandboxId,
-    ipc::{self, PeerError, Request, Response},
+    ipc::{self, PeerError, Request, Response, Tighten},
 };
 use thrianta_sys::{self as sys, fdstream::FdStream};
 
@@ -18,6 +18,25 @@ pub const SOCKET: &str = "/run/thrianta/thriantad.sock";
 pub struct Client {
     stream: FdStream,
     next: u64,
+}
+
+/// POL-09: a connection for a local model, or anything else that decides without a person.
+/// It can make rules stricter, and there is nothing else that it could ask for.
+pub struct Tightener(Client);
+
+impl Tightener {
+    pub fn connect() -> Result<Self, RunError> {
+        Client::connect().map(Self)
+    }
+
+    /// The answer is the number of the rules that are in force now.
+    pub fn tighten(&mut self, sandbox_id: SandboxId, change: Tighten) -> Result<u32, RunError> {
+        let request = Request::TightenPolicy { sandbox_id, change };
+        match self.0.request(&request, None)? {
+            Response::Tightened { generation } => Ok(generation),
+            _ => Err(RunError::Unexpected),
+        }
+    }
 }
 
 impl Client {

@@ -16,6 +16,8 @@ users:
     ssh_authorized_keys: ["$(cat key.pub)"]
 U
 echo "instance-id: test" >meta-data
+# DST-01: Fedora has its home on an encrypted disk.
+qemu-img create -q -f qcow2 second 8G
 mkfs.vfat -C -n CIDATA seed 512 >/dev/null
 mcopy -i seed user-data meta-data ::
 # Some systems wait for a time server, or for the network to be complete, and
@@ -30,18 +32,50 @@ done
 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 2 -m 1536 -display none -serial file:console \
   -smbios type=1,product=thrianta-vmtest "$@" -device virtio-rng-pci \
   -drive if=virtio,file=disk,cache=unsafe -drive if=virtio,file=seed,format=raw,readonly=on \
+  -drive if=none,id=second,file=second,cache=unsafe -device virtio-blk-pci,drive=second,serial=second \
   -nic user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:2222-:22 &
 in_vm() {
   ssh -q -i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 dev@127.0.0.1 "$@"
 }
-n=0
-until in_vm true; do
-  n=$((n + 1)); [ $n -lt 60 ] || { echo "the VM did not start"; tr '\r' '\n' <console | grep -v 'start running' | tail -n 40 | cut -c1-200; exit 1; }
-  sleep 1
-done
-tar -C / -cf - src/vm src/packaging src/tests/vm/src -C /static/out thrianta-sandbox | in_vm 'mkdir t && tar -C t -xf -'
+# until CONDITION holds in the VM
+wait_for() {
+  n=0
+  until in_vm "$1"; do
+    n=$((n + 1)); [ $n -lt 90 ] || { echo "the VM did not start"; tr '\r' '\n' <console | grep -v 'start running' | tail -n 40 | cut -c1-200; exit 1; }
+    sleep 1
+  done
+}
+wait_for true
+# into DIR, from a tar file. Not every system comes with `tar`.
+unpack='import sys, tarfile; tarfile.open(fileobj=sys.stdin.buffer, mode="r|").extractall(sys.argv[1], filter="data")'
+case $os in
+ubuntu24)
+  tar -C /hwe -cf - . | in_vm "python3 -Ic '$unpack' hwe"
+  in_vm 'sudo dpkg -i hwe/*.deb >hwe/log 2>&1 || { tail hwe/log; exit 1; }; rm -r hwe'
+  before=$(in_vm cat /proc/sys/kernel/random/boot_id)
+  in_vm sudo systemctl reboot || true
+  wait_for "! grep -q $before /proc/sys/kernel/random/boot_id" ;;
+fedora)
+  tar -C /luks -cf - . | in_vm "python3 -Ic '$unpack' luks"
+  in_vm sudo sh -e <<'V'
+rpm -U --oldpackage /home/dev/luks/*.rpm
+rm -r /home/dev/luks
+disk=/dev/disk/by-id/virtio-second key=/root/key
+head -c 32 /dev/urandom >$key
+cryptsetup luksFormat --batch-mode --pbkdf pbkdf2 --pbkdf-force-iterations 1000 $disk $key
+cryptsetup open --key-file $key $disk home
+mkfs.btrfs -q /dev/mapper/home
+mount /dev/mapper/home /mnt
+cp -a /home/. /mnt
+umount /mnt
+mount /dev/mapper/home /home
+restorecon -RF /home
+V
+  ;;
+esac
+tar -C / -cf - src/vm src/packaging src/tests/vm/src -C /static/out thrianta-sandbox | in_vm "python3 -Ic '$unpack' t"
 # Every step is a new login, as group membership needs one.
-for step in ${THR_STEPS:-before lockdown install after isolated files programs network limits remove}; do
+for step in ${THR_STEPS:-before lockdown install after isolated files programs network asks limits upgrade remove}; do
   in_vm python3 -I t/src/vm/system.py "$step" || { echo "step $step failed"; exit 1; }
 done
 [ -n "${THR_STEPS:-}" ] || echo SYSTEM-TESTS-PASSED

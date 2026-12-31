@@ -14,8 +14,10 @@ entity Task in [Agent] {
   ask: Set<Place>,
   read_only: Set<Place>,
   deny: Set<Place>,
+  added_ask: Set<Place>,
   hosts: Set<HostName>,
   private_hosts: Set<HostName>,
+  ask_unlisted: Bool,
   any_program: Bool,
   programs: Set<Place>,
   writable_programs: Bool,
@@ -39,7 +41,8 @@ entity File in [Place] {
 entity AbstractSocket { name: String };
 // `writable`: in a place that the agent can write to.
 entity Binary in [Place] { path: String, writable: Bool };
-// `ip_class`: "loopback", "public" or "private", which is everything else.
+// `ip_class`: "loopback", "public", "unknown" for a name that was not looked up yet, or
+// "private", which is everything else.
 entity Host in [HostName] { name: String, port: Long, ip_class: String };
 entity Change in [Place] { path: String, kind: String, size: Long, mode: Long, sensitive: Bool };
 

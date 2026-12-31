@@ -10,7 +10,8 @@ use std::{
 };
 use thrianta_common::{
     event::Traffic,
-    proxy::{Egress, FromProxy, MAX_REPORT, Recorded, decode},
+    grant::HostRule,
+    proxy::{Egress, FromProxy, MAX_REPORT, ToProxy, decode},
 };
 use thrianta_sys::net;
 use tokio::{io::Interest, net::UnixStream, sync::oneshot, time::timeout};
@@ -28,7 +29,7 @@ pub struct Daemon {
 #[derive(Default)]
 struct Waiting {
     last: u64,
-    answers: HashMap<u64, oneshot::Sender<()>>,
+    answers: HashMap<u64, oneshot::Sender<ToProxy>>,
 }
 
 impl Daemon {
@@ -59,19 +60,45 @@ impl Daemon {
     /// Returns once the daemon has written it down (PRX-06). After an error,
     /// the connection it is about must not go on.
     pub async fn record(&self, what: &mut Egress) -> io::Result<()> {
+        let message = |id| {
+            what.id = id;
+            FromProxy::Egress(what.clone())
+        };
+        match self.request(ANSWER, message).await? {
+            ToProxy::Recorded { .. } => Ok(()),
+            ToProxy::Answer { .. } => Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+
+    /// PRX-03: whether the user says yes to this host. Anything else is a no, also if the
+    /// daemon is restarted meanwhile.
+    pub async fn ask(&self, target: &HostRule, wait: Duration) -> bool {
+        let target = target.clone();
+        let message = |id| FromProxy::Ask { id, target };
+        let answer = self.request(wait.saturating_add(ANSWER), message).await;
+        matches!(answer, Ok(ToProxy::Answer { allowed: true, .. }))
+    }
+
+    /// Sends a message with a number of its own, and waits for what has the same.
+    async fn request(
+        &self,
+        wait: Duration,
+        message: impl FnOnce(u64) -> FromProxy,
+    ) -> io::Result<ToProxy> {
         let (answer, answered) = oneshot::channel();
-        {
+        let id = {
             let mut w = self.waiting();
             w.last = w.last.saturating_add(1);
-            what.id = w.last;
-            w.answers.insert(what.id, answer);
-        }
-        let done = timeout(ANSWER, async {
-            self.send(&FromProxy::Egress(what.clone())).await?;
+            let id = w.last;
+            w.answers.insert(id, answer);
+            id
+        };
+        let done = timeout(wait, async {
+            self.send(&message(id)).await?;
             answered.await.map_err(io::Error::other)
         });
         let done = done.await;
-        self.waiting().answers.remove(&what.id);
+        self.waiting().answers.remove(&id);
         done?
     }
 
@@ -97,11 +124,13 @@ impl Daemon {
                 Ok((n, _)) => buf.get(..*n).unwrap_or_default(),
                 Err(_) => return,
             };
-            let Some(Recorded { id }) = decode(packet) else {
+            let Some(message @ (ToProxy::Recorded { id } | ToProxy::Answer { id, .. })) =
+                decode(packet)
+            else {
                 return;
             };
             if let Some(answer) = self.waiting().answers.remove(&id) {
-                let _ = answer.send(());
+                let _ = answer.send(message);
             }
         }
     }

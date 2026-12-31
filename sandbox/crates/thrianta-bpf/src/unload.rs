@@ -63,6 +63,21 @@ pub fn unload() -> Result<Unloaded, BpfError> {
     Ok(out)
 }
 
+/// Removes one directory below [`PIN_ROOT`], if it is there, with everything in it.
+pub fn remove(name: &str) -> Result<(), BpfError> {
+    let failed = |e: io::Error| BpfError::Io("remove pinned programs", e);
+    let root = sys::open_trusted_dir(Path::new(PIN_ROOT)).map_err(|e| failed(e.into()))?;
+    if sys::fs_magic_of(&root).map_err(|e| failed(e.into()))? != sys::fsmagic::BPF {
+        return Err(BpfError::Other("/sys/fs/bpf is not a bpf file system"));
+    }
+    match sys::open_dir_beneath(&root, Path::new(name)) {
+        Ok(dir) => clear(&dir, 0, &mut 0).map_err(failed)?,
+        Err(e) if e == rustix::io::Errno::NOENT => return Ok(()),
+        Err(e) => return Err(failed(e.into())),
+    }
+    unlinkat(&root, name, AtFlags::REMOVEDIR).map_err(|e| failed(e.into()))
+}
+
 fn loaded() -> Vec<String> {
     ProgInfoIter::default()
         .map(|p| p.name.to_string_lossy().into_owned())

@@ -1,14 +1,15 @@
 //! `thriantad`: the privileged daemon of the Thrianta sandbox (spec §5.2).
 //! Started as `thrianta-sandbox daemon` (PKG-03).
 //!
-//! It observes sandboxes and records what they do. The rules of a grant for files
-//! and programs are compiled and checked, but not enforced yet (phase 3, step 2).
+//! It puts the rules of a grant in force, which the kernel's programs then decide by,
+//! and records what sandboxes do.
 //!
 //! Threads instead of tokio: a bounded handful of connections, and one monitor.
 
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
 mod argv;
+mod asks;
 mod cgroup;
 mod create;
 mod disk;
@@ -18,16 +19,19 @@ mod log;
 mod monitor;
 mod place;
 mod proxy;
+mod rules;
 mod sandboxes;
 mod server;
 mod store;
 
 use argv::ArgvKey;
+use asks::Asks;
 use cgroup::Slice;
 use log::Log;
-use sandboxes::{Registry, Sandbox};
+use sandboxes::{Registry, Sandbox, Saved};
 use std::{
-    collections::HashMap,
+    cell::Cell,
+    collections::{HashMap, HashSet},
     error::Error,
     ffi::OsString,
     fs::{self, DirBuilder, File, OpenOptions},
@@ -38,13 +42,20 @@ use std::{
     },
     path::Path,
     process::ExitCode,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
+    time::{Duration, Instant},
 };
 use thrianta_audit::{PublicKey, Signer};
 use thrianta_bpf::observe::{Observer, Start};
 use thrianta_common::event::{EventClass, Severity};
-use thrianta_policy::Engine;
+use thrianta_policy::{
+    Engine,
+    slow::{CedarOnly, SlowPathDecider},
+};
 use thrianta_sys::stub::fork_stub;
 
 const STATE: &str = "/var/lib/thrianta";
@@ -63,6 +74,26 @@ struct Shared {
     pub sandboxes: Registry,
     pub self_test_cgroup: u64,
     pub policy: Engine,
+    /// POL-06: who decides about what can wait for an answer. Never less strict than the grant.
+    pub decider: Box<dyn SlowPathDecider>,
+    /// The monitor has written down everything that happened before this, on the kernel's
+    /// clock.
+    pub reached_ns: AtomicU64,
+}
+
+impl Shared {
+    /// Waits until everything from before `ns` is written down. `false` if that takes longer
+    /// than `most`.
+    fn monitor_reaches(&self, ns: u64, most: Duration) -> bool {
+        let start = Instant::now();
+        while self.reached_ns.load(Ordering::Acquire) < ns {
+            if start.elapsed() >= most {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
 }
 
 pub fn main(args: &[OsString]) -> ExitCode {
@@ -92,10 +123,9 @@ pub fn audit_key() -> io::Result<PublicKey> {
 }
 
 fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
-    let policy = Engine::new()?;
     let mut kept = store::restored();
-    // Until the threads start, this process must stay single-threaded: umask
-    // is shared by all threads, and the self test forks.
+    // Until the threads start, only one may do something: umask is shared by all of them,
+    // and the self test forks.
     thrianta_sys::umask(0o077); // DMN-02
     private_dir(Path::new(STATE), 0o700)?;
     let lock = OpenOptions::new()
@@ -114,12 +144,24 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     }
 
     let slice = Slice::open()?;
-    let mut live = false;
+    let mut live = HashSet::new();
     for (id, cg) in slice.list()? {
-        live |= id.is_some() && cg.populated()?;
+        if let Some(id) = id.filter(|_| cg.populated().unwrap_or(true)) {
+            live.insert(id);
+        }
     }
-    let (observer, start) = Observer::start(&slice.file, live)?;
-    let self_test_cgroup = prove_programs_run(&slice, &observer)?;
+    // Before anything in the kernel is touched. If this version cannot read the rules of
+    // a sandbox that runs, everything stays as it is.
+    let sandboxes = Registry::new(state);
+    let (policy, saved) = with_enough_stack(|| {
+        let policy = Engine::new()?;
+        let saved = sandboxes.saved(&policy, |id| live.contains(&id))?;
+        Ok((policy, saved))
+    })?;
+    let self_test_cgroup = Cell::new(0);
+    let (observer, start) = Observer::start(&slice.file, !live.is_empty(), |observer| {
+        prove_programs_run(&slice, observer).map(|id| self_test_cgroup.set(id))
+    })?;
     let log = Log::open(audit, Signer::new(&*keys::open(keys, AUDIT_KEY)?))?;
     let argv_key = ArgvKey::open(keys)?;
     let shared = Arc::new(Shared {
@@ -127,13 +169,19 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
         observer,
         log,
         argv_key,
-        sandboxes: Registry::new(state),
-        self_test_cgroup,
+        sandboxes,
+        self_test_cgroup: self_test_cgroup.get(),
         policy,
+        decider: Box::new(CedarOnly),
+        reached_ns: AtomicU64::new(0),
     });
     let how = match start {
         Start::Loaded => "daemon started, kernel programs loaded",
         Start::Reattached => "daemon started, kernel programs kept from before",
+        Start::Replaced => {
+            "daemon started, kernel programs replaced by those of this version; what happened \
+             meanwhile can be recorded twice"
+        }
     };
     shared
         .log
@@ -141,7 +189,7 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     // Before `reconcile`, which starts threads: this changes the umask. Who
     // connects already now waits until `serve`.
     let listener = listen()?;
-    reconcile(&shared, &mut kept)?;
+    reconcile(&shared, saved, &mut kept)?;
     // Of sandboxes that are gone. Closing them ends their proxies.
     for id in kept.proxies.into_keys() {
         store::forget(store::Kind::Proxy, id);
@@ -159,8 +207,25 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
             eprintln!("thriantad: monitor stopped: {e:?}");
             std::process::exit(1);
         })?;
+    store::ready()?;
     println!("thriantad: ready");
     server::serve(&listener, &shared)
+}
+
+/// Cedar refuses to decide if it finds less than 100 KB of stack. For the first thread of
+/// a process, musl tells it how much is in use so far, and not how much there can be. So
+/// policies are never used there.
+fn with_enough_stack<T: Send>(
+    f: impl FnOnce() -> Result<T, Box<dyn Error + Send + Sync>> + Send,
+) -> Result<T, Box<dyn Error>> {
+    let result = thread::scope(|s| {
+        let thread = thread::Builder::new().stack_size(8 << 20);
+        thread.spawn_scoped(s, f).map(|t| t.join())
+    })?;
+    match result {
+        Ok(done) => done.map_err(|e| e as Box<dyn Error>),
+        Err(_) => Err("reading the state of the sandboxes failed".into()),
+    }
 }
 
 /// A directory of root that nobody else can write to.
@@ -202,16 +267,17 @@ fn prove_programs_run(slice: &Slice, observer: &Observer) -> Result<u64, Box<dyn
     if observer.counters(cg.id)?.is_none() {
         observer.add(cg.id, false)?;
     }
-    let mut child = fork_stub(|_, _| u8::from(File::open("/proc/self/status").is_err()))?;
-    cg.add(child.pid())?;
-    child.release("")?;
-    let code = child.wait()?;
-    let ran = observer.counters(cg.id)?.is_some_and(|c| c.lsm_ran);
+    let (code, ran) = observer.ran_during(|| -> io::Result<_> {
+        let mut child = fork_stub(|_, _| u8::from(File::open("/proc/self/status").is_err()))?;
+        cg.add(child.pid())?;
+        child.release("")?;
+        Ok(child.wait()?)
+    })?;
     observer.remove(cg.id)?;
     // For a moment after `wait`, the kernel still counts the process.
     cg.kill_and_wait()?;
     cg.remove()?;
-    if code == 0 && ran {
+    if code? == 0 && ran {
         Ok(cg.id)
     } else {
         Err("the kernel does not run BPF LSM programs; see `thrianta-sandbox doctor`".into())
@@ -220,13 +286,12 @@ fn prove_programs_run(slice: &Slice, observer: &Observer) -> Result<u64, Box<dyn
 
 /// DMN-03: takes over the sandboxes that are still running, and ends those it
 /// cannot vouch for.
-fn reconcile(shared: &Arc<Shared>, restored: &mut store::Restored) -> Result<(), Box<dyn Error>> {
-    let mut saved: HashMap<_, _> = shared
-        .sandboxes
-        .saved()?
-        .into_iter()
-        .map(|m| (m.sandbox_id, m))
-        .collect();
+fn reconcile(
+    shared: &Arc<Shared>,
+    saved: Vec<Saved>,
+    restored: &mut store::Restored,
+) -> Result<(), Box<dyn Error>> {
+    let mut saved: HashMap<_, _> = saved.into_iter().map(|s| (s.meta.sandbox_id, s)).collect();
     let observed = shared.observer.observed();
     let mut kept = Vec::new();
     for (id, cg) in shared.slice.list()? {
@@ -235,8 +300,14 @@ fn reconcile(shared: &Arc<Shared>, restored: &mut store::Restored) -> Result<(),
             continue;
         };
         match saved.remove(&id) {
-            Some(meta) if meta.cgroup_id == cg.id && observed.contains(&cg.id) => {
+            Some(old)
+                if old.meta.cgroup_id == cg.id && observed.contains(&cg.id) && old.complete() =>
+            {
+                let Saved { meta, rules } = old;
                 kept.push(cg.id);
+                if let Some(rules) = &rules {
+                    rules.apply_again(&shared.observer, cg.id)?;
+                }
                 let ids = (id, meta.task_id);
                 let agent = sandboxes::find_agent(&meta);
                 let disk = disk::restore(&meta, &cg)?;
@@ -250,6 +321,8 @@ fn reconcile(shared: &Arc<Shared>, restored: &mut store::Restored) -> Result<(),
                     proxy: Mutex::default(),
                     intent: Mutex::default(),
                     disk: Mutex::new(disk),
+                    asks: Mutex::new(Asks::restored(rules.as_ref())),
+                    rules: Mutex::new(rules),
                 });
                 shared.sandboxes.resume(sandbox.clone());
                 if let Some(socket) = restored.proxies.remove(&id) {
@@ -269,11 +342,12 @@ fn reconcile(shared: &Arc<Shared>, restored: &mut store::Restored) -> Result<(),
                 shared
                     .log
                     .daemon(Some(ids), EventClass::AuditGap, Severity::Low, what);
+                asks::after_restart(shared, &sandbox);
             }
             other => {
                 cg.kill_and_wait()?;
                 cg.remove()?;
-                let ids = other.map(|m| (id, m.task_id));
+                let ids = other.map(|s| (id, s.meta.task_id));
                 let what = format!("sandbox {id} was not fully set up or not observed");
                 shared
                     .log
@@ -282,7 +356,7 @@ fn reconcile(shared: &Arc<Shared>, restored: &mut store::Restored) -> Result<(),
             }
         }
     }
-    for meta in saved.into_values() {
+    for Saved { meta, .. } in saved.into_values() {
         let ids = (meta.sandbox_id, meta.task_id);
         shared.log.daemon(
             Some(ids),

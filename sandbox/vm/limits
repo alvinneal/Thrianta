@@ -9,6 +9,12 @@
 #                     if that would not leave 3 GB for the user's programs.
 # Sets $limits, and $room_mb: how much there is to use. `ended_at_limit` prints how
 # many programs the kernel has ended there.
+#
+# Also sets $target, the start of the names of the volumes for what is built. Each git
+# worktree has its own. All of them are at /src in a container, so cargo could not
+# tell their files apart, and tests could run the programs of another worktree.
+target=thrianta-sbx-target
+[ ! -f ../.git ] || target=$target-$(basename "$(dirname "$PWD")")
 room_mb=$(($(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo) / 1024 - 3000))
 limits=
 slice=thriantatests.slice

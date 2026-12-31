@@ -1,0 +1,24 @@
+# Commands of git that take something away. Found by their arguments, so a program
+# that does the same in another way is not. The changes in .git are asked about in
+# any case (CMT-06).
+pack = "history"
+version = 1
+
+[[rule]]
+id = "rewritten"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a command was run that can change the history or delete branches"
+on = ["commit"]
+after = "history"
+fires = [
+  { before = "exec git push --force origin main", request = "whole 3 0" },
+  { before = "exec /usr/bin/git branch -D main", request = "whole 3 0" },
+  { before = "exec git rebase -i HEAD~5", request = "whole 3 0" },
+]
+quiet = [
+  { before = "exec git commit -m x\nexec git push origin main", request = "whole 3 0" },
+  { before = "exec git push --force refused", request = "whole 3 0" },
+  { before = "tool git push --force", request = "whole 3 0" },
+]

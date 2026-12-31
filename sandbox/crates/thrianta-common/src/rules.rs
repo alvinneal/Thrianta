@@ -1,5 +1,5 @@
 //! The rules of a grant for files and programs, in the form that the kernel
-//! holds (`thrianta-bpf/bpf/rules.h`; change both together).
+//! holds (`thrianta-bpf/bpf/state.h`; change both together).
 //!
 //! For files, a tree of names, from the top of the project's file system down. The kernel
 //! goes from the top towards a file, name by name, for as long as the tree has
@@ -25,8 +25,14 @@ pub mod mark {
     pub const ABOVE_REFUSAL: u32 = 1 << 8;
     /// On the top only: everything may be read, so the kernel need not look.
     pub const OPEN: u32 = 1 << 9;
+    /// POL-08: turns "allowed" into "ask", and changes no other answer.
+    pub const ADDED_ASK: u32 = 1 << 10;
+    /// DMN-13: the yes is for moving a directory, with all that is in it.
+    pub const APPROVED_TREE: u32 = 1 << 11;
+    /// From here up, the number of the user's yes to changes of this very name.
+    pub const APPROVAL_SHIFT: u32 = 16;
     /// Marks that a file gets from the directories it is in.
-    pub const INHERITED: u32 = READ_ALL | WRITE_ALL | ASK | READ_ONLY | DENY;
+    pub const INHERITED: u32 = READ_ALL | WRITE_ALL | ASK | READ_ONLY | DENY | ADDED_ASK;
 }
 
 /// Room for a name in a key, with at least one zero after it.
@@ -73,26 +79,58 @@ impl FileRules {
         let Some(names) = rule.below_project() else {
             return false;
         };
-        let names: Vec<&str> = names.collect();
-        if names.len() > MAX_RULE_DEPTH || names.iter().any(|n| n.len() >= NAME_ROOM) {
-            return false;
-        }
-        let mut at = (TOP, Vec::new());
-        for name in names {
-            let next = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
-            let Some(directory) = self.nodes.get_mut(&at) else {
-                return false;
-            };
-            directory.marks |= above;
-            at = (directory.id, name.into());
-            let new = Node { id: next, marks: 0 };
-            self.nodes.entry(at.clone()).or_insert(new);
-        }
-        match self.nodes.get_mut(&at) {
+        let names: Vec<_> = names.map(str::as_bytes).collect();
+        match self.place(&names, above) {
             Some(node) => node.marks |= marks,
             None => return false,
         }
         true
+    }
+
+    /// DMN-13: the user said yes to changes of the place that `names` lead to, and not of
+    /// what is in it, unless it is a `tree`: a directory that may be moved with all of it.
+    /// The map of approvals says until when. A later yes takes the place of the one before.
+    /// `false` if the kernel could not find it.
+    #[must_use]
+    pub fn approve<'a>(
+        &mut self,
+        names: impl IntoIterator<Item = &'a [u8]>,
+        number: u16,
+        tree: bool,
+    ) -> bool {
+        let names: Vec<_> = names.into_iter().collect();
+        // The project itself is no file that somebody asks to change.
+        if names.is_empty() {
+            return false;
+        }
+        match self.place(&names, 0) {
+            Some(node) => {
+                let marks = node.marks & (mark::APPROVED_TREE - 1);
+                let tree = if tree { mark::APPROVED_TREE } else { 0 };
+                node.marks = marks | tree | u32::from(number) << mark::APPROVAL_SHIFT;
+            }
+            None => return false,
+        }
+        true
+    }
+
+    /// The node that `names` lead to, made if it is missing. Every directory on the way
+    /// gets the marks `above`.
+    fn place(&mut self, names: &[&[u8]], above: u32) -> Option<&mut Node> {
+        let findable = |n: &&[u8]| !n.is_empty() && n.len() < NAME_ROOM && !n.contains(&0);
+        if names.len() > MAX_RULE_DEPTH || !names.iter().all(findable) {
+            return None;
+        }
+        let mut at = (TOP, Vec::new());
+        for name in names {
+            let next = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
+            let directory = self.nodes.get_mut(&at)?;
+            directory.marks |= above;
+            at = (directory.id, name.to_vec());
+            let new = Node { id: next, marks: 0 };
+            self.nodes.entry(at.clone()).or_insert(new);
+        }
+        self.nodes.get_mut(&at)
     }
 
     /// What the kernel finds out about a file. `names` lead to it from the top.
@@ -206,6 +244,52 @@ mod tests {
         assert!(rules.add(&deep(32), DENY, 0) && !rules.add(&deep(33), DENY, 0));
         let long = |n: usize| rule(&format!("/workspace/{}", "a".repeat(n)));
         assert!(rules.add(&long(127), DENY, 0) && !rules.add(&long(128), DENY, 0));
+    }
+
+    #[test]
+    fn dmn13_a_yes_is_for_one_name() {
+        let mut rules = FileRules::default();
+        assert!(rules.add(&rule("/workspace/a/"), ASK, ABOVE_ASK));
+        fn names(path: &str) -> impl Iterator<Item = &[u8]> {
+            path.split('/').map(str::as_bytes)
+        }
+        let before = rules.clone();
+        assert!(
+            rules.approve(names("a/b"), 7, true) && rules.approve(names("a/b/c"), u16::MAX, false)
+        );
+        let yes = |rules: &FileRules, path| rules.marks(names(path)) >> APPROVAL_SHIFT;
+        for (path, number) in [
+            ("a", 0),
+            ("a/b", 7),
+            ("a/b/c", 0xffff),
+            ("a/b/d", 0),
+            ("a/c", 0),
+        ] {
+            assert_eq!(yes(&rules, path), number, "{path}");
+            let tree = |r: &FileRules| r.marks(names(path)) & APPROVED_TREE != 0;
+            assert_eq!(
+                (tree(&rules), tree(&before)),
+                (path == "a/b", false),
+                "{path}"
+            );
+            let low = |r: &FileRules| r.marks(names(path)) & (APPROVED_TREE - 1);
+            assert_eq!(low(&rules), low(&before), "{path}");
+        }
+        assert!(rules.approve(names("a/b"), 8, false));
+        assert_eq!((yes(&rules, "a/b"), yes(&rules, "a/b/c")), (8, 0xffff));
+        assert_eq!(rules.marks(names("a/b")) & APPROVED_TREE, 0);
+        // Any name that a file can have, and nothing else.
+        assert!(rules.approve([&b"\xff\n[x]*"[..]], 1, false));
+        let long = [b'a'; 128];
+        for bad in [
+            &[][..],
+            &[&b""[..]],
+            &[&long[..]],
+            &[&b"a\0b"[..]],
+            &[&b"a"[..]; 33],
+        ] {
+            assert!(!rules.approve(bad.iter().copied(), 1, true), "{bad:?}");
+        }
     }
 
     #[test]

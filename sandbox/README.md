@@ -8,8 +8,8 @@ Decisions and open questions: `docs/DECISIONS.md`.
 project and the programs of the system, and nothing else of the machine. It
 reaches only the hosts that a grant names. Phase 3 (enforce) has begun: the
 kernel enforces the rules of a grant for files, `[fs]`, and programs, `[exec]`,
-and refuses connections past the proxy. Questions (`ask`) are not built yet. So far
-this has only ever run in the test VMs. Do not install it by hand on a machine
+and refuses connections past the proxy. What a grant leaves open, you are asked about.
+So far this has only ever run in the test VMs. Do not install it by hand on a machine
 you care about (`docs/DECISIONS.md`, Q10).
 
 ## Check a machine
@@ -32,7 +32,10 @@ of the group `thrianta`.
     thrianta-sandbox ls
     thrianta-sandbox events ID           # JSON lines, live
     thrianta-sandbox kill ID
-    thrianta-sandbox resume ID           # after a pause because of disk space
+    thrianta-sandbox tighten ID --deny /workspace/secret     # or --ask: stricter from now on
+    thrianta-sandbox approve             # show what an agent asks for, and answer
+    thrianta-sandbox approve --wait      # the same, and stay for the next question
+    thrianta-sandbox resume ID           # let a paused agent go on
     thrianta-sandbox diff                # sandboxes that left changes
     thrianta-sandbox diff ID             # what the agent changed
     thrianta-sandbox commit ID           # apply that to the project, after asking
@@ -66,11 +69,12 @@ Tools from your home directory are shown, read-only, only if a grant names them:
     extra_ro_binds = ["~/.nvm"]
     [net]
     allow_hosts = ["api.anthropic.com:443", "registry.npmjs.org:443", "*.example.org:443"]
+    unlisted = "ask"                            # any other host; "deny" refuses it without asking
 
 The sandbox has no network of its own, only a proxy on 127.0.0.1:3128, which
-common tools find through `HTTPS_PROXY`. It connects to the listed hosts, unless
-a name leads to a private address or to this machine; for that, a host must be in
-`allow_private` as well. Every attempt is in the log, also the refused ones.
+common tools find through `HTTPS_PROXY`. It connects to the listed hosts and to those you
+say yes to, unless a name leads to a private address or to this machine; for that, a host
+must be in `allow_private` as well. Every attempt is in the log, also the refused ones.
 Servers that the agent starts, such as a test server on `localhost:3000`, work as
 usual, and only this sandbox can reach them.
 
@@ -84,9 +88,41 @@ What the agent may do with the files of the project (paths as in the sandbox):
 
 A slash at the end means everything in that directory. The strictest rule that
 matches wins. **Without a grant, or without `write` in it, the agent can only read.**
-Questions cannot be answered yet, so until then `ask` refuses. What was refused is in
-the log, with the rule. A directory with a protected file in it cannot be renamed, or
+What was refused is in the log, with the rule. A directory with a protected file in it cannot be renamed, or
 the file would lose its protection. Nothing can be made setuid.
+
+### Questions
+
+When the agent wants to change something in `ask`, or to reach a host that is in no list, it
+is paused as a whole, and `run` says so. Answer in **another terminal**:
+
+    $ thrianta-sandbox approve
+    Question 3f0c…
+      Agent      claude-code in sandbox 9a41…
+      It wants to write to /workspace/package.json
+      Program    /usr/bin/node
+      Rule       fs.ask
+      Time left  112 s, and then it is a no
+
+- `yes` is for exactly this file, or this host and port, and ends 10 seconds after it was first
+  used, or after 10 minutes if it was not. `task` holds until the sandbox ends. `no` and
+  `never` are the same for a refusal.
+  `approve ID` and `deny ID`, both also with `--task`, do it without a dialogue.
+- A yes to a file covers every change of it, also deleting it, since saving a file takes several steps.
+  Moving a directory is a question of its own, as everything in it comes along.
+- Without an answer within 2 minutes, it is a no (`ask_timeout_s` in `[options]`).
+- A file is refused first, and the agent has to try again after your yes. Most agents do. A
+  connection waits for your answer.
+- After more than 10 questions in a minute, all are refused, and the agent stays paused until
+  `resume`. The same happens to an open question when the daemon is restarted.
+- `tighten ID --ask PATH` takes back a yes for the task.
+
+**Never answer a question in the agent's own terminal.** The agent can print anything there,
+also something that looks like a question from Thrianta. Thrianta never asks there.
+
+Nobody there to answer, as in a script? Set `unlisted = "deny"` and a short `ask_timeout_s`.
+
+### Programs
 
 Which programs it may start. Without this, all that it can see:
 
@@ -239,8 +275,10 @@ nothing uses sudo.
     make fetch       # download dependencies
     make check       # everything below
     make fmt clippy test deny audit
-    make vm-test     # Fedora 45, Ubuntu 26.04, Linux 6.1, and no BPF LSM
-    make system-test # complete Fedora (SELinux), Ubuntu (AppArmor), Debian and Arch;
+    make vm-test     # the kernels of Fedora 45, Ubuntu 26.04, Debian 12 (6.1) and
+                     # Rocky Linux 10, and one without BPF LSM
+    make system-test # complete systems: Fedora on an encrypted disk, Ubuntu 26.04 and 24.04,
+                     # Debian, Arch, Rocky Linux and openSUSE Tumbleweed;
                      # not on a laptop: CI runs them after a push
     make fuzz-smoke  # 60 s per target
     make program     # the program as it ships, in dist/
@@ -277,6 +315,11 @@ It must belong to root, with mode 0755 and without setuid or file capabilities,
 because the daemon runs it as root. `packaging/install.sh` does that, and
 `doctor` warns when it is not so.
 
+A new version is installed the same way, also while agents run. The kernel goes on with
+the rules it has until the new version has taken over, so there is no moment without
+them. If the new version does not start, the installer puts the one from before back. A
+version that cannot read the rules of a running sandbox does not take over, and says so.
+
 ## Layout
 
 | Path | Content | State |
@@ -284,8 +327,8 @@ because the daemon runs it as root. `packaging/install.sh` does that, and
 | `crates/thrianta-common` | events, TaskGrant, IPC messages, display escaping | in use |
 | `crates/thrianta-sys` | system calls; the only crate that may use `unsafe` | grows per phase |
 | `crates/thrianta-bpf` | BPF programs and loader | decide about files, programs, connections and mounts, and record |
-| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `diff`, `commit`, `discard`, `audit verify` |
-| `crates/thriantad` | the privileged daemon | puts the rules in force, records |
+| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `approve`, `deny`, `tighten`, `resume`, `diff`, `commit`, `discard`, `audit verify` |
+| `crates/thriantad` | the privileged daemon | puts the rules in force, asks the user, records |
 | `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal, project copy |
 | `crates/thrianta-audit` | hash-chained and signed log | in use |
 | `crates/thrianta-init` | first process in the sandbox: gives up privileges, filters system calls | in use |

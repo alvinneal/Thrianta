@@ -238,7 +238,7 @@ fn class(op: u8) -> Result<EventClass, BadRecord> {
 
 /// `enum thr_why`.
 fn rule(why: u32) -> Result<Option<&'static str>, BadRecord> {
-    const NAMES: [&str; 26] = [
+    const NAMES: [&str; 28] = [
         "fs.deny",
         "fs.read_only",
         "setuid",
@@ -265,6 +265,8 @@ fn rule(why: u32) -> Result<Option<&'static str>, BadRecord> {
         "process outside of the sandbox",
         "kernel interface",
         "exec.jit",
+        "fs.ask (added)",
+        "approved",
     ];
     let index = usize::try_from(why).map_err(|_| BadRecord)?.checked_sub(1);
     match index {
@@ -494,8 +496,15 @@ mod tests {
             decided(2 << 16 | 5 << 24).unwrap(),
             (Decision::Ask, Some("fs.ask"), none)
         );
-        assert!(decided(26 << 24).is_ok());
-        for bad in [4 << 16, 27 << 24, 0xff << 24, 1 << 15] {
+        assert_eq!(
+            decided(2 << 16 | 27 << 24).unwrap(),
+            (Decision::Ask, Some("fs.ask (added)"), none)
+        );
+        assert_eq!(
+            decided(1 << 16 | 28 << 24).unwrap(),
+            (Decision::Allow, Some("approved"), none)
+        );
+        for bad in [4 << 16, 29 << 24, 0xff << 24, 1 << 15] {
             assert!(decided(bad).is_err(), "{bad:#x}");
         }
     }

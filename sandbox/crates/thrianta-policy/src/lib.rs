@@ -7,18 +7,18 @@
 mod cedar;
 mod check;
 mod kernel;
+pub mod slow;
 
 pub use cedar::{Engine, Policy};
 pub use kernel::{KernelRules, Programs};
 
 use std::{fmt, net::IpAddr};
+pub use thrianta_common::request::{Address, ChangeKind, FileAction};
 use thrianta_common::{
     escape::{DEFAULT_MAX, escape},
     grant::{AGENT_HOME, Fs, HostPath, HostRule, PROJECT},
+    request::MAX_PATH,
 };
-
-/// Longest path that is decided about. The kernel's own limit.
-const MAX_PATH: usize = 4096;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PolicyError {
@@ -28,11 +28,13 @@ pub enum PolicyError {
     #[error("the grant cannot be compiled: {0}")]
     Grant(String),
     /// POL-05
-    #[error("kernel and Cedar disagree about {request}: {kernel:?} and {cedar:?}")]
+    #[error("kernel and Cedar disagree about {request}: {kernel:?} and {cedar:?} ({rule})")]
     Disagree {
         request: String,
         kernel: Verdict,
         cedar: Verdict,
+        /// The rule that Cedar decided by.
+        rule: String,
     },
 }
 
@@ -49,28 +51,6 @@ pub enum Verdict {
 pub struct Ruling {
     pub verdict: Verdict,
     pub rule: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FileAction {
-    Read,
-    /// Also truncating, and making a hard link to it.
-    Write,
-    /// Of any kind, also the new name of a hard link.
-    Create,
-    Delete,
-    /// Once for each end.
-    Rename,
-    /// Mode, owner, access control lists and extended attributes.
-    Chmod,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChangeKind {
-    File,
-    Directory,
-    Symlink,
-    Deleted,
 }
 
 /// Paths are absolute, as in the sandbox, and without symlinks. All of this is
@@ -104,7 +84,7 @@ pub enum Request<'a> {
     /// The proxy is to connect to an address of `target`.
     Proxy {
         target: &'a HostRule,
-        public: bool,
+        address: Address,
     },
     /// Phase 5: a change is to be applied to the project.
     Commit {
@@ -134,9 +114,8 @@ impl fmt::Display for Request<'_> {
             Self::MakeCode { path } => write!(f, "Code in memory of {}", show(path)),
             Self::Connect { ip, port } => write!(f, "Connect {ip} port {port}"),
             Self::Socket { path } => write!(f, "Connect {}", show(path)),
-            Self::Proxy { target, public } => {
-                let kind = if *public { "public" } else { "private" };
-                write!(f, "Proxy {target} at a {kind} address")
+            Self::Proxy { target, address } => {
+                write!(f, "Proxy {target}, address {address:?}")
             }
             Self::Commit { path, .. } => write!(f, "Commit {}", show(path)),
         }

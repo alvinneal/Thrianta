@@ -1,0 +1,26 @@
+#!/bin/sh
+# Every target for $1 seconds, inside vm/box, as vm/fuzz does for /fuzz:
+#   vm/box fedora sh crates/thrianta-ibac/fuzz/run 600 [TARGET]
+set -u
+cd /src/crates/thrianta-ibac/fuzz || exit 1
+export CARGO_NET_OFFLINE=true
+cargo fuzz build --sanitizer none --target-dir /target/fuzz || exit 1
+bad=0
+for t in ${2:-judge_output facts manifests diff}; do
+  corpus=/target/corpus/$t artifacts=/target/artifacts/$t
+  mkdir -p "$corpus" "$artifacts"
+  case $t in
+  judge_output) printf '%s' '{"verdict":"inconsistent","confidence":0.9,"category":"exfiltration","reason":"x","tighten":[{"outcome":"ask","kind":"host","value":"a.org"}]}' ;;
+  facts) printf '%s\n' package.json '{"workspaces":["a/*","!a/b"]}' '' a/b/package.json '{}' '' Cargo.toml '[workspace]' \
+    'members=["c/*"]' '' go.work 'use (' './g' ')' '' .npmrc 'registry=https://x.org' '' .git/config '[core]' \
+    'hooksPath = src/h' '' src/h/x.py '' '' tests/ '' pnpm-workspace.yaml 'packages:' ' - a/*' ;;
+  manifests) printf '\001{"packages":{"node_modules/a":{"version":"1","resolved":"https://a.org/a.tgz"}}}\000{"packages":{"node_modules/a":{"version":"2","resolved":"git+ssh://git@b.org/a"}}}' ;;
+  diff) printf '\001\000password: x1y2z3\nurl: https://a:b@c.org/\n-----BEGIN %s KEY-----\nMII=\n-----END %s KEY-----\n\000a: 1\nb: 2\n' PRIVATE PRIVATE ;;
+  esac >"$corpus/seed"
+  # Longer than the longest answer.
+  if "/target/fuzz/x86_64-unknown-linux-gnu/release/$t" "$corpus" -max_total_time="$1" \
+    -artifact_prefix="$artifacts/" -max_len=2500 -len_control=0 >"/tmp/$t.log" 2>&1
+  then echo "ok   $t: $(grep -E 'cov:' "/tmp/$t.log" | tail -n 1)"; tail -n 1 "/tmp/$t.log"
+  else echo "FAIL $t"; tail -n 30 "/tmp/$t.log"; bad=1; fi
+done
+exit $bad

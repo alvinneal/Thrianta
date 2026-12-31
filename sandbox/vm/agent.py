@@ -157,16 +157,17 @@ if strict:
     allow = ["/usr/local/bin/claude"] + jit + [f"/usr/bin/{n}" for n in ("bash", "git", "python3", "sed", "tail")]
     files_part = files_part[:files_part.index("[exec]")] + f'[exec]\nmode = "allowlist"\nallow = {json.dumps(allow)}\njit = {json.dumps(jit)}\n'
 grant = (f'version = 1\n[task]\ndescription = "vm/agent"\nagent = "{agent}"\n{files_part}'
-         f'[net]\nallow_hosts = ["{host}"]\nallow_private = {json.dumps([host])}\n[env]\npass = {json.dumps(sorted(given))}\n')
+         f'[net]\nallow_hosts = ["{host}"]\nallow_private = {json.dumps([host])}\nunlisted = "deny"\n[env]\npass = {json.dumps(sorted(given))}\n')
 if mode == "--real":
-    grant = shipped
+    grant = shipped.replace('unlisted = "ask"', 'unlisted = "deny"')
 for path, content in {
     f"{HOME}/.gitconfig": "[user]\nname = Test\nemail = test@example.com\n",
     f"{REPO}/calc.py": "def add(a, b):\n    return a - b\n",
     f"{REPO}/.gitignore": "__pycache__/\n",
     f"{REPO}/test_calc.py": "import unittest\nfrom calc import add\n\n\nclass Test(unittest.TestCase):\n"
                             "    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n",
-    "/run/t/grant.toml": grant + "[limits]\nmemory_mb = 2000\nwall_clock_min = 25\n",
+    # There is no second terminal in this VM to answer questions in, so they end soon.
+    "/run/t/grant.toml": grant + "[limits]\nmemory_mb = 2000\nwall_clock_min = 25\n[options]\nask_timeout_s = 5\n",
 }.items():
     open(path, "w").write(content)
 subprocess.run(["chown", "-R", "1000:1000", HOME], check=True)

@@ -1,0 +1,46 @@
+# Not part of /fuzz, which belongs to the sandbox.
+[package]
+name = "thrianta-ibac-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1"
+# Without Cedar, which takes 2.3 GB to compile for a fuzzer.
+thrianta-ibac = { path = "..", default-features = false }
+
+[[bin]]
+name = "judge_output"
+path = "fuzz_targets/judge_output.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "facts"
+path = "fuzz_targets/facts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifests"
+path = "fuzz_targets/manifests.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "diff"
+path = "fuzz_targets/diff.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

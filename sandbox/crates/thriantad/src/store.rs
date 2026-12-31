@@ -63,6 +63,14 @@ pub struct Restored {
     pub intents: HashMap<SandboxId, OwnedFd>,
 }
 
+/// The daemon does its work. Without systemd, nobody waits for this.
+pub fn ready() -> io::Result<()> {
+    match env::var_os("NOTIFY_SOCKET") {
+        Some(_) => notify("READY=1", None),
+        None => Ok(()),
+    }
+}
+
 fn notify(message: &str, fd: Option<&OwnedFd>) -> io::Result<()> {
     let to = env::var_os("NOTIFY_SOCKET")
         .ok_or_else(|| io::Error::other("the daemon was not started by systemd"))?;

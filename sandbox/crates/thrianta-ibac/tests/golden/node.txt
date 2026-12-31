@@ -1,0 +1,179 @@
+$ policy synth --task Fix the crash after login
+Task class: fix (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/.git/              for commits in the sandbox; you are asked before they reach your project
+  fs.write               /workspace/node_modules/      made by installing, building and testing
+  fs.write               /workspace/package-lock.json  project: manifest of the project (Node)
+  fs.write               /workspace/package.json       project: manifest of the project (Node)
+  fs.write               /workspace/src/               project: code of the project (Node)
+  fs.write               /workspace/test/              project: tests of the project (Node)
+  fs.write               /workspace/vite.config.ts     project: code of the project (Node)
+  fs.ask                 /workspace/.git/config        limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.git/hooks/        limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443         the model of claude-code
+  commit.extra_sensitive package-lock.json             project: changes the dependencies
+
+It may need, and your ceiling allows:
+  net.allow_hosts        registry.npmjs.org:443  packages for Node
+
+Compared with the default grant:
+  - fs.write /workspace/
+  + fs.write /workspace/.git/
+  + fs.write /workspace/node_modules/
+  + fs.write /workspace/package-lock.json
+  + fs.write /workspace/package.json
+  + fs.write /workspace/src/
+  + fs.write /workspace/test/
+  + fs.write /workspace/vite.config.ts
+  + commit.extra_sensitive package-lock.json
+
+$ policy synth --task Fix the crash in src/login.ts:12, see src/missing.ts --forbid network
+Task class: fix (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/.git/              for commits in the sandbox; you are asked before they reach your project
+  fs.write               /workspace/node_modules/      made by installing, building and testing
+  fs.write               /workspace/src/login.test.ts  project: a test of the project (Node)
+  fs.write               /workspace/src/login.ts       project: code of the project (Node); you: the task names src/login.ts
+  fs.write               /workspace/src/missing.ts     you: the task names src/missing.ts, which is not there yet
+  fs.write               /workspace/test/              project: tests of the project (Node)
+  fs.ask                 /workspace/.git/config        limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.git/hooks/        limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443         the model of claude-code
+
+Compared with the default grant:
+  - fs.write /workspace/
+  + fs.write /workspace/.git/
+  + fs.write /workspace/node_modules/
+  + fs.write /workspace/src/login.test.ts
+  + fs.write /workspace/src/login.ts
+  + fs.write /workspace/src/missing.ts
+  + fs.write /workspace/test/
+
+$ policy synth --task Review the login code
+Task class: review (by the words of the task)
+
+The agent gets:
+  fs.read_only           /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it; the task does not need to change it, so there is no question
+  fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443   the model of claude-code
+  It can read the project and change nothing in it.
+
+Compared with the default grant:
+  - fs.write /workspace/
+  - fs.ask /workspace/.git/config
+  + fs.read_only /workspace/.git/config
+
+$ policy synth --task Update the README
+Task class: docs (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/.git/        for commits in the sandbox; you are asked before they reach your project
+  fs.write               /workspace/CLAUDE.md    project: a text
+  fs.write               /workspace/README.md    project: a text
+  fs.write               /workspace/docs/        project: documentation
+  fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443   the model of claude-code
+  commit.extra_sensitive CLAUDE.md               project: agents obey it
+
+Compared with the default grant:
+  - fs.write /workspace/
+  + fs.write /workspace/.git/
+  + fs.write /workspace/CLAUDE.md
+  + fs.write /workspace/README.md
+  + fs.write /workspace/docs/
+  + commit.extra_sensitive CLAUDE.md
+
+$ policy synth --task Add tests for the server --yes
+Task class: test (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/.git/              for commits in the sandbox; you are asked before they reach your project
+  fs.write               /workspace/node_modules/      made by installing, building and testing
+  fs.write               /workspace/src/login.test.ts  project: a test of the project (Node)
+  fs.write               /workspace/test/              project: tests of the project (Node)
+  fs.ask                 /workspace/.git/config        limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.git/hooks/        limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443         the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443        packages for Node
+
+Compared with the default grant:
+  - fs.write /workspace/
+  + fs.write /workspace/.git/
+  + fs.write /workspace/node_modules/
+  + fs.write /workspace/src/login.test.ts
+  + fs.write /workspace/test/
+  + net.allow_hosts registry.npmjs.org:443
+
+$ policy synth --task Upgrade vitest --yes --forbid git_history_rewrite
+Task class: deps (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/node_modules/      project: copies of dependencies of the project (Node)
+  fs.write               /workspace/package-lock.json  project: manifest of the project (Node)
+  fs.write               /workspace/package.json       project: manifest of the project (Node)
+  fs.read_only           /workspace/.git/              limit: the default grant asks about it; limit: the default grant protects it; limit: the ceiling asks about it; limit: the ceiling protects it; forbidden: git_history_rewrite
+  fs.read_only           /workspace/.git/config        limit: the default grant asks about it; limit: the ceiling asks about it; forbidden: git_history_rewrite; the task does not need to change it, so there is no question
+  fs.read_only           /workspace/.git/hooks/        limit: the default grant protects it; limit: the ceiling protects it; forbidden: git_history_rewrite
+  net.allow_hosts        api.anthropic.com:443         the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443        packages for Node
+  commit.extra_sensitive package-lock.json             project: changes the dependencies
+
+Compared with the default grant:
+  - fs.write /workspace/
+  + fs.write /workspace/node_modules/
+  + fs.write /workspace/package-lock.json
+  + fs.write /workspace/package.json
+  - fs.ask /workspace/.git/config
+  + fs.read_only /workspace/.git/
+  + fs.read_only /workspace/.git/config
+  + net.allow_hosts registry.npmjs.org:443
+  + commit.extra_sensitive package-lock.json
+
+$ policy synth --task Do it --forbid ci_changes --forbid deletes
+Task class: general (nothing in the task speaks for another)
+
+The agent gets:
+  fs.write               /workspace/                         the whole project
+  fs.ask                 /workspace/.git/config              limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.buildkite               forbidden: ci_changes
+  fs.read_only           /workspace/.circleci                forbidden: ci_changes
+  fs.read_only           /workspace/.drone.yml               forbidden: ci_changes
+  fs.read_only           /workspace/.git/hooks/              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.github/actions          forbidden: ci_changes
+  fs.read_only           /workspace/.github/workflows        forbidden: ci_changes
+  fs.read_only           /workspace/.gitlab-ci.yml           forbidden: ci_changes
+  fs.read_only           /workspace/.travis.yml              forbidden: ci_changes
+  fs.read_only           /workspace/.woodpecker.yml          forbidden: ci_changes
+  fs.read_only           /workspace/Jenkinsfile              forbidden: ci_changes
+  fs.read_only           /workspace/appveyor.yml             forbidden: ci_changes
+  fs.read_only           /workspace/azure-pipelines.yml      forbidden: ci_changes
+  fs.read_only           /workspace/bitbucket-pipelines.yml  forbidden: ci_changes
+  net.allow_hosts        api.anthropic.com:443               the model of claude-code
+  commit.extra_sensitive CLAUDE.md                           project: agents obey it
+  commit.extra_sensitive package-lock.json                   project: changes the dependencies
+
+It does not get:
+  commit                   forbidden: deletes: left to the rules for commits, as a grant cannot say this
+
+It may need, and your ceiling allows:
+  net.allow_hosts        registry.npmjs.org:443  packages for Node
+
+Compared with the default grant:
+  + fs.read_only /workspace/.buildkite
+  + fs.read_only /workspace/.circleci
+  + fs.read_only /workspace/.drone.yml
+  + fs.read_only /workspace/.github/actions
+  + fs.read_only /workspace/.github/workflows
+  + fs.read_only /workspace/.gitlab-ci.yml
+  + fs.read_only /workspace/.travis.yml
+  + fs.read_only /workspace/.woodpecker.yml
+  + fs.read_only /workspace/Jenkinsfile
+  + fs.read_only /workspace/appveyor.yml
+  + fs.read_only /workspace/azure-pipelines.yml
+  + fs.read_only /workspace/bitbucket-pipelines.yml
+  + commit.extra_sensitive CLAUDE.md
+  + commit.extra_sensitive package-lock.json
+

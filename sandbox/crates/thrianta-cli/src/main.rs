@@ -3,20 +3,25 @@
 
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 
+mod asks;
 mod audit;
 mod doctor;
 mod sandbox;
 
 use std::{ffi::OsString, io::Write as _, path::PathBuf, process::ExitCode};
+use thrianta_common::ipc::{Scope, Tighten};
 
 const USAGE: &str = "\
 Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox doctor --probe-bpf [--json]
        thrianta-sandbox doctor --unload
        thrianta-sandbox run [--grant FILE] [--project DIR] -- COMMAND [ARG...]
+       thrianta-sandbox approve [ID [--task] | --wait]
+       thrianta-sandbox deny ID [--task]
        thrianta-sandbox ls
        thrianta-sandbox events ID
        thrianta-sandbox kill ID
+       thrianta-sandbox tighten ID (--ask | --deny) PATH
        thrianta-sandbox resume ID [--upper-mb N]
        thrianta-sandbox diff [ID]
        thrianta-sandbox commit ID
@@ -42,11 +47,25 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
   --project     Project directory (default: current directory).
   --no-isolate  No sandbox: everything the agent does is recorded, and nothing
                 is blocked.
+  approve       Answer what the agents ask. While a question is open, its
+                sandbox is paused. Without an ID, it shows one question after
+                the other and takes your answer. No answer in time is a no.
+  deny          Say no to one question.
+  --task        The answer holds until the sandbox ends. Without it, a yes is
+                for one change: it ends 10 seconds after it was first used, or
+                after 10 minutes. The agent has to try again, most do.
+  --wait        Stay, and show each new question as it comes.
   ls            List your running sandboxes.
   events        Print a sandbox's events as JSON, one per line, until it ends.
   kill          End a sandbox and every process in it.
+  tighten       Make the rules of a running sandbox stricter. PATH is in
+                /workspace, and stands for everything in it. --ask: changes that
+                the grant allows need your answer. --deny: no access at all.
+                Files that are open stay open. This cannot be taken back. A yes
+                to a question about something in PATH ends.
   resume        Let a sandbox go on that was paused because of disk space, if
-                there is enough now. --upper-mb sets a new limit for it.
+                there is enough now, or because of too many questions.
+                --upper-mb sets a new limit for its disk space.
   diff          List what the agent added, changed and deleted. Without an ID,
                 list the sandboxes that left changes. Changes nothing. A !
                 marks what can make your machine run something.
@@ -100,9 +119,17 @@ fn main() -> ExitCode {
             Some(args) => return sandbox::run(&args),
             None => return usage(),
         },
+        ["approve"] => asks::answer(false),
+        ["approve", "--wait"] => asks::answer(true),
+        ["approve", id] => asks::resolve(id, true, Scope::Once),
+        ["approve", id, "--task"] => asks::resolve(id, true, Scope::Task),
+        ["deny", id] => asks::resolve(id, false, Scope::Once),
+        ["deny", id, "--task"] => asks::resolve(id, false, Scope::Task),
         ["ls"] => sandbox::running(),
         ["events", id] => sandbox::events(id),
         ["kill", id] => sandbox::kill(id),
+        ["tighten", id, "--ask", path] => sandbox::tighten(id, path, Tighten::AddAsk),
+        ["tighten", id, "--deny", path] => sandbox::tighten(id, path, Tighten::AddDeny),
         ["resume", id] => sandbox::resume(id, None),
         ["resume", id, "--upper-mb", mb] => sandbox::resume(id, Some(mb)),
         ["diff"] => sandbox::diff(None),
@@ -149,5 +176,7 @@ fn usage() -> ExitCode {
 
 /// A closed pipe is not worth a panic.
 fn print(s: &str) {
-    let _ = std::io::stdout().lock().write_all(s.as_bytes());
+    let mut out = std::io::stdout().lock();
+    // A question for the user does not end with a new line.
+    let _ = out.write_all(s.as_bytes()).and_then(|()| out.flush());
 }

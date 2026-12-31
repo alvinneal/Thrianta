@@ -1,13 +1,13 @@
 //! The control socket (DMN-05 to DMN-08, spec section 8).
 
 use crate::{
-    Shared,
+    Shared, asks,
     cgroup::in_slice,
-    create::{self, CreateError, Created, create},
+    create::{CreateError, Created, create},
     disk, intent,
     log::lock,
     place::{ByPid as _, Handle, Proc},
-    proxy,
+    proxy, rules,
     sandboxes::Sandbox,
 };
 use std::{
@@ -309,8 +309,8 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
             }
             Request::SetProject { sandbox_id } => {
                 match (completes(&mut created, sandbox_id, |c| c.rules.take()), fd) {
-                    (Some((sandbox, rules)), Some(fd)) => {
-                        match create::enforce(shared, &sandbox, rules, &fd) {
+                    (Some((sandbox, new)), Some(fd)) => {
+                        match rules::enforce(shared, &sandbox, new, &fd) {
                             Ok(()) => Response::Done {},
                             Err(e) => {
                                 eprintln!("thriantad: rules of sandbox {sandbox_id}: {e}");
@@ -324,6 +324,27 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
                         error: PeerError::InvalidRequest,
                     },
                 }
+            }
+            Request::TightenPolicy { sandbox_id, change } => {
+                match shared.sandboxes.get(sandbox_id, peer.uid) {
+                    Some(s) => {
+                        let who = format!("uid {}, pid {pid}", peer.uid);
+                        rules::tighten(shared, &s, &change, &who)
+                    }
+                    None => Response::Error {
+                        error: PeerError::NotFound,
+                    },
+                }
+            }
+            // DMN-14: not from a sandbox (`check`), and only about the peer's own.
+            Request::ResolveAsk {
+                ask_id,
+                approve,
+                scope,
+            } => {
+                let of_peer = shared.sandboxes.visible_to(peer.uid);
+                let who = format!("uid {}, pid {pid}", peer.uid);
+                asks::resolve(shared, &of_peer, ask_id, approve, scope, &who)
             }
             other => simple(shared, &peer, &other),
         };
@@ -408,15 +429,16 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
             shared.log.daemon(of, class, severity, &detail);
             Response::Done {}
         }
-        Request::ListAsks {} => Response::Asks { asks: vec![] },
-        Request::ResolveAsk { .. } => error(PeerError::NotFound),
-        // Phase 3. Must not look as if it had been applied.
-        Request::TightenPolicy { .. } => error(PeerError::Denied),
+        Request::ListAsks {} => Response::Asks {
+            asks: asks::list(&shared.sandboxes.visible_to(peer.uid)),
+        },
         Request::CreateSandbox { .. }
         | Request::SetListener { .. }
         | Request::SetIntent { .. }
         | Request::SetProgram { .. }
         | Request::SetProject { .. }
+        | Request::TightenPolicy { .. }
+        | Request::ResolveAsk { .. }
         | Request::Subscribe { .. } => error(PeerError::InvalidRequest),
     }
 }
@@ -435,7 +457,7 @@ fn info(shared: &Shared, s: &crate::sandboxes::Sandbox) -> SandboxInfo {
         created: s.meta.created,
         events: counters.emitted,
         dropped: counters.dropped,
-        paused: lock(&s.disk).paused,
+        paused: lock(&s.disk).pause.why(),
     }
 }
 

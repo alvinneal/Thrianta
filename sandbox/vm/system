@@ -1,18 +1,17 @@
 #!/bin/sh
-# Tests on complete systems: Fedora with SELinux, Ubuntu with AppArmor, Debian
-# and Arch, all with systemd, as they are after a normal installation. In
-# parallel.
-#   vm/system [fedora|ubuntu|debian|arch]...
+# Tests on complete systems, the ones of Tier 1 (DST-01), as they are after a normal
+# installation. In parallel.
+#   vm/system [fedora|ubuntu|ubuntu24|debian|arch|rocky|opensuse]...
 # Not on a laptop: in CI, or on a desktop.
 # For development, THR_STEPS="..." runs only these steps; that never counts as
 # passed. "namespaces" is vm/experiments/namespaces.py.
 set -u
 cd "$(dirname "$0")/.."
-[ $# -gt 0 ] || set -- fedora ubuntu debian arch
+[ $# -gt 0 ] || set -- fedora ubuntu ubuntu24 debian arch rocky opensuse
 # The kinds of portable machines in the SMBIOS standard.
 case ${CI:+ci}$(cat /sys/class/dmi/id/chassis_type 2>/dev/null) in
   8 | 9 | 10 | 11 | 14 | 30 | 31 | 32)
-    echo "vm/system: four complete systems are too much for a laptop. CI runs them after a push, or run this on a desktop." >&2
+    echo "vm/system: seven complete systems are too much for a laptop. CI runs them after a push, or run this on a desktop." >&2
     exit 1 ;;
 esac
 vm/build || exit 1
@@ -22,11 +21,14 @@ logs=$(mktemp -d) || exit 1
 . vm/limits
 at_once=$((room_mb / 2000))
 [ "$at_once" -ge 1 ] || at_once=1
-printf '%s\n' "$@" | logs=$logs limits=$limits xargs -P "$at_once" -I OS sh -c '
-  timeout 400 podman run $limits --rm --init --device /dev/kvm --network=none \
+[ "$at_once" -le "$(nproc)" ] || at_once=$(nproc)
+printf '%s\n' "$@" | logs=$logs limits=$limits target=$target xargs -P "$at_once" -I OS sh -c '
+  begun=$(date +%s)
+  timeout 600 podman run $limits --rm --init --device /dev/kvm --network=none \
     --cap-drop=all --security-opt=no-new-privileges --pids-limit=512 --memory=3g --cpus=3 --env THR_STEPS \
-    -v "$PWD:/src:ro,z" -v thrianta-sbx-target-static:/static:ro,z \
+    -v "$PWD:/src:ro,z" -v "$target-static:/static:ro,z" \
     localhost/thrianta-sbx-dev:system sh vm/system-boot.sh "$1" </dev/null >"$logs/$1" 2>&1
+  echo "$1 took $(($(date +%s) - begun)) s" >>"$logs/$1"
   exit 0' vm OS
 bad=0
 for os in "$@"; do

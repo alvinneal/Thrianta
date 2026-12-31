@@ -1,0 +1,37 @@
+# What the grant for a task can be offered at most, besides what the default grant of the agent
+# allows already: the official package registries. IBAC-34.
+#
+# This one counts as long as you have no ceiling of your own. For your own, copy it to
+# ~/.config/thrianta/ceiling.toml and change it there. That file counts alone, so it also has to
+# name the host of your agent's model, for example "api.anthropic.com:443" or
+# "api.openai.com:443".
+#
+# A registry that only a project names is not in here. If you add it to your own ceiling, you are
+# still asked about it for each task.
+version = 1
+
+[task]
+description = ""
+agent = "any"
+
+[fs]
+write = ["/workspace/"]
+ask = ["/workspace/.git/config"]
+read_only = ["/workspace/.git/hooks/"]
+
+[exec]
+mode = "observe"
+
+[net]
+allow_hosts = [
+  # npm
+  "registry.npmjs.org:443",
+  # Python
+  "pypi.org:443", "files.pythonhosted.org:443",
+  # Rust
+  "crates.io:443", "index.crates.io:443", "static.crates.io:443",
+  # Go
+  "proxy.golang.org:443", "sum.golang.org:443",
+  # Maven
+  "repo.maven.apache.org:443",
+]

@@ -13,7 +13,8 @@ use thrianta_audit::{AuditError, Signer, Writer};
 use thrianta_common::{
     bytes::RawBytes,
     event::{
-        Attribution, Decision, EVENT_VERSION, Event, EventClass, Flags, Severity, Source, Target,
+        Attribution, Decision, EVENT_VERSION, Event, EventClass, Flags, IbacRecord, Severity,
+        Source, Target,
     },
     id::{SandboxId, TaskId},
 };
@@ -101,10 +102,40 @@ impl Log {
         severity: Severity,
         detail: &str,
     ) {
-        let (sandbox_id, task_id) = of.unwrap_or((
+        let of = of.unwrap_or((
             SandboxId::from_random_bytes([0; 16]),
             TaskId::from_random_bytes([0; 16]),
         ));
+        self.own(of, class, severity, Decision::Observed, Some(detail), None);
+    }
+
+    /// A question of a sandbox, or its answer (DMN-13).
+    pub fn decided(
+        &self,
+        of: (SandboxId, TaskId),
+        class: EventClass,
+        severity: Severity,
+        decision: Decision,
+        detail: &str,
+    ) {
+        self.own(of, class, severity, decision, Some(detail), None);
+    }
+
+    /// IBAC-80: what a decider has to say about its decision.
+    pub fn ibac(&self, of: (SandboxId, TaskId), class: EventClass, record: IbacRecord) {
+        let observed = Decision::Observed;
+        self.own(of, class, Severity::Info, observed, None, Some(record));
+    }
+
+    fn own(
+        &self,
+        (sandbox_id, task_id): (SandboxId, TaskId),
+        class: EventClass,
+        severity: Severity,
+        decision: Decision,
+        detail: Option<&str>,
+        ibac: Option<IbacRecord>,
+    ) {
         self.record(Event {
             v: EVENT_VERSION,
             seq: 0,
@@ -117,15 +148,21 @@ impl Log {
             source: Source::Daemon,
             class,
             proc: None,
-            target: Some(Target::Other {
-                detail: RawBytes(detail.as_bytes().to_vec()),
+            target: detail.map(|d| Target::Other {
+                detail: RawBytes(d.as_bytes().to_vec()),
             }),
-            decision: Decision::Observed,
+            decision,
             rule_id: None,
             severity,
             flags: Flags::default(),
+            ibac,
         });
         self.sync();
+    }
+
+    /// The number of the last event.
+    pub fn last(&self) -> u64 {
+        lock(&self.0).writer.last()
     }
 
     /// To be called after each batch of [`Log::record`].

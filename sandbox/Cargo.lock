@@ -1746,6 +1746,7 @@ dependencies = [
 name = "thrianta-cli"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
  "thrianta-audit",
@@ -1783,12 +1784,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "thrianta-ibac"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "thrianta-common",
+ "thrianta-policy",
+ "toml",
+]
+
+[[package]]
 name = "thrianta-init"
 version = "0.1.0"
 dependencies = [
  "libc",
  "rustix",
  "thrianta-sys",
+]
+
+[[package]]
+name = "thrianta-judge"
+version = "0.1.0"
+dependencies = [
+ "httparse",
+ "rustix",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "thrianta-common",
+ "thrianta-ibac",
+ "thrianta-sys",
+ "toml",
 ]
 
 [[package]]

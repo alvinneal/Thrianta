@@ -248,7 +248,7 @@ impl Reporter {
         };
         match answer {
             Ok(Response::Disk { upper_mb, paused }) => {
-                if let Some(why) = paused.filter(|_| self.paused.is_none()) {
+                if let Some(why) = paused.filter(|_| self.paused != paused) {
                     self.explain(why, usage, upper_mb);
                 }
                 (self.upper_mb, self.paused) = (Some(upper_mb), paused);
@@ -285,16 +285,25 @@ impl Reporter {
         let id = self.id;
         let (numbers, how) = match why {
             Paused::Limit => (
-                format!("{} MB of {upper_mb}", usage.used >> 20),
+                format!(" ({} MB of {upper_mb})", usage.used >> 20),
                 format!("resume {id} --upper-mb N   lets it go on, with a higher limit"),
             ),
-            _ => (
-                format!("{} MB", usage.space.free >> 20),
+            Paused::Space | Paused::Silent => (
+                format!(" ({} MB)", usage.space.free >> 20),
                 format!("resume {id}   lets it go on, once there is room"),
             ),
+            // DMN-14: this says where to answer, and nothing reads an answer here. What is
+            // asked stands only there, too, or the agent could imitate it.
+            Paused::Ask => (
+                String::new(),
+                "approve   shows the question, and takes your answer".into(),
+            ),
+            Paused::Flood | Paused::Restarted => {
+                (String::new(), format!("resume {id}   lets it go on"))
+            }
         };
         say(&format!(
-            "the agent is PAUSED: {why} ({numbers}). In another terminal,\n\
+            "the agent is PAUSED: {why}{numbers}. In another terminal,\n\
              \x20   thrianta-sandbox {how}\n\
              \x20   thrianta-sandbox kill {id}   ends it; what it changed is kept"
         ));

@@ -198,6 +198,7 @@ fn event(sandbox: &Sandbox, claim: Claim) -> Event {
         decision: Decision::Observed,
         rule_id: None,
         severity: Severity::Info,
+        ibac: None,
         flags: if claim.masked {
             Flags::MASKED_ARGV
         } else {

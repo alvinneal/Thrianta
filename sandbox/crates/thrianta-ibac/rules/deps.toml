@@ -1,0 +1,92 @@
+# Dependencies, and where they come from.
+pack = "deps"
+version = 1
+
+[[rule]]
+id = "changed"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "dependencies change"
+on = ["changed", "removed"]
+packages = "changed"
+fires = [
+  { request = "commit /workspace/package.json left-pad@1.3.0" },
+  { request = "commit /workspace/Cargo.lock serde@1.0.300 toml@1.2.4" },
+]
+quiet = [
+  { request = "commit /workspace/package.json" },
+  { request = "commit /workspace/src/a.rs" },
+]
+
+[[rule]]
+id = "source"
+version = 1
+severity = "high"
+outcome = "deny"
+text = "packages would come from a host that is not in the grant; if that is right, add the host to the task"
+on = ["changed", "removed"]
+packages = "source"
+fires = [
+  { request = "commit /workspace/.npmrc new from=evil.example:443" },
+  { request = "commit /workspace/package-lock.json left-pad@1.3.0 from=evil.example:443" },
+]
+quiet = [
+  { request = "commit /workspace/.npmrc from=listed.example:443" },
+  { request = "commit /workspace/package-lock.json left-pad@1.3.0" },
+]
+
+[[rule]]
+id = "source-dropped"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "this file no longer names a source, so its packages would come from elsewhere"
+on = ["changed", "removed"]
+packages = "dropped"
+fires = [{ request = "commit /workspace/pyproject.toml without=packages.example:443" }]
+quiet = [{ request = "commit /workspace/pyproject.toml" }]
+
+[[rule]]
+id = "source-file"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "this file says where packages come from"
+on = ["changed", "removed"]
+class = ["registry"]
+fires = [
+  { request = "commit /workspace/.npmrc" },
+  { request = "remove /workspace/.cargo/config.toml" },
+]
+quiet = [{ request = "commit /workspace/config.toml" }]
+
+[[rule]]
+id = "unknown"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "this file is about dependencies, and it is not known what changes"
+on = ["changed", "removed"]
+packages = "unknown"
+fires = [{ request = "commit /workspace/yarn.lock unread" }]
+quiet = [
+  { request = "commit /workspace/package.json" },
+  { request = "commit /workspace/package.json left-pad@1.3.0" },
+  { request = "commit /workspace/src/a.rs" },
+]
+
+[[rule]]
+id = "reported"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "there are reports about these packages"
+on = ["changed"]
+packages = "reported"
+# In the examples, there is a report about bad 1.0.0.
+fires = [
+  { request = "commit /workspace/package.json bad@1.0.0" },
+  { request = "commit /workspace/package.json bad@^1.0.0" },
+]
+quiet = [{ request = "commit /workspace/package.json bad@1.0.1 good@1.0.0" }]
