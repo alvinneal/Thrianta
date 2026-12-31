@@ -647,3 +647,17 @@ Decided by Neal: `thrianta.slice` becomes a unit with `Delegate=yes` in v0 (Q10;
 - The hashes are not checked here. That is `thrianta audit verify` (AUD-05).
 - Both take several files, as the daemon has one for each day, and a sandbox can run at midnight.
 - **For v0.1:** there is no class for what a judge says later (`Record::Opinion`). It needs one, or such a log cannot be replayed.
+
+## 2026-12-31 POLICY_DESIGN group 1: what may leave after a secret (NET-06 to NET-08, IBAC-41, IBAC-51, SEC-15)
+Decided by Neal: a host that the user has allowed for the task asks after a secret instead of being refused, once for each host, and that yes is never kept. The rest is `decided-alone`.
+- **"Contacted since the secret" is the condition**, and it replaces the kept yes. `flow/new-host` and `flow/known-host` ask until a connection to the host was made after the first secret. The end of an older
+  connection does not count, as it says nothing about when it began. Hosts that nobody allowed stay refused (`flow/unlisted-host`).
+- **`once = true` in a rule**: `Evidence::once` tells whoever shows the question to offer no "for the task", and `Session::resolve` keeps no such answer even if one comes. For all questions about secrets, uploads and
+  publishing.
+- **After a command that publishes, each connection to another host than the model's is a question for 24 hours.** Before, a yes covered the other connections of the same command. Nobody can see which connection
+  has the package, so this is the price of "publishing always asks". No baseline has such a task, so how much it disturbs is not measured.
+- **`flow/much-sent` counts for one host, and 256 KiB in place of 1 MiB for all hosts together.** A yes starts the count again. What was sent is known when a connection ends, so one long connection is noticed too late.
+- **More hosts that take things from anybody** (`flow/publishing-host`): uploads to GitHub releases, gists, and the common sites for texts and files. `ghcr.io` is not one of them, as images are also read from it;
+  there the command tells.
+- Questions per task: own 0.81 to 0.82, dev 2.19, sessions 1.04 to 1.05, JS 0.59, Python 0.21, the last two and dev without a change. The JS and Python tasks have no connections in them, so they say nothing about these rules.
+  Nothing got worse in the dev corpus.

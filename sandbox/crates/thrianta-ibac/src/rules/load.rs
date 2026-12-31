@@ -70,6 +70,8 @@ pub(super) enum Host {
     New,
     /// Contacted before what `after` names.
     Known,
+    /// Not contacted since the first secret was read.
+    NotSince,
     /// None that the agent needs for its model.
     NotModel,
     /// Packages are published there, and installed from elsewhere.
@@ -123,7 +125,7 @@ pub(super) enum About {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Of {
     Deleted,
-    /// Bytes since the first secret was read, to other hosts than the model's.
+    /// Bytes to this host, since the first secret was read or the user last said yes to it.
     Uploaded,
     Refused,
 }
@@ -233,6 +235,9 @@ struct Written {
     /// One of these is in the new lines of a commit.
     content: Option<BTreeSet<Sign>>,
     count: Option<Count>,
+    /// A yes is about one connection, also if the user says "for the task" (SEC-15).
+    #[serde(default)]
+    once: bool,
     fires: Vec<Vector>,
     quiet: Vec<Vector>,
 }
@@ -304,6 +309,7 @@ fn checked(id: String, rule: Written) -> Rule {
             Does::Deny => Some(Tightening::Deny),
         },
         text: rule.text,
+        once: rule.once,
         when: When {
             on: rule.on,
             task: rule.task,
@@ -390,6 +396,14 @@ fn problem(r: &Written) -> Option<&'static str> {
             "a new or a known host needs `after`",
         ),
         (
+            r.host.contains(&Host::NotSince) && r.after != Some(After::Secret),
+            "`not_since` needs `after = \"secret\"`",
+        ),
+        (
+            r.once && (!only(&[Egress]) || r.outcome != Does::Ask),
+            "`once` is about questions about connections",
+        ),
+        (
             r.packages.is_some() && !only(&[Changed, Removed]),
             "`packages` is about commits",
         ),
@@ -411,8 +425,9 @@ fn problem(r: &Written) -> Option<&'static str> {
             "`deleted` is about `commit`",
         ),
         (
-            matches!(counted, Some((Of::Uploaded, ..))) && r.after != Some(After::Secret),
-            "`uploaded` needs `after = \"secret\"`",
+            matches!(counted, Some((Of::Uploaded, ..)))
+                && (r.after != Some(After::Secret) || !only(&[Egress])),
+            "`uploaded` needs `after = \"secret\"`, and is about `egress`",
         ),
         (
             matches!(counted, Some((Of::Refused, over, _))

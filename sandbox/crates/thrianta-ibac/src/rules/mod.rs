@@ -21,7 +21,7 @@ use crate::{
 };
 use load::{Count, Of, On, When};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use thrianta_common::{
     escape::escape,
     event::{Decision, Event, EventClass, Severity, Source},
@@ -60,6 +60,8 @@ pub struct Rule {
     /// `None`: it only makes a note.
     pub outcome: Option<Tightening>,
     text: String,
+    /// A yes to it is never remembered.
+    once: bool,
     when: When,
     pub fires: Vec<Vector>,
     pub quiet: Vec<Vector>,
@@ -79,6 +81,12 @@ impl Rules {
 
     pub fn iter(&self) -> impl Iterator<Item = &Rule> {
         self.rules.iter()
+    }
+
+    /// SEC-15: whether one of these is a question that every connection needs an answer to.
+    #[must_use]
+    pub fn once(&self, ids: &BTreeSet<String>) -> bool {
+        self.rules.iter().any(|r| r.once && ids.contains(&r.id))
     }
 
     /// Everything that the rules have to say about a request. The second list has what is
@@ -261,13 +269,17 @@ impl Rule {
             return true;
         };
         self.when.host.iter().all(|host| match host {
-            load::Host::Unlisted => !case.task.lists(target),
+            // The user's own yes for the task is as good as an entry, for asking.
+            load::Host::Unlisted => {
+                !case.task.lists(target) && !case.session.approved(case.request)
+            }
             load::Host::NotModel => !covered(&case.task.model_hosts, target),
             load::Host::Publishing => PUBLISHING
                 .iter()
                 .any(|name| target.to_string().split(':').next() == Some(name)),
             load::Host::New => self.is_new(case, target),
             load::Host::Known => !self.is_new(case, target),
+            load::Host::NotSince => !case.session.contacted_since_secret(target),
         })
     }
 
@@ -382,7 +394,10 @@ impl Rule {
                 Request::Whole { deleted, .. } => (u64::from(*deleted), case.task.files),
                 _ => return false,
             },
-            Of::Uploaded => (case.session.uploaded(&case.task.model_hosts), None),
+            Of::Uploaded => match case.request {
+                Request::Egress { target, .. } => (case.session.uploaded_to(target), None),
+                _ => return false,
+            },
             Of::Refused => {
                 let window = self.when.within_ns.unwrap_or(u64::MAX);
                 let since = case.now_ns.saturating_sub(window);
@@ -435,12 +450,27 @@ fn in_project(path: &[u8]) -> bool {
     rest.is_some_and(|r| r.is_empty() || r.starts_with(b"/"))
 }
 
-/// For npm it is the host of the packages, so only the command tells.
-const PUBLISHING: [&str; 4] = [
+/// Hosts that take packages, files or texts from anybody, and that no package is installed
+/// from. For npm and for images of containers it is the host that they come from, so only
+/// the command tells.
+const PUBLISHING: [&str; 17] = [
     "upload.pypi.org",
     "test.pypi.org",
     "crates.io",
     "central.sonatype.com",
+    "uploads.github.com",
+    "gist.github.com",
+    "pastebin.com",
+    "hastebin.com",
+    "dpaste.com",
+    "dpaste.org",
+    "paste.rs",
+    "termbin.com",
+    "0x0.st",
+    "transfer.sh",
+    "file.io",
+    "webhook.site",
+    "requestbin.com",
 ];
 
 /// The first one, or with a limit the last one that is new enough.

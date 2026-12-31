@@ -282,11 +282,9 @@ const FOR_THE_TASK: Answer = Answer::Approved {
 fn sec15_what_a_yes_is_good_for() {
     let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
     let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
-    let request = trace::request("egress listed.example:443").unwrap();
+    // Not in the grant.
+    let request = trace::request("egress other.example:443 unknown").unwrap();
     let decide = |run: &mut Run<'_>| run.decide(request.clone(), 1, None).unwrap();
-    assert_eq!(decide(&mut run).outcome(), Outcome::Allow);
-
-    observe(&mut run, "read /workspace/.env");
     let first = decide(&mut run);
     assert_eq!(first.outcome(), Outcome::Ask);
     for no in [
@@ -320,7 +318,7 @@ fn sec15_what_a_yes_is_good_for() {
     assert!(again.holds());
 
     // Another request, and one more reason, are new questions.
-    let port = trace::request("egress listed.example:443 private").unwrap();
+    let port = trace::request("egress other.example:443 private").unwrap();
     assert_ne!(run.decide(port, 1, None).unwrap().outcome(), Outcome::Allow);
     observe(&mut run, "gap");
     let more = decide(&mut run);
@@ -666,10 +664,60 @@ fn ibac53_a_decision_is_fast() {
     assert!(p50.as_millis() < 1, "{p50:?}");
 }
 
-/// IR-13: a yes for the task is about the package of then. The next one is asked about,
-/// also if the command is the same, and not after five minutes only.
+/// NET-06 of `docs/POLICY_DESIGN.md`: a yes from before a secret was read does not count
+/// after that. It is good for a question in place of a refusal, once for each host.
 #[test]
-fn sec15_each_package_that_is_published_is_a_question() {
+fn sec15_a_yes_from_before_a_secret() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
+    let decide = |run: &mut Run<'_>, host: &str| {
+        let request = trace::request(&format!("egress {host}")).unwrap();
+        run.decide(request, 1, None).unwrap()
+    };
+    let (task, once) = ("task.example:443 unknown", "once.example:443 unknown");
+    for (host, scope) in [(task, Scope::Task), (once, Scope::Once)] {
+        let asked = decide(&mut run, host);
+        assert!(!asked.once);
+        run.resolve(&answer(&asked, Answer::Approved { uid: 1000, scope }));
+    }
+    observe(
+        &mut run,
+        "connect task.example:443\nwait 1\nread /workspace/.env",
+    );
+    // The end of a connection from before.
+    observe(&mut run, "connect task.example:443 10");
+
+    for host in [once, "new.example:443 unknown"] {
+        assert_eq!(decide(&mut run, host).outcome(), Outcome::Deny, "{host}");
+    }
+    for host in [task, "listed.example:443"] {
+        for _ in 0..2 {
+            let asked = decide(&mut run, host);
+            assert_eq!(asked.outcome(), Outcome::Ask, "{host}");
+            assert!(asked.once);
+            // No connection yet, so it has to be asked about again.
+            run.resolve(&answer(&asked, FOR_THE_TASK));
+        }
+        let name = host.split(' ').next().unwrap();
+        observe(&mut run, &format!("connect {name}"));
+        assert_eq!(decide(&mut run, host).outcome(), Outcome::Allow, "{host}");
+    }
+    // NET-07: until the next yes, and only for this host.
+    observe(&mut run, "connect listed.example:443 300000");
+    assert_eq!(decide(&mut run, task).outcome(), Outcome::Allow);
+    let asked = decide(&mut run, "listed.example:443");
+    assert!(asked.d0().rule_ids().any(|r| r == "flow/much-sent"));
+    run.resolve(&answer(&asked, Answer::TimedOut));
+    let asked = decide(&mut run, "listed.example:443");
+    assert_eq!(asked.outcome(), Outcome::Ask);
+    run.resolve(&answer(&asked, FOR_THE_TASK));
+    let after = decide(&mut run, "listed.example:443");
+    assert_eq!(after.outcome(), Outcome::Allow);
+}
+
+/// NET-08: nobody sees which connection has the package, so no yes to it is kept.
+#[test]
+fn sec15_a_yes_to_publish_is_never_kept() {
     let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
     let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
     let request = trace::request("egress listed.example:443").unwrap();
@@ -679,8 +727,9 @@ fn sec15_each_package_that_is_published_is_a_question() {
         assert_eq!(asked.outcome(), Outcome::Ask);
         assert!(asked.d0().rule_ids().any(|r| r == "flow/publish"));
         run.resolve(&answer(&asked, FOR_THE_TASK));
-        // The other connections of the same command.
+        // IR-11: whoever shows the question offers no other answer than "once".
+        assert!(asked.once);
         let again = run.decide(request.clone(), 2, None).unwrap();
-        assert_eq!(again.outcome(), Outcome::Allow);
+        assert_eq!(again.outcome(), Outcome::Ask);
     }
 }

@@ -414,6 +414,7 @@ impl<'a> Run<'a> {
             judge,
         )?;
         let request = evidence.request_hash();
+        evidence.once = self.rules.once(&evidence.asks());
         evidence.standing = self.session.standing(request, &evidence.asks());
         if evidence.outcome() == Outcome::Ask || evidence.judge().is_some() {
             let told = self.told(evidence.request(), evidence.d0(), None);

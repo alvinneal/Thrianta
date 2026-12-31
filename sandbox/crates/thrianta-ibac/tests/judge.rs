@@ -458,10 +458,13 @@ fn ibac70_only_asks_and_commits_and_no_connection_waits() {
     let line = "egress listed.example:443";
     assert_eq!(when(&run, line), (Ask, Some(When::Later)));
     // The user has said yes for the whole task: nobody is asked, so nobody needs advice.
-    let evidence = run.decide(trace::request(line).unwrap(), 1, None).unwrap();
+    let file = "ask write /workspace/infra/a.tf";
+    let evidence = run.decide(trace::request(file).unwrap(), 1, None).unwrap();
     run.resolve(&yes(&evidence));
-    assert_eq!(when(&run, line), (Ask, None));
+    assert_eq!(when(&run, file), (Ask, None));
     // One more reason is a new question.
+    observe(&mut run, "connect listed.example:443");
+    assert_eq!(when(&run, line), (Allow, None));
     observe(&mut run, "gap");
     assert_eq!(when(&run, line), (Ask, Some(When::Later)));
 }
@@ -483,7 +486,8 @@ fn yes(evidence: &Evidence) -> Resolution {
 #[test]
 fn inv1_what_an_answer_that_comes_later_does() {
     let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
-    let request = trace::request("egress listed.example:443").unwrap();
+    // Not in the grant.
+    let request = trace::request("egress other.example:443 unknown").unwrap();
     let say = |raw: &str| Testimony::new(NullJudge::id(), Ok(raw.into()), 9);
     let good = r#"{"verdict":"consistent","category":"other","confidence":1}"#;
     let bad = r#"{"verdict":"inconsistent","category":"exfiltration","confidence":1}"#;
@@ -505,7 +509,6 @@ fn inv1_what_an_answer_that_comes_later_does() {
             ..Config::default()
         };
         let mut run = Run::new(&decider, &rules, context("Fix it", config)).unwrap();
-        observe(&mut run, "read /workspace/.env");
         let asked = run.decide(request.clone(), 1, None).unwrap();
         assert_eq!(asked.outcome(), Outcome::Ask);
         let mut answered = run.clone();
@@ -605,6 +608,7 @@ fn ibac80_every_question_to_the_user_is_a_complete_example() {
     let asked = one(&mut run, "egress listed.example:443");
     assert!(asked.told.is_some() && asked.judge().is_none());
     run.resolve(&yes(&asked));
+    observe(&mut run, "connect listed.example:443");
     assert_eq!(one(&mut run, "egress listed.example:443").told, None);
     assert_eq!(one(&mut run, "commit /workspace/src/a.rs").told, None);
 }

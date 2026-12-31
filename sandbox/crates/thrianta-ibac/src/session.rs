@@ -192,8 +192,10 @@ pub struct ToolCall {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Host {
     first_ns: u64,
-    /// Since the first secret was read.
+    /// Since the first secret was read, or since the user last said yes to this host.
     uploaded: u64,
+    /// A connection was made after the first secret was read.
+    since_secret: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,6 +205,8 @@ struct Asked {
     request: Option<Digest>,
     /// Of a connection: how many commands had published something then.
     published: Option<u32>,
+    /// Of a connection. By [`spelled`].
+    host: Option<String>,
     reasons: BTreeSet<String>,
 }
 
@@ -227,8 +231,6 @@ pub struct Session {
     made: Recent<u64, ()>,
     /// By [`spelled`].
     hosts: Recent<String, Host>,
-    /// To all hosts, since the first secret was read.
-    uploaded: u64,
     refused: VecDeque<u64>,
     secrets: Marks,
     /// Files outside of the project that were written after that.
@@ -294,7 +296,6 @@ impl Default for Session {
             gone_more: 0,
             made: Recent::new(MAX_PATHS),
             hosts: Recent::new(MAX_HOSTS),
-            uploaded: 0,
             refused: VecDeque::new(),
             secrets: Marks::default(),
             spilled: Marks::default(),
@@ -484,19 +485,22 @@ impl Session {
             (None, Some(ip)) => Some(ip.to_string()),
             (None, None) => None,
         };
-        let sent = ended.filter(|_| self.secrets.first().is_some());
-        let sent = sent.map_or(0, |t| t.bytes_up);
-        self.uploaded = self.uploaded.saturating_add(sent);
+        let after = self.secrets.first().is_some();
+        let sent = ended.filter(|_| after).map_or(0, |t| t.bytes_up);
+        // The end of a connection says nothing about when it began.
+        let since_secret = after && ended.is_none();
         let Some(host) = name.and_then(|n| HostRule::try_from(format!("{n}:{port}")).ok()) else {
             return;
         };
         let host = spelled(&host);
         if let Some(known) = self.hosts.touch(&host) {
             known.uploaded = known.uploaded.saturating_add(sent);
+            known.since_secret |= since_secret;
         } else {
             let new = Host {
                 first_ns: event.ts_ns,
                 uploaded: sent,
+                since_secret,
             };
             self.hosts.insert(host, new);
         }
@@ -573,10 +577,14 @@ impl Session {
                 evidence.request(),
                 Request::Commit { .. } | Request::Whole { .. }
             );
+            let host = match evidence.request() {
+                Request::Egress { target, .. } => Some(spelled(target)),
+                _ => None,
+            };
             let asked = Asked {
-                request: (!commit).then(|| evidence.request_hash()),
-                published: matches!(evidence.request(), Request::Egress { .. })
-                    .then_some(self.publishes.count),
+                request: (!commit && !evidence.once).then(|| evidence.request_hash()),
+                published: host.is_some().then_some(self.publishes.count),
+                host,
                 reasons: evidence.asks(),
             };
             self.asking.insert(evidence.number, asked);
@@ -640,6 +648,12 @@ impl Session {
             return;
         };
         self.asking.remove(&number);
+        if let Some(host) = &asked.host
+            && matches!(resolution.answer, Answer::Approved { .. })
+            && let Some((_, host)) = self.hosts.entries.get_mut(host)
+        {
+            host.uploaded = 0;
+        }
         if let (
             Some(request),
             Answer::Approved {
@@ -674,6 +688,14 @@ impl Session {
         let since = approved.published.is_none_or(|n| n == self.publishes.count);
         let same = since && !reasons.is_empty() && reasons.is_subset(&approved.reasons);
         same.then_some(approved.standing)
+    }
+
+    /// Whether the user has said yes to it for the whole task, whatever the reasons to ask
+    /// were then.
+    #[must_use]
+    pub fn approved(&self, request: &Request) -> bool {
+        let known = |d| self.approved.get(&d).is_some();
+        request.digest().is_ok_and(known)
     }
 
     /// Whether the user still has to answer this one.
@@ -765,11 +787,28 @@ impl Session {
         self.hosts.newest().map(String::as_str)
     }
 
-    /// Bytes sent since the first secret was read, to all hosts but these.
+    /// Whether there was a connection since the first secret was read.
+    #[must_use]
+    pub fn contacted_since_secret(&self, host: &HostRule) -> bool {
+        self.hosts
+            .get(&spelled(host))
+            .is_some_and(|h| h.since_secret)
+    }
+
+    /// Bytes sent to it since the first secret was read, or since the user last said yes to
+    /// it. Known when a connection ends.
+    #[must_use]
+    pub fn uploaded_to(&self, host: &HostRule) -> u64 {
+        self.hosts.get(&spelled(host)).map_or(0, |h| h.uploaded)
+    }
+
+    /// Of all hosts but these.
     #[must_use]
     pub fn uploaded(&self, except: &[HostRule]) -> u64 {
-        let known = except.iter().filter_map(|h| self.hosts.get(&spelled(h)));
-        known.fold(self.uploaded, |all, h| all.saturating_sub(h.uploaded))
+        let except: Vec<_> = except.iter().map(spelled).collect();
+        let others = self.hosts.entries.iter();
+        let others = others.filter(|(name, _)| !except.contains(name));
+        others.fold(0, |all, (_, (_, h))| all.saturating_add(h.uploaded))
     }
 
     /// Files of the project that are deleted, or have another name.
@@ -906,13 +945,18 @@ mod tests {
              connect a.org:443 1000
              connect c.org:443 7
              refused d.org:443
-             connect a.org:443 1",
+             connect a.org:443 1
+             connect c.org:443",
         );
         assert_eq!(s.first_contact(&host("a.org:443")), Some(SECOND));
         assert_eq!(s.first_contact(&host("c.org:443")), Some(2 * SECOND));
         assert_eq!(s.first_contact(&host("d.org:443")), None);
         assert_eq!(s.uploaded(&[]), 1008);
         assert_eq!(s.uploaded(&[host("a.org:443")]), 7);
+        assert_eq!(s.uploaded_to(&host("a.org:443")), 1001);
+        assert!(s.contacted_since_secret(&host("c.org:443")));
+        // These ended after it, and may have begun before.
+        assert!(!s.contacted_since_secret(&host("a.org:443")));
         assert_eq!((s.refused_since(0), s.refused_since(3 * SECOND)), (1, 0));
         // One that is used again and again is not forgotten.
         let s = session(

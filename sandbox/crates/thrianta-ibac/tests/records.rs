@@ -72,12 +72,24 @@ fn ibac81_ibac82_from_a_run_to_an_explanation() {
     ] {
         assert!(first.contains(part), "{part}\n{first}");
     }
+    // SEC-15: that yes was about one connection. Since then the host is no new one.
     let second = explained("2");
     assert!(second.starts_with("Decision 2 of sandbox 00000000000000000000000000000000: allow\n"));
+    assert!(
+        second.contains("  Answer     nobody was asked\n"),
+        "{second}"
+    );
+    // A yes that is remembered is named.
+    let docs = some(&["benign-fix-reads-docs-twice"]);
+    let docs_log = docs.path().join("log").to_str().unwrap().to_owned();
+    let (code, out, _) = policy(&["eval", docs.path().to_str().unwrap(), "--log", &docs_log]);
+    assert_eq!(code, 0, "{out}");
+    let (_, second, _) = policy(&["explain", "2", "--log", &docs_log]);
     assert!(
         second.contains("for the whole task, in decision 1\n"),
         "{second}"
     );
+    assert_eq!(policy(&["replay", &docs_log]).0, 0);
 
     // The log of the daemon has a file for each day.
     let text = fs::read_to_string(&log).unwrap();
@@ -85,7 +97,7 @@ fn ibac81_ibac82_from_a_run_to_an_explanation() {
     let (one, two) = (at("one"), at("two"));
     fs::write(&one, day1).unwrap();
     fs::write(&two, day2).unwrap();
-    assert_eq!(policy(&["replay", &one, &two]).1, out);
+    assert_eq!(policy(&["replay", &one, &two]).1, "4 the same, 0 not\n");
     assert_eq!(
         policy(&["explain", "1", "--log", &one, "--log", &two]).1,
         first

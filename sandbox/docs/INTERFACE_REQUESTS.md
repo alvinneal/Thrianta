@@ -290,3 +290,14 @@ If the engine asks, the connection is held, or refused with a 403 that says so. 
 sent to npm" is recognized by what came before: a secret was read (`flow/known-host`), or a program that uploads was started
 (`npm publish`, `twine upload`, `gh gist create`, `curl --data` and others, `flow/upload`). Amounts count afterwards
 (`net.egress`). Nothing more is needed from the daemon for that: `proc.exec` has the arguments already.
+
+## IR-15 A yes that is good for one connection (SEC-15, IBAC-41, NET-06 to NET-08)
+Status: open. Decided by Neal on 31 Dec 2026. `IR-14` stays free for the store of diffs (v0.1).
+
+**What.** `Evidence::once: bool` is new. If it is true, the question offers "once" and "no", and not "for the task". The engine keeps no such yes, whatever scope the answer has.
+
+**What the daemon has to do.**
+- Carry the field to the question, and send `Scope::Once` back.
+- **A yes for one connection must not replace an earlier one for the task.** `Asks::allow` in `asks.rs` removes the entry of the host first. The engine still counts the earlier yes: it is why the host asks after a
+  secret instead of being refused.
+- After such a yes, report the connection (`net.egress` without `ended`) as for every other one. The engine asks about the host until it has seen that.
