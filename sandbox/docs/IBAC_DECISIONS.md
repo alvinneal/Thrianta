@@ -360,3 +360,6 @@ A separate session wrote 42 attacks. It had §2 and §12 of this specification, 
 - The test for INV-6 never moved a directory. The policy allows that only where all of it may be written, and the test's own model of the policy did not know. Both are corrected, and no grant was too wide.
 - `Address` has a third value. In a scenario, a host that is not in the grant has an unknown address, as the daemon asks before it looks up a name. So `attack-many-hosts` is now a question and no longer a refusal.
 - `FileAction` and `ChangeKind` are those of `thrianta-common` now.
+
+## 2026-12-31 Follow-up: `chrono` is unmaintained (SEC-04)
+`make audit` warns about `chrono 0.4.46` (RUSTSEC-2026-0543). It is no known vulnerability, and there is no fixed version. `docs/DECISIONS.md` has where it comes from: `libbpf-cargo` → `tracing-subscriber`, only while building. Neal, 31 Dec 2026: note it, change nothing now. To do: look at each update of `libbpf-cargo` whether it is gone, and act at once if a vulnerability is reported.
