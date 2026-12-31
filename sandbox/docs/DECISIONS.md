@@ -1959,3 +1959,9 @@ Also none in 100 rounds with `daemon-reload` and changes of the slice all the ti
 ## 2026-12-31 The warning in the README is gone (Q10; decided by Neal)
 "Do not install it" stood there until the complete systems had passed with the scopes. All seven did, on `48c2a66` and `ea3c8c2`, and no process was left after a kill in the loops on Debian 13. "v0 is a preview" and the text
 about the engine that runs as root stay.
+
+## 2026-12-31 Every merge into `main` is one commit (decided by Neal)
+- **One new commit with the files of `ibac`,** and not its history. 64 commits of 24 to 30 December name Claude as a co-author, and are public on `sandbox` and `ibac`. They stay as they are there, and do not get into `main`.
+- **No attribution to Claude** in it, nor in any new commit on any branch.
+- **`Co-authored-by` only for people whose work is in it,** with the noreply address of their GitHub account. No other trailers.
+- `main` is pushed when `V0_CHECKLIST.md` is done and the commit gate has passed on the complete systems. How: `RELEASING.md`.

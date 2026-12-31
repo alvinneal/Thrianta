@@ -16,6 +16,19 @@ Then, just before the tag. Until then, all tests use keys that they make and thr
 - [ ] Verify its signature with the minisign of Ubuntu LTS and Debian, in containers: [The key](#the-key).
 - [ ] Commit `packaging/minisign.pub` and `packaging/minisign.pub.minisig`, and wait for CI.
 
+## Merging into `main`
+
+Every merge into `main` is one new commit with exactly the files of `ibac`, so the first line has to print something: it
+shows that `main` has nothing that `ibac` lacks.
+
+    git log --format=%T ibac | grep -x "$(git rev-parse 'origin/main^{tree}')"
+    git branch -f main "$(git commit-tree 'ibac^{tree}' -p origin/main -F MESSAGE)"
+
+- No attribution to Claude, neither in this commit nor in any other new one, on any branch.
+- `Co-authored-by` only for people whose work is in it, with the noreply address of their GitHub account. No other trailers.
+- Before the push, scan it for secrets: `.github/secret-scan push origin`, as the hook `pre-push` does.
+- The history step by step stays on `ibac` and `sandbox`. Old commits there are not rewritten.
+
 ## The key
 
 Once, before the first release.
