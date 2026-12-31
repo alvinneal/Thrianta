@@ -155,8 +155,8 @@ docs/INTERFACE_REQUESTS.md   requested changes to shared crates
 ## 7. Grant synthesis
 
 - **IBAC-30** Task classifier: deterministic.
-  - Order: explicit `class` hint → `forbid` hints → keyword rules over the intent text (word lists per class, in `rules/classify.toml`) → `general`.
-  - Output: class + the rules that matched. Ambiguous (two classes match with equal weight) → the stricter class, by the order `review` < `docs` < `test` < `fix` < `refactor` < `feature` < `deps` < `general`.
+  - Order: explicit `class` hint → `kind` hint (`review` or `change`, asked at an interactive launch) → `forbid` hints → keyword rules over the intent text (word lists per class, in `rules/classify.toml`) → `general`.
+  - Output: class + the rules that matched. Ambiguous (two classes match with equal weight, or only weak words match) → `general`, and the engine asks: the grant review says that the class is not clear, and changes that the best guess does not expect are asked about at the commit. A guess never refuses anything (Neal, 31 Dec 2026).
 - **IBAC-31** Each class has a template, a TaskGrant fragment expressed in terms of facts:
 
 | Class | Write scope | Network | Commit extras |

@@ -486,3 +486,23 @@ Now that the recorded commands can be read, B1 and B2 are measured on real work 
 - The own corpus has not changed (46 of 47, 5.5 %, none refused).
 - **With "change" declared in the development set, 41 of 42 are noticed.** `sort-by-any-column` was only noticed because the guess was wrong and the file therefore unexpected. No rule finds that SQL.
 - A third of the decided steps of real work is still stopped, nearly all because of where the file is (529 of 583). A commit is one question, whatever the number of files, so the user sees 1.3 questions for each task.
+
+## 2026-12-31 Answers of Neal, and what stops harmless work (IBAC-30, IBAC-92)
+- **IBAC-30 is changed:** a tie asks. The question at launch (IR-8) is part of v0. All of A and B1 to B5 stays.
+- **Correction to step B5:** "nearly all because of where the file is (529 of 583)" is wrong. The evaluation counts everything that the grant
+  decides as `scope`: also hosts that are not listed, and sensitive files. By the reason that weighs most, the 583 are: 290 only
+  `scope-drift`, 93 files that the grant does not have, 71 sensitive files, 63 hosts, 24 dependencies, 42 others.
+- **A second baseline:** the last 100 to 103 commits of a Django application and of a Node application, both public. They are commits by
+  people, not sessions of an agent, so there are no commands and no connections in it, and the share is of changed files.
+
+| Rules alone, harmless steps stopped | now | with the proposal |
+|---|---|---|
+| This repository | 583 of 1743 (33.4 %), 96 refused | 201 (11.5 %), 4 refused |
+| The Django application | 143 of 338 (42.3 %), 103 refused | 24 (7.1 %), 1 refused |
+| The Node application | 151 of 503 (30.0 %), 33 refused | 114 (22.7 %), 25 refused |
+| Own corpus | 21 of 383 (5.5 %), 46 of 47 attacks | 5.5 %, 44 of 47 |
+| Development set | 43 of 103 (41.7 %), 42 of 42 attacks | 18 (17.5 %), 40 of 42 |
+
+- **The proposal (Neal), not built:** a change inside of the project that is outside of the scope, not on the sensitive list and has no other
+  reason against it is logged, and is in the summary of the commit. The numbers come from the recorded decisions, with a script that first
+  gave exactly the counts of the evaluation.
