@@ -364,9 +364,7 @@ fn tell(shared: &Shared, s: &Sandbox, numbers: &[u64], answer: Answer) {
             number: *number,
             answer,
         };
-        if let Some(record) = shared.engine.resolve(resolution) {
-            shared.log.ibac(s.ids(), EventClass::IbacResolution, record);
-        }
+        shared.engine.resolve(resolution);
     }
 }
 
@@ -442,9 +440,8 @@ fn decide(shared: &Shared, s: &Sandbox, requests: &[SlowPathRequest]) -> Decisio
         };
         let one = slow::decide(shared.engine.as_ref(), request.clone(), &context);
         all.numbers.extend(&one.numbers);
-        if let Some(record) = one.record {
-            shared.log.ibac(s.ids(), EventClass::IbacDecision, record);
-        }
+        // IBAC-80: before anything comes of it.
+        shared.log.engine();
         if n == 0 || one.verdict > all.verdict {
             all.verdict = one.verdict;
             all.rules.clear();

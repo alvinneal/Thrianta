@@ -2,7 +2,7 @@
 //! other way (E20, E21).
 
 use crate::{
-    daemon::{Daemon, audit, cli, finish, path_of, sandboxes, wait_for},
+    daemon::{Daemon, audit, cli, finish, path_of, replay, sandboxes, wait_for},
     files,
     isolate::{HOME, command, forget_states, stdout},
     network::Internet,
@@ -25,7 +25,6 @@ use thrianta_common::{
     event::{Decision, Event, EventClass as C, Severity},
     ipc::{Ask, Request, Response, Scope},
 };
-use thrianta_ibac::{decide::Decider, replay::Replayer, rules::Rules};
 use thrianta_run::Client;
 
 const AGENT: &str = include_str!("asks.py");
@@ -823,57 +822,6 @@ fn engine() {
     assert_eq!(a.after(&ask, NO), "EPERM");
     a.end();
     drop(internet);
-    // Cedar needs more stack than musl reports for the first thread.
-    let made = thread::Builder::new().stack_size(8 << 20).spawn(replay);
-    let made = made.unwrap().join().unwrap();
-    assert_eq!(made, 7);
+    assert_eq!(replay(), 7);
     finish(d);
-}
-
-/// Makes every decision and alarm in the log again, and returns how many. A decision stands
-/// in the log a little after the last event that it is based on, and says how many it knew.
-fn replay() -> u64 {
-    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
-    let mut same = 0;
-    // After a restart, the engine is a new one.
-    let mut run: Vec<(u64, usize, Value)> = Vec::new();
-    let mut check = |run: &mut Vec<(u64, usize, Value)>| {
-        run.sort_by_key(|(events, at, _)| (*events, *at));
-        let mut again = Replayer::new(&decider, &rules);
-        for (_, _, record) in run.drain(..) {
-            again.line(record.to_string().as_bytes());
-        }
-        let found = again.finish();
-        assert!(found.wrong == 0 && found.other_rules == 0, "{found:#?}");
-        same += found.same;
-    };
-    let mut seen: Vec<u64> = Vec::new();
-    for (at, e) in audit().into_iter().enumerate() {
-        let Some(record) = &e.ibac else {
-            if !run.is_empty() {
-                seen.push(e.ts_ns);
-                run.push((seen.len() as u64, at, json!({ "event": e })));
-            }
-            continue;
-        };
-        let record = serde_json::to_value(record).unwrap();
-        let (kind, events) = match e.class {
-            C::IbacContext => {
-                if record["generation"] == 1 {
-                    check(&mut run);
-                    seen.clear();
-                }
-                ("context", seen.len() as u64)
-            }
-            C::IbacDecision => ("decision", record["basis"]["events"].as_u64().unwrap()),
-            C::IbacAlarm => {
-                let of = |t: &u64| record["at_ns"] == *t;
-                ("alarm", seen.iter().position(of).unwrap() as u64 + 1)
-            }
-            _ => ("resolution", seen.len() as u64),
-        };
-        run.push((events, at, json!({ kind: record })));
-    }
-    check(&mut run);
-    same
 }

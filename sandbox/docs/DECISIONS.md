@@ -1750,6 +1750,7 @@ They start since the disk with the system has `bootindex=1`. That run was the fi
   child has another. Seen 4 times in 60,000 starts, without a sandbox. The kernel asks nobody about a process's own memory, and
   `process_vm_writev` does not write where the process itself could not. The test waits until the program runs.
 - `system.py` compared the exit code of the wrong command for "a review changes nothing".
+- **Also, one failed lookup of a server's name** ended the job before any system started. All downloads of the images are tried again now.
 
 ## 2026-12-31 The IBAC engine decides too (POL-11, DMN-21, IR-11)
 **Decided by the owner:** for v0 the engine runs in the daemon and not in a process of its own, without `unsafe`, with a hard limit for the time of
@@ -1768,3 +1769,11 @@ says that v0 is a preview and that the engine runs as root. How, `decided-alone`
 - **A yes counts for the reasons that the user saw,** as before. The daemon still remembers it, also for the engine, and tells the engine each time that it uses it.
 - **An alarm is a reason of its own to be paused.** `resume` ends it, unless a question is open.
 - **The state on the disk has version 3.** Nothing was released with 2.
+
+## 2026-12-31 One order for what the engine says (INV-4, IR-11, DMN-21; `decided-alone`)
+The replay of the 109 logs of a whole run of the VM tests made 118 decisions and alarms again, and 15 not, in two logs. With several questions at
+once, each thread wrote down its own decision, and not always in the order in which the engine had made them.
+- **The engine hands out all that it says in one queue:** decisions, answers, stricter rules and alarms. Whoever needs something in the log writes
+  down everything in the queue first. No sandbox waits for the decision of another, and the monitor waits for none.
+- **An answer can stand in the log a moment after `ask.resolved`,** as the monitor writes it down.
+- **Every test in the VM replays its log at its end now,** so this is tested with whatever the tests do.

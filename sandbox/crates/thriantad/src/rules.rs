@@ -15,7 +15,7 @@ use thrianta_common::{
     bytes::RawBytes,
     event::{EventClass, IbacRecord, Severity},
     grant::{Added, HostRule, PROJECT, SandboxPath, TaskGrant},
-    id::{AskId, SandboxId},
+    id::{AskId, SandboxId, TaskId},
     ipc::{PeerError, Response, Tighten},
     request::{FileAction, SlowPathRequest},
     rules::ProgramRules,
@@ -138,7 +138,7 @@ impl Rules {
     pub fn start(
         &self,
         shared: &Shared,
-        sandbox_id: SandboxId,
+        (sandbox_id, task_id): (SandboxId, TaskId),
         uid: u32,
         task: Option<&str>,
     ) -> Result<(Declared, IbacRecord), Failed> {
@@ -150,6 +150,7 @@ impl Rules {
         let record = shared.engine.start(Start {
             at_ns: now_ns(),
             sandbox_id,
+            task_id,
             uid,
             grant: self.source.grant.clone(),
             added: self.source.added.clone(),
@@ -169,7 +170,7 @@ impl Rules {
     /// the same rules, by the same number: that is how the log shows that it is another one.
     /// The caller then writes down that events may be missing, about which rules ask.
     pub fn start_again(&self, shared: &Shared, s: &Sandbox) {
-        match self.start(shared, s.meta.sandbox_id, s.meta.uid, None) {
+        match self.start(shared, s.ids(), s.meta.uid, None) {
             Ok((_, record)) => shared.log.ibac(s.ids(), EventClass::IbacContext, record),
             Err(e) => {
                 // It refuses everything about a sandbox that it does not know.
@@ -406,13 +407,13 @@ pub fn tighten(shared: &Shared, s: &Sandbox, change: &Tighten, who: &str) -> Res
     let added = new.source.added.clone();
     *in_force = Some(new);
     // If the engine cannot follow, it refuses everything from now on, and says so.
-    match shared
+    let amended = shared
         .engine
-        .amend(now_ns(), s.meta.sandbox_id, added, generation)
-    {
-        Ok(record) => shared.log.ibac(s.ids(), EventClass::IbacContext, record),
-        Err(e) => failed(e.to_string()),
+        .amend(now_ns(), s.meta.sandbox_id, added, generation);
+    if let Err(e) = amended {
+        failed(e.to_string());
     }
+    shared.log.engine();
     let what = match change {
         Tighten::AddDeny(path) => format!("no access to {}", path.as_str()),
         Tighten::AddAsk(path) => format!("changes of {} are asked about", path.as_str()),

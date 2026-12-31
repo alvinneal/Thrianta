@@ -32,7 +32,7 @@ struct Subscriber {
     to: SyncSender<Event>,
 }
 
-pub struct Log(Mutex<Inner>, Arc<dyn Engine>);
+pub struct Log(Mutex<Inner>, Arc<dyn Engine>, Mutex<()>);
 
 struct Inner {
     writer: Writer,
@@ -65,6 +65,7 @@ impl Log {
                 subscribers: Vec::new(),
             }),
             engine,
+            Mutex::default(),
         );
         if opened.torn_bytes > 0 {
             let what = format!(
@@ -123,6 +124,16 @@ impl Log {
     pub fn ibac(&self, of: (SandboxId, TaskId), class: EventClass, record: IbacRecord) {
         let observed = Decision::Observed;
         self.own(of, class, Severity::Info, observed, None, Some(record));
+    }
+
+    /// IR-11: writes down what the engine has said. When this returns, everything that it had
+    /// said before the call is in the log, in its order.
+    pub fn engine(&self) {
+        // Whoever takes something out writes it down before the next one looks.
+        let _in_order = lock(&self.2);
+        for said in self.1.said() {
+            self.ibac(said.of, said.class, said.record);
+        }
     }
 
     fn own(

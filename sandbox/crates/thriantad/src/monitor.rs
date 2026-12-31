@@ -196,13 +196,12 @@ pub fn run(shared: &Arc<Shared>) -> Result<(), BpfError> {
 
 /// IR-11: the sandbox stands still until its user has looked.
 fn alarms(shared: &Shared, live: &[Arc<Sandbox>]) {
+    shared.log.engine();
     for alarm in shared.engine.alarms() {
         let Some(s) = live.iter().find(|s| s.meta.sandbox_id == alarm.sandbox_id) else {
             continue;
         };
-        if let Some(record) = alarm.record {
-            shared.log.ibac(s.ids(), EventClass::IbacAlarm, record);
-        } else {
+        if alarm.lost {
             shared.log.daemon(
                 Some(s.ids()),
                 EventClass::AuditGap,

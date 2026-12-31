@@ -8,13 +8,14 @@ use std::{
     os::{fd::AsFd as _, unix::net::UnixStream},
     path::Path,
     process::{Child, Command, ExitCode, Stdio},
-    thread::sleep,
+    thread::{self, sleep},
     time::{Duration, Instant},
 };
 use thrianta_common::{
     event::{Decision, Event, EventClass as C, Flags, Target},
     ipc::{Request, Response},
 };
+use thrianta_ibac::{decide::Decider, replay::Replayer, rules::Rules};
 use thrianta_run::Client;
 use thrianta_sys::{pidfd::PidFd, stub::fork_stub};
 
@@ -152,6 +153,8 @@ pub fn finish(mut d: Daemon) {
     assert!(o.status.success(), "{}", text(&o));
     // AUD-02: whatever a test did, the chain holds.
     thrianta_audit::verify(Path::new(AUDIT)).unwrap();
+    // INV-4: and the log is enough to make every decision of the engine again.
+    replay();
     fs::remove_dir_all("/var/lib/thrianta").unwrap();
     assert_eq!(
         fs::read_dir(SLICE)
@@ -212,8 +215,28 @@ pub fn event(line: &str) -> Event {
     serde_json::from_value(v["event"].take()).unwrap()
 }
 
+/// Makes every decision and alarm in the log again, and returns how many there are.
+pub fn replay() -> u64 {
+    // Cedar needs more stack than musl reports for the first thread.
+    let all = thread::Builder::new().stack_size(8 << 20).spawn(|| {
+        let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+        let mut again = Replayer::new(&decider, &rules);
+        for line in log_text().lines() {
+            again.line(line.as_bytes());
+        }
+        again.finish()
+    });
+    let found = all.unwrap().join().unwrap();
+    assert!(found.wrong == 0 && found.other_rules == 0, "{found:#?}");
+    found.same
+}
+
 /// All of it. What still happens at the same time can end in half a line.
 pub fn audit() -> Vec<Event> {
+    log_text().lines().map(event).collect()
+}
+
+fn log_text() -> String {
     let mut files: Vec<_> = fs::read_dir(AUDIT)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -225,7 +248,7 @@ pub fn audit() -> Vec<Event> {
         .collect();
     // The daemon may be writing the last line just now.
     let whole = text.rfind('\n').map_or(0, |end| end + 1);
-    text[..whole].lines().map(event).collect()
+    text[..whole].to_owned()
 }
 
 /// After a failed test, what may explain it. Some failures come once in hundreds of
