@@ -2050,3 +2050,20 @@ depends on there.
 ## 2026-12-31 A new log is signed when the daemon starts (AUD-03, AUD-05)
 Until something was recorded, the log was empty, and `audit verify` failed on a fresh installation. It should fail
 on an empty log, as somebody may have emptied it. So the daemon writes the first signature at once.
+
+## 2026-12-31 The log is deleted or replaced while the daemon runs (AUD-07)
+Asked for by Neal. Until now, the daemon went on writing into a file that was gone, and nobody was told.
+
+- **A new chain, not the old one continued.** `audit verify` has to pass on the new log alone. The number and hash of the
+  last record of the old one stand in the first record of the new, so a copy of the old log can still be matched.
+- **The first record is number 2.** Number 1 is the signature that opens every file (AUD-03).
+- **What is left is moved aside, never deleted.** That directory is also the warning: it survives a restart, and ends
+  when root has looked and removes it. So there is no other state, and no command that makes it go away.
+- **Told to every client,** also about sandboxes of others. The event names no sandbox and nobody's files.
+- **Also when the daemon starts** and finds a key but no log. Otherwise, deleting it and killing the daemon within that
+  second would go unnoticed.
+- **Compared are** file, size and time of the last write, once a second. Records of that second go to the old file. If it
+  was deleted, they are lost. Root can set the time back and hide a change; `audit verify` finds that.
+- **Open:** a log that was changed while the daemon was stopped still keeps it from starting, and `audit archive`
+  does not take a log with signatures. It has to be moved by hand.
+- After that, `policy replay` cannot make decisions again that rest on records in the old log.

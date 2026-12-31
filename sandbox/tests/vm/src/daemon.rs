@@ -50,6 +50,10 @@ pub const TESTS: &[(&str, fn())] = &[
     ("e23_lost_events_are_counted", e23_lost_events_are_counted),
     ("doc05_unload_is_noticed", unload_is_noticed),
     ("aud03_to_05_the_log_is_signed", the_log_is_signed),
+    ("aud07_the_log_is_deleted", log_deleted),
+    ("aud07_the_log_is_replaced", log_replaced),
+    ("aud07_the_log_is_cut_short", log_cut_short),
+    ("aud07_the_log_is_gone_at_a_start", log_gone_at_start),
     ("e34_no_secret_in_the_log", no_secret_in_the_log),
 ];
 
@@ -183,7 +187,9 @@ pub fn wait_for(mut f: impl FnMut() -> bool) {
 pub fn sandboxes() -> Vec<String> {
     let o = as_root(&["ls"]);
     assert!(o.status.success(), "{}", text(&o));
-    text(&o).lines().map(|l| l[..32].to_owned()).collect()
+    // Without warnings, which go to stderr.
+    let list = String::from_utf8_lossy(&o.stdout);
+    list.lines().map(|l| l[..32].to_owned()).collect()
 }
 
 pub fn cli(uid: &str, args: &[&str]) -> Command {
@@ -828,6 +834,107 @@ fn malformed_input() {
 }
 
 /// DMN-03: what runs keeps running and stays observed.
+fn log_file() -> std::path::PathBuf {
+    let mut all = fs::read_dir(AUDIT).unwrap().map(|e| e.unwrap().path());
+    all.find(|f| f.extension().is_some_and(|e| e == "jsonl"))
+        .unwrap()
+}
+
+/// AUD-07: somebody does `what` to the log while the daemon runs, and an agent too.
+fn tampered(what: impl FnOnce(&Path), expected: &str) {
+    let d = Daemon::start();
+    let mut agent = start_agent("import signal; signal.pause()");
+    let id = sandboxes().remove(0);
+    let mut client = cli(USER, &["events", &id])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sleep(Duration::from_millis(1500)); // until it is subscribed, and the log is written
+    let warned = || {
+        let o = cli(USER, &["ls"]).output().unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        text(&o).contains("WARNING: somebody has deleted, replaced or changed the audit log")
+    };
+    assert!(!warned());
+    what(&log_file());
+
+    // A client that is connected gets it by itself, whatever the event is about.
+    let mut lines = BufReader::new(client.stdout.take().unwrap()).lines();
+    let told = lines.find_map(|l| {
+        let e: Event = serde_json::from_str(&l.unwrap()).unwrap();
+        (e.class == C::AuditGap).then_some(e)
+    });
+    let told = told.expect("the client was told nothing");
+    assert!(path_of(&told).contains(expected), "{}", path_of(&told));
+    // Any other sees it from now on.
+    assert!(warned());
+    // The new log has it before everything else, behind the signature that opens each file.
+    let log = log_text();
+    let first: Vec<_> = log.lines().take(2).map(event).collect();
+    assert_eq!(first[0].class, C::AuditCheckpoint);
+    assert_eq!((first[1].class, first[1].seq), (C::AuditGap, 2));
+    assert_eq!(path_of(&first[1]), path_of(&told));
+    assert!(d.log().contains("THE AUDIT LOG WAS TAMPERED WITH"));
+
+    // It is a complete log, and the sandbox goes on.
+    assert!(as_root(&["audit", "verify"]).status.success());
+    assert_eq!(sandboxes(), std::slice::from_ref(&id));
+    assert!(as_root(&["kill", &id]).status.success());
+    assert_killed(&mut agent);
+    wait_for(|| audit().iter().any(|e| e.class == C::SandboxKilled));
+    client.wait().unwrap();
+    // Also after a restart, until somebody has looked.
+    d.crash();
+    let d = Daemon::start();
+    assert!(warned());
+    let aside = fs::read_dir("/var/lib/thrianta")
+        .unwrap()
+        .map(|e| e.unwrap().path());
+    let aside: Vec<_> = aside
+        .filter(|p| p.to_string_lossy().contains("audit-changed-"))
+        .collect();
+    assert_eq!(aside.len(), 1, "{aside:?}");
+    fs::remove_dir_all(&aside[0]).unwrap();
+    assert!(!warned());
+    finish(d);
+}
+
+fn log_deleted() {
+    tampered(|log| fs::remove_file(log).unwrap(), "was deleted");
+}
+
+fn log_replaced() {
+    // By its own copy, so that only the file is another one.
+    let replace = |log: &Path| {
+        let copy = log.with_extension("new");
+        fs::copy(log, &copy).unwrap();
+        fs::rename(copy, log).unwrap();
+    };
+    tampered(replace, "was replaced");
+}
+
+fn log_cut_short() {
+    let cut = |log: &Path| {
+        let file = fs::File::options().write(true).open(log).unwrap();
+        file.set_len(10).unwrap();
+    };
+    tampered(cut, "was tampered with");
+}
+
+/// Deleted, and the daemon ends before it has noticed.
+fn log_gone_at_start() {
+    let d = Daemon::start();
+    fs::remove_dir_all(AUDIT).unwrap();
+    d.crash();
+    let d = Daemon::start();
+    let first = event(log_text().lines().nth(1).unwrap());
+    assert_eq!(first.class, C::AuditGap);
+    assert!(path_of(&first).contains("there was none when the daemon started"));
+    let o = as_root(&["ls"]);
+    assert!(text(&o).contains("WARNING"), "{}", text(&o));
+    finish(d);
+}
+
 fn the_log_is_signed() {
     let verify = |args: &[&str]| as_root(&[&["audit", "verify"], args].concat());
     // A new log is signed before anything has happened, so one with nothing in it was emptied.

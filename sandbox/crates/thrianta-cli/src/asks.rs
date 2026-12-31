@@ -120,7 +120,13 @@ pub fn answer(wait: bool) -> Result<ExitCode, String> {
     let interactive = stdin().is_terminal() && stdout().is_terminal();
     let mut skipped: Vec<AskId> = Vec::new();
     let mut said = false;
+    let mut warned = None;
     loop {
+        let warning = crate::sandbox::warning();
+        if let Some(text) = warning.as_ref().filter(|_| warning != warned) {
+            crate::sandbox::warn(text);
+        }
+        warned = warning;
         let asks = open()?;
         skipped.retain(|id| asks.iter().any(|a| a.ask_id == *id));
         let Some(next) = asks.iter().find(|a| !skipped.contains(&a.ask_id)) else {

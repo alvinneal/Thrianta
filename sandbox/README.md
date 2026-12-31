@@ -277,7 +277,14 @@ the last signed record into the journal (`journalctl -u thriantad`). Root can ch
 too, so send the journal to another machine if this matters to you. Thrianta does not do
 that yet (v0.1).
 
-A daemon that finds its log changed, or its key missing, does not start. A log from a
+If somebody deletes, replaces, shortens or changes the log while the daemon runs, it
+notices within about a second. It moves what is left to `/var/lib/thrianta/audit-changed-…`
+and starts a new log, which says what was found and names the last record of the old one.
+Connected clients are told at once, `run` at its end, and every command shows a warning until
+root removes that directory. The same if the log is gone when the daemon starts. What was
+recorded in that second is lost, and root can hide a change from this check.
+
+A daemon that finds its log changed when it starts, or its key missing, does not start. A log from a
 version without signatures is refused as well. This sets it aside and starts a new one,
 which says where the old one is. Nothing does it for you:
 

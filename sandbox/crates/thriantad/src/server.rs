@@ -365,6 +365,7 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
     match request {
         Request::Health {} => Response::Healthy {
             version: env!("CARGO_PKG_VERSION").into(),
+            warning: crate::renew::warning(std::path::Path::new(crate::STATE)),
         },
         Request::ListSandboxes {} => Response::Sandboxes {
             sandboxes: shared

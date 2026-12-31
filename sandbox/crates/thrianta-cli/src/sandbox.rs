@@ -135,6 +135,19 @@ pub fn ask(r: &Request) -> Result<Response, String> {
         .map_err(|e| e.to_string())
 }
 
+/// AUD-07: what the daemon wants everybody to know. Nothing, if it does not run: then the command
+/// itself says so.
+pub fn warning() -> Option<String> {
+    match ask(&Request::Health {}) {
+        Ok(Response::Healthy { warning, .. }) => warning,
+        _ => None,
+    }
+}
+
+pub fn warn(text: &str) {
+    eprintln!("thrianta-sandbox: WARNING: {}", escape_str(text));
+}
+
 pub fn list() -> Result<ExitCode, String> {
     let Response::Sandboxes { sandboxes } = ask(&Request::ListSandboxes {})? else {
         return Err("unexpected answer from the daemon".into());

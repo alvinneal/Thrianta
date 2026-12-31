@@ -5,6 +5,7 @@ use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use std::{fmt, str::FromStr};
 
 /// Signs the log. The key is wiped from memory when this is dropped.
+#[derive(Clone)]
 pub struct Signer(SigningKey);
 
 impl Signer {

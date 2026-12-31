@@ -120,6 +120,9 @@ fn main() -> ExitCode {
         ["run" | "ls" | "diff" | "commit" | "discard", ..]
     ) {
         commit::finish_interrupted();
+        if let Some(text) = sandbox::warning() {
+            sandbox::warn(&text);
+        }
     }
     let result = match words.as_slice() {
         ["daemon", ..] => return thriantad::main(args.get(1..).unwrap_or_default()),

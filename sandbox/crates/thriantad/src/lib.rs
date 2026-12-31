@@ -20,6 +20,7 @@ mod log;
 mod monitor;
 mod place;
 mod proxy;
+mod renew;
 mod rules;
 mod sandboxes;
 mod server;
@@ -181,10 +182,12 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
         Ok((policy, saved, thrianta_engine::Local::new()?))
     })?;
     let engine: Arc<dyn thrianta_engine::Engine> = Arc::new(engine);
+    let begun = keys.join(AUDIT_KEY).try_exists()?;
     let log = Log::open(
         audit,
         Signer::new(&*keys::open(keys, AUDIT_KEY)?),
         engine.clone(),
+        begun,
     )
     .map_err(explain)?;
     let self_test_cgroup = Cell::new(0);

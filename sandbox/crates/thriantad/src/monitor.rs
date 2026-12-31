@@ -209,6 +209,7 @@ pub fn run(shared: &Arc<Shared>) -> Result<(), BpfError> {
                 disk::watch(shared, s);
                 asks::watch(shared, s);
             }
+            shared.log.check();
             shared.log.sync();
             if let Err(e) = shared.observer.check() {
                 // Stop: the next start loads them again, and ends the

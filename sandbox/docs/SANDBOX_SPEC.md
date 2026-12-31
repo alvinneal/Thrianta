@@ -549,6 +549,7 @@ Runs in the user's client (unprivileged, outside the sandbox) on `thrianta-sandb
 - **AUD-04** Any gap is recorded explicitly as an `audit.gap` record: ring buffer drops (with counts), daemon restarts, clock jumps.
 - **AUD-05** `thrianta-sandbox audit verify [--key KEY] [PATH]` checks the chain and signatures of the log, or of one file of it, and reports the first broken record.
 - **AUD-06** Records are written through a bounded channel. If the writer can't keep up, apply backpressure to event intake (and count drops) rather than buffering without limit.
+- **AUD-07** About once a second, the daemon checks that nobody else has deleted, replaced, shortened or changed a file of the log. If so, it moves what is left to `audit-changed-<time>`, and starts a new signed log. Its first record after the opening signature is an `audit.gap` that says what was found, with the number and hash of the last record of the old one. Every subscribed client gets that event, and every client shows a warning until root has removed that directory. The same if a log was begun before and there is none when the daemon starts. What was recorded in between can be lost, and root can hide a change; `audit verify` and signatures kept elsewhere are the check for that.
 
 ---
 

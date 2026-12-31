@@ -13,9 +13,11 @@ mod sign;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
-    fs::{self, File, OpenOptions},
+    collections::BTreeMap,
+    ffi::OsString,
+    fs::{self, File, Metadata, OpenOptions},
     io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _},
-    os::unix::fs::OpenOptionsExt as _,
+    os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -324,6 +326,33 @@ pub struct Writer {
     /// Set while writing. Stays set after an error: part of a line may be in
     /// the file, and writing anything after it would break the chain.
     failed: bool,
+    /// AUD-07: the file as it was after the last write, and the older ones.
+    seen: Seen,
+    older: BTreeMap<OsString, Seen>,
+    /// Somebody else wrote to the file between two writes.
+    touched: bool,
+}
+
+/// Enough to notice that a file is another one, or that somebody else has changed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Seen {
+    file: (u64, u64),
+    size: u64,
+    written: (i64, i64),
+}
+
+impl From<&Metadata> for Seen {
+    fn from(m: &Metadata) -> Self {
+        Self {
+            file: (m.dev(), m.ino()),
+            size: m.size(),
+            written: (m.mtime(), m.mtime_nsec()),
+        }
+    }
+}
+
+fn name_of(path: &Path) -> OsString {
+    path.file_name().unwrap_or_default().to_owned()
 }
 
 /// Dropping the writer loses nothing that was appended.
@@ -369,12 +398,23 @@ impl Writer {
             date = date.max(date_of(&last));
         }
         let file = append_to(dir, &date)?;
+        let found = file.metadata()?;
+        let mut older = BTreeMap::new();
+        for path in files(dir)? {
+            let name = name_of(&path);
+            if name != file_name(&date) {
+                older.insert(name, Seen::from(&fs::symlink_metadata(path)?));
+            }
+        }
         Ok((
             Self {
                 dir: dir.into(),
                 signer,
                 signed_at: Instant::now(),
-                empty: file.metadata()?.len() == 0,
+                empty: found.len() == 0,
+                seen: Seen::from(&found),
+                older,
+                touched: false,
                 file,
                 date,
                 tail,
@@ -396,7 +436,13 @@ impl Writer {
         // Never go back to an older file if the clock is set back.
         if date > self.date {
             self.sync()?;
-            self.file = append_to(&self.dir, &date)?;
+            let file = append_to(&self.dir, &date)?;
+            let new = Seen::from(&file.metadata()?);
+            // It should not have been there.
+            self.touched |= new.size != 0;
+            let old = std::mem::replace(&mut self.seen, new);
+            self.older.insert(file_name(&self.date), old);
+            self.file = file;
             self.date = date;
             self.empty = true;
         }
@@ -486,6 +532,64 @@ impl Writer {
         Ok(rec.event)
     }
 
+    /// AUD-07: what somebody else did to the files of the log since it was opened. `None`:
+    /// nothing. Only [`verify`] can tell for sure: root can hide a change from this.
+    pub fn changed(&self) -> io::Result<Option<String>> {
+        let own = file_name(&self.date);
+        let expected = || self.older.iter().chain([(&own, &self.seen)]);
+        let say = |name: &OsString, what| Some(format!("{} {what}", name.to_string_lossy()));
+        let mut now = BTreeMap::new();
+        let found = files(&self.dir).and_then(|all| {
+            for path in all {
+                match fs::symlink_metadata(&path) {
+                    Ok(m) => now.insert(name_of(&path), Seen::from(&m)),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                    Err(e) => return Err(e),
+                };
+            }
+            Ok(())
+        });
+        match found {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(Some("its directory is gone".into()));
+            }
+            other => other?,
+        }
+        for (name, was) in expected() {
+            let what = match now.remove(name) {
+                None => "was deleted",
+                Some(is) if is.file != was.file => "was replaced",
+                Some(is) if is.size < was.size => "was cut short",
+                Some(is) if is != *was => "was changed",
+                Some(_) if self.touched && *name == own => "was changed",
+                Some(_) => continue,
+            };
+            return Ok(say(name, what));
+        }
+        Ok(now.keys().next().and_then(|name| say(name, "was added")))
+    }
+
+    /// The last record, for a note in the log that follows this one.
+    #[must_use]
+    pub fn head(&self) -> &Head {
+        &self.tail.head
+    }
+
+    #[must_use]
+    pub fn signer(&self) -> Signer {
+        self.signer.clone()
+    }
+
+    /// The directory of the log has another name now.
+    pub fn moved_to(&mut self, dir: &Path) {
+        self.dir = dir.into();
+    }
+
     /// The number of the last event.
     #[must_use]
     pub fn last(&self) -> u64 {
@@ -500,7 +604,11 @@ impl Writer {
         }
         if !self.pending.is_empty() {
             self.failed = true;
+            self.touched |= Seen::from(&self.file.metadata()?) != self.seen;
             self.file.write_all(&self.pending)?;
+            let old = std::mem::replace(&mut self.seen, Seen::from(&self.file.metadata()?));
+            let new = u64::try_from(self.pending.len()).unwrap_or(u64::MAX);
+            self.touched |= self.seen.size != old.size.saturating_add(new);
             self.failed = false;
             self.pending.clear();
             self.dirty = true;
@@ -528,7 +636,11 @@ fn append_to(dir: &Path, date: &str) -> io::Result<File> {
         .append(true)
         .create(true)
         .mode(0o600)
-        .open(dir.join(format!("audit-{date}.jsonl")))
+        .open(dir.join(file_name(date)))
+}
+
+fn file_name(date: &str) -> OsString {
+    format!("audit-{date}.jsonl").into()
 }
 
 /// The date in the name of one of our [`files`].
@@ -690,6 +802,83 @@ mod tests {
         drop(w);
         assert_eq!(files(&d.0).unwrap().len(), 3);
         assert_eq!(verify(&d.0).unwrap(), 9 + 3);
+    }
+
+    #[test]
+    fn aud07_a_running_writer_notices_what_others_do() {
+        type Do = fn(&Path, &Path);
+        let cases: [(Do, &str); 9] = [
+            (|_, now| fs::remove_file(now).unwrap(), "was deleted"),
+            (|old, _| fs::remove_file(old).unwrap(), "was deleted"),
+            (
+                |_, now| {
+                    let copy = now.with_extension("tmp");
+                    fs::copy(now, &copy).unwrap();
+                    fs::rename(copy, now).unwrap();
+                },
+                "was replaced",
+            ),
+            (
+                |_, now| {
+                    File::options()
+                        .write(true)
+                        .open(now)
+                        .unwrap()
+                        .set_len(0)
+                        .unwrap()
+                },
+                "was cut short",
+            ),
+            (|old, _| fs::write(old, "").unwrap(), "was cut short"),
+            (
+                |_, now| {
+                    let text = fs::read_to_string(now).unwrap().replace("info", "high");
+                    fs::write(now, text).unwrap();
+                },
+                "was changed",
+            ),
+            (
+                |_, now| {
+                    let mut f = File::options().append(true).open(now).unwrap();
+                    f.write_all(b"{}\n").unwrap();
+                },
+                "was changed",
+            ),
+            (
+                |_, now| fs::write(now.with_file_name("audit-2999-01-01.jsonl"), "").unwrap(),
+                "was added",
+            ),
+            (
+                |_, now| fs::remove_dir_all(now.parent().unwrap()).unwrap(),
+                "directory is gone",
+            ),
+        ];
+        for (what, expected) in cases {
+            // Noticed at once, and also if more is written before anybody looks.
+            for writes in [false, true] {
+                let d = Dir::new("noticed");
+                write(&d, 2, DAY);
+                let (mut w, _) = open(&d, DAY).unwrap();
+                w.append(event(), DAY).unwrap();
+                w.append(event(), 2 * DAY).unwrap();
+                w.sync().unwrap();
+                let all = files(&d.0).unwrap();
+                assert_eq!(w.changed().unwrap(), None);
+                // The clock of the file system is not finer than this.
+                std::thread::sleep(Duration::from_millis(20));
+                what(&all[0], &all[1]);
+                if writes {
+                    w.append(event(), 2 * DAY).unwrap();
+                    w.sync().unwrap();
+                }
+                let said = w.changed().unwrap().expect(expected);
+                assert!(
+                    said.contains(expected) || writes && said.contains("was changed"),
+                    "{said}"
+                );
+                fs::create_dir_all(&d.0).unwrap();
+            }
+        }
     }
 
     /// A record that does not fit would end the daemon.

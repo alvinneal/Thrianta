@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     process,
     sync::{
         Mutex, MutexGuard, PoisonError,
@@ -13,6 +13,7 @@ use std::{
 use thrianta_audit::{AuditError, Signer, Writer};
 use thrianta_common::{
     bytes::RawBytes,
+    escape::escape_str,
     event::{
         Attribution, Decision, EVENT_VERSION, Event, EventClass, Flags, IbacRecord, Severity,
         Source, Target,
@@ -20,6 +21,8 @@ use thrianta_common::{
     id::{SandboxId, TaskId},
 };
 use thrianta_engine::Engine;
+
+use crate::renew::renew;
 
 /// A subscriber further behind than this is cut off (SEC-19).
 const SUBSCRIBER_QUEUE: usize = 4096;
@@ -37,7 +40,14 @@ struct Subscriber {
 
 pub struct Log(Mutex<Inner>, Arc<dyn Engine>, Mutex<()>);
 
+/// A subscriber that does not take it is behind, and is cut off anyway.
+fn tell_all(inner: &mut Inner, event: &Event) {
+    let all = &mut inner.subscribers;
+    all.retain(|s| s.to.try_send(event.clone()).is_ok());
+}
+
 struct Inner {
+    dir: PathBuf,
     writer: Writer,
     subscribers: Vec<Subscriber>,
     noted: (Instant, u64),
@@ -61,7 +71,13 @@ fn fatal(e: &AuditError) -> ! {
 }
 
 impl Log {
-    pub fn open(dir: &Path, signer: Signer, engine: Arc<dyn Engine>) -> Result<Self, AuditError> {
+    /// `begun`: there was a log here before, as there was a key for it.
+    pub fn open(
+        dir: &Path,
+        signer: Signer,
+        engine: Arc<dyn Engine>,
+        begun: bool,
+    ) -> Result<Self, AuditError> {
         eprintln!(
             "thriantad: the audit log is signed with {}",
             signer.public()
@@ -69,12 +85,17 @@ impl Log {
         let (mut writer, opened) = Writer::open(dir, signer, now().as_secs())?;
         // AUD-05: signed from the start, so that a log with nothing in it is always one that
         // somebody has emptied, and not one of a daemon that had nothing to record.
-        if writer.last() == 0 {
+        if writer.last() == 0 && begun {
+            let what = "there was none when the daemon started, although one was begun before";
+            eprintln!("thriantad: THE AUDIT LOG IS GONE: {what}");
+            writer = renew(dir, writer.signer(), what, None)?.0;
+        } else if writer.last() == 0 {
             writer.checkpoint(now_ns(), thrianta_sys::monotonic_ns())?;
             writer.sync()?;
         }
         let log = Self(
             Mutex::new(Inner {
+                dir: dir.into(),
                 writer,
                 subscribers: Vec::new(),
                 noted: (Instant::now(), 0),
@@ -172,6 +193,29 @@ impl Log {
     /// The number of the last event.
     pub fn last(&self) -> u64 {
         lock(&self.0).writer.last()
+    }
+
+    /// AUD-07, about once a second. What was recorded between the change and this can be lost.
+    pub fn check(&self) {
+        let inner = &mut *lock(&self.0);
+        let what = match inner.writer.changed() {
+            Ok(None) => return,
+            Ok(Some(what)) => what,
+            Err(e) => fatal(&e.into()),
+        };
+        eprintln!(
+            "thriantad: THE AUDIT LOG WAS TAMPERED WITH: {}",
+            escape_str(&what)
+        );
+        // So that as much as possible is in what is set aside.
+        let _ = inner.writer.sync();
+        let last = inner.writer.head().clone();
+        let (writer, event) = renew(&inner.dir, inner.writer.signer(), &what, Some(&last))
+            .unwrap_or_else(|e| fatal(&e));
+        inner.writer = writer;
+        inner.noted = (Instant::now(), 0);
+        self.1.observe(&event);
+        tell_all(inner, &event);
     }
 
     /// To be called after each batch of [`Log::record`].
