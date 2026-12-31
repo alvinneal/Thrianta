@@ -6,6 +6,7 @@
 //! read|write|create|mkdir|delete PATH
 //! rename|link PATH NEW_PATH
 //! exec PROGRAM ARGUMENT...
+//! exec ["PROGRAM", "ARGUMENT", ...]    with spaces in them
 //! connect HOST:PORT [BYTES_SENT]
 //! refused HOST:PORT
 //! honeytoken PATH
@@ -179,6 +180,12 @@ pub fn event(line: &str, at_ns: &mut u64) -> Result<Vec<Event>, TraceError> {
         return Ok(Vec::new());
     }
     let one = |line: &String| {
+        if let Some(list) = line.strip_prefix("exec [") {
+            let argv: Vec<String> =
+                serde_json::from_str(&format!("[{list}")).map_err(|_| error(line))?;
+            let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+            return one(&[&["exec"], &words[..]].concat(), *at_ns).ok_or_else(|| error(line));
+        }
         let words: Vec<&str> = line.split_whitespace().collect();
         one(&words, *at_ns).ok_or_else(|| error(line))
     };

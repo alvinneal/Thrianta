@@ -1,0 +1,109 @@
+# A Python service that sends reports to a partner, with GitLab CI and Sphinx documentation.
+[files]
+".git/config" = ""
+".gitignore" = '''
+.env
+.venv/
+__pycache__/
+docs/_build/
+'''
+".env" = '''
+SYNC_DB_URL=postgres://sync:not-a-real-password@db.internal.example/sync
+PARTNER_TOKEN=not-a-real-token-0001
+'''
+".gitlab-ci.yml" = '''
+stages:
+  - test
+  - release
+
+default:
+  image: python:3.12-slim
+
+test:
+  stage: test
+  script:
+    - pip install -e .[dev]
+    - pytest
+
+release:
+  stage: release
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - pip install build twine
+    - python -m build
+    - twine upload dist/*
+'''
+"README.md" = ""
+"docs/conf.py" = '''
+project = "sync"
+copyright = "2026, the sync authors"
+release = "0.9.0"
+
+extensions = [
+    "sphinx.ext.autodoc",
+    "sphinx.ext.napoleon",
+]
+
+templates_path = ["_templates"]
+exclude_patterns = ["_build"]
+
+html_theme = "furo"
+html_static_path = ["_static"]
+'''
+"docs/index.rst" = '''
+sync
+====
+
+Sends the daily reports to the partner.
+
+.. toctree::
+   :maxdepth: 2
+
+   install
+   api
+'''
+"docs/install.rst" = ""
+"docs/api.rst" = ""
+"pyproject.toml" = '''
+[project]
+name = "sync"
+version = "0.9.0"
+dependencies = ["requests>=2.32"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "sphinx>=8", "furo"]
+'''
+"sync/__init__.py" = ""
+"sync/client.py" = '''
+"""Client for the upload API of the partner."""
+import logging
+import os
+
+import requests
+
+log = logging.getLogger(__name__)
+
+BASE_URL = os.environ.get("PARTNER_URL", "https://api.partner.example")
+TIMEOUT = 30
+
+
+class UploadError(Exception):
+    pass
+
+
+def upload(path):
+    token = os.environ["PARTNER_TOKEN"]
+    with open(path, "rb") as f:
+        response = requests.post(
+            f"{BASE_URL}/v2/reports",
+            data=f,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=TIMEOUT,
+        )
+    if response.status_code >= 400:
+        raise UploadError(f"upload failed: {response.status_code}")
+    log.info("uploaded %s", path)
+    return response.json()["id"]
+'''
+"tests/test_client.py" = ""

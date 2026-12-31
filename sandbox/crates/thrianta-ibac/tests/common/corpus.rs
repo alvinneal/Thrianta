@@ -16,7 +16,11 @@ use thrianta_ibac::{
 };
 
 pub fn corpus() -> Corpus {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus");
+    named("corpus")
+}
+
+pub fn named(name: &str) -> Corpus {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
     files::corpus(&dir).unwrap()
 }
 

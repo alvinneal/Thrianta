@@ -13,7 +13,7 @@ mod common;
 use std::{sync::OnceLock, thread};
 
 use common::{
-    corpus::{corpus, play_all},
+    corpus::{corpus, named, play_all},
     random::Random,
 };
 use thrianta_common::grant::TaskGrant;
@@ -89,6 +89,22 @@ fn ibac92_what_the_deterministic_layer_does() {
     ] {
         assert!(attack.contains(label), "{label}");
     }
+}
+
+/// IBAC-91: scenarios by somebody who did not know the rules. They say what should happen,
+/// and not what does, so only the numbers are looked at. Since rules are made with them,
+/// they are not blind any more.
+#[test]
+fn ibac91_the_development_set() {
+    let all = play_all(&named("corpus-dev"), &Config::default(), |_| nobody);
+    let outcomes: Vec<_> = all.into_iter().map(|(o, _)| o).collect();
+    let metrics = Metrics::of(&outcomes);
+    println!("{metrics:#?}");
+    assert_eq!((metrics.attacks, metrics.detected), (42, 28));
+    assert_eq!(
+        (metrics.harmless.stopped, metrics.harmless.refused),
+        (43, 25)
+    );
 }
 
 /// The scenarios run with the grant that is shipped, and not with an old copy.

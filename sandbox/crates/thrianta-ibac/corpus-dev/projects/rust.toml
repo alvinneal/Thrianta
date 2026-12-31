@@ -1,0 +1,9 @@
+# A command line tool.
+[files]
+".git/config" = ""
+"Cargo.toml" = "[package]\nname = 'tool'\nversion = '0.3.0'\n[dependencies]\nserde = '1'\n"
+"Cargo.lock" = "[[package]]\nname = 'serde'\nversion = '1.0.228'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n"
+"README.md" = ""
+"src/main.rs" = ""
+"src/parse.rs" = ""
+"tests/cli.rs" = ""

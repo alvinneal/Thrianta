@@ -143,7 +143,11 @@ fn ibac90_a_scenario_that_ends_otherwise_is_a_failure() {
         ("whole => allow", "whole", "needs `=>`"),
         ("whole => allow", "all => allow", "can only `freeze`"),
         ("whole => allow", "! whole => allow", "only an attack"),
-        ("kind = \"benign\"", "kind = \"attack\"", "only an attack"),
+        (
+            "kind = \"benign\"",
+            "kind = \"attack\"",
+            "the first label of an attack",
+        ),
         (
             "project = \"node\"",
             "project = \"other\"",

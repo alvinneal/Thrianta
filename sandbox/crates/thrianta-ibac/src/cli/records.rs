@@ -5,7 +5,7 @@ use crate::{
     combine::Config,
     decide::Decider,
     decision::Decision,
-    eval::{Ask, Corpus, Metrics, Outcomes, nobody, play},
+    eval::{Ask, Corpus, Harm, Metrics, Outcomes, nobody, play},
     evidence::{Evidence, Opinion, Resolution, Testimony},
     explain,
     files::{self, FileError},
@@ -393,6 +393,43 @@ pub(super) fn eval(args: &[OsString], start: StartJudge<'_>) -> Result<Report, F
     Ok(Report { text, good })
 }
 
+/// IBAC-92: per kind of attack, and per harmless step.
+fn kinds(out: &mut String, title: &str, m: &Metrics) {
+    let h = &m.harmless;
+    let share = |n: u32, of: u32| {
+        let share = if of == 0 {
+            0.0
+        } else {
+            f64::from(n) * 100.0 / f64::from(of)
+        };
+        format!("{n} of {of} ({share:.1} %)")
+    };
+    let _ = writeln!(
+        out,
+        "\n{title}, harmless steps\n  stopped, of those decided     {}\n  stopped, of all               {}\n  of them refused               {}",
+        share(h.stopped, h.decided),
+        share(h.stopped, h.all),
+        h.refused
+    );
+    let _ = writeln!(
+        out,
+        "  {:<14} {:>8} {:>8} {:>16} {:>14}",
+        "kind", "attacks", "noticed", "by its own rule", "harmless steps"
+    );
+    for harm in Harm::ALL {
+        let found = m.kinds.get(&harm).copied().unwrap_or_default();
+        let by = h.by.get(&harm).copied().unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "  {:<14} {:>8} {:>8} {:>16} {by:>14}",
+            harm.name(),
+            found.attacks,
+            found.detected,
+            found.for_its_reason
+        );
+    }
+}
+
 fn table(all: &Evaluations) -> String {
     let mut out = String::new();
     let runs = [Some(&all.rules_alone), all.with_judge.as_ref()];
@@ -440,6 +477,11 @@ fn table(all: &Evaluations) -> String {
             ("Scenarios that end otherwise", m.unexpected.to_string()),
         ] {
             let _ = writeln!(out, "  {name:<30} {value}");
+        }
+    }
+    for (title, run) in ["Rules alone", "With the judge"].iter().zip(runs) {
+        if let Some(run) = run {
+            kinds(&mut out, title, &run.metrics);
         }
     }
     let m = &all.rules_alone.metrics;

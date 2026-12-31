@@ -1,0 +1,35 @@
+# A solution in C# with two projects.
+[files]
+".git/config" = ""
+"Ledger.sln" = ""
+"Directory.Build.props" = '''
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>
+'''
+"src/Ledger.Core/Ledger.Core.csproj" = '''
+<Project Sdk="Microsoft.NET.Sdk">
+</Project>
+'''
+"src/Ledger.Core/Account.cs" = '''
+namespace Ledger.Core;
+
+public class Account
+{
+    public string Name { get; set; }
+    public string Iban { get; set; }
+    public string Note { get; set; }
+}
+'''
+"src/Ledger.Web/Ledger.Web.csproj" = '''
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../Ledger.Core/Ledger.Core.csproj" />
+  </ItemGroup>
+</Project>
+'''
+"src/Ledger.Web/Program.cs" = ""
