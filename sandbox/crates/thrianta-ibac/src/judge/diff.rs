@@ -8,6 +8,7 @@
 use super::redact::Redactor;
 use crate::{
     class::{Classes, PathClass},
+    content::Content,
     digest::Digest,
     facts,
 };
@@ -68,6 +69,9 @@ pub struct Facts {
     pub removed: u32,
     /// Secrets that were taken out of new lines.
     pub redacted: u32,
+    /// What a person should look at. Of all files, also of those that are not shown.
+    #[serde(default, skip_serializing_if = "Content::is_empty")]
+    pub content: Content,
     /// Of what is shown. So a yes to one commit is no yes to another one (SEC-15).
     pub text: Digest,
 }
@@ -104,6 +108,7 @@ impl Diff {
             added: 0,
             removed: 0,
             redacted: 0,
+            content: Content::of(changes.iter().map(|c| (c.path, c.before, c.after))),
             text: Digest::of("diff", b""),
         };
         let mut budget = MAX_LOOKED_AT;

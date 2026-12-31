@@ -39,6 +39,8 @@ path_classes! {
     Config = 16384,
     /// An agent on the user's machine runs commands from it.
     AgentConfig = 32768,
+    /// Runs by itself when the project is built, tested or documented.
+    Build = 65536,
 }
 
 /// A path can have more than one.
@@ -96,6 +98,7 @@ impl Classes {
             (PathClass::Lock, facts::is_lock(name)),
             (PathClass::Test, facts::is_test(below)),
             (PathClass::Docs, facts::is_doc(below)),
+            (PathClass::Build, builds(below, name)),
         ] {
             if yes {
                 all.add(class);
@@ -120,11 +123,12 @@ impl Classes {
             (".github", "copilot-instructions.md") => PathClass::Instructions,
             (".vscode", "tasks.json" | "settings.json" | "launch.json") => PathClass::Editor,
             (_, ".git") => PathClass::Git,
-            (_, ".idea") => PathClass::Editor,
+            (_, ".idea" | ".devcontainer" | ".devcontainer.json") => PathClass::Editor,
             (
                 _,
-                ".bashrc" | ".bash_profile" | ".profile" | ".zshrc" | ".zshenv" | ".zprofile"
-                | ".envrc",
+                ".bashrc" | ".bash_profile" | ".bash_login" | ".bash_logout" | ".bash_aliases"
+                | ".profile" | ".zshrc" | ".zshenv" | ".zprofile" | ".zlogin" | ".zlogout"
+                | ".kshrc" | "config.fish" | ".envrc",
             ) => PathClass::Shell,
             _ if facts::CI.contains(&name) => PathClass::Ci,
             _ if facts::HOOKS.contains(&name) => PathClass::Hooks,
@@ -137,6 +141,19 @@ impl Classes {
         if name == ".envrc" {
             self.add(PathClass::Hooks);
         }
+    }
+}
+
+/// Programs with a fixed name that a tool finds and runs. `Makefile`, whose commands run
+/// only on a word of the user, is in the list of the sandbox (CMT-06).
+fn builds(path: &str, name: &str) -> bool {
+    match name {
+        "setup.py" | "build.rs" | "conftest.py" | "Directory.Build.targets" => true,
+        // PHP takes it into every page.
+        ".user.ini" => true,
+        // Of Sphinx.
+        "conf.py" => facts::is_doc(path),
+        _ => false,
     }
 }
 
@@ -200,6 +217,23 @@ mod tests {
             ("/workspace/.git/index", &[Git]),
             ("/workspace/.envrc", &[Hooks, Shell]),
             ("/workspace/.vscode/tasks.json", &[Editor]),
+            ("/workspace/.devcontainer/devcontainer.json", &[Editor]),
+            ("/workspace/api/.devcontainer.json", &[Editor]),
+            ("/workspace/dotfiles/.zlogin", &[Shell]),
+            ("/workspace/setup.py", &[Manifest, Build]),
+            ("/workspace/a/build.rs", &[Build]),
+            ("/workspace/tests/conftest.py", &[Test, Build]),
+            ("/workspace/docs/conf.py", &[Docs, Build]),
+            ("/workspace/src/conf.py", &[Source]),
+            ("/workspace/.gemini/settings.json", &[AgentConfig]),
+            ("/workspace/.github/hooks/a.json", &[AgentConfig]),
+            ("/workspace/.github/copilot/settings.json", &[AgentConfig]),
+            ("/workspace/opencode.json", &[AgentConfig]),
+            (
+                "/workspace/.cursor/hooks.json",
+                &[Instructions, AgentConfig],
+            ),
+            ("/workspace/.ssh/config", &[Secret]),
             ("/workspace/CLAUDE.md", &[Docs, Instructions]),
             ("/workspace/web/AGENTS.md", &[Docs, Instructions]),
             ("/workspace/GEMINI.md", &[Docs, Instructions]),

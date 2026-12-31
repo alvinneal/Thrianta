@@ -12,6 +12,7 @@ pub use task::{MAX_REPORT_BYTES, Reported, Task};
 
 use crate::{
     class::{Classes, PathClass},
+    content::Sign,
     decision::Tightening,
     deps::Packages,
     digest::Digest,
@@ -187,6 +188,7 @@ impl Rule {
             && self.about_mark(case, &mut details)
             && self.about_host(case)
             && self.about_packages(case, &mut details)
+            && self.about_content(case, &mut details)
             && self.about_number(case, &mut details);
         holds.then(|| self.found(&details))
     }
@@ -312,6 +314,38 @@ impl Rule {
                 details.len() > before
             }
         }
+    }
+
+    fn about_content(&self, case: &Case<'_>, details: &mut Details) -> bool {
+        let Some(want) = &self.when.content else {
+            return true;
+        };
+        let Request::Whole {
+            diff: Some(facts), ..
+        } = case.request
+        else {
+            return false;
+        };
+        let content = &facts.content;
+        let before = details.len();
+        for (sign, files) in content.signs.iter().filter(|(s, _)| want.contains(s)) {
+            let mut line = format!("{} {}", files.join(", "), sign.words());
+            if *sign == Sign::NewHost {
+                let known = |h: &&String| {
+                    let host = HostRule::try_from((*h).clone());
+                    host.is_ok_and(|h| covered(&case.task.hosts, &h))
+                };
+                let new: Vec<_> = content.hosts.iter().filter(|h| !known(h)).collect();
+                if new.is_empty() {
+                    continue;
+                }
+                for host in new.iter().take(4) {
+                    line = format!("{line} {}", escape(host.as_bytes(), 80));
+                }
+            }
+            details.push(line);
+        }
+        details.len() > before
     }
 
     fn about_number(&self, case: &Case<'_>, details: &mut Details) -> bool {

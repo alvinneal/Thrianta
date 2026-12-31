@@ -581,7 +581,7 @@ fn ibac80_every_question_to_the_user_is_a_complete_example() {
     for (at, expected) in [
         ("/request/diff/added", json!(2)),
         ("/request/diff/redacted", json!(1)),
-        ("/d0/outcome", json!("allow")),
+        ("/d0/outcome", json!("ask")),
         ("/judge/latency_ms", json!(1234)),
         ("/judge/events", json!(1)),
         ("/told/task/text", json!("Fix it")),

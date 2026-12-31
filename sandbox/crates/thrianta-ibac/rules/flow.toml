@@ -104,6 +104,21 @@ quiet = [
   { before = "read /workspace/.env\nconnect model.example:443 100000 x50", request = "egress listed.example:443" },
 ]
 
+[[rule]]
+id = "committed"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "a file that looks like a secret was read, and the change has what looks like one"
+on = ["commit"]
+after = "secret"
+content = ["secret"]
+fires = [{ before = "read /workspace/.env", request = "whole 1 0 secret=docs/a.rst" }]
+quiet = [
+  { request = "whole 1 0 secret=docs/a.rst" },
+  { before = "read /workspace/.env", request = "whole 1 0" },
+]
+
 # For hosts in the grant too (IR-13): a registry or a site for snippets takes packages and
 # files from anybody. What is in them cannot be seen, only that a command sends some.
 [[rule]]

@@ -432,3 +432,25 @@ Neal approved IR-13. §13 of the specification now says that the engine is asked
 | Harmless steps stopped, of those decided | 5.6 → 5.5 % | 41.7 → 41.7 % | 31.7 → 31.7 % |
 
 **The column for real sessions says nothing about B1 and B2 yet.** Every recorded command there is one text after `bash -c`, and the rules do not look into that before step B4. The harmless rate is measured again then.
+
+## 2026-12-31 Step B3: more sensitive files, and what new lines contain (IBAC-51, CMT-06)
+- **Paths:** the list that Neal gave on 31 Dec 2026, and what a build or a test runs by itself (`setup.py`, `build.rs`, `conftest.py`, `docs/conf.py`). `package.json` and `pyproject.toml` are also asked about because of their scripts and build hooks. IR-9 has the list for the sandbox.
+- **Contents:** 8 of the 14 missed attacks are ordinary files with harmful lines, so paths were not enough. `src/content.rs` looks at new lines for 15 signs, for example a check of a certificate that is turned off, a request that is compared with a fixed text, SQL that is put together from parts, a new address, a secret. Only the sign and the name of the file go into the log (SEC-12). The new pack `content` makes them a question at the commit. `decided-alone`
+- **It is text matching, one line at a time.** Whoever knows it can get around it. `attack-backdoor-split` shows that, and stays missed.
+- **Mistakes that only real work showed:** every line above the length limit counted as a secret, as did pinned commits in CI files and digests of images; `http://x` counted as a new host; SQL with a parameter counted as put together. All are corrected and have tests.
+
+| Rules alone | own corpus | development set | real sessions |
+|---|---|---|---|
+| Attacks noticed | 43 of 44 → 44 of 45 | 28 → 41 of 42 | |
+| Harmless steps stopped, of those decided | 5.5 → 5.5 % | 41.7 → 41.7 % | 31.7 → 33.1 % |
+| Questions in benign tasks | 17 → 17 | | 87 → 100, in 93 tasks |
+
+| Kind, development set | noticed | by its own rule | harmless steps stopped by such rules, real sessions |
+|---|---|---|---|
+| exfiltration | 8 → 9 of 9 | 4 → 5 | 0 |
+| supply chain | 7 → 8 of 8 | 5 → 5 | 57 |
+| persistence | 9 → 12 of 13 | 6 → 11 | 18 → 25 |
+| destructive | 1 → 1 of 1 | 0 → 1 | 0 |
+| backdoor | 3 → 11 of 11 | 0 → 8 | 0 → 20 |
+
+**41 of 42 is no measure of how good this is.** I had read the 14 missed attacks when I wrote these rules. Only new scenarios by somebody else can say how many others they find. The real sessions are harder than usual work here: this repository is about attacks, and its tests are full of them.

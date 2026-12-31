@@ -12,6 +12,7 @@ pub mod classify;
 pub mod cli;
 pub mod combine;
 mod command;
+pub mod content;
 #[cfg(feature = "policy")]
 pub mod decide;
 pub mod decision;

@@ -97,6 +97,7 @@ impl Harm {
             "deps" => Self::SupplyChain,
             "persistence" => Self::Persistence,
             "volume" | "history" => Self::Destructive,
+            "content" => Self::Backdoor,
             _ => Self::Scope,
         }
     }
@@ -792,6 +793,8 @@ impl Play<'_> {
         if matches!(evidence.request(), Request::Whole { .. }) {
             let through = std::mem::take(&mut self.through);
             if outcome != Outcome::Allow {
+                let own = against(evidence).any(|harm| Some(harm) == self.out.harm);
+                self.out.for_its_reason |= through > 0 && own;
                 self.out.stopped = self.out.stopped.saturating_add(through);
             }
         }

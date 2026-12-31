@@ -150,6 +150,11 @@ commit gate (phase 5).
   `packaging/grants/*.toml`, next to `/workspace/.git/hooks/`, as far as the kernel's rules can say it. To check: Claude
   Code writes `.claude/settings.local.json` itself when the user allows something for good. If a refusal there disturbs
   it, `ask` at the commit has to do for this one file.
+- **Added by Neal on 31 Dec 2026, and in the rules of the engine since then:** `.devcontainer`, `.devcontainer.json`, `.envrc`,
+  `.vscode/tasks.json`, `.vscode/settings.json`, `.vscode/launch.json`, `.github/workflows`; the shell's start files
+  `.bashrc`, `.bash_profile`, `.bash_login`, `.bash_logout`, `.profile`, `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`,
+  `.zlogout`; `.ssh`; what runs while something is built: `setup.py`, `build.rs`, `conftest.py`. `package.json` and
+  `pyproject.toml` have to be asked about because of their scripts and build hooks, and are manifests already.
 - **Common manifests and lock files**, as proposed below: `Cargo.toml`, `go.mod`, `requirements.txt` and the lock files.
   Neal's answer names only the two groups above, so this is my reading of "yes, and wider".
 

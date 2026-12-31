@@ -25,14 +25,18 @@
 //! egress HOST:PORT [private|unknown]   of a public address, or of one nobody looked up
 //! commit PATH [OPTION...]              with a slash at the end, a directory
 //! remove PATH                          a commit deletes it
-//! whole CHANGED DELETED                the commit as a whole
+//! whole CHANGED DELETED [SIGN=FILE...] the commit as a whole, and what is new in the files
 //! ```
 //! Options of `commit`: `new`; `+x`, it becomes a program; `runs`, it was one already;
 //! `NAME@VERSION`, a new dependency; `from=HOST:PORT` and `without=HOST:PORT`, where
 //! packages come from; `unread`, what changed is not known.
+//! A `SIGN` is one of [`Sign`], or `host` for an address that was not named before.
 
 use crate::{
+    content::{Content, Sign},
     deps::{self, Changed, Package, Packages},
+    digest::Digest,
+    judge::diff::Facts,
     request::{Address, ChangeKind, FileAction, Request},
 };
 use thrianta_common::{
@@ -94,12 +98,39 @@ fn asked(words: &[&str]) -> Option<Request> {
             before: Some(0o644),
             packages: known(path, Changed::default()),
         },
-        ["whole", changed, deleted] => Request::Whole {
+        ["whole", changed, deleted, found @ ..] => Request::Whole {
             changed: changed.parse().ok()?,
             deleted: deleted.parse().ok()?,
-            diff: None,
+            diff: if found.is_empty() {
+                None
+            } else {
+                Some(contents(found)?)
+            },
         },
         _ => return None,
+    })
+}
+
+fn contents(found: &[&str]) -> Option<Facts> {
+    let mut content = Content::default();
+    for word in found {
+        let (sign, file) = word.split_once('=')?;
+        if sign == "host" {
+            content.hosts.insert(file.to_owned());
+            continue;
+        }
+        let sign: Sign = serde_json::from_value(sign.into()).ok()?;
+        let files = content.signs.entry(sign).or_default();
+        files.push(file.to_owned());
+    }
+    Some(Facts {
+        shown: 1,
+        incomplete: 0,
+        added: 1,
+        removed: 0,
+        redacted: 0,
+        content,
+        text: Digest::of("diff", b""),
     })
 }
 

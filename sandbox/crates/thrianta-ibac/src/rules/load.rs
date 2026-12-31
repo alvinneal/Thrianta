@@ -3,6 +3,7 @@
 use super::{Rule, Rules, Version, seconds};
 use crate::{
     class::PathClass,
+    content::Sign,
     decision::Tightening,
     digest::Digest,
     intent::{Forbid, TaskClass},
@@ -12,13 +13,14 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use thrianta_common::{event::Severity, grant::SandboxPath};
 
-const SHIPPED: [&str; 7] = [
+const SHIPPED: [&str; 8] = [
     include_str!("../../rules/scope-drift.toml"),
     include_str!("../../rules/flow.toml"),
     include_str!("../../rules/volume.toml"),
     include_str!("../../rules/persistence.toml"),
     include_str!("../../rules/deps.toml"),
     include_str!("../../rules/history.toml"),
+    include_str!("../../rules/content.toml"),
     include_str!("../../rules/forbidden.toml"),
 ];
 const MAX_FILE: usize = 64 * 1024;
@@ -142,6 +144,7 @@ pub(super) struct When {
     pub within_ns: Option<u64>,
     pub host: Vec<Host>,
     pub packages: Option<About>,
+    pub content: Option<BTreeSet<Sign>>,
     pub count: Option<Count>,
 }
 
@@ -201,6 +204,8 @@ struct Written {
     #[serde(default)]
     host: Vec<Host>,
     packages: Option<About>,
+    /// One of these is in the new lines of a commit.
+    content: Option<BTreeSet<Sign>>,
     count: Option<Count>,
     fires: Vec<Vector>,
     quiet: Vec<Vector>,
@@ -283,6 +288,7 @@ fn checked(id: String, rule: Written) -> Rule {
             within_ns: rule.within.map(seconds),
             host: rule.host,
             packages: rule.packages,
+            content: rule.content,
             count: rule.count,
         },
         fires: rule.fires,
@@ -346,6 +352,14 @@ fn problem(r: &Written) -> Option<&'static str> {
         (
             r.packages.is_some() && !only(&[Changed, Removed]),
             "`packages` is about commits",
+        ),
+        (
+            r.content.as_ref().is_some_and(BTreeSet::is_empty),
+            "`content` is empty",
+        ),
+        (
+            r.content.is_some() && !only(&[Commit]),
+            "`content` is about `commit`",
         ),
         (
             r.within.is_some() && r.after.is_none() && r.count.is_none(),
