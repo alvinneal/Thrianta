@@ -13,17 +13,23 @@ die() { echo "sign-release: $*. Nothing was signed." >&2; exit 1; }
 [ -n "$version" ] || { sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 for t in gh git minisign sha256sum; do command -v $t >/dev/null || die "$t is not installed"; done
 [ -f "$key" ] || die "there is no key in $key"
+# RWRTY0Iy: Ed25519, encrypted. It can still be that the password is empty.
+sed -n 2p "$key" | grep -q '^RWRTY0Iy' || die "$key is no Ed25519 key with a password; minisign -C gives it one"
 
 commit=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}") || die "there is no tag $tag here"
 theirs=$(gh api "repos/$repo/commits/$tag" -q .sha) || die "there is no tag $tag on GitHub"
 [ "$commit" = "$theirs" ] || die "$tag is another commit on GitHub ($theirs) than here ($commit)"
 [ "$(gh release view "$tag" -R $repo --json isDraft -q .isDraft)" = true ] || die "there is no draft for $tag"
 
-# The complete systems and the escape tests (TST-05).
-tested=$(gh run list -R $repo --workflow sandbox.yml --commit "$commit" --json conclusion -q '[.[] | select(.conclusion == "success")] | length')
-if [ "${tested:-0}" -gt 0 ]; then echo "ok    CI has tested $commit"
-elif [ "${2:-}" = --without-ci ]; then echo "WARN  CI has not tested $commit"
-else die "the workflow 'sandbox' has not passed for $commit; see: gh run list --commit $commit"; fi
+# The escape tests and the complete systems (TST-05), and install.sh in VMs. The run for the
+# tag does not count, as it leaves the VMs out.
+for w in sandbox sandbox-release; do
+  tested=$(gh run list -R $repo --workflow $w.yml --commit "$commit" --json conclusion,headBranch \
+    -q "[.[] | select(.conclusion == \"success\" and .headBranch != \"$tag\")] | length")
+  if [ "${tested:-0}" -gt 0 ]; then echo "ok    the workflow $w has passed for $commit"
+  elif [ "${2:-}" = --without-ci ]; then echo "WARN  the workflow $w has not passed for $commit"
+  else die "the workflow '$w' has not passed for $commit; see: gh run list --commit $commit"; fi
+done
 
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT

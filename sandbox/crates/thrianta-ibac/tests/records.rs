@@ -79,6 +79,31 @@ fn ibac81_ibac82_from_a_run_to_an_explanation() {
         "{second}"
     );
 
+    // The log of the daemon has a file for each day.
+    let text = fs::read_to_string(&log).unwrap();
+    let (day1, day2) = text.split_at(text.match_indices('\n').nth(1).unwrap().0 + 1);
+    let (one, two) = (at("one"), at("two"));
+    fs::write(&one, day1).unwrap();
+    fs::write(&two, day2).unwrap();
+    assert_eq!(policy(&["replay", &one, &two]).1, out);
+    assert_eq!(
+        policy(&["explain", "1", "--log", &one, "--log", &two]).1,
+        first
+    );
+    let (code, wrong, _) = policy(&["replay", &two, &one]);
+    assert_eq!(code, 1);
+    assert!(wrong.contains(&format!("{two}, line ")), "{wrong}");
+
+    // DMN-03: the daemon was started again, and its new engine counts from 1.
+    let twice = at("twice");
+    fs::write(&twice, format!("{text}{text}")).unwrap();
+    assert_eq!(policy(&["replay", &twice]).1, "8 the same, 0 not\n");
+    let (code, out, _) = policy(&["explain", "1", "--log", &twice]);
+    assert_eq!(code, 0);
+    assert!(out.contains("So there are 2, the oldest first"), "{out}");
+    assert_eq!(out.matches("Decision 1 of sandbox").count(), 2);
+    assert_eq!(out.matches("user 1000 said yes").count(), 2, "{out}");
+
     // SEC-14: a log can come from anywhere, whatever its texts claim.
     let text = fs::read_to_string(&log).unwrap();
     let evil = r"x\u001b[2J\u202e\u0007";
@@ -181,12 +206,13 @@ fn wrong_arguments_and_files() {
     let (empty, text, none, here) = (at("empty"), at("text"), at("none"), at("."));
     for args in [
         &["replay"][..],
-        &["replay", &empty, &text],
+        &["eval", &here, &here],
+        &["eval", &here, "--log", &none, "--log", &none],
+        &["explain", "1", "2", "--log", &text],
         &["replay", &empty, "--log", &text],
         &["explain", "1"],
         &["explain", "one", "--log", &text],
         &["explain", "1", "--log"],
-        &["explain", "1", "--log", &text, "--log", &text],
         &["eval"],
         &["eval", &here, "--deadline", "9"],
         &["eval", &here, "--judge", "x", "--deadline", "0"],

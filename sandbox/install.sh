@@ -148,6 +148,7 @@ M
 The kernel can only enforce the rules for an agent with it. It has to be named when the
 system starts. Now active: $modules
 $(boot_option "lsm=$modules,bpf")
+$(grep -qE '(^| )lsm=' "$fs/proc/cmdline" 2>/dev/null && say "There is a list in the command line already (cat /proc/cmdline). The last one counts, so if this does not help, change that one.")
 Then restart, and run this again. To undo it, take the option out again the same way.
 M
         ;;
@@ -292,10 +293,14 @@ uninstall() {
     *) die "'$1' is not understood; see the first lines of this file" ;;
   esac
   need_root "uninstall${1:+ $1}"
+  # The daemon knows a sandbox before anything runs in it. If the daemon is down, the
+  # kernel still knows the ones where something does.
+  known=$("$fs/usr/bin/$name" ls 2>/dev/null | grep -c . || true)
   running=0
   for d in "$fs"/sys/fs/cgroup/thrianta.slice/*/; do
     if grep -qs '^populated 1' "$d/cgroup.events"; then running=$((running + 1)); fi
   done
+  [ "$running" -ge "$known" ] || running=$known
   [ "$running" = 0 ] || die "$running sandbox(es) still run. End them first: $name ls, $name kill ID"
   if [ -f "$lib/packaging/install.sh" ]; then
     sh "$lib/packaging/install.sh" remove

@@ -38,8 +38,12 @@ policy synth --task TEXT --grant FILE [OPTION...]
 policy explain NUMBER --log FILE [--sandbox ID]
     Shows what led to a decision.
 
-policy replay FILE [--json]
+policy replay FILE... [--json]
     Makes every decision of a log again, and says where the result is another one.
+
+    A log is one of the daemon, /var/lib/thrianta/audit/audit-DATE.jsonl, or one of eval.
+    The daemon has a file for each day. If a sandbox ran at midnight, name both, the older
+    one first; explain takes --log more than once.
 
 policy eval DIR [--judge FILE [--deadline MS]] [--log FILE] [--json]
     Runs the scenarios in a directory and counts questions, mistakes and what was missed.

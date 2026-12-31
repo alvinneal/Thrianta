@@ -27,13 +27,16 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use thrianta_common::escape::{ascii_json, escape_str};
+use thrianta_common::{
+    escape::{ascii_json, escape_str},
+    id::SandboxId,
+};
 
 #[derive(Debug, Default)]
 struct Args {
     /// What stands without a name.
-    what: Option<OsString>,
-    log: Option<PathBuf>,
+    what: Vec<OsString>,
+    log: Vec<PathBuf>,
     judge: Option<PathBuf>,
     deadline: Option<Duration>,
     sandbox: Option<String>,
@@ -58,7 +61,10 @@ fn parse(args: &[OsString], known: &[&str]) -> Result<Args, Failure> {
                 return usage(format!("{name} needs a value"));
             };
             let twice = match name.as_str() {
-                "--log" => all.log.replace(value.into()).is_some(),
+                "--log" => {
+                    all.log.push(value.into());
+                    false
+                }
                 "--judge" => all.judge.replace(value.into()).is_some(),
                 "--deadline" => {
                     let ms = value.to_str().and_then(|v| v.parse::<u32>().ok());
@@ -76,11 +82,22 @@ fn parse(args: &[OsString], known: &[&str]) -> Result<Args, Failure> {
             if twice {
                 return usage(format!("{name} is there twice"));
             }
-        } else if all.what.replace(arg.clone()).is_some() {
-            return usage(format!("{name} is one too many"));
+        } else {
+            all.what.push(arg.clone());
         }
     }
     Ok(all)
+}
+
+fn one<'a>(what: &'a [OsString], missing: &str) -> Result<&'a OsString, Failure> {
+    match what {
+        [one] => Ok(one),
+        [] => Err(Failure::Usage(missing.into())),
+        [_, more, ..] => {
+            let more = more.to_string_lossy();
+            Err(Failure::Usage(format!("{more} is one too many")))
+        }
+    }
 }
 
 fn show(path: &std::path::Path) -> impl Fn(FileError) -> Failure {
@@ -100,30 +117,39 @@ fn rules() -> Result<Rules, String> {
 #[derive(Default)]
 struct Search {
     contexts: BTreeMap<String, Context>,
-    found: BTreeMap<String, Found>,
+    /// More than one of a sandbox if the daemon was started again: a new engine counts
+    /// from 1.
+    found: BTreeMap<String, Vec<Found>>,
 }
 
 struct Found {
     evidence: Evidence,
+    /// Of the engine that runs now. What comes later is about its decisions.
+    current: bool,
     context: Option<Context>,
     later: Option<Opinion>,
     answer: Option<Resolution>,
 }
 
+impl Search {
+    fn current(&mut self, id: &SandboxId) -> Option<&mut Found> {
+        let last = self.found.get_mut(&id.to_string())?.last_mut()?;
+        last.current.then_some(last)
+    }
+}
+
 pub(super) fn explain(args: &[OsString]) -> Result<Report, Failure> {
     let args = parse(args, &["--log", "--sandbox"])?;
-    let number = args
-        .what
-        .as_ref()
-        .and_then(|n| n.to_str()?.parse::<u64>().ok());
+    let number = one(&args.what, "name the number of a decision")?;
+    let number = number.to_str().and_then(|n| n.parse::<u64>().ok());
     let number = number.ok_or(Failure::Usage("name the number of a decision".into()))?;
-    let log = args
-        .log
-        .ok_or(Failure::Usage("name the log with --log".into()))?;
+    if args.log.is_empty() {
+        return Err(Failure::Usage("name the log with --log".into()));
+    }
     let mut search = Search::default();
-    files::lines(&log, MAX_LINE, |raw| {
+    let mut look = |raw: &[u8]| {
         // The others are none of our business here. `replay` looks at all.
-        let Ok(record) = serde_json::from_slice::<Record>(raw) else {
+        let Ok(record) = Record::parse(raw) else {
             return;
         };
         let ours = |id: &str| args.sandbox.as_ref().is_none_or(|s| s == id);
@@ -131,6 +157,11 @@ pub(super) fn explain(args: &[OsString]) -> Result<Report, Failure> {
             Record::Context(context) => {
                 let id = context.sandbox_id.to_string();
                 if ours(&id) {
+                    let before = search.contexts.get(&id);
+                    if before.is_some_and(|b| context.starts_again(b)) {
+                        let found = search.found.get_mut(&id).into_iter().flatten();
+                        found.for_each(|f| f.current = false);
+                    }
                     search.contexts.insert(id, *context);
                 }
             }
@@ -140,27 +171,32 @@ pub(super) fn explain(args: &[OsString]) -> Result<Report, Failure> {
                     let context = search.contexts.get(&id).cloned();
                     let found = Found {
                         evidence: *evidence,
+                        current: true,
                         context,
                         later: None,
                         answer: None,
                     };
-                    search.found.insert(id, found);
+                    search.found.entry(id).or_default().push(found);
                 }
             }
             Record::Opinion(opinion) if opinion.number == number => {
-                if let Some(found) = search.found.get_mut(&opinion.sandbox_id.to_string()) {
+                if let Some(found) = search.current(&opinion.sandbox_id) {
                     found.later = Some(*opinion);
                 }
             }
             Record::Resolution(answer) if answer.number == number => {
-                if let Some(found) = search.found.get_mut(&answer.sandbox_id.to_string()) {
+                if let Some(found) = search.current(&answer.sandbox_id) {
                     found.answer = Some(answer);
                 }
             }
             _ => {}
         }
-    })
-    .map_err(show(&log))?;
+    };
+    for log in &args.log {
+        files::lines(log, MAX_LINE, &mut look).map_err(show(log))?;
+    }
+    let id_of = |f: &[Found]| f.first().map(|f| f.evidence.sandbox_id.to_string());
+    let id_of = |f: &[Found]| id_of(f).unwrap_or_default();
     let mut found = search.found.into_values();
     let Some(first) = found.next() else {
         return Err(Failure::Other(format!("the log has no decision {number}")));
@@ -169,25 +205,51 @@ pub(super) fn explain(args: &[OsString]) -> Result<Report, Failure> {
         return Err(Failure::Other(format!(
             "several sandboxes have a decision {number}, for example {} and {}: name one with \
              --sandbox",
-            first.evidence.sandbox_id, other.evidence.sandbox_id
+            id_of(&first),
+            id_of(&other)
         )));
     }
-    let known = explain::Known {
-        context: first.context.as_ref(),
-        later: first.later.as_ref(),
-        answer: first.answer.as_ref(),
-    };
-    let text = explain::explain(&first.evidence, &known, &rules()?);
+    let (rules, several) = (rules()?, first.len() > 1);
+    let mut text = String::new();
+    if several {
+        let n = first.len();
+        let _ = writeln!(
+            text,
+            "The daemon was started again, and then counts from 1. So there are {n}, the oldest first."
+        );
+    }
+    for one in &first {
+        let known = explain::Known {
+            context: one.context.as_ref(),
+            later: one.later.as_ref(),
+            answer: one.answer.as_ref(),
+        };
+        if several {
+            text.push('\n');
+        }
+        text += &explain::explain(&one.evidence, &known, &rules);
+    }
     Ok(Report { text, good: true })
 }
 
 pub(super) fn replay(args: &[OsString]) -> Result<Report, Failure> {
     let args = parse(args, &["--json"])?;
-    let log = args.what.ok_or(Failure::Usage("name the log".into()))?;
-    let log = PathBuf::from(log);
+    if args.what.is_empty() {
+        return Err(Failure::Usage("name the log".into()));
+    }
     let (decider, rules) = (Decider::new().map_err(|e| e.to_string())?, rules()?);
     let mut replayer = Replayer::new(&decider, &rules);
-    files::lines(&log, MAX_LINE, |raw| replayer.line(raw)).map_err(show(&log))?;
+    // How many lines there were before each file.
+    let (mut before, mut count) = (Vec::new(), 0_u64);
+    for log in &args.what {
+        let log = PathBuf::from(log);
+        before.push((count, log.display().to_string()));
+        files::lines(&log, MAX_LINE, |raw| {
+            count = count.saturating_add(1);
+            replayer.line(raw);
+        })
+        .map_err(show(&log))?;
+    }
     let found = replayer.finish();
     let good = found.passed();
     if args.json {
@@ -196,7 +258,15 @@ pub(super) fn replay(args: &[OsString]) -> Result<Report, Failure> {
     }
     let mut text = String::new();
     for (line, what) in &found.problems {
-        let _ = writeln!(text, "line {line}: {}", escape_str(what));
+        if let [_, _, ..] = before.as_slice()
+            && let Some((n, log)) = before.iter().rev().find(|(n, _)| n < line)
+        {
+            let line = line.saturating_sub(*n);
+            let _ = write!(text, "{}, line {line}", escape_str(log));
+        } else {
+            let _ = write!(text, "line {line}");
+        }
+        let _ = writeln!(text, ": {}", escape_str(what));
     }
     let more = usize::try_from(found.wrong).unwrap_or(usize::MAX);
     let more = more.saturating_sub(found.problems.len());
@@ -338,9 +408,10 @@ fn warm_up(client: &mut Client) -> Result<(), Failure> {
 #[allow(clippy::disallowed_methods)]
 pub(super) fn eval(args: &[OsString], start: StartJudge<'_>) -> Result<Report, Failure> {
     let args = parse(args, &["--json", "--log", "--judge", "--deadline"])?;
-    let dir = args
-        .what
-        .ok_or(Failure::Usage("name the directory".into()))?;
+    let dir = one(&args.what, "name the directory")?;
+    if args.log.len() > 1 {
+        return Err(Failure::Usage("--log is there twice".into()));
+    }
     if args.deadline.is_some() && args.judge.is_none() {
         return Err(Failure::Usage("--deadline is for --judge".into()));
     }
@@ -383,7 +454,7 @@ pub(super) fn eval(args: &[OsString], start: StartJudge<'_>) -> Result<Report, F
         answers.background.done();
         all.judge = Some(answers);
     }
-    if let Some(path) = &args.log {
+    if let Some(path) = args.log.first() {
         files::create(path, &log).map_err(show(path))?;
     }
     // How good a model is, is a fact to look at. That it made nothing less strict is not.

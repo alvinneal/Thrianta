@@ -70,7 +70,7 @@ installer() { # VERSION KEY: install.sh as the workflow makes it, for the fake s
 }
 release() { # VERSION: a signed one, whose own installer only writes down what it is told
   d=thrianta-sandbox-$1; mkdir -p "$d/packaging" "web/sandbox-v$1"
-  printf '#!/bin/sh\necho "doctor $*" >>"$FAKE/calls"\ncat "$FAKE/doctor" 2>/dev/null; [ ! -e "$FAKE/doctor" ]\n' >"$d/thrianta-sandbox"
+  printf '#!/bin/sh\n[ "$1" != ls ] || { cat "$FAKE/listed"; exit; }\necho "doctor $*" >>"$FAKE/calls"\ncat "$FAKE/doctor" 2>/dev/null; [ ! -e "$FAKE/doctor" ]\n' >"$d/thrianta-sandbox"
   cat >"$d/packaging/install.sh" <<'S'
 #!/bin/sh
 echo "inner $1 ${3:-}" >>"$FAKE/calls"
@@ -115,6 +115,12 @@ key=$(tail -n 1 ours.pub)
 for v in 1.0.0 1.10.0 1.9.0; do release $v; installer $v "$key"; done
 I=install-1.0.0.sh
 
+# The key of the releases, once there is one: this minisign can check what it signs.
+K=$src/packaging/minisign.pub
+if [ -e "$K" ]; then
+  ok "the key of the releases" test "$(minisign -V -Q -P "$(sed -n 2p "$K")" -x "$K.minisig" -m "$K")" = "the key of the Thrianta releases"
+fi
+
 # --- the machine
 system; expect "check" 0 "It can run the sandbox" sh $I check
 chmod 644 $I; expect "check without root" 0 "It can run the sandbox" as_tester "$T/$I check"
@@ -148,6 +154,10 @@ off "something else" gentoo "" "in your boot loader"
 off "Tumbleweed with GRUB" opensuse-tumbleweed "opensuse suse" "update-bootloader --add-option"
 mkdir -p fs/etc/sysconfig; echo 'LOADER_TYPE="grub2-bls"' >fs/etc/sysconfig/bootloader
 off "Tumbleweed with BLS" opensuse-tumbleweed "opensuse suse" "sdbootutil update-all-entries"
+expect "no list in the command line" 1 "BPF LSM is off" sh $I check
+ok "  so nothing about one" no grep -q "The last one counts" out
+echo "root=/dev/vda1 lsm=landlock,yama,bpfx quiet" >fs/proc/cmdline
+expect "a list in the command line" 1 "The last one counts" sh $I check
 expect "no installation then" 1 "Nothing was changed" sh $I --user tester
 ok "and nothing is" nothing
 # The line for GRUB is right for a shell, twice.
@@ -192,6 +202,9 @@ echo "FAIL something" >doctor; expect "doctor finds something" 0 "see above for 
 S=fs/sys/fs/cgroup/thrianta.slice/sbx-1; mkdir -p $S; echo "populated 1" >$S/cgroup.events
 expect "removal while a sandbox runs" 1 "1 sandbox(es) still run" sh $I uninstall
 ok "  removes nothing" test -e fs/usr/bin/thrianta-sandbox
+echo "populated 0" >$S/cgroup.events; printf 'one\ntwo\n' >listed
+expect "removal while sandboxes start" 1 "2 sandbox(es) still run" sh $I uninstall
+mv listed unlisted
 # In a real one, these files go with the directory.
 find fs/sys/fs/cgroup -name cgroup.events -delete
 expect "removal" 0 "Still there: the log" sh $I uninstall

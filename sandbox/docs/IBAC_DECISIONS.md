@@ -622,3 +622,28 @@ The task is Neal's: GitHub Releases, SHA-256 and minisign, a draft with attestat
 - `sign-release` does not trust the draft: it compares the commit, the attestations and `install.sh` with the repository here before it signs.
 - No hooks for tests in `install.sh`. The tests replace its constants in a copy.
 - **Not proven:** the commands that turn BPF LSM on, as containers have no boot loader. Those for openSUSE are from man pages.
+
+## 2026-12-31 `install.sh` in VMs, and the key of the releases (PKG-01, TST-05, SEC-12)
+Decided by Neal: `thrianta.slice` becomes a unit with `Delegate=yes` in v0 (Q10; the sandbox session builds it), the rule for registries stays, publishing and uploading always ask, the key has a password.
+- `tests/install/vm` replaces the installation on the machine of CI, which most likely has no BPF LSM. Fedora and Ubuntu, only in CI or on a desktop. It reads the images from `vm/Containerfile.system`, so there
+  is one place for them. It runs the commands that `install.sh check` prints, as they are printed.
+- The newer version for the update is a second build with the next number, not a changed copy of the first.
+- `sign-release` also wants this test to have passed for the commit, so the workflow runs for each change of `Cargo.toml`.
+- The key signs its own public file once. So the minisign of each Tier 1 system is tested with the real key, before there is a release.
+- The secret scan has a rule for secret keys of minisign, as gitleaks has none.
+
+## 2026-12-31 Replay of a daemon that was started again, and of decisions that are written down late (IBAC-81, IBAC-82, DMN-03, IR-11) `decided-alone`
+- **A context with the same generation is a new engine**, which has seen nothing and counts from 1. Its task, grant, additions and suggestions have to be the ones from before, or that is a problem. A higher
+  generation changes the rules of the engine that runs, as before; a lower one is an error.
+- **A decision is made again where it was made**, after as many events as its `basis.events` says, and not where its line stands. The log is not locked while the engine thinks. Up to 4096 lines can
+  be in between. Rules with a higher generation than its own wait as well. Alarms may come later than the next decision for the same reason, but not before their event.
+- What this no longer notices: a decision that was moved in the log, or that claims to have known less, if the outcome is the same. The chain of hashes shows a log that was changed, not the replay.
+- `explain` shows all decisions of a sandbox with that number, the oldest first, and says why there are several.
+- **For v0.1:** `suggested`, the limits that a judge proposed, has to survive a restart of the daemon, as `added` does. Otherwise a restart would loosen them. The replay would report it.
+
+## 2026-12-31 `replay` and `explain` read the log of the daemon (IBAC-81, IBAC-82, IR-4) `decided-alone`
+- A line that begins with `{"prev_hash"` is one of the daemon: our record is in `event.ibac`, and `event.class` says which. Every other line is a `replay::Record`, as `policy eval` writes them. A record has to
+  be about the sandbox of its event.
+- The hashes are not checked here. That is `thrianta audit verify` (AUD-05).
+- Both take several files, as the daemon has one for each day, and a sandbox can run at midnight.
+- **For v0.1:** there is no class for what a judge says later (`Record::Opinion`). It needs one, or such a log cannot be replayed.
