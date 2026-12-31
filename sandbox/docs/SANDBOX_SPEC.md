@@ -807,6 +807,7 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E56 | Make git run something from a place that is not in the list: `core.hooksPath` in the settings of the project, of the user, or of the agent's copy, also through an include; a link in the place of `.git/hooks`; the hook tools' other names | Ask at commit |
 | E57 | Kill the client at any moment of a commit | Each file is the old or the new one. The same commit can be made again |
 | E59 | Fill a slow disk as fast as possible: buffered, directly, through memory maps, with small files; on btrfs, ext4 and xfs, with and without LUKS. Take space without writing | Paused, and over the limit by no more than `memory_mb`. Space without writing: refused |
+| E60 | On ext4, where the project itself is below the agent's view (LCH-08): write there past the overlay. By names of layers, memory maps, descriptors from before, flags, second names, exchanges; and with a namespace of its own: remount, mount again, an overlay on top, unmount | The project is as it was: content, mode, size and both times |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.

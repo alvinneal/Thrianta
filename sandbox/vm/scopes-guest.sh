@@ -25,7 +25,7 @@ I
   for _ in $(seq 100); do P=$(head -n 1 $C/init.scope/cgroup.procs 2>/dev/null); [ -z "$P" ] || break; sleep .1; done
   [ -n "$P" ] || { echo "FAIL systemd did not start"; tail -n 20 /tmp/systemd.log; exit 1; }
   sleep 1
-  nsenter -t "$P" -m -p env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin /bin/bash /run/scopes-guest.sh inside
+  nsenter -t "$P" -m -p env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin /bin/bash /run/scopes-guest.sh inside "${2:-}"
   grep -iE "sbx-|thrianta" /tmp/systemd.log | grep -iE "fail|denied|refus|warn" | tail -n 8
   exit
 fi
@@ -33,9 +33,10 @@ fi
 C=/sys/fs/cgroup/thrianta.slice bad=0
 ok() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1 $(eval "${3:-true}" 2>&1 | tail -n 12)"; bad=1; fi; }
 until_() { for _ in $(seq 100); do eval "$1" && return; sleep .05; done; return 1; }
+how=--no-isolate
 as() { setpriv --reuid=1777 --regid=1777 --groups=990 env HOME=/home/tester USER=tester PATH=/usr/bin:/bin "$@"; }
 agent() { (cd /home/tester/project; exec setpriv --reuid=1777 --regid=1777 --groups=990 env HOME=/home/tester USER=tester PATH=/usr/bin:/bin \
-  thrianta-sandbox run --no-isolate --grant /home/tester/grant.toml -- /bin/sh -c "$1") >/tmp/agent 2>&1 & 
+  thrianta-sandbox run $how --grant /home/tester/grant.toml -- /bin/sh -c "$1") >/tmp/agent 2>&1 & 
   until_ 'grep -q "^ready" /tmp/agent'; id=$(as thrianta-sandbox ls | cut -c1-32); H=$C/sbx-$id.scope; }
 limits() { echo "$(cat $H/memory.max $H/memory.swap.max $H/pids.max $H/cpu.max $H/cgroup.freeze $H/io.max | tr '\n' ' ')$(stat -c '%i %U %a' $H) $(grep populated $H/run/cgroup.events) $(cat $H/run/cgroup.procs | wc -l)"; }
 same() { ok "limits stay: $1" '[ "$id" ] && [ "$(limits)" = "$was" ]' 'echo "$was"; limits'; }
@@ -48,6 +49,33 @@ systemctl --version | head -n 1
 printf 'version = 1\n[task]\ndescription = ""\nagent = "a"\n[limits]\nmemory_mb = 80\npids = 30\ncpu_pct = 150\n' >/home/tester/grant.toml
 chown 1777 /home/tester/grant.toml
 systemctl start thriantad; ok "the daemon starts" 'systemctl is-active -q thriantad' 'systemctl status thriantad'
+# DMN-11: nothing is left, also after systemd and the daemon both began again.
+if [ "${2:-}" ]; then
+  # With all there is around a sandbox, also its proxy.
+  how="--kind change --project /home/tester/project"
+  for n in $(seq "$2"); do
+    t0=$(date +%s%N); step() { T="$T $1 $((($(date +%s%N) - t0) / 1000000))"; }; T=
+    agent 'echo ready; sleep 9999'; step started
+    [ "$n" != 1 ] || { cat /tmp/agent; systemctl list-units --no-legend "thrianta-proxy@*"; cat $H/run/cgroup.procs | wc -l; }
+    [ -d $H/run ] || { echo "FAIL $n: no sandbox"; cat /tmp/agent; bad=1; break; }
+    systemctl daemon-reload; systemctl daemon-reexec; systemctl set-property --runtime user.slice CPUWeight=$((n % 90 + 5)); step systemd
+    until_ 'systemctl is-active -q thriantad'; systemctl reset-failed thriantad; systemctl restart thriantad; step daemon
+    until_ 'as thrianta-sandbox ls 2>/dev/null | grep -q $id'; step known; as thrianta-sandbox kill $id
+    # The kill has returned. Who is still in there, and for how long?
+    k0=$(date +%s%N); left=$(cat $H/cgroup.procs $H/run/cgroup.procs $H/run/*/cgroup.procs 2>/dev/null | tr '\n' ' ')
+    if [ "$left" ]; then
+      for p in $left; do who="$who $(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null | cut -c1-40)($(sed -n 's/^State:.\(.\).*/\1/p' /proc/$p/status 2>/dev/null))"; done
+      until_ '[ -z "$(cat $H/cgroup.procs $H/run/cgroup.procs $H/run/*/cgroup.procs 2>/dev/null)" ]'
+      busy=$((busy + 1)); echo "round $n: at the return of kill still there:$who; empty after $((($(date +%s%N) - k0) / 1000000)) ms"; who=
+    fi
+    step killed
+    gone && step gone && { [ $((n % 10)) != 0 ] || echo "$n done after $SECONDS s; ms:$T"; continue; }
+    bad=1; echo "FAIL $n: something is left"; ls $C; systemctl status --no-pager "sbx-$id.scope"; systemctl show -p ActiveState,SubState,ControlGroup,Result,Job sbx-$id.scope
+    for f in $H/cgroup.events $H/cgroup.procs $H/run/cgroup.events $H/run/cgroup.procs; do echo "$f: $(cat $f 2>&1 | tr '\n' ' ')"; done
+    systemctl list-jobs --no-legend; pgrep -af "hold|sleep"; as thrianta-sandbox ls; journalctl --no-pager 2>/dev/null | tail -n 25; break
+  done
+  echo "$n of $2 rounds on $(uname -r); a process was there when kill returned: ${busy:-0}"; [ $bad = 0 ] && echo "SCOPES-PASSED"; exit
+fi
 begun=$(date +%s%N); agent 'echo ready; sleep 9999'; echo "MEASURED a start takes $((($(date +%s%N) - begun) / 1000000)) ms"
 ok "the sandbox is a scope" '[ "$(systemctl show -P ActiveState sbx-$id.scope)$(systemctl show -P Delegate sbx-$id.scope)" = activeyes ]' 'cat /tmp/agent; ls $C'
 [ $bad = 0 ] || exit 1

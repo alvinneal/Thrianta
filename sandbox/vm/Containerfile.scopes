@@ -5,7 +5,16 @@ FROM docker.io/library/ubuntu:24.04 AS ubuntu24
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd dbus procps >/dev/null && rm -rf /var/lib/apt /var/cache/apt /usr/share/doc
 FROM docker.io/rockylinux/rockylinux:10 AS rocky
 RUN dnf -y -q install systemd dbus-broker procps-ng && dnf clean all && rm -rf /usr/share/doc
+# The kernel of Debian 13, which `vm/scopes debian` runs on.
+FROM docker.io/library/debian:13 AS kernel
+RUN apt-get update -qq && cd /tmp \
+  && pkg=$(apt-cache depends linux-image-amd64 | sed -n 's/^ *Depends: //p') \
+  && apt-get download -qq "$pkg" && mkdir /out && dpkg-deb -x ./*.deb /out
 FROM localhost/thrianta-sbx-dev:fedora
+COPY --from=kernel /out /kernel
+RUN d=$(ls -d /kernel/usr/lib/modules/*/ /kernel/lib/modules/*/ 2>/dev/null | head -n 1) && v=$(basename "$d") \
+  && cp -a "$d" /usr/lib/modules/ && cp /kernel/boot/vmlinuz-* "/usr/lib/modules/$v/vmlinuz" \
+  && cp /kernel/boot/config-* "/usr/lib/modules/$v/config" && depmod "$v" && rm -r /kernel
 COPY --from=debian / /sd/debian/
 COPY --from=ubuntu24 / /sd/ubuntu24/
 COPY --from=rocky / /sd/rocky/

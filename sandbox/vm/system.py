@@ -29,6 +29,21 @@ def check(name, ok, detail=""):
     print("PASS" if ok else "FAIL", name, "" if ok else f"\n     {detail}"[:3000], flush=True)
 
 
+def left_over():
+    """DMN-11: what is still there of sandboxes that have ended. A process would be a fault of
+    the security, an empty cgroup only something not tidied up."""
+    out, processes = [], []
+    for d in root("find", "/sys/fs/cgroup/thrianta.slice", "-type", "d", "-path", "*sbx-*")[1].split():
+        pids = [p for p in root("cat", d + "/cgroup.procs")[1].split() if p.isdigit()]
+        processes += pids
+        out.append(f"{d}: cgroup.procs {pids}, {root('cat', d + '/cgroup.events')[1].split()}")
+    for pid in processes:
+        out.append(root("ps", "-o", "pid,ppid,stat,wchan:30,etime,args", "-p", pid)[1])
+    out.append(root("systemctl", "show", "-p", "Id,ActiveState,SubState,Result,ControlGroup,Job", "sbx-*.scope")[1])
+    out.append(root("systemctl", "list-jobs", "--no-pager", "--no-legend")[1])
+    return f"{len(processes)} PROCESSES LEFT\n" + "\n".join(out) + "\n"
+
+
 def events():
     out = root("sh", "-c", "cat /var/lib/thrianta/audit/audit-*.jsonl")[1]
     return [json.loads(l)["event"] for l in out.splitlines() if l.startswith("{")]
@@ -181,7 +196,8 @@ def after():
     except subprocess.TimeoutExpired:
         ended = None
     check("kill ends it", code == 0 and ended == 137, [code, out, ended])
-    check("no cgroup is left", wait(lambda: "sbx-" not in root("ls", "/sys/fs/cgroup/thrianta.slice")[1]))
+    ended = wait(lambda: "sbx-" not in root("ls", "/sys/fs/cgroup/thrianta.slice")[1])
+    check("no cgroup is left", ended, "" if ended else left_over() + log())
     new = denials()[int(open(f"{T}/refused-before").read()):]
     check("nothing was refused by SELinux or AppArmor", not new, "\n     ".join(new[:10]))
 

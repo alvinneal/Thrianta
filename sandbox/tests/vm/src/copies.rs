@@ -29,6 +29,7 @@ pub const TESTS: &[(&str, fn())] = &[
     ("lch08_a_btrfs_subvolume", || {
         every_change("/run/t/btrfs/home", "btrfs", true);
     }),
+    ("e60_past_the_overlay_on_ext4", past_the_overlay),
     ("lch12_hostile_trees", hostile_trees),
     ("lch09_state_directories", state_directories),
 ];
@@ -224,6 +225,62 @@ fn every_change(home: &str, kind: &str, subvolume: bool) {
     } else {
         fs::remove_dir_all(&project).unwrap();
     }
+    finish(d);
+}
+
+/// E60, LCH-08: without a copy, the project itself is below the agent's view. It stays as it
+/// is, whatever the agent tries, also with a namespace of its own.
+fn past_the_overlay() {
+    let d = Daemon::start();
+    let home = "/run/t/ext4/home";
+    let project = format!("{home}/work");
+    fs::create_dir(&project).unwrap();
+    for n in 0..12 {
+        fs::write(format!("{project}/f{n}"), format!("of the user {n}")).unwrap();
+    }
+    run("chown", &["-R", "1000:1000", &project]);
+    let before = tree(&project);
+    let grant = format!("{home}/grant.toml");
+    let script = include_str!("live.py").replace("PROJECT", &format!("{project:?}"));
+    for (nested, more) in [(false, ""), (true, "[options]\nnested_userns = true\n")] {
+        fs::write(&grant, format!("{GRANT}{more}")).unwrap();
+        let args = ["run", "--grant", &grant, "--project", "work", "--"];
+        let mut c = at(home, &args);
+        c.args(["python3", "-I", "-c", &script]);
+        let o = c.stdin(Stdio::null()).output().unwrap();
+        // Also after the end, when all that was in memory is written.
+        run("sync", &[]);
+        assert_eq!(tree(&project), before, "{}", text(&o));
+        assert!(
+            text(&o).contains("cannot make an instant copy"),
+            "{}",
+            text(&o)
+        );
+        let said = stdout(&o);
+        let r: serde_json::Value = serde_json::from_str(said.trim()).unwrap_or_else(|e| {
+            panic!("{e}: {}", text(&o));
+        });
+        println!("MEASURED ways past the overlay, namespaces {nested}: {r}");
+        // They did something, or this would prove nothing.
+        for way in [
+            "through memory",
+            "a descriptor from before, opened again",
+            "cut",
+        ] {
+            assert_eq!(r[way], "ok", "{way}: {r}");
+        }
+        assert_eq!(r["a namespace"] == "ok", nested, "{r}");
+        assert_ne!(r["the project by its name"], "ok", "{r}");
+        let id = Path::new(&states()[0]).file_name().unwrap().to_owned();
+        let id = id.to_str().unwrap();
+        let changed = stdout(&at(home, &["diff", id]).output().unwrap());
+        for name in ["f1", "f2", "f3", "f5", "f6", "f7", "f8", "f9"] {
+            let is_it = |l: &str| l.split_whitespace().nth(1) == Some(name);
+            assert!(changed.lines().any(is_it), "{name}: {changed}");
+        }
+        forget_states();
+    }
+    fs::remove_dir_all(&project).unwrap();
     finish(d);
 }
 
