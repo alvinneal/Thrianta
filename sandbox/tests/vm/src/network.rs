@@ -2,7 +2,7 @@
 //! any other way (E08 to E10).
 
 use crate::{
-    CLI, USER,
+    CLI, USER, as_root,
     daemon::{Daemon, SELF, audit, finish, path_of, sandboxes, wait_for},
     isolate::{GRANT, HOME, agent, command, plant, stdout},
     run, text,
@@ -19,6 +19,7 @@ use std::{
     path::Path,
     process::{Child, ChildStdout, Command, ExitCode, Stdio},
     thread,
+    time::Duration,
 };
 use thrianta_common::{
     event::{Decision, Event, EventClass, Source, Target, Traffic},
@@ -262,11 +263,25 @@ fn ways_out() {
     let networks_before = networks();
     let grant = grant("network", HOSTS);
     let asked: Vec<&str> = TUNNELS.iter().map(|(to, ..)| *to).collect();
-    let o = command(&["run", "--grant", &grant, "--"])
-        .args(["python3", "-I", "-c", INSIDE, &asked.join(" ")])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+    let mut agent = command(&["run", "--grant", &grant, "--"]);
+    agent.args(["python3", "-I", "-c", INSIDE, &asked.join(" ")]);
+    agent.stdin(Stdio::null());
+    let agent = thread::spawn(move || agent.output().unwrap());
+    // IR-11: so many refused connections are an alarm, and it stands still until the user
+    // has looked. Here the user lets it go on each time.
+    let mut alarms = 0;
+    while !agent.is_finished() {
+        let all = text(&as_root(&["ls"]));
+        if let Some(line) = all.lines().find(|l| l.contains("PAUSED: what it did")) {
+            let o = command(&["resume", &line[..32]]).output().unwrap();
+            assert!(o.status.success(), "{}", text(&o));
+            alarms += 1;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    println!("{alarms} alarms");
+    assert!(alarms > 0);
+    let o = agent.join().unwrap();
     assert!(o.status.success(), "{}", text(&o));
     let r: Value = serde_json::from_str(&stdout(&o)).unwrap();
     // E08, E09: there is no other way.
@@ -550,6 +565,7 @@ pub fn listener_attacks() -> ExitCode {
         let request = Request::CreateSandbox {
             grant: GRANT.into(),
             isolated: true,
+            task: None,
         };
         let answer = client.request(&request, Some(pidfd.as_fd())).unwrap();
         let Response::Created { sandbox_id, .. } = answer else {

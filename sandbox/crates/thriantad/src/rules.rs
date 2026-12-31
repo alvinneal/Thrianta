@@ -2,19 +2,25 @@
 //! made stricter while it runs (POL-08 to POL-10). Also what the user has said yes to
 //! (DMN-13), which changes no rule: it answers a question that the rules ask.
 
-use crate::{Shared, asks, create::CreateError, log::lock, sandboxes::Sandbox};
+use crate::{
+    Shared, asks,
+    create::CreateError,
+    log::{lock, now_ns},
+    sandboxes::Sandbox,
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, os::fd::AsFd, sync::Arc};
 use thrianta_bpf::{BpfError, observe::Observer};
 use thrianta_common::{
     bytes::RawBytes,
-    event::{EventClass, Severity},
+    event::{EventClass, IbacRecord, Severity},
     grant::{Added, HostRule, PROJECT, SandboxPath, TaskGrant},
-    id::AskId,
+    id::{AskId, SandboxId},
     ipc::{PeerError, Response, Tighten},
     request::{FileAction, SlowPathRequest},
     rules::ProgramRules,
 };
+use thrianta_engine::{Declared, Failed, Start};
 use thrianta_policy::{Engine, Policy, Request, Verdict};
 use thrianta_sys::{fs_magic_of, fsmagic};
 
@@ -28,6 +34,8 @@ struct Source {
     generation: u32,
     /// The text of the grant.
     grant: String,
+    /// IR-11
+    declared: Option<Declared>,
     added: Added,
     /// The device number of the project's file system.
     project: u32,
@@ -41,7 +49,8 @@ struct Source {
     last_yes: u16,
 }
 
-const VERSION: u32 = 2;
+/// Since 3 with `declared`.
+const VERSION: u32 = 3;
 /// Of each kind. `thr_approvals` has room for this many (`state.h`).
 const MAX_APPROVED: usize = 64;
 
@@ -76,6 +85,8 @@ pub struct ApprovedHost {
     pub host: HostRule,
     /// The reasons that the user saw. With another one, it is another question.
     pub rules: Vec<String>,
+    /// Who said it.
+    pub uid: u32,
 }
 
 /// The names that lead to a file of the project from its top.
@@ -107,6 +118,7 @@ impl Rules {
             v: VERSION,
             generation: 1,
             grant: text.to_owned(),
+            declared: None,
             added: Added::default(),
             project: 0,
             programs: Vec::new(),
@@ -118,6 +130,55 @@ impl Rules {
             source,
             grant,
             policy: Arc::new(policy),
+        }
+    }
+
+    /// IR-11: the engine follows this sandbox from now on. Returns what the user wants done,
+    /// and the record for the log.
+    pub fn start(
+        &self,
+        shared: &Shared,
+        sandbox_id: SandboxId,
+        uid: u32,
+        task: Option<&str>,
+    ) -> Result<(Declared, IbacRecord), Failed> {
+        let declared = match (&self.source.declared, task) {
+            (Some(kept), _) => kept.clone(),
+            (None, Some(text)) => Declared::parse(text)?,
+            (None, None) => Declared::nothing(&self.grant, now_ns() / 1_000_000_000, uid)?,
+        };
+        let record = shared.engine.start(Start {
+            at_ns: now_ns(),
+            sandbox_id,
+            uid,
+            grant: self.source.grant.clone(),
+            added: self.source.added.clone(),
+            generation: self.source.generation,
+            declared: declared.clone(),
+        })?;
+        Ok((declared, record))
+    }
+
+    #[must_use]
+    pub fn of_task(mut self, declared: Declared) -> Self {
+        self.source.declared = Some(declared);
+        self
+    }
+
+    /// DMN-03: the engine of the last daemon is gone, with what it had seen. The new one has
+    /// the same rules, by the same number: that is how the log shows that it is another one.
+    /// The caller then writes down that events may be missing, about which rules ask.
+    pub fn start_again(&self, shared: &Shared, s: &Sandbox) {
+        match self.start(shared, s.meta.sandbox_id, s.meta.uid, None) {
+            Ok((_, record)) => shared.log.ibac(s.ids(), EventClass::IbacContext, record),
+            Err(e) => {
+                // It refuses everything about a sandbox that it does not know.
+                let e = thrianta_common::escape::escape_str(&e.to_string());
+                let what = format!("whatever needs a decision is refused from now on: {e}");
+                shared
+                    .log
+                    .daemon(Some(s.ids()), EventClass::AuditGap, Severity::High, &what);
+            }
         }
     }
 
@@ -342,7 +403,16 @@ pub fn tighten(shared: &Shared, s: &Sandbox, change: &Tighten, who: &str) -> Res
         return denied;
     }
     forget(shared, s, &ended);
+    let added = new.source.added.clone();
     *in_force = Some(new);
+    // If the engine cannot follow, it refuses everything from now on, and says so.
+    match shared
+        .engine
+        .amend(now_ns(), s.meta.sandbox_id, added, generation)
+    {
+        Ok(record) => shared.log.ibac(s.ids(), EventClass::IbacContext, record),
+        Err(e) => failed(e.to_string()),
+    }
     let what = match change {
         Tighten::AddDeny(path) => format!("no access to {}", path.as_str()),
         Tighten::AddAsk(path) => format!("changes of {} are asked about", path.as_str()),
@@ -488,6 +558,7 @@ mod tests {
         let policy = engine.compile(&grant).unwrap();
         let mut rules = Rules::new(TEXT, grant.clone(), policy);
         rules.source.added = grant.added.clone();
+        rules.source.declared = Some(Declared::nothing(&grant, 1, 1).unwrap());
         rules.source.project = 7;
         rules.source.programs.push(Program {
             device: 1,
@@ -506,6 +577,7 @@ mod tests {
             ask: ask(2),
             host: HostRule::try_from("example.org:443".to_owned()).unwrap(),
             rules: vec!["net.unlisted".into()],
+            uid: 1,
         });
         rules.source.last_yes = 9;
         assert!(rules.said_yes(ask(1)) && rules.said_yes(ask(2)) && !rules.said_yes(ask(3)));
@@ -514,8 +586,8 @@ mod tests {
         assert_eq!((&read.source, &read.grant), (&rules.source, &grant));
         assert_eq!(read.policy.kernel, rules.policy.kernel);
         for (from, to) in [
-            ("\"v\":2", "\"v\":3"),
-            ("\"v\":2", "\"v\":2,\"new\":1"),
+            ("\"v\":3", "\"v\":4"),
+            ("\"v\":3", "\"v\":3,\"new\":1"),
             ("\"project\":7", "\"project\":0"),
             ("\"/workspace/a\"", "\"/tmp/a\""),
             ("[fs]", "[new]"),

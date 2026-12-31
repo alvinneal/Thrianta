@@ -5,6 +5,7 @@ Version 0.18 · 31 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
 **Changes in 0.18** (decided by the owner; reasons: `docs/DECISIONS.md`)
 - POL-02: the grant for Claude Code is the default for `run -- claude`.
 - LCH-19: a task is a review or a change, and the user says which.
+- POL-11: the IBAC engine decides too, in the daemon. DMN-21: it can pause a sandbox.
 - LCH-18, DMN-18: the limit is noticed within tenths of a second, and a disk that is kept busy cannot hide that it is passed. INI-03: no `fallocate`. DMN-20 comes after the first release. E59.
 
 **Changes in 0.17** (reasons: `docs/DECISIONS.md`)
@@ -345,6 +346,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - A question that is open when the daemon ends is a no. The sandbox stays paused until `resume`, so that the user learns about it. What was approved stays approved, and for no longer than before.
 - **DMN-14** Approvals MUST come only from the control socket (`thrianta approve`) or a later desktop UI. They MUST NEVER be read from the agent's stdin, tty or any channel the sandbox can reach.
 - **DMN-15** Rate limit: more than 10 asks in 60 s from one sandbox → auto-deny further asks for 5 minutes, keep the sandbox frozen, and alert. All open ones are denied as well. Only `resume` ends the pause. For the rest of the 5 minutes, there are denials without questions.
+- **DMN-21** If the engine finds a reason in what happened, and not in a question (more than 20 refused connections in 60 s), the sandbox is paused until `resume`. That answers no open question, and an answer does not end this pause. It outlives a restart of the daemon.
 - **DMN-16** Everything the sandbox controls (paths, argv, hostnames, tool names, intent text) MUST be escaped before display (§9.6).
 
 **Network**
@@ -655,6 +657,13 @@ else                           → DENY       also on any error
 - **POL-04** Cedar schema entity types: `Agent`, `Sandbox`, `Task`, `File` (attrs: `path`, `in_workspace`, `temporary`, `leads`, `sensitive_class`), `Host` (attrs: `name`, `port`, `ip_class`, which is `unknown` for a name that was not looked up), `Binary`, `Change` (attrs: `path`, `kind`, `size`, `mode`, `sensitive`). Actions: `file_read`, `file_write`, `file_create`, `file_delete`, `file_rename`, `file_chmod`, `exec`, `net_connect`, `commit_change`.
 - **POL-05** The same compiler emits kernel map entries (write prefixes, ask prefixes, deny prefixes, protected (dev, ino), exec allowlist (dev, ino), honeytoken (dev, ino)). A compile-time check MUST assert that every kernel allow entry has a matching Cedar ALLOW decision for a representative request. A mismatch fails sandbox creation. Refusals are compared as well.
 - **POL-06** Cedar is evaluated in userspace only for slow-path decisions: proxy egress, ask resolution, commit changes, and policy analysis. The kernel never waits on Cedar. Who decides can be replaced (`SlowPathDecider`, IBAC spec §13); without that, it is Cedar alone. Whoever it is, the answer is never less strict than that of the grant.
+- **POL-11** The engine (IBAC spec) decides about every slow-path decision besides the grant, and can only make it stricter. In v0 it runs in the daemon:
+  - Behind an interface whose messages could be sent to another process (`crates/thrianta-engine`). No `unsafe`.
+  - One thread for each sandbox. It gets every event of its sandbox in the order of the log. A decision takes at most 5 s.
+  - An error, no answer in time, more events than it can follow (16,384), or an engine that has ended: a refusal, and refusals until the sandbox ends. The sandbox is paused once, so that the user learns about it.
+  - If its rules cannot be loaded, the daemon does not start. If it cannot follow a sandbox, there is no sandbox.
+  - What is in force, each decision, each answer of the user and each alarm are in the log (`ibac.*`), and are enough to make the decision again.
+  - The launcher says what the user wants done (`CreateSandbox.task`). The hosts of the grant and the user's id are not taken from there.
 - **POL-07** Ship a policy test-vector file (`crates/thrianta-policy/tests/vectors.toml`): request → expected decision. CI runs it.
 
 ### 7.3 Commit policy set

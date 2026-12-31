@@ -25,6 +25,7 @@ use thrianta_common::{
     event::{Decision, Event, EventClass as C, Severity},
     ipc::{Ask, Request, Response, Scope},
 };
+use thrianta_ibac::{decide::Decider, replay::Replayer, rules::Rules};
 use thrianta_run::Client;
 
 const AGENT: &str = include_str!("asks.py");
@@ -42,6 +43,7 @@ pub const TESTS: &[(&str, fn())] = &[
     ("dmn13_questions_with_two_names", two_names),
     ("prx03_hosts_are_asked_about", hosts),
     ("dmn03_questions_and_a_restart", restart),
+    ("ir11_the_engine_decides_too", engine),
 ];
 
 fn asks_of(c: &mut Client) -> Option<Vec<Ask>> {
@@ -119,6 +121,7 @@ impl Agent {
             b"ask/secret",
             b"ask/dir/x",
             b"one",
+            b".env",
         ]);
         let grant = format!("{HOME}/asks.toml");
         fs::write(&grant, format!("{}{FS}{more}", files::TASK)).unwrap();
@@ -771,4 +774,106 @@ fn restart() {
     assert_eq!(a.does(json!(["write", "ask/a"])), "EPERM");
     a.end();
     finish(d);
+}
+
+/// IR-11: what happened before counts, a yes does not pass over it, and the log is enough to
+/// make every decision again (INV-4).
+fn engine() {
+    let mut d = Daemon::start();
+    let internet = Internet::start();
+    let mut a = Agent::start("[net]\nallow_hosts = [\"good.example:443\"]\n");
+    let tunnel = |to: &str| json!(["tunnel", to]);
+    let ask = a.asks(tunnel("good.example:80"));
+    assert_eq!(a.after(&ask, TASK), "200");
+    assert_eq!(a.does(tunnel("good.example:80")), "200");
+    let ask = a.asks(json!(["write", "ask/a"]));
+    assert_eq!(a.after(&ask, TASK), "EPERM");
+    assert_eq!(a.does(json!(["write", "ask/a"])), "ok");
+    // The same host as before, and the user has said yes to it. But not to this.
+    assert_eq!(a.does(json!(["read", ".env"])), "of the user");
+    assert_eq!(a.does(tunnel("good.example:80")), "403");
+    assert_eq!(a.does(tunnel("six.example:443")), "403");
+    // Many refused connections: it stands still until the user has looked.
+    for _ in 0..18 {
+        assert_eq!(a.said_to(tunnel("1.1.1.1:443")), "403");
+    }
+    assert!(!a.is_frozen());
+    a.tell(tunnel("1.1.1.1:443"));
+    a.stands_still();
+    let o = command(&["ls"]).output().unwrap();
+    assert!(
+        stdout(&o).contains("PAUSED: what it did looks like"),
+        "{}",
+        text(&o)
+    );
+    let resume = |a: &mut Agent| {
+        let o = command(&["resume", &a.id]).output().unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        assert_eq!(a.said(), "403");
+    };
+    // An alarm outlives the daemon.
+    d.crash();
+    d = Daemon::start();
+    a.stands_still();
+    resume(&mut a);
+    // The new engine follows it. The network ended with the daemon, which is not a service
+    // of systemd here.
+    let ask = a.asks(json!(["write", "ask/b"]));
+    assert_eq!(ask.rules, ["fs.ask"]);
+    assert_eq!(a.after(&ask, NO), "EPERM");
+    a.end();
+    drop(internet);
+    // Cedar needs more stack than musl reports for the first thread.
+    let made = thread::Builder::new().stack_size(8 << 20).spawn(replay);
+    let made = made.unwrap().join().unwrap();
+    assert_eq!(made, 7);
+    finish(d);
+}
+
+/// Makes every decision and alarm in the log again, and returns how many. A decision stands
+/// in the log a little after the last event that it is based on, and says how many it knew.
+fn replay() -> u64 {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let mut same = 0;
+    // After a restart, the engine is a new one.
+    let mut run: Vec<(u64, usize, Value)> = Vec::new();
+    let mut check = |run: &mut Vec<(u64, usize, Value)>| {
+        run.sort_by_key(|(events, at, _)| (*events, *at));
+        let mut again = Replayer::new(&decider, &rules);
+        for (_, _, record) in run.drain(..) {
+            again.line(record.to_string().as_bytes());
+        }
+        let found = again.finish();
+        assert!(found.wrong == 0 && found.other_rules == 0, "{found:#?}");
+        same += found.same;
+    };
+    let mut seen: Vec<u64> = Vec::new();
+    for (at, e) in audit().into_iter().enumerate() {
+        let Some(record) = &e.ibac else {
+            if !run.is_empty() {
+                seen.push(e.ts_ns);
+                run.push((seen.len() as u64, at, json!({ "event": e })));
+            }
+            continue;
+        };
+        let record = serde_json::to_value(record).unwrap();
+        let (kind, events) = match e.class {
+            C::IbacContext => {
+                if record["generation"] == 1 {
+                    check(&mut run);
+                    seen.clear();
+                }
+                ("context", seen.len() as u64)
+            }
+            C::IbacDecision => ("decision", record["basis"]["events"].as_u64().unwrap()),
+            C::IbacAlarm => {
+                let of = |t: &u64| record["at_ns"] == *t;
+                ("alarm", seen.iter().position(of).unwrap() as u64 + 1)
+            }
+            _ => ("resolution", seen.len() as u64),
+        };
+        run.push((events, at, json!({ kind: record })));
+    }
+    check(&mut run);
+    same
 }

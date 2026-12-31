@@ -917,6 +917,7 @@ pub fn project_attacks() -> ExitCode {
         let request = Ipc::CreateSandbox {
             grant: grant.into(),
             isolated: true,
+            task: None,
         };
         let answer = client.request(&request, Some(pidfd.as_fd())).unwrap();
         let Response::Created { sandbox_id, .. } = answer else {

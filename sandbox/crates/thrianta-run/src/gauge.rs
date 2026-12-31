@@ -393,7 +393,7 @@ impl Reporter {
                 String::new(),
                 "approve   shows the question, and takes your answer".into(),
             ),
-            Paused::Flood | Paused::Restarted => {
+            Paused::Flood | Paused::Alarm | Paused::Restarted => {
                 (String::new(), format!("resume {id}   lets it go on"))
             }
         };

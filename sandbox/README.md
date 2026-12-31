@@ -4,11 +4,20 @@ Runs one AI coding agent per task in an isolated Linux environment that is
 observed and controlled from outside. Specification: `docs/SANDBOX_SPEC.md`.
 Decisions and open questions: `docs/DECISIONS.md`.
 
-**Status: phase 2 of 6 (isolate).** An agent runs in a sandbox that shows it one
-project and the programs of the system, and nothing else of the machine. It
-reaches only the hosts that a grant names. Phase 3 (enforce) has begun: the
-kernel enforces the rules of a grant for files, `[fs]`, and programs, `[exec]`,
-and refuses connections past the proxy. What a grant leaves open, you are asked about.
+**v0 is a preview.** Do not rely on it as your only protection.
+
+An agent runs in a sandbox that shows it one project and the programs of the system,
+and nothing else of the machine. It reaches only the hosts that a grant names. The
+kernel enforces the rules of a grant for files, `[fs]`, and programs, `[exec]`, and
+refuses connections past the proxy. What a grant leaves open, you are asked about.
+
+**In v0, the engine runs as root.** It is the part that looks at what the agent did before
+and makes a decision stricter if that is a reason: a new host after a secret was read, for
+example. It runs inside of the daemon, and reads names and command lines that the agent has
+chosen. A fault in it could give the agent the rights of the daemon. It has no `unsafe` code,
+its input has a limit, and an error or 5 seconds without an answer count as a no. A process
+of its own without rights is planned for v0.1.
+
 So far this has only ever run in the test VMs. Do not install it by hand on a machine
 you care about (`docs/DECISIONS.md`, Q10).
 
@@ -114,6 +123,9 @@ is paused as a whole, and `run` says so. Answer in **another terminal**:
 - Without an answer within 2 minutes, it is a no (`ask_timeout_s` in `[options]`).
 - A file is refused first, and the agent has to try again after your yes. Most agents do. A
   connection waits for your answer.
+- A yes is for the reasons that you saw. If the agent reads something like a secret after it, a
+  host outside of the grant is refused without a question.
+- After more than 20 refused connections in a minute, the agent is paused until `resume`.
 - After more than 10 questions in a minute, all are refused, and the agent stays paused until
   `resume`. The same happens to an open question when the daemon is restarted.
 - `tighten ID --ask PATH` takes back a yes for the task.

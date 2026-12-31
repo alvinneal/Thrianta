@@ -141,6 +141,8 @@ pub struct Task<'a> {
     /// Becomes `/workspace`.
     pub project: &'a Path,
     pub command: &'a [OsString],
+    /// IR-11: `Declared` of `thrianta-engine`.
+    pub declared: String,
 }
 
 /// How it ended.
@@ -188,13 +190,15 @@ fn create(
     client: &mut Client,
     stub: &Stub,
     grant: &str,
-    isolated: bool,
+    // `None`: the kernel only observes.
+    declared: Option<&str>,
 ) -> Result<(SandboxId, String), RunError> {
     // The stub is our child and not waited for, so its pid is still its own.
     let pidfd = PidFd::open(stub.pid()).map_err(io::Error::from)?;
     let request = Request::CreateSandbox {
         grant: grant.to_owned(),
-        isolated,
+        isolated: declared.is_some(),
+        task: declared.map(str::to_owned),
     };
     match client.request(&request, Some(pidfd.as_fd()))? {
         Response::Created { sandbox_id, cgroup } => Ok((sandbox_id, cgroup)),
@@ -286,7 +290,7 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
     };
     let mut stub = stub::fork_stub(|message, channel| plan.stub(message, channel))?;
     let mut client = Client::connect()?;
-    let (sandbox_id, cgroup) = create(&mut client, &stub, &task.grant, true)?;
+    let (sandbox_id, cgroup) = create(&mut client, &stub, &task.grant, Some(&task.declared))?;
     state.name(sandbox_id)?;
     eprintln!("thrianta-sandbox: sandbox {sandbox_id}");
     let pidfd = PidFd::open(stub.pid()).map_err(io::Error::from)?;
@@ -819,7 +823,7 @@ pub fn run_observed(grant: &str, command: &[OsString]) -> Result<u8, RunError> {
             126
         }
     })?;
-    let (sandbox_id, cgroup) = create(&mut Client::connect()?, &stub, grant, false)?;
+    let (sandbox_id, cgroup) = create(&mut Client::connect()?, &stub, grant, None)?;
     eprintln!("thrianta-sandbox: sandbox {sandbox_id}: observed only, nothing is blocked");
     stub::ignore_terminal_signals();
     stub.release(&cgroup)?;

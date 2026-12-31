@@ -33,6 +33,8 @@ toml = { version = "1.2", default-features = false, features = ["parse", "serde"
 thrianta-audit = { path = "crates/thrianta-audit" }
 thrianta-bpf = { path = "crates/thrianta-bpf" }
 thrianta-common = { path = "crates/thrianta-common" }
+thrianta-engine = { path = "crates/thrianta-engine" }
+thrianta-ibac = { path = "crates/thrianta-ibac", default-features = false }
 thrianta-init = { path = "crates/thrianta-init" }
 thrianta-policy = { path = "crates/thrianta-policy" }
 thrianta-proxy = { path = "crates/thrianta-proxy" }

@@ -20,6 +20,7 @@ serde.workspace = true
 serde_json.workspace = true
 thrianta-bpf.workspace = true
 thrianta-common.workspace = true
+thrianta-engine.workspace = true
 thrianta-init.workspace = true
 thrianta-proxy.workspace = true
 thrianta-run.workspace = true

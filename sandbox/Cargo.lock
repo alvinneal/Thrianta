@@ -1674,6 +1674,7 @@ dependencies = [
  "serde_json",
  "thrianta-bpf",
  "thrianta-common",
+ "thrianta-engine",
  "thrianta-init",
  "thrianta-proxy",
  "thrianta-run",
@@ -1694,6 +1695,18 @@ dependencies = [
  "serde_json",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "thrianta-engine"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "thrianta-common",
+ "thrianta-ibac",
+ "thrianta-policy",
 ]
 
 [[package]]
@@ -1788,6 +1801,7 @@ dependencies = [
  "thrianta-audit",
  "thrianta-bpf",
  "thrianta-common",
+ "thrianta-ibac",
  "thrianta-policy",
  "thrianta-run",
  "thrianta-sys",
@@ -1809,6 +1823,7 @@ dependencies = [
  "thrianta-audit",
  "thrianta-bpf",
  "thrianta-common",
+ "thrianta-engine",
  "thrianta-policy",
  "thrianta-sys",
  "zeroize",

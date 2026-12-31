@@ -224,32 +224,32 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
             }
         }
         let answer = match request {
-            Request::CreateSandbox { grant, isolated } => {
-                match create(shared, pid, peer.uid, &grant, isolated, fd) {
-                    Ok(new) => {
-                        let answer = Response::Created {
-                            sandbox_id: new.sandbox.meta.sandbox_id,
-                            cgroup: new.sandbox.cgroup.name.clone(),
-                        };
-                        created = Some(new);
-                        answer
-                    }
-                    Err(e) => {
-                        eprintln!(
-                            "thriantad: sandbox for uid {}: {}",
-                            peer.uid,
-                            escape_str(&e.to_string())
-                        );
-                        let error = match e {
-                            CreateError::Grant(_) | CreateError::NoPidfd => {
-                                PeerError::InvalidRequest
-                            }
-                            _ => PeerError::Denied,
-                        };
-                        Response::Error { error }
-                    }
+            Request::CreateSandbox {
+                grant,
+                isolated,
+                task,
+            } => match create(shared, pid, peer.uid, &grant, isolated, task.as_deref(), fd) {
+                Ok(new) => {
+                    let answer = Response::Created {
+                        sandbox_id: new.sandbox.meta.sandbox_id,
+                        cgroup: new.sandbox.cgroup.name.clone(),
+                    };
+                    created = Some(new);
+                    answer
                 }
-            }
+                Err(e) => {
+                    eprintln!(
+                        "thriantad: sandbox for uid {}: {}",
+                        peer.uid,
+                        escape_str(&e.to_string())
+                    );
+                    let error = match e {
+                        CreateError::Grant(_) | CreateError::NoPidfd => PeerError::InvalidRequest,
+                        _ => PeerError::Denied,
+                    };
+                    Response::Error { error }
+                }
+            },
             Request::SetListener { sandbox_id } => {
                 match (completes(&mut created, sandbox_id, |c| c.net.take()), fd) {
                     (Some((sandbox, net)), Some(fd)) => {
@@ -327,7 +327,7 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
             } => {
                 let of_peer = shared.sandboxes.visible_to(peer.uid);
                 let who = format!("uid {}, pid {pid}", peer.uid);
-                asks::resolve(shared, &of_peer, ask_id, approve, scope, &who)
+                asks::resolve(shared, &of_peer, ask_id, approve, scope, (peer.uid, &who))
             }
             other => simple(shared, &peer, &other),
         };

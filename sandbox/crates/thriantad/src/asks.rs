@@ -26,6 +26,7 @@ use thrianta_common::{
     kernel::KernelEvent,
     request::{Address, FileAction, SlowPathRequest, describe},
 };
+use thrianta_engine::{Answer, Resolution};
 use thrianta_policy::{
     Verdict,
     slow::{self, Decision, DecisionContext},
@@ -75,6 +76,7 @@ struct Allowed {
     rules: Vec<String>,
     /// `None`: for the task.
     until: Option<Instant>,
+    uid: u32,
 }
 
 #[derive(Default)]
@@ -103,6 +105,7 @@ impl Asks {
             host: h.host.clone(),
             rules: h.rules.clone(),
             until: None,
+            uid: h.uid,
         });
         Self {
             allowed: allowed.collect(),
@@ -122,25 +125,33 @@ impl Asks {
         self.recent.len() <= MOST_IN_A_MINUTE
     }
 
-    /// Whether the user has said yes to this host, for all of these reasons.
-    fn is_allowed(&mut self, host: &HostRule, rules: &[String], now: Instant) -> bool {
+    /// The user's yes to this host, if it was for all of these reasons.
+    fn is_allowed(&mut self, host: &HostRule, rules: &[String], now: Instant) -> Option<Answer> {
         self.allowed.retain(|a| a.until.is_none_or(|u| now < u));
         let known = |a: &&mut Allowed| a.host == *host && rules.iter().all(|r| a.rules.contains(r));
-        let Some(allowed) = self.allowed.iter_mut().find(known) else {
-            return false;
-        };
+        let allowed = self.allowed.iter_mut().find(known)?;
+        let mut scope = Scope::Task;
         if let Some(until) = &mut allowed.until {
             *until = (*until).min(now.checked_add(USED).unwrap_or(now));
+            scope = Scope::Once;
         }
-        true
+        Some(Answer::Approved {
+            uid: allowed.uid,
+            scope,
+        })
     }
 
-    fn allow(&mut self, host: HostRule, rules: Vec<String>, until: Option<Instant>) {
+    fn allow(&mut self, host: HostRule, rules: Vec<String>, until: Option<Instant>, uid: u32) {
         self.allowed.retain(|a| a.host != host);
         if self.allowed.len() >= MAX_REMEMBERED {
             self.allowed.remove(0);
         }
-        self.allowed.push(Allowed { host, rules, until });
+        self.allowed.push(Allowed {
+            host,
+            rules,
+            until,
+            uid,
+        });
     }
 
     fn refuse(&mut self, about: About) {
@@ -243,7 +254,7 @@ pub fn refused(
         decided(&daemon, &sandbox, id, decision);
     });
     if let Err(e) = spawned {
-        settle(shared, s, &mut asks, id, false, &format!("no thread: {e}"));
+        settle(shared, s, &mut asks, id, NOBODY, &format!("no thread: {e}"));
     }
 }
 
@@ -308,11 +319,19 @@ fn think(shared: &Shared, s: &Sandbox, host: HostRule) {
     };
     let now = Instant::now();
     let about = About::Host(host.clone());
+    let numbers = decision.numbers.clone();
+    let mut said = None;
+    if decision.verdict == Verdict::Ask {
+        said = if asks.is_refused(&about, now) {
+            Some(NOBODY)
+        } else {
+            asks.is_allowed(&host, &decision.rules, now)
+        };
+    }
     let yes = match decision.verdict {
         Verdict::Allow => true,
         Verdict::Deny => false,
-        Verdict::Ask if asks.is_refused(&about, now) => false,
-        Verdict::Ask if asks.is_allowed(&host, &decision.rules, now) => true,
+        Verdict::Ask if said.is_some() => matches!(said, Some(Answer::Approved { .. })),
         Verdict::Ask => {
             let new = Open {
                 id: AskId::from_random_bytes([0; 16]),
@@ -327,7 +346,28 @@ fn think(shared: &Shared, s: &Sandbox, host: HostRule) {
             return;
         }
     };
+    if let Some(said) = said {
+        tell(shared, s, &numbers, said);
+    }
     answer(s, &held, yes);
+}
+
+/// Nobody has answered, and that is a no.
+const NOBODY: Answer = Answer::TimedOut;
+
+/// IR-11: the engine and the log learn what became of these decisions.
+fn tell(shared: &Shared, s: &Sandbox, numbers: &[u64], answer: Answer) {
+    for number in numbers {
+        let resolution = Resolution {
+            at_ns: now_ns(),
+            sandbox_id: s.meta.sandbox_id,
+            number: *number,
+            answer,
+        };
+        if let Some(record) = shared.engine.resolve(resolution) {
+            shared.log.ibac(s.ids(), EventClass::IbacResolution, record);
+        }
+    }
 }
 
 /// To the proxy. If this fails, or the proxy is gone, that is a no as well.
@@ -362,7 +402,7 @@ fn raise(shared: &Shared, s: &Sandbox, asks: &mut Asks, mut new: Open) -> Option
         asks.quiet = now.checked_add(QUIET);
         disk::hold(shared, s, Paused::Flood, Vec::new());
         for open in std::mem::take(&mut asks.open) {
-            close(shared, s, &open, false, "too many questions");
+            close(shared, s, &open, NOBODY, "too many questions");
         }
         return None;
     }
@@ -386,6 +426,7 @@ fn decide(shared: &Shared, s: &Sandbox, requests: &[SlowPathRequest]) -> Decisio
         rules: Vec::new(),
         explanation: String::new(),
         record: None,
+        numbers: Vec::new(),
     };
     let Some((policy, generation)) = lock(&s.rules).as_ref().map(Rules::policy) else {
         return all;
@@ -399,7 +440,8 @@ fn decide(shared: &Shared, s: &Sandbox, requests: &[SlowPathRequest]) -> Decisio
             now_ns: now_ns(),
             through_seq: shared.log.last(),
         };
-        let one = slow::decide(shared.decider.as_ref(), request.clone(), &context);
+        let one = slow::decide(shared.engine.as_ref(), request.clone(), &context);
+        all.numbers.extend(&one.numbers);
         if let Some(record) = one.record {
             shared.log.ibac(s.ids(), EventClass::IbacDecision, record);
         }
@@ -427,18 +469,25 @@ fn decide(shared: &Shared, s: &Sandbox, requests: &[SlowPathRequest]) -> Decisio
 fn decided(shared: &Shared, s: &Sandbox, id: AskId, decision: Decision) {
     let mut asks = lock(&s.asks);
     if decision.verdict == Verdict::Ask {
-        if let Some(open) = asks.open.iter_mut().find(|o| o.id == id) {
-            open.decision = Some(decision);
+        match asks.open.iter_mut().find(|o| o.id == id) {
+            Some(open) => open.decision = Some(decision),
+            // It took too long, or the sandbox has ended.
+            None => tell(shared, s, &decision.numbers, NOBODY),
         }
         return;
     }
     // The kernel would not have refused what is allowed. So the rules have changed.
     let why = format!("the rules say so: {}", decision.rules.join(", "));
-    settle(shared, s, &mut asks, id, false, &why);
+    settle(shared, s, &mut asks, id, NOBODY, &why);
 }
 
-/// Writes down what became of a question, and tells the proxy.
-fn close(shared: &Shared, s: &Sandbox, open: &Open, yes: bool, why: &str) {
+/// Writes down what became of a question, and tells the engine and the proxy.
+fn close(shared: &Shared, s: &Sandbox, open: &Open, said: Answer, why: &str) {
+    let yes = matches!(said, Answer::Approved { .. });
+    if let Some(decision) = &open.decision {
+        // First, so that the next request finds it.
+        tell(shared, s, &decision.numbers, said);
+    }
     let (decision, word) = if yes {
         (event::Decision::AskApproved, "yes")
     } else {
@@ -455,11 +504,11 @@ fn close(shared: &Shared, s: &Sandbox, open: &Open, yes: bool, why: &str) {
 }
 
 /// Closes a question. If it was the last one, the sandbox goes on.
-fn settle(shared: &Shared, s: &Sandbox, asks: &mut Asks, id: AskId, yes: bool, why: &str) {
+fn settle(shared: &Shared, s: &Sandbox, asks: &mut Asks, id: AskId, said: Answer, why: &str) {
     let Some(at) = asks.open.iter().position(|o| o.id == id) else {
         return;
     };
-    close(shared, s, &asks.open.remove(at), yes, why);
+    close(shared, s, &asks.open.remove(at), said, why);
     if asks.open.is_empty() {
         asks.settled_ns = thrianta_sys::monotonic_ns();
         disk::release(shared, s);
@@ -514,7 +563,7 @@ pub fn resolve(
     id: AskId,
     approve: bool,
     scope: Scope,
-    who: &str,
+    (uid, who): (u32, &str),
 ) -> Response {
     let error = |error| Response::Error { error };
     for s in sandboxes {
@@ -542,6 +591,7 @@ pub fn resolve(
                         ask: id,
                         host: host.clone(),
                         rules: decision.rules.clone(),
+                        uid,
                     };
                     rules::approve_host(shared, s, new)
                 } else {
@@ -549,7 +599,7 @@ pub fn resolve(
                 };
                 kept.map(|()| {
                     let until = Instant::now().checked_add(UNUSED);
-                    asks.allow(host, decision.rules, until.filter(|_| !task));
+                    asks.allow(host, decision.rules, until.filter(|_| !task), uid);
                 })
             }
         };
@@ -561,9 +611,14 @@ pub fn resolve(
             );
             return error(PeerError::Denied);
         }
-        let scope = if task { "for the task" } else { "once" };
-        let why = format!("{scope}, by {who}");
-        settle(shared, s, &mut asks, id, approve, &why);
+        let how = if task { "for the task" } else { "once" };
+        let why = format!("{how}, by {who}");
+        let said = if approve {
+            Answer::Approved { uid, scope }
+        } else {
+            Answer::Refused { uid }
+        };
+        settle(shared, s, &mut asks, id, said, &why);
         return Response::Done {};
     }
     error(PeerError::NotFound)
@@ -575,7 +630,7 @@ pub fn watch(shared: &Shared, s: &Sandbox) {
     let mut asks = lock(&s.asks);
     let late = asks.open.iter().filter(|o| o.since.elapsed() >= timeout);
     for id in late.map(|o| o.id).collect::<Vec<_>>() {
-        settle(shared, s, &mut asks, id, false, "nobody answered in time");
+        settle(shared, s, &mut asks, id, NOBODY, "nobody answered in time");
     }
 }
 
@@ -584,7 +639,7 @@ pub fn end(shared: &Shared, s: &Sandbox) {
     let mut asks = lock(&s.asks);
     asks.ended = true;
     for open in std::mem::take(&mut asks.open) {
-        close(shared, s, &open, false, "the sandbox has ended");
+        close(shared, s, &open, NOBODY, "the sandbox has ended");
     }
 }
 
@@ -644,30 +699,54 @@ mod tests {
         let (mut asks, now) = (Asks::default(), Instant::now());
         let later = |s| now + Duration::from_secs(s);
         let why = |r: &[&str]| r.iter().map(ToString::to_string).collect::<Vec<_>>();
-        asks.allow(target(1), why(&["net.unlisted"]), Some(later(600)));
+        asks.allow(target(1), why(&["net.unlisted"]), Some(later(600)), 5);
         let other_port = HostRule::try_from("h1.example:80".to_owned()).unwrap();
-        assert!(!asks.is_allowed(&other_port, &why(&["net.unlisted"]), now));
-        assert!(!asks.is_allowed(&target(2), &why(&["net.unlisted"]), now));
-        assert!(!asks.is_allowed(&target(1), &why(&["net.unlisted", "new"]), now));
+        assert!(
+            asks.is_allowed(&other_port, &why(&["net.unlisted"]), now)
+                .is_none()
+        );
+        assert!(
+            asks.is_allowed(&target(2), &why(&["net.unlisted"]), now)
+                .is_none()
+        );
+        assert!(
+            asks.is_allowed(&target(1), &why(&["net.unlisted", "new"]), now)
+                .is_none()
+        );
         // Until ten seconds after it was first used, and using it again adds nothing.
-        assert!(asks.is_allowed(&target(1), &why(&["net.unlisted"]), later(500)));
-        assert!(asks.is_allowed(&target(1), &why(&["net.unlisted"]), later(509)));
-        assert!(!asks.is_allowed(&target(1), &why(&["net.unlisted"]), later(510)));
-        asks.allow(target(1), why(&["net.unlisted"]), Some(later(600)));
-        assert!(!asks.is_allowed(&target(1), &why(&["net.unlisted"]), later(600)));
-        asks.allow(target(1), why(&["net.unlisted"]), None);
-        assert!(asks.is_allowed(&target(1), &why(&[]), later(1 << 20)));
+        assert!(
+            asks.is_allowed(&target(1), &why(&["net.unlisted"]), later(500))
+                .is_some()
+        );
+        assert!(
+            asks.is_allowed(&target(1), &why(&["net.unlisted"]), later(509))
+                .is_some()
+        );
+        assert!(
+            asks.is_allowed(&target(1), &why(&["net.unlisted"]), later(510))
+                .is_none()
+        );
+        asks.allow(target(1), why(&["net.unlisted"]), Some(later(600)), 5);
+        assert!(
+            asks.is_allowed(&target(1), &why(&["net.unlisted"]), later(600))
+                .is_none()
+        );
+        asks.allow(target(1), why(&["net.unlisted"]), None, 5);
+        assert!(
+            asks.is_allowed(&target(1), &why(&[]), later(1 << 20))
+                .is_some()
+        );
     }
 
     #[test]
     fn sec19_what_is_remembered_has_a_limit() {
         let mut asks = Asks::default();
         for n in 0..200 {
-            asks.allow(target(n), vec![], None);
+            asks.allow(target(n), vec![], None, 5);
             asks.refuse(About::Host(target(n)));
         }
         assert_eq!((asks.allowed.len(), asks.refused.len()), (64, 64));
-        assert!(asks.is_allowed(&target(199), &[], Instant::now()));
-        assert!(!asks.is_allowed(&target(0), &[], Instant::now()));
+        assert!(asks.is_allowed(&target(199), &[], Instant::now()).is_some());
+        assert!(asks.is_allowed(&target(0), &[], Instant::now()).is_none());
     }
 }

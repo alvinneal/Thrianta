@@ -1750,3 +1750,21 @@ They start since the disk with the system has `bootindex=1`. That run was the fi
   child has another. Seen 4 times in 60,000 starts, without a sandbox. The kernel asks nobody about a process's own memory, and
   `process_vm_writev` does not write where the process itself could not. The test waits until the program runs.
 - `system.py` compared the exit code of the wrong command for "a review changes nothing".
+
+## 2026-12-31 The IBAC engine decides too (POL-11, DMN-21, IR-11)
+**Decided by the owner:** for v0 the engine runs in the daemon and not in a process of its own, without `unsafe`, with a hard limit for the time of
+a decision, a refusal on any error, and behind an interface that can move out of the process later. A process of its own is v0.1. The README
+says that v0 is a preview and that the engine runs as root. How, `decided-alone`:
+- **A crate of ours between the two,** `thrianta-engine`, so that the daemon knows only messages. No new dependency from outside.
+- **A thread for each sandbox,** and not a call from where the question comes up. Only so can the daemon stop waiting. Rust cannot end a thread:
+  one that hangs keeps its memory until the daemon ends. Its sandbox gets refusals from then on. A panic still ends the daemon (SEC-03).
+- **Once it has lost track, it stays lost.** After a lost event or a decision that nobody waited for, its numbers and those in the log are not the
+  same any more. Going on could hide a reason. The sandbox can still do what the grant allows, as the kernel decides that.
+- **The log is not locked while the engine thinks,** or one sandbox could hold up the log of all. So a decision can stand a few events later than
+  where it belongs. It says how many events it knew, so the order can be made again. A test in the VM does that, and gets the same
+  decisions from the log.
+- **After a restart, the engine starts again** with the task and the rules that are kept. What it had seen is gone. The `audit.gap` that the daemon
+  writes then is a reason to ask about hosts that were not contacted since. A yes for the task is kept by the daemon.
+- **A yes counts for the reasons that the user saw,** as before. The daemon still remembers it, also for the engine, and tells the engine each time that it uses it.
+- **An alarm is a reason of its own to be paused.** `resume` ends it, unless a question is open.
+- **The state on the disk has version 3.** Nothing was released with 2.

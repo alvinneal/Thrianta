@@ -31,7 +31,7 @@ const SILENCE: Duration = Duration::from_secs(10);
 pub struct Pause {
     /// `Limit`, `Space` or `Silent`.
     pub disk: Option<Paused>,
-    /// `Ask`, `Flood` or `Restarted`: set by the broker (`asks.rs`).
+    /// `Ask`, `Flood` or `Restarted`: set by the broker (`asks.rs`). `Alarm`: by the monitor.
     pub held: Option<Paused>,
     /// The questions that are open.
     pub asks: Vec<AskId>,
@@ -42,6 +42,14 @@ impl Pause {
     #[must_use]
     pub fn why(&self) -> Option<Paused> {
         self.held.or(self.disk)
+    }
+
+    /// The user has seen why. What is still open needs its own answer.
+    fn after_resume(&self) -> Option<Paused> {
+        match self.held {
+            Some(Paused::Alarm) if !self.asks.is_empty() => Some(Paused::Ask),
+            held => held.filter(|h| *h == Paused::Ask),
+        }
     }
 
     /// For a daemon that was just started. `frozen`: the sandbox is.
@@ -137,9 +145,21 @@ pub fn report(shared: &Shared, s: &Sandbox, usage: Option<Usage>) -> Response {
 /// sandbox stands still when this returns, or is about to be killed.
 pub fn hold(shared: &Shared, s: &Sandbox, why: Paused, asks: Vec<AskId>) {
     let mut disk = lock(&s.disk);
+    // An answer to a question is none to an alarm.
+    let alarm = why == Paused::Ask && disk.pause.held == Some(Paused::Alarm);
     let next = Pause {
-        held: Some(why),
+        held: Some(if alarm { Paused::Alarm } else { why }),
         asks,
+        ..disk.pause.clone()
+    };
+    set(shared, s, &mut disk, next);
+}
+
+/// IR-11: the engine wants the user to look at this sandbox. Questions stay open.
+pub fn alarm(shared: &Shared, s: &Sandbox) {
+    let mut disk = lock(&s.disk);
+    let next = Pause {
+        held: Some(Paused::Alarm),
         ..disk.pause.clone()
     };
     set(shared, s, &mut disk, next);
@@ -181,7 +201,7 @@ pub fn resume(shared: &Shared, s: &Sandbox, new_mb: Option<u32>) -> Response {
         save(shared, s, &disk);
     }
     let mut next = disk.pause.clone();
-    next.held = next.held.filter(|h| *h == Paused::Ask);
+    next.held = next.after_resume();
     // Silence ends with a report, and not here.
     if next.disk != Some(Paused::Silent) {
         let problem = disk
@@ -230,7 +250,7 @@ fn set(shared: &Shared, s: &Sandbox, disk: &mut Disk, next: Pause) {
             Some(why) => (
                 EventClass::SandboxFrozen,
                 match why {
-                    Paused::Flood => Severity::High,
+                    Paused::Flood | Paused::Alarm => Severity::High,
                     _ => Severity::Medium,
                 },
                 format!("paused: {why}"),
@@ -304,6 +324,25 @@ mod tests {
             assert_eq!(with(now).after(problem), want, "{now:?} {problem:?}");
         }
     }
+    #[test]
+    fn ir11_an_alarm_does_not_answer_a_question() {
+        use Paused::{Alarm, Ask, Flood};
+        let one = [AskId::from_random_bytes([1; 16])];
+        for (held, asks, want) in [
+            (Alarm, &one[..], Some(Ask)),
+            (Alarm, &[], None),
+            (Ask, &one, Some(Ask)),
+            (Flood, &[], None),
+        ] {
+            let pause = Pause {
+                disk: None,
+                held: Some(held),
+                asks: asks.to_vec(),
+            };
+            assert_eq!(pause.after_resume(), want, "{held:?}");
+        }
+    }
+
     /// Whatever it was, it stays paused. A question is not open any more.
     #[test]
     fn dmn03_a_pause_outlives_the_daemon() {

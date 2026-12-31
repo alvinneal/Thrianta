@@ -158,6 +158,7 @@ pub fn run(shared: &Arc<Shared>) -> Result<(), BpfError> {
         if usize::try_from(read).is_ok_and(|n| n < BATCH) {
             shared.reached_ns.store(now_ns, Ordering::Release);
         }
+        alarms(shared, &live);
         for s in &live {
             if let Some(why) = s.ended(now().as_secs()) {
                 m.end(s, why, || {
@@ -190,6 +191,26 @@ pub fn run(shared: &Arc<Shared>) -> Result<(), BpfError> {
         if read == 0 {
             thread::sleep(if live.is_empty() { IDLE_TICK } else { TICK });
         }
+    }
+}
+
+/// IR-11: the sandbox stands still until its user has looked.
+fn alarms(shared: &Shared, live: &[Arc<Sandbox>]) {
+    for alarm in shared.engine.alarms() {
+        let Some(s) = live.iter().find(|s| s.meta.sandbox_id == alarm.sandbox_id) else {
+            continue;
+        };
+        if let Some(record) = alarm.record {
+            shared.log.ibac(s.ids(), EventClass::IbacAlarm, record);
+        } else {
+            shared.log.daemon(
+                Some(s.ids()),
+                EventClass::AuditGap,
+                Severity::High,
+                &alarm.text,
+            );
+        }
+        disk::alarm(shared, s);
     }
 }
 
@@ -367,6 +388,7 @@ impl Monitor<'_> {
             Severity::Info,
             &why,
         );
+        self.shared.engine.end(s.meta.sandbox_id);
         self.shared.log.end_subscriptions(s.meta.sandbox_id);
         // From here on it is over. A state file left behind is cleaned up at
         // the next start.

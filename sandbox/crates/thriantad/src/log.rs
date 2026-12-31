@@ -1,5 +1,6 @@
 //! The audit log and its live subscribers.
 
+use std::sync::Arc;
 use std::{
     path::Path,
     process,
@@ -18,6 +19,7 @@ use thrianta_common::{
     },
     id::{SandboxId, TaskId},
 };
+use thrianta_engine::Engine;
 
 /// A subscriber further behind than this is cut off (SEC-19).
 const SUBSCRIBER_QUEUE: usize = 4096;
@@ -30,7 +32,7 @@ struct Subscriber {
     to: SyncSender<Event>,
 }
 
-pub struct Log(Mutex<Inner>);
+pub struct Log(Mutex<Inner>, Arc<dyn Engine>);
 
 struct Inner {
     writer: Writer,
@@ -55,12 +57,15 @@ fn fatal(e: &AuditError) -> ! {
 }
 
 impl Log {
-    pub fn open(dir: &Path) -> Result<Self, AuditError> {
+    pub fn open(dir: &Path, engine: Arc<dyn Engine>) -> Result<Self, AuditError> {
         let (writer, opened) = Writer::open(dir, now().as_secs())?;
-        let log = Self(Mutex::new(Inner {
-            writer,
-            subscribers: Vec::new(),
-        }));
+        let log = Self(
+            Mutex::new(Inner {
+                writer,
+                subscribers: Vec::new(),
+            }),
+            engine,
+        );
         if opened.torn_bytes > 0 {
             let what = format!(
                 "an unfinished record of {} bytes was set aside",
@@ -71,13 +76,15 @@ impl Log {
         Ok(log)
     }
 
-    /// Writes the event and passes it on.
+    /// Writes the event and passes it on, to the engine too.
     pub fn record(&self, event: Event) {
         let mut inner = lock(&self.0);
         let event = inner
             .writer
             .append(event, now().as_secs())
             .unwrap_or_else(|e| fatal(&e));
+        // IR-11: under the lock, so the engine sees everything in the order of the log.
+        self.1.observe(&event);
         inner.subscribers.retain(|s| {
             s.sandbox != event.sandbox_id
                 || !(s.classes.is_empty() || s.classes.contains(&event.class))

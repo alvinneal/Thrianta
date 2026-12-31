@@ -72,6 +72,8 @@ pub struct Decision {
     pub explanation: String,
     /// IBAC-80: what the decider needs to make the decision again. For the log.
     pub record: Option<IbacRecord>,
+    /// What the decider calls this decision. The user's answer names it (IR-11).
+    pub numbers: Vec<u64>,
 }
 
 pub trait SlowPathDecider: Send + Sync {
@@ -94,6 +96,7 @@ impl SlowPathDecider for CedarOnly {
                 rules: Vec::new(),
                 explanation: String::new(),
                 record: None,
+                numbers: Vec::new(),
             };
         };
         let ruling = context.engine.decide(context.policy, &request);
@@ -102,6 +105,7 @@ impl SlowPathDecider for CedarOnly {
             rules: vec![ruling.rule],
             explanation: String::new(),
             record: None,
+            numbers: Vec::new(),
         }
     }
 }
@@ -121,6 +125,7 @@ pub fn decide(
         // What it said about its own answer would not fit.
         return Decision {
             record: decision.record,
+            numbers: decision.numbers,
             ..floor
         };
     }
@@ -146,6 +151,7 @@ mod tests {
                 rules: vec!["always".into()],
                 explanation: "because".into(),
                 record: IbacRecord::new(1.into()),
+                numbers: vec![7],
             }
         }
     }
@@ -209,6 +215,7 @@ mod tests {
                 let decision = ask(&Always(says));
                 assert_eq!(decision.verdict, grant.max(says), "{request:?}");
                 assert!(decision.record.is_some());
+                assert_eq!(decision.numbers, [7]);
                 assert_eq!(decision.explanation.is_empty(), says < grant);
             }
         }

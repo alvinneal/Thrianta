@@ -1,12 +1,19 @@
 //! `run`, `ls`, `events`, `kill`, `tighten`, `resume`, `diff` and `discard`.
 
 use crate::{kind, preset, print};
-use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, process::ExitCode};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    path::PathBuf,
+    process::ExitCode,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use thrianta_common::{
     escape::{ascii_json, escape, escape_str},
-    grant::{MAX_UPPER_MB, SandboxPath, TaskKind},
+    grant::{MAX_UPPER_MB, SandboxPath, TaskGrant, TaskKind},
     ipc::{Request, Response, Tighten},
 };
+use thrianta_engine::Declared;
 use thrianta_run::{Client, Snapshot, Task, Tightener, What, read_grant, run_observed};
 
 /// POL-02: read the project, and nothing else.
@@ -81,8 +88,10 @@ pub fn run(args: &RunArgs<'_>) -> ExitCode {
     };
     let result = grant.map_err(|e| e.to_string()).and_then(|grant| {
         if args.isolate {
+            let grant = kind::settle(grant, args.kind)?;
             let outcome = thrianta_run::run(&Task {
-                grant: kind::settle(grant, args.kind)?,
+                declared: declared(&grant)?,
+                grant,
                 project: &args.project,
                 command: &command,
             });
@@ -98,6 +107,21 @@ pub fn run(args: &RunArgs<'_>) -> ExitCode {
             ExitCode::from(125)
         }
     }
+}
+
+/// IR-11: what the engine has to know besides the grant. Without a declared task, only which
+/// hosts are the agent's model: what goes there is the work itself.
+fn declared(grant: &str) -> Result<String, String> {
+    let read = |text: &str| TaskGrant::parse(text.as_bytes()).map_err(|e| e.to_string());
+    let (grant, shipped) = (read(grant)?, read(preset::CLAUDE_CODE)?);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let uid = thrianta_sys::euid();
+    let new = Declared::nothing(&grant, now.map_or(0, |n| n.as_secs()), uid);
+    let mut new = new.map_err(|e| e.to_string())?;
+    let mut models = shipped.net.allow_hosts;
+    models.retain(|h| new.task.hosts.contains(h));
+    new.task.model_hosts = models;
+    serde_json::to_string(&new).map_err(|e| e.to_string())
 }
 
 pub fn ask(r: &Request) -> Result<Response, String> {

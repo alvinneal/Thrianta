@@ -84,6 +84,9 @@ pub enum Request {
         grant: String,
         /// `false` for `run --no-isolate`: the kernel then blocks nothing.
         isolated: bool,
+        /// IR-11: what the user wants done, as JSON (`Declared` in `thrianta-engine`).
+        /// Without it, less is known, so more is asked about.
+        task: Option<String>,
     },
     /// Comes with the listener of LCH-15, on the connection that created the
     /// sandbox. The answer means that its proxy is running (DMN-17).
@@ -208,6 +211,8 @@ pub enum Paused {
     Ask,
     /// It had more questions than anybody can answer with care.
     Flood,
+    /// The engine found a reason in what happened, and not in a question (IR-11).
+    Alarm,
     /// The daemon was restarted meanwhile. What was asked is refused now, and nobody has
     /// seen that yet.
     Restarted,
@@ -221,6 +226,9 @@ impl std::fmt::Display for Paused {
             Self::Silent => "nobody measures how much disk space it takes",
             Self::Ask => "the agent wants something that needs your answer",
             Self::Flood => "it caused more than 10 questions within a minute; all were refused",
+            Self::Alarm => {
+                "what it did looks like an attack; `thrianta-sandbox events` has the reason"
+            }
             Self::Restarted => {
                 "the daemon was restarted while it was paused; what was asked then is refused"
             }
@@ -386,6 +394,7 @@ mod tests {
             Request::CreateSandbox {
                 grant: "version = 1".into(),
                 isolated: true,
+                task: Some("{}".into()),
             },
             Request::TightenPolicy {
                 sandbox_id: id,

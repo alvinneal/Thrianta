@@ -1003,6 +1003,7 @@ pub fn hostile() -> ExitCode {
         let r = Request::CreateSandbox {
             grant: grant.into(),
             isolated: true,
+            task: None,
         };
         match Client::connect()
             .unwrap()
@@ -1024,6 +1025,7 @@ pub fn hostile() -> ExitCode {
             let r = Request::CreateSandbox {
                 grant: GRANT.into(),
                 isolated: true,
+                task: None,
             };
             let e = Client::connect()
                 .unwrap()

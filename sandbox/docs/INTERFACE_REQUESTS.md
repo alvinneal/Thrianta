@@ -199,7 +199,10 @@ question has to list them, with the rule, apart from the others:
   whatever option there is to commit without a question. A change outside of the scope is only listed, so this is the only stop.
 
 ## IR-11 What I2 adds to IR-3, IR-4 and IR-8
-Status: open. Needed for I4. The engine is `thrianta_ibac::run::Run`, one for each sandbox. The replay and the evaluation
+Status: done with POL-11 and DMN-21, in the daemon, behind `crates/thrianta-engine`. After a restart of the daemon, the engine of a
+sandbox is a new one: its `ibac.context` has the same generation as the last, and its decisions count from 1. In the audit log, a
+decision can stand a few events after its place, which `basis.events` names (`tests/vm/src/asks.rs`, `replay`).
+The engine is `thrianta_ibac::run::Run`, one for each sandbox. The replay and the evaluation
 use the same code.
 
 **For IR-3.**

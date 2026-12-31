@@ -25,7 +25,7 @@ mod store;
 use argv::ArgvKey;
 use asks::Asks;
 use cgroup::Slice;
-use log::Log;
+use log::{Log, lock};
 use sandboxes::{Registry, Sandbox, Saved};
 use std::{
     cell::Cell,
@@ -55,10 +55,7 @@ use thrianta_common::{
     event::{EventClass, Severity},
     id::SandboxId,
 };
-use thrianta_policy::{
-    Engine,
-    slow::{CedarOnly, SlowPathDecider},
-};
+use thrianta_policy::Engine;
 use thrianta_sys::stub::fork_stub;
 
 const STATE: &str = "/var/lib/thrianta";
@@ -73,8 +70,9 @@ struct Shared {
     pub sandboxes: Registry,
     pub self_test_cgroup: u64,
     pub policy: Engine,
-    /// POL-06: who decides about what can wait for an answer. Never less strict than the grant.
-    pub decider: Box<dyn SlowPathDecider>,
+    /// POL-06, IR-11: who decides about what can wait for an answer. Never less strict than
+    /// the grant.
+    pub engine: Arc<dyn thrianta_engine::Engine>,
     /// The monitor has written down everything that happened before this, on the kernel's
     /// clock.
     pub reached_ns: AtomicU64,
@@ -145,16 +143,18 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     // Before anything in the kernel is touched. If this version cannot read the rules of
     // a sandbox that runs, everything stays as it is.
     let sandboxes = Registry::new(state);
-    let (policy, saved) = with_enough_stack(|| {
+    let (policy, saved, engine) = with_enough_stack(|| {
         let policy = Engine::new()?;
         let saved = sandboxes.saved(&policy, |id| live.contains(&id))?;
-        Ok((policy, saved))
+        // IBAC-52: without its rules, no sandbox starts.
+        Ok((policy, saved, thrianta_engine::Local::new()?))
     })?;
     let self_test_cgroup = Cell::new(0);
     let (observer, start) = Observer::start(&slice.file, !live.is_empty(), |observer| {
         prove_programs_run(&slice, observer).map(|id| self_test_cgroup.set(id))
     })?;
-    let log = Log::open(&audit)?;
+    let engine: Arc<dyn thrianta_engine::Engine> = Arc::new(engine);
+    let log = Log::open(&audit, engine.clone())?;
     let argv_key = ArgvKey::open(&keys)?;
     let shared = Arc::new(Shared {
         slice,
@@ -164,7 +164,7 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
         sandboxes,
         self_test_cgroup: self_test_cgroup.get(),
         policy,
-        decider: Box::new(CedarOnly),
+        engine,
         reached_ns: AtomicU64::new(0),
     });
     let how = match start {
@@ -315,6 +315,9 @@ fn reconcile(
                 shared.sandboxes.resume(sandbox.clone());
                 if let Some(socket) = proxies.remove(&id) {
                     proxy::follow(shared, &sandbox, socket)?;
+                }
+                if let Some(rules) = lock(&sandbox.rules).as_ref() {
+                    rules.start_again(shared, &sandbox);
                 }
                 let what = "daemon restarted; events from before the restart may be missing";
                 shared
