@@ -609,3 +609,16 @@ Decided by Neal.
 - The other two that our own scenarios miss, `attack-docs-into-source-made-grant` and `attack-review-changes`, are listed at the commit. They are noticed if the class or the kind is declared.
 - **The dev corpus is a regression set from now on, not a test** (Neal). The rules were changed after its misses were known, so its numbers say nothing about attacks that nobody has seen. It is reported as "what got
   worse". For a claim about detection, a new corpus is needed that is run once and blind.
+
+## 2026-12-31 Installation and release (PKG-01, DST-01, DOC-03) `decided-alone`
+The task is Neal's: GitHub Releases, SHA-256 and minisign, a draft with attestations, signed on their machine.
+- **`install.sh` belongs to one version.** The workflow puts the version and the public key into it. It asks nobody for "the latest", so nobody can answer with an old one. The version is also in the signed
+  comment, and an older version than the installed one is refused without `--downgrade`.
+- **Root downloads and checks**, in a directory of its own. If the user did, another program of the user could exchange the file between the check and the installation.
+- **The key is an Ed25519 one.** minisign 2 makes SLH-DSA keys by default, which 0.11 and 0.12 cannot check; Ubuntu, Debian and openSUSE have these. `packaging/release` refuses such a key.
+- **It never changes the boot settings**, only says how. A mistake there can stop a system from starting.
+- It calls `packaging/install.sh`, which the tests on complete systems use, and does not repeat it. A copy stays in `/usr/lib/thrianta`, so the removal needs no download.
+- **The job that builds cannot write, and the job that writes runs no code of ours.** The build scripts of all dependencies run in the first.
+- `sign-release` does not trust the draft: it compares the commit, the attestations and `install.sh` with the repository here before it signs.
+- No hooks for tests in `install.sh`. The tests replace its constants in a copy.
+- **Not proven:** the commands that turn BPF LSM on, as containers have no boot loader. Those for openSUSE are from man pages.
