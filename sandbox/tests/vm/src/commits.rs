@@ -113,9 +113,17 @@ fn a_commit() {
     let o = cli("1001", &["commit", &id, "--yes"]).output().unwrap();
     assert!(!o.status.success(), "{}", text(&o));
 
+    // The agent made a new program. For that, --yes is not enough.
     let o = commit(&[&id, "--yes"]);
-    assert!(o.status.success(), "{}", text(&o));
-    let said = stdout(&o);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("tool.sh: [scope-drift/new-program]")
+            && text(&o).contains("nothing was applied"),
+        "{}",
+        text(&o)
+    );
+    assert_eq!(tree(PROJECT), before);
+    let said = answered(&["commit", &id], "yes");
     assert!(
         said.contains("node_modules  1 files") && said.contains("changes applied"),
         "{said}"
@@ -137,7 +145,7 @@ fn a_commit() {
     let log = last(C::CommitApplied);
     let said = detail(&log);
     assert!(
-        said.contains("0 of them after a yes") && said.contains("uid 1000"),
+        said.contains("1 of them after a yes") && said.contains("uid 1000"),
         "{said}"
     );
     assert!(said.split(": ").last().unwrap().len() == 64, "{said}");
