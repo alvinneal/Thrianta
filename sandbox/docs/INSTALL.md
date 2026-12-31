@@ -16,7 +16,7 @@ you run that command yourself, and restart.
 
 | the commands that turn BPF LSM on | |
 |---|---|
-| Fedora 45, Ubuntu 26.04 | the test in VMs does this: turned off, turned on with these commands, restarted. Passed on Ubuntu on 31 Dec 2026; **Fedora has not passed yet** |
+| Fedora 45, Ubuntu 26.04 | the test in VMs does this: turned off, turned on with these commands, restarted. Passed on both on 31 Dec 2026 |
 | Rocky Linux, AlmaLinux; Ubuntu 24.04, Debian | the same commands as on Fedora or Ubuntu, not tested there |
 | Arch | from its documentation, not tested |
 | openSUSE Tumbleweed | **unverified**: only from the manual pages of `sdbootutil` and `update-bootloader`. Compare with the documentation of openSUSE before you use them, and keep a way to start the system without the change |
