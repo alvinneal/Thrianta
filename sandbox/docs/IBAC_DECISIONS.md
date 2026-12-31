@@ -742,3 +742,9 @@ The commit gate will no longer ask about a `package.json` or `pyproject.toml` if
 - **It covers all lists that the gate leaves to it:** the four of `package.json`, `dependencies` and `optional-dependencies` of `[project]`, and `[dependency-groups]`. A test holds this.
 - **A hole closed:** files below `target`, `vendor`, `dist`, `build`, `.next` and others were not compared, as `facts` does not look there either. But the gate takes over most of these directories, so a new package in `vendor/x/package.json` would have gone in without a question. Now no directory is left out here. What the gate leaves behind, it does not ask about.
 - **Questions per task:** no change in any of the five baselines.
+
+## 2027-01-01 `README` without an ending is documentation (IBAC-41, decided-alone)
+With `--class docs`, `scope-drift/docs` asked about a change of a file called `README`. Found by the sandbox session.
+- `README`, `README.txt`, `CHANGELOG`, `CHANGES` and `CONTRIBUTING` are treated as `.md` files are, and a grant for a docs task has them. **Only exactly these names:** `README.sh` is none of them.
+- As for `.md`, the checks of contents that skip texts skip them. One that would be a program is still asked about (`scope-drift/new-program`).
+- Not `LICENSE`: another licence is no documentation, so a docs task asks about it.

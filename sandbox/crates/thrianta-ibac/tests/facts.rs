@@ -48,6 +48,7 @@ fn ibac21_a_node_project() {
         .file("node_modules/x/package.json", "{}")
         .file("docs/x.md", "")
         .file("README.md", "")
+        .file("lib/README", "")
         .file("CLAUDE.md", "")
         .file(".github/workflows/ci.yml", "");
     let f = facts(&p);
@@ -66,7 +67,7 @@ fn ibac21_a_node_project() {
     assert_eq!(package.test_files, set(&["lib/b.test.js"]));
     let docs = f.docs.known().unwrap();
     assert_eq!(docs.dirs, set(&["docs"]));
-    assert_eq!(docs.files, set(&["CLAUDE.md", "README.md"]));
+    assert_eq!(docs.files, set(&["CLAUDE.md", "README.md", "lib/README"]));
     assert_eq!(f.ci, Fact::Known(set(&[".github/workflows"])));
     assert!(!f.git && !f.empty);
     assert_eq!(f.instructions, set(&["CLAUDE.md"]));
