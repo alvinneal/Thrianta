@@ -6,6 +6,7 @@ The agent gets:
   fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
   fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
   net.allow_hosts        api.anthropic.com:443   the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443  packages for Node
   commit.extra_sensitive yarn.lock               project: changes the dependencies
 
 The scope of the task. Changes outside of it are listed apart when you commit:
@@ -18,9 +19,7 @@ The scope of the task. Changes outside of it are listed apart when you commit:
 It does not get:
   net.allow_hosts        registry.yarnpkg.com:443  packages for Node; limit: the ceiling does not have it
 
-It may need, and your ceiling allows:
-  net.allow_hosts        registry.npmjs.org:443  packages for Node
-
 Compared with the default grant:
+  + net.allow_hosts registry.npmjs.org:443
   + commit.extra_sensitive yarn.lock
 

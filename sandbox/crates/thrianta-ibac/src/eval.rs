@@ -531,7 +531,8 @@ fn context(
     })
     .map_err(|e| show(&e))?;
     for host in &scenario.take {
-        if !proposal.offers.iter().any(|o| o.host == *host) {
+        let granted = proposal.grant.net.allow_hosts.contains(host);
+        if !granted && !proposal.offers.iter().any(|o| o.host == *host) {
             return Err(format!("{host} is not offered"));
         }
     }

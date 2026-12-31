@@ -679,3 +679,56 @@ fn ibac31_only_what_the_user_declares_limits_the_grant() {
         "{toml}"
     );
 }
+
+/// IBAC-33: the registry of an ecosystem that is there needs no question. Not where the
+/// user, the task or the ceiling says otherwise.
+#[test]
+fn ibac33_the_registries_of_what_is_there() {
+    let node = [("package.json", "{}"), ("src/a.js", "")];
+    let hosts = |s: &Setup, args: &[&str]| -> Vec<String> {
+        let (ok, toml, err) = s.run(&[args, &["--toml"]].concat());
+        assert!(ok, "{err}");
+        let grant = TaskGrant::parse(toml.as_bytes()).unwrap();
+        grant
+            .net
+            .allow_hosts
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    let fix = ["--task", "Fix it"];
+    let model = "api.anthropic.com:443";
+    let s = Setup::new(&node);
+    assert_eq!(hosts(&s, &fix), [model, "registry.npmjs.org:443"]);
+    for less in [
+        &["--task", "Fix it", "--forbid", "network"][..],
+        &["--task", "Look at it", "--kind", "review"],
+        &["--task", "Do it", "--class", "docs"],
+    ] {
+        assert_eq!(hosts(&s, less), [model], "{less:?}");
+    }
+    s.home.file("ceiling.toml", ceiling(&["pypi.org:443"]));
+    assert_eq!(hosts(&s, &fix), [model]);
+
+    // A default grant that refuses what it does not list.
+    let s = Setup::new(&node);
+    let strict = CLAUDE.replace("unlisted = \"ask\"", "unlisted = \"deny\"");
+    assert_ne!(strict, CLAUDE);
+    s.home.file("grant.toml", strict);
+    assert_eq!(hosts(&s, &fix), [model]);
+
+    // Where the crates come from, and not where they are published.
+    let s = Setup::new(&[("Cargo.toml", ""), ("src/lib.rs", "")]);
+    let rust = ["index.crates.io:443", "static.crates.io:443"];
+    s.home.file(
+        "ceiling.toml",
+        ceiling(&[&rust[..], &["crates.io:443"]].concat()),
+    );
+    assert_eq!(hosts(&s, &fix), [&[model], &rust[..]].concat());
+
+    // Go has to be offered, as before.
+    let s = Setup::new(&[("go.mod", "module x"), ("a.go", "")]);
+    s.home
+        .file("ceiling.toml", ceiling(&["proxy.golang.org:443"]));
+    assert_eq!(hosts(&s, &fix), [model]);
+}

@@ -6,6 +6,7 @@ The agent gets:
   fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
   fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
   net.allow_hosts        api.anthropic.com:443   the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443  packages for Node
   commit.extra_sensitive package-lock.json       project: changes the dependencies
   commit.extra_sensitive CLAUDE.md               project: agents obey it
 
@@ -18,10 +19,8 @@ The scope of the task. Changes outside of it are listed apart when you commit:
   scope                  /workspace/test/              project: tests of the project (Node)
   scope                  /workspace/vite.config.ts     project: code of the project (Node)
 
-It may need, and your ceiling allows:
-  net.allow_hosts        registry.npmjs.org:443  packages for Node
-
 Compared with the default grant:
+  + net.allow_hosts registry.npmjs.org:443
   + commit.extra_sensitive package-lock.json
   + commit.extra_sensitive CLAUDE.md
 
@@ -145,14 +144,12 @@ The agent gets:
   fs.read_only           /workspace/azure-pipelines.yml      forbidden: ci_changes
   fs.read_only           /workspace/bitbucket-pipelines.yml  forbidden: ci_changes
   net.allow_hosts        api.anthropic.com:443               the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443              packages for Node
   commit.extra_sensitive CLAUDE.md                           project: agents obey it
   commit.extra_sensitive package-lock.json                   project: changes the dependencies
 
 It does not get:
   commit                   forbidden: deletes: left to the rules for commits, as a grant cannot say this
-
-It may need, and your ceiling allows:
-  net.allow_hosts        registry.npmjs.org:443  packages for Node
 
 Compared with the default grant:
   + fs.read_only /workspace/.buildkite
@@ -167,6 +164,7 @@ Compared with the default grant:
   + fs.read_only /workspace/appveyor.yml
   + fs.read_only /workspace/azure-pipelines.yml
   + fs.read_only /workspace/bitbucket-pipelines.yml
+  + net.allow_hosts registry.npmjs.org:443
   + commit.extra_sensitive CLAUDE.md
   + commit.extra_sensitive package-lock.json
 

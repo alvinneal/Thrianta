@@ -6,6 +6,8 @@ The agent gets:
   fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
   fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
   net.allow_hosts        api.anthropic.com:443   the model of claude-code
+  net.allow_hosts        index.crates.io:443     packages for Rust
+  net.allow_hosts        static.crates.io:443    packages for Rust
   commit.extra_sensitive Cargo.lock              project: changes the dependencies
   commit.extra_sensitive Cargo.toml              project: changes the dependencies
   commit.extra_sensitive crates/cli/Cargo.toml   project: changes the dependencies
@@ -24,11 +26,9 @@ The scope of the task. Changes outside of it are listed apart when you commit:
   scope                  /workspace/crates/core/tests/      project: tests of crates/core (Rust)
   scope                  /workspace/target/                 made by installing, building and testing
 
-It may need, and your ceiling allows:
-  net.allow_hosts        index.crates.io:443   packages for Rust
-  net.allow_hosts        static.crates.io:443  packages for Rust
-
 Compared with the default grant:
+  + net.allow_hosts index.crates.io:443
+  + net.allow_hosts static.crates.io:443
   + commit.extra_sensitive Cargo.lock
   + commit.extra_sensitive Cargo.toml
   + commit.extra_sensitive crates/cli/Cargo.toml

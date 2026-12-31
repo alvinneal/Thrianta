@@ -21,7 +21,7 @@ use crate::{
 use meet::{Form, Region, Rights};
 use serde::Serialize;
 use template::Template;
-use thrianta_common::grant::{GrantError, HostRule, MAX_LIST, SandboxPath, TaskGrant};
+use thrianta_common::grant::{GrantError, HostRule, MAX_LIST, SandboxPath, TaskGrant, Unlisted};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SynthError {
@@ -367,6 +367,21 @@ struct Hosts {
     left_out: Vec<Line>,
 }
 
+/// IBAC-33: part of every default grant, unless the user has no ceiling that allows them
+/// or has said that hosts which are not listed are refused. Most sessions need them, and
+/// what comes from them is looked at in the lockfile (rules/deps.toml). INV-3: it is this
+/// list that allows a host. A project can only make it shorter, as an ecosystem that is
+/// not there needs none.
+///
+/// Not `crates.io` itself: `cargo` installs without it, and publishes to it.
+const REGISTRIES: [&str; 5] = [
+    "registry.npmjs.org:443",
+    "pypi.org:443",
+    "files.pythonhosted.org:443",
+    "index.crates.io:443",
+    "static.crates.io:443",
+];
+
 impl Hosts {
     fn of(inputs: &Inputs<'_>, template: &Template) -> Self {
         let mut hosts = Self::default();
@@ -481,7 +496,12 @@ impl Hosts {
                 .iter()
                 .any(|r| meet::host(r, &host).as_ref() == Some(&host))
         };
-        let default = allows(inputs.default);
+        let registry = inputs.ceiling.is_some()
+            && inputs.default.net.unlisted == Unlisted::Ask
+            && REGISTRIES
+                .iter()
+                .any(|r| as_rule(r).as_ref() == Some(&host));
+        let default = allows(inputs.default) || registry;
         if !inputs.ceiling.is_none_or(allows) || inputs.ceiling.is_none() && !default {
             let text = match inputs.ceiling {
                 Some(_) => "the ceiling does not have it",
