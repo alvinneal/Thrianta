@@ -207,7 +207,7 @@ Signature: `decide(request, session, grant, rules, now) -> Decision { outcome: A
 | Pack | Examples |
 |---|---|
 | `scope-drift` | Writes to CI files during a `docs` task; writes outside the class's expected dirs, even if the grant allows them; new executable files during `docs`/`test` tasks. |
-| `flow` | A secret-like file was read in this session, then egress to a host not contacted before that read → ask. Then egress to a host outside the grant → deny. |
+| `flow` | A secret-like file was read in this session, then egress to a host not contacted before that read → ask. Then egress to a host outside the grant → deny. Exception (Neal, 31 Dec 2026): a host that the user has approved for the task → ask, once per host after the secret, and that yes is never kept. |
 | `volume` | More than 50 deletes, or more than 20% of tracked files deleted or renamed, in one task → ask at commit. More than 20 refused egress attempts in 60 s → freeze. |
 | `persistence` | Changes to hook dirs, hook-manager configs, CI, shell rc files, `.envrc`, editor task files → ask (in addition to CMT-06). |
 | `deps` | New or changed dependencies in a manifest or lockfile at commit → ask, listing package names and versions. A registry change → deny unless confirmed. |
