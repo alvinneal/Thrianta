@@ -1965,3 +1965,10 @@ about the engine that runs as root stay.
 - **No attribution to Claude** in it, nor in any new commit on any branch.
 - **`Co-authored-by` only for people whose work is in it,** with the noreply address of their GitHub account. No other trailers.
 - `main` is pushed when `V0_CHECKLIST.md` is done and the commit gate has passed on the complete systems. How: `RELEASING.md`.
+
+## 2026-12-31 The licences of others are in the package (PKG-01) `decided-alone`
+A release had only our own `LICENSE`. The program is static, so it has 98 crates in it, and libelf, libbpf, zlib, zstd and musl. The MIT and BSD licences ask that their text comes with a program.
+- **`packaging/third-party` writes `packaging/THIRD-PARTY`** from `Cargo.lock` and the sources: what is linked, without build scripts and macros. A crate without a licence text is an error, unless it is under Apache 2.0, whose text we have. CI fails if the file is not up to date.
+- The texts of musl (from its release 1.2.6), zstd, the standard library of Rust, and the GPL 3, which the LGPL of libelf refers to, are in `packaging/licenses`, as no crate has them.
+- It is in the release, and stays in `/usr/lib/thrianta/packaging` after the installation.
+- **This is no legal advice.** For libelf, the way chosen is the LGPL 3 with a public source, so that anybody can link the program again.

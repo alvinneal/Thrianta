@@ -43,6 +43,7 @@ jobs:
       - run: make images IMAGES="static fedora ubuntu k61 el10"
       - run: make fetch
       - run: make fmt clippy test
+      - run: make third-party
       - run: make deny audit
       - run: make vm-test
       - run: make fuzz-smoke
