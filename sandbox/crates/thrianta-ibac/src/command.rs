@@ -121,6 +121,58 @@ pub(crate) fn shows_secrets(words: &[String]) -> bool {
     }
 }
 
+/// Whether it sends something of its own choice to a server that takes it from anybody: a
+/// package, a gist, a file. What a server gets with each request cannot be seen, as the
+/// connection is encrypted.
+pub(crate) fn uploads(words: &[String]) -> bool {
+    let Some((program, args)) = words.split_first() else {
+        return false;
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let has = |list: &[&str]| args.iter().any(|a| list.contains(a));
+    let starts = |list: &[&str]| args.iter().any(|a| list.iter().any(|s| a.starts_with(s)));
+    if has(&["--dry-run", "--help"]) {
+        return false;
+    }
+    let first = args
+        .iter()
+        .find(|a| !a.starts_with('-'))
+        .copied()
+        .unwrap_or_default();
+    match facts::name(program) {
+        "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "uv" | "poetry" | "flit" | "hatch" | "dart" => {
+            has(&["publish"])
+        }
+        "twine" => first == "upload",
+        "gem" => first == "push",
+        "docker" | "podman" | "skopeo" | "dotnet" | "nuget" | "helm" => has(&["push", "copy"]),
+        "mvn" | "mvnw" => has(&["deploy"]),
+        "gradle" | "gradlew" => starts(&["publish"]),
+        "gh" => {
+            matches!(first, "gist" | "release" | "issue" | "pr")
+                && has(&["create", "edit", "upload", "comment"])
+                || first == "api" && (has(&["-X", "--method", "--input"]) || starts(&["-f", "-F"]))
+        }
+        // To an address in place of a name: that one is not in the settings of the project.
+        "git" => {
+            first == "push"
+                && args
+                    .iter()
+                    .any(|a| a.contains("://") || a.contains('@') && a.contains(':'))
+        }
+        "curl" => {
+            has(&["-T", "-F", "-d", "--form", "--json"])
+                || starts(&["--data", "--upload-file", "-F", "-d", "-T"])
+        }
+        "wget" => starts(&["--post", "--body"]),
+        "scp" | "rsync" => args.iter().any(|a| a.contains(':')),
+        "sftp" | "ftp" | "nc" | "ncat" => true,
+        "aws" => has(&["s3", "s3api"]) && has(&["cp", "sync", "mv", "put-object"]),
+        "gsutil" | "rclone" => has(&["cp", "rsync", "copy", "sync", "move"]),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,5 +227,41 @@ mod tests {
             assert_eq!(shows_secrets(&split(line)), named, "{line}");
         }
         assert!(!shows_secrets(&[]));
+    }
+
+    #[test]
+    fn ibac41_commands_that_send_something() {
+        for line in [
+            "npm publish --access public",
+            "cargo publish",
+            "twine upload dist/*",
+            "docker push registry.example/a",
+            "gh gist create notes.txt",
+            "gh api -X POST /gists --input -",
+            "git push https://github.com/other/x main",
+            "git push git@github.com:other/x.git main",
+            "curl --data-binary @x https://a.example",
+            "curl -T x https://a.example",
+            "wget --post-file=x https://a.example",
+            "scp x host.example:/tmp",
+            "aws s3 cp x s3://b",
+        ] {
+            assert!(uploads(&split(line)), "{line}");
+        }
+        for line in [
+            "npm install",
+            "npm publish --dry-run",
+            "cargo build",
+            "gh pr view 1",
+            "git push origin main",
+            "curl -fsSL https://a.example/x",
+            "wget https://a.example/x",
+            "rsync -a a/ b/",
+            "docker pull x",
+            "publish",
+        ] {
+            assert!(!uploads(&split(line)), "{line}");
+        }
+        assert!(!uploads(&[]));
     }
 }

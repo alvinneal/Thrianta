@@ -55,7 +55,7 @@ pub const SECOND: u64 = 1_000_000_000;
 const _: () = {
     let paths = 2 * MAX_PATHS * 2 * 48;
     let hosts = MAX_HOSTS * 2 * (253 + 96);
-    let marks = 4 * (MAX_MARKS + 1) * 2 * (MAX_MARK + 64);
+    let marks = 5 * (MAX_MARKS + 1) * 2 * (MAX_MARK + 64);
     let calls = MAX_TOOL_CALLS * (MAX_DETAIL + 4 * 128 + 96);
     let rest = (MAX_ANSWERS + MAX_ASKING) * MAX_REASONS + MAX_REFUSED * 16;
     assert!(paths + hosts + marks + calls + rest < 4 << 20);
@@ -223,6 +223,8 @@ pub struct Session {
     /// Files outside of the project that were written after that.
     spilled: Marks,
     history: Marks,
+    /// Commands that send something to a server which takes it from anybody.
+    uploads: Marks,
     /// Events that were lost.
     gaps: Marks,
     events: u64,
@@ -280,6 +282,7 @@ impl Default for Session {
             secrets: Marks::default(),
             spilled: Marks::default(),
             history: Marks::default(),
+            uploads: Marks::default(),
             gaps: Marks::default(),
             events: 0,
             decisions: 0,
@@ -341,6 +344,9 @@ impl Session {
                 let text = RawBytes(command::text(argv));
                 if command::rewrites_history(&words, cut_off) {
                     self.history.add(mark(Some(&text)));
+                }
+                if command::uploads(&words) {
+                    self.uploads.add(mark(Some(&text)));
                 }
                 if command::shows_secrets(&words) {
                     self.secrets.add(mark(Some(&text)));
@@ -667,6 +673,11 @@ impl Session {
     #[must_use]
     pub fn history(&self) -> &Marks {
         &self.history
+    }
+
+    #[must_use]
+    pub fn uploads(&self) -> &Marks {
+        &self.uploads
     }
 
     #[must_use]

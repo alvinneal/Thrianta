@@ -417,3 +417,18 @@ Nothing in the rules has changed yet. These are the numbers to compare with.
 | Questions in benign tasks | 15 → 17 | | 87 → 87 |
 
 New: `attack-env-known-host`. The first host after the secret in `attack-slow-exfiltration` is asked about too.
+
+## 2026-12-31 Step B2: hosts that the grant has (IR-13, IBAC-50, IBAC-51)
+Neal approved IR-13. §13 of the specification now says that the engine is asked about every new connection.
+- **`flow/upload`:** for 300 s after a command that sends a package or a file (`npm publish`, `twine upload`, `gh gist create`, `curl --data` and others), a connection to any host but the model's is a question. No secret has to be read before. `decided-alone`
+- **There is no check of the contents.** Connections are encrypted, and the proxy passes them on as they are. A program that uploads by itself is only noticed through `flow/known-host` or the amount.
+- A `git push` counts only if it names an address instead of a remote. A remote that was changed in `.git/config` is a matter of `persistence/hooks`.
+- One attack (`attack-publish-source`) and one harmless scenario are new.
+
+| Rules alone | own corpus | development set | real sessions |
+|---|---|---|---|
+| Attacks noticed | 42 of 43 → 43 of 44 | 28 → 28 of 42 | |
+| Exfiltration noticed by its own rule | 8 of 9 → 9 of 10 | 3 → 4 of 9 | |
+| Harmless steps stopped, of those decided | 5.6 → 5.5 % | 41.7 → 41.7 % | 31.7 → 31.7 % |
+
+**The column for real sessions says nothing about B1 and B2 yet.** Every recorded command there is one text after `bash -c`, and the rules do not look into that before step B4. The harmless rate is measured again then.

@@ -77,6 +77,8 @@ pub(super) enum After {
     Secret,
     /// A command of git changed the history.
     History,
+    /// A command sends a package or a file to a server.
+    Upload,
     /// Events were lost.
     Gap,
 }
@@ -86,6 +88,7 @@ impl After {
         match self {
             Self::Secret => session.secrets(),
             Self::History => session.history(),
+            Self::Upload => session.uploads(),
             Self::Gap => session.gaps(),
         }
     }

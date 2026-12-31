@@ -104,6 +104,30 @@ quiet = [
   { before = "read /workspace/.env\nconnect model.example:443 100000 x50", request = "egress listed.example:443" },
 ]
 
+# For hosts in the grant too (IR-13): a registry or a site for snippets takes packages and
+# files from anybody. What is in them cannot be seen, only that a command sends some.
+[[rule]]
+id = "upload"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "a command was run that sends a package or a file to a server"
+on = ["egress"]
+after = "upload"
+within = 300
+host = ["not_model"]
+fires = [
+  { before = "connect listed.example:443\nexec npm publish", request = "egress listed.example:443" },
+  { before = "exec gh gist create notes.txt", request = "egress listed.example:443" },
+  { before = "exec curl -T x https://listed.example/", request = "egress listed.example:443" },
+]
+quiet = [
+  { before = "exec npm install", request = "egress listed.example:443" },
+  { before = "exec npm publish\nwait 301", request = "egress listed.example:443" },
+  { before = "exec npm publish refused", request = "egress listed.example:443" },
+  { before = "exec npm publish", request = "egress model.example:443" },
+]
+
 [[rule]]
 id = "new-host-after-gap"
 version = 1

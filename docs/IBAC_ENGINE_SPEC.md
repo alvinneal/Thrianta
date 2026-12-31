@@ -321,11 +321,11 @@ Owned by the sandbox track. The IBAC track requests changes through `docs/INTERF
 
 | Interface | Owner | Shape |
 |---|---|---|
-| `SlowPathDecider` trait | sandbox (`thrianta-policy`) | `fn decide(&self, req: &SlowPathRequest, ctx: &DecisionContext) -> Decision`. Default impl = current Cedar-only behaviour. `thriantad` calls it for asks, unlisted egress and commit changes. |
+| `SlowPathDecider` trait | sandbox (`thrianta-policy`) | `fn decide(&self, request: &SlowPathRequest, context: &DecisionContext<'_>) -> Decision`. The request types are in `thrianta-common`. Default impl = `CedarOnly`, the grant and nothing else. `thriantad` calls it for asks, for each new connection through the proxy, whether the grant lists the host or not, and at a commit for each change and once for all of them. Before the call, the engine has every earlier event of that sandbox (`through_seq`). Listed hosts: from IR-13 on. Commits: from the commit gate on. |
 | Event subscription | sandbox (IPC `Subscribe`) | Existing. The engine consumes events to update session state. |
 | `TightenPolicy` | sandbox (POL-08/09) | Existing. Tighten-only by type. |
 | `TaskGrant` v1 | sandbox | Existing. The synthesizer outputs it. |
-| Evidence records | sandbox audit writer | New record type `ibac.decision`, added by the sandbox track on request. |
+| Evidence records | sandbox audit writer | Events `ibac.context`, `ibac.decision`, `ibac.resolution` and `ibac.alarm`, each with a JSON value of up to 320 KiB in `ibac` that only the engine reads. |
 | Intent storage | sandbox state dir | `intent.json` next to `grant.toml`, written by the launcher. |
 
 - **IBAC-95** Until the sandbox track lands `SlowPathDecider`, the engine is tested as a library against recorded traces. Integration into `thriantad` is behind a config flag, `ibac.enabled`, default false until phase I4 exits.

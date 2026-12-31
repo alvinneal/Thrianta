@@ -249,7 +249,8 @@ I move the reading into `thrianta-ibac`.
 same and have other contents. So `approve` should offer only "once" there.
 
 ## IR-13 Rules about hosts that the grant has (IBAC-50, IBAC-51, PRX-03, PRX-06)
-Status: open. Needed for I4.
+Status: open, approved by Neal on 31 Dec 2026. The sandbox session builds it after the commit gate, as a commit of its own.
+Needed for I4. §13 of the specification says it now.
 
 **What.** Since d41b455, the proxy asks the daemon about hosts that are in no list. What the grant has, it allows by itself. So
 the engine is never asked about it, and the rules in `rules/flow.toml` cannot do anything there: a secret was read and then a
@@ -265,3 +266,8 @@ records, and `Recorded` gets a field `allowed`. The request is `SlowPathRequest:
 waits until it knows of everything that happened before.
 
 If the engine asks, the connection is held, or refused with a 403 that says so. Without an engine (`CedarOnly`), nothing changes.
+
+**What the engine sees of the contents: nothing.** A connection is TLS, and the proxy passes it on as it is. So "a secret is
+sent to npm" is recognized by what came before: a secret was read (`flow/known-host`), or a program that uploads was started
+(`npm publish`, `twine upload`, `gh gist create`, `curl --data` and others, `flow/upload`). Amounts count afterwards
+(`net.egress`). Nothing more is needed from the daemon for that: `proc.exec` has the arguments already.
