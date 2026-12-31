@@ -13,6 +13,7 @@ libbpf-rs.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
 thrianta-bpf.workspace = true
+thrianta-commit.workspace = true
 thrianta-common.workspace = true
 thrianta-ibac = { workspace = true, features = ["policy"] }
 thrianta-policy.workspace = true

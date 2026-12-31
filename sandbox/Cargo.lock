@@ -1888,6 +1888,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "thrianta-bpf",
+ "thrianta-commit",
  "thrianta-common",
  "thrianta-ibac",
  "thrianta-policy",

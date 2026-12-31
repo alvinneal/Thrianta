@@ -148,9 +148,9 @@ fn place(
                 _ => Err("is in a directory that was removed from the project"),
             });
         }
-        // A file stands there. Either the agent made a directory of it, or this commit was
-        // killed after it had put the file in the place of a directory.
-        Err(Errno::NOTDIR) if path.parent().is_some_and(|p| known.contains(p)) => {
+        // A file or a link stands there. Either the agent made a directory of it, or this commit
+        // was killed after it had put it in the place of a directory.
+        Err(Errno::NOTDIR | Errno::LOOP) if path.parent().is_some_and(|p| known.contains(p)) => {
             return Ok(match (&item.to, item.before) {
                 (To::Gone, _) => Ok(Now::Done),
                 (_, None) => Ok(Now::Same(None)),

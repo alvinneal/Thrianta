@@ -13,6 +13,7 @@ mod limits;
 mod lockdown;
 mod network;
 mod observe;
+mod overlay;
 mod programs;
 mod upgrade;
 
@@ -86,6 +87,7 @@ fn main() -> ExitCode {
             .chain(limits::TESTS)
             .chain(upgrade::TESTS)
             .chain(asks::TESTS)
+            .chain(overlay::TESTS)
             .copied()
             .collect()
     } else {

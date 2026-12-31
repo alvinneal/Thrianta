@@ -2030,3 +2030,13 @@ counted, by its content. That does not work here: `run` writes the kind of the t
 hides nothing. Newer kernels give `x` a meaning.
 
 **`name := value`** counts as an assignment when secrets are looked for and masked (CMT-07, CMT-10, EVT-05).
+
+**Its tests** (CMT-02, CMT-03, CMT-09), on our code. The largest makes 300 rounds of random work in a real overlay and
+compares list, commit and undo with what differs. It needs the right to mount, so it is one of the VM tests and
+takes 10 s. In its first round it found two faults of ours, both fixed:
+
+- A directory in the place of a link was a conflict, so nothing of that sandbox could be applied.
+- A link in the place of a directory failed at the very end, and all was undone.
+
+Not taken: its test that the check needs little stack. Cedar is not used in the launcher any more, and the daemon
+gives it a thread with 8 MiB.

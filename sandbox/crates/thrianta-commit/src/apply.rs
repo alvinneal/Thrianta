@@ -182,7 +182,7 @@ impl<'a> Work<'a> {
             match sys::open_dir_beneath(self.project, here.unwrap_or(Path::new("."))) {
                 Ok(fd) => fs::fsync(&fd).at(dir)?,
                 // It went as well.
-                Err(Errno::NOENT | Errno::NOTDIR) => {}
+                Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => {}
                 Err(e) => return Err(Error(dir.into(), e.to_string())),
             }
         }
