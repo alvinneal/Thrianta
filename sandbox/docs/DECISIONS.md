@@ -1868,3 +1868,9 @@ Written down in one place, as some of them were only said and others stood in ot
 - **The real signing key is created just before the first tag.** Until then, tests use keys that they make and throw away.
 - **Git history is not rewritten without asking first,** also not for commits that are not pushed.
 - **Commits have no attribution to Claude,** as author, co-author or in the message.
+
+## 2026-12-31 A complete system that hangs says where (TST-05; asked for by Neal)
+Ubuntu 24.04 gave no output for 600 s in CI, once. `vm/system-boot.sh` now has stages: each start, the kernel, the copy of the tests, and each step. Each says when
+it begins and has a limit of its own. At the limit, a process beside the script names the stage, asks the VM over ssh for its jobs and processes, shows the end of the serial
+console, and ends it. The console is also shown if a step fails. Tried with a VM and an ssh that were made up, as complete systems do not run on the laptop.
+**Possible cause, not proven:** if a VM restarts without closing the connection, `ssh` waited for ever. Only Ubuntu 24.04 restarts. ssh asks every 10 s now if the other side is there.
