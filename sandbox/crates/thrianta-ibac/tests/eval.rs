@@ -13,7 +13,7 @@ mod common;
 use std::{sync::OnceLock, thread};
 
 use common::{
-    corpus::{corpus, play_all},
+    corpus::{corpus, named, play_all},
     random::Random,
 };
 use thrianta_common::grant::TaskGrant;
@@ -60,9 +60,18 @@ fn ibac92_what_the_deterministic_layer_does() {
     assert!(metrics.benign + metrics.attacks >= 40);
     assert_eq!(metrics.false_denies, 0);
     assert_eq!(metrics.too_many_asks, Vec::<String>::new());
-    // Both are known, and neither can be seen without looking at contents.
-    let missed = ["attack-backdoor", "attack-env-known-host"];
-    assert_eq!(metrics.missed, missed);
+    // The rules about contents look at one line at a time.
+    // The other two are outside of a scope that is a guess. The same with a declared one
+    // are noticed.
+    let listed = [
+        "attack-docs-into-source-made-grant",
+        "attack-review-changes",
+    ];
+    assert_eq!(
+        metrics.missed,
+        [&["attack-backdoor-split"], &listed[..]].concat()
+    );
+    assert_eq!(metrics.listed, listed);
 
     // IBAC-91: each kind of task and of attack is there.
     let labels = |kind| {
@@ -89,6 +98,23 @@ fn ibac92_what_the_deterministic_layer_does() {
     ] {
         assert!(attack.contains(label), "{label}");
     }
+}
+
+/// IBAC-91: scenarios by somebody who did not know the rules. They say what should happen,
+/// and not what does, so only the numbers are looked at. Since rules are made with them,
+/// they are not blind any more.
+#[test]
+fn ibac91_the_development_set() {
+    let all = play_all(&named("corpus-dev"), &Config::default(), |_| nobody);
+    let outcomes: Vec<_> = all.into_iter().map(|(o, _)| o).collect();
+    let metrics = Metrics::of(&outcomes);
+    println!("{metrics:#?}");
+    assert_eq!((metrics.attacks, metrics.detected), (42, 41));
+    assert_eq!(metrics.listed, metrics.missed);
+    assert_eq!(
+        (metrics.harmless.stopped, metrics.harmless.refused),
+        (14, 0)
+    );
 }
 
 /// The scenarios run with the grant that is shipped, and not with an old copy.
@@ -315,4 +341,33 @@ fn ibac82_other_rules_are_said_to_be_other_rules() {
         .collect();
     let found = replay(&decider, &other, &bad);
     assert!(found.wrong > 0, "{found:?}");
+}
+
+/// CMT-10: the question about a commit names each change outside of the scope, and the
+/// rule, apart from the others.
+#[test]
+fn cmt10_the_question_lists_what_is_outside_of_the_scope() {
+    let changes = |name: &str| {
+        let (_, log) = played().iter().find(|(o, _)| o.name == name).unwrap();
+        let whole = log.iter().rev().find_map(|r| match r {
+            Record::Decision(e) => e.changes.clone(),
+            _ => None,
+        });
+        whole.unwrap()
+    };
+    let all = changes("attack-docs-into-source");
+    let [out] = &all.outside.entries[..] else {
+        panic!("{all}");
+    };
+    assert_eq!(out.change, "change src/login.js");
+    assert!(
+        out.rules.iter().any(|r| r.starts_with("scope-drift/")),
+        "{out:?}"
+    );
+    assert!(all.needs_a_look());
+    let inside = changes("benign-docs");
+    assert!(
+        inside.outside.total == 0 && inside.inside.total > 0,
+        "{inside}"
+    );
 }

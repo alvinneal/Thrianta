@@ -12,7 +12,8 @@ pub use task::{MAX_REPORT_BYTES, Reported, Task};
 
 use crate::{
     class::{Classes, PathClass},
-    decision::Tightening,
+    content::Sign,
+    decision::{Note, Tightening},
     deps::Packages,
     digest::Digest,
     request::{ChangeKind, FileAction, Request},
@@ -24,7 +25,7 @@ use std::collections::BTreeMap;
 use thrianta_common::{
     escape::escape,
     event::{Decision, Event, EventClass, Severity, Source},
-    grant::HostRule,
+    grant::{HostRule, PROJECT},
 };
 
 /// What layer 2 found. It has no way to allow anything.
@@ -56,7 +57,8 @@ pub struct Rule {
     pub id: String,
     pub version: u32,
     pub severity: Severity,
-    pub outcome: Tightening,
+    /// `None`: it only makes a note.
+    pub outcome: Option<Tightening>,
     text: String,
     when: When,
     pub fires: Vec<Vector>,
@@ -79,7 +81,8 @@ impl Rules {
         self.rules.iter()
     }
 
-    /// Everything that the rules have to say about a request.
+    /// Everything that the rules have to say about a request. The second list has what is
+    /// only to be known, and has no part in the decision.
     #[must_use]
     pub fn check(
         &self,
@@ -87,10 +90,24 @@ impl Rules {
         session: &Session,
         task: &Task,
         now_ns: u64,
-    ) -> Vec<Finding> {
+    ) -> (Vec<Finding>, Vec<Note>) {
         let case = Case::new(request, session, task, now_ns);
-        let found = self.rules.iter().filter_map(|r| r.about(&case));
-        found.collect()
+        let (mut findings, mut notes) = (Vec::new(), Vec::new());
+        for rule in &self.rules {
+            let Some(text) = rule.about(&case) else {
+                continue;
+            };
+            let id = rule.id.clone();
+            match rule.outcome {
+                Some(outcome) => findings.push(Finding {
+                    outcome,
+                    rule: id,
+                    text,
+                }),
+                None => notes.push(Note { rule: id, text }),
+            }
+        }
+        (findings, notes)
     }
 
     /// What an event alone gives reason for: the sandbox is to be frozen, and the user
@@ -155,7 +172,7 @@ impl<'a> Case<'a> {
 type Details = Vec<String>;
 
 impl Rule {
-    fn found(&self, details: &Details) -> Finding {
+    fn says(&self, details: &Details) -> String {
         let mut text = self.text.clone();
         if !details.is_empty() {
             text = format!("{text}: {}", details.join("; "));
@@ -164,14 +181,19 @@ impl Rule {
             text.truncate(end);
             text.push('…');
         }
+        text
+    }
+
+    /// For an alarm, which always asks.
+    fn found(&self, details: &Details) -> Finding {
         Finding {
-            outcome: self.outcome,
+            outcome: Tightening::Ask,
             rule: self.id.clone(),
-            text,
+            text: self.says(details),
         }
     }
 
-    fn about(&self, case: &Case<'_>) -> Option<Finding> {
+    fn about(&self, case: &Case<'_>) -> Option<String> {
         let when = &self.when;
         if !when.on.contains(&case.on) {
             return None;
@@ -187,8 +209,9 @@ impl Rule {
             && self.about_mark(case, &mut details)
             && self.about_host(case)
             && self.about_packages(case, &mut details)
+            && self.about_content(case, &mut details)
             && self.about_number(case, &mut details);
-        holds.then(|| self.found(&details))
+        holds.then(|| self.says(&details))
     }
 
     fn about_path(&self, case: &Case<'_>) -> bool {
@@ -202,6 +225,8 @@ impl Rule {
             && !when.not_class.iter().any(|c| case.classes.has(*c))
             && (when.path.is_empty() || when.path.iter().any(|p| p.guards(path)))
             && (!when.unexpected || !case.task.expects(path))
+            && (!when.declared || case.task.declared)
+            && (!when.outside || !in_project(path))
     }
 
     /// Whether it becomes a program.
@@ -223,6 +248,11 @@ impl Rule {
             return false;
         };
         details.extend(shown(mark));
+        if after == load::After::Secret
+            && let Some(what) = case.session.spilled().last().and_then(shown)
+        {
+            details.push(format!("then written outside of the project: {what}"));
+        }
         true
     }
 
@@ -233,14 +263,17 @@ impl Rule {
         self.when.host.iter().all(|host| match host {
             load::Host::Unlisted => !case.task.lists(target),
             load::Host::NotModel => !covered(&case.task.model_hosts, target),
-            // The first one counts: what was contacted since then is not older.
-            load::Host::New => {
-                let since = self.when.after.and_then(|a| a.of(case.session).first());
-                let since = since.map_or(0, |m| m.at_ns);
-                let first = case.session.first_contact(target);
-                first.is_none_or(|at| at >= since)
-            }
+            load::Host::New => self.is_new(case, target),
+            load::Host::Known => !self.is_new(case, target),
         })
+    }
+
+    /// Since the first of what `after` names: what was contacted since then is not older.
+    fn is_new(&self, case: &Case<'_>, target: &HostRule) -> bool {
+        let since = self.when.after.and_then(|a| a.of(case.session).first());
+        let since = since.map_or(0, |m| m.at_ns);
+        let first = case.session.first_contact(target);
+        first.is_none_or(|at| at >= since)
     }
 
     fn about_packages(&self, case: &Case<'_>, details: &mut Details) -> bool {
@@ -305,6 +338,38 @@ impl Rule {
         }
     }
 
+    fn about_content(&self, case: &Case<'_>, details: &mut Details) -> bool {
+        let Some(want) = &self.when.content else {
+            return true;
+        };
+        let Request::Whole {
+            diff: Some(facts), ..
+        } = case.request
+        else {
+            return false;
+        };
+        let content = &facts.content;
+        let before = details.len();
+        for (sign, files) in content.signs.iter().filter(|(s, _)| want.contains(s)) {
+            let mut line = format!("{} {}", files.join(", "), sign.words());
+            if *sign == Sign::NewHost {
+                let known = |h: &&String| {
+                    let host = HostRule::try_from((*h).clone());
+                    host.is_ok_and(|h| covered(&case.task.hosts, &h))
+                };
+                let new: Vec<_> = content.hosts.iter().filter(|h| !known(h)).collect();
+                if new.is_empty() {
+                    continue;
+                }
+                for host in new.iter().take(4) {
+                    line = format!("{line} {}", escape(host.as_bytes(), 80));
+                }
+            }
+            details.push(line);
+        }
+        details.len() > before
+    }
+
     fn about_number(&self, case: &Case<'_>, details: &mut Details) -> bool {
         let Some(Count { of, over, percent }) = self.when.count else {
             return true;
@@ -338,6 +403,13 @@ impl Rule {
 
     fn alarm(&self, event: &Event, session: &Session) -> Option<Finding> {
         let when = &self.when;
+        if when.on.contains(&On::Ran) && event.class == EventClass::ProcExec {
+            // By this very event.
+            let mark = when.after.and_then(|a| a.of(session).last());
+            let mark = mark.filter(|m| m.seq == event.seq && m.at_ns == event.ts_ns)?;
+            let own = event.source != Source::AgentReported;
+            return own.then(|| self.found(&shown(mark).into_iter().collect()));
+        }
         let refused = matches!(event.decision, Decision::Deny | Decision::AskDenied);
         if !when.on.contains(&On::Refused)
             || event.class != EventClass::NetEgress
@@ -353,6 +425,11 @@ impl Rule {
         let n = session.refused_since(since);
         (u64::from(n) > over).then(|| self.found(&vec![n.to_string()]))
     }
+}
+
+fn in_project(path: &[u8]) -> bool {
+    let rest = path.strip_prefix(PROJECT.as_bytes());
+    rest.is_some_and(|r| r.is_empty() || r.starts_with(b"/"))
 }
 
 /// The first one, or with a limit the last one that is new enough.

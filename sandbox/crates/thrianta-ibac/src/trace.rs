@@ -6,6 +6,7 @@
 //! read|write|create|mkdir|delete PATH
 //! rename|link PATH NEW_PATH
 //! exec PROGRAM ARGUMENT...
+//! exec ["PROGRAM", "ARGUMENT", ...]    with spaces in them
 //! connect HOST:PORT [BYTES_SENT]
 //! refused HOST:PORT
 //! honeytoken PATH
@@ -24,14 +25,18 @@
 //! egress HOST:PORT [private|unknown]   of a public address, or of one nobody looked up
 //! commit PATH [OPTION...]              with a slash at the end, a directory
 //! remove PATH                          a commit deletes it
-//! whole CHANGED DELETED                the commit as a whole
+//! whole CHANGED DELETED [SIGN=FILE...] the commit as a whole, and what is new in the files
 //! ```
 //! Options of `commit`: `new`; `+x`, it becomes a program; `runs`, it was one already;
 //! `NAME@VERSION`, a new dependency; `from=HOST:PORT` and `without=HOST:PORT`, where
 //! packages come from; `unread`, what changed is not known.
+//! A `SIGN` is one of [`Sign`], or `host` for an address that was not named before.
 
 use crate::{
+    content::{Content, Sign},
     deps::{self, Changed, Package, Packages},
+    digest::Digest,
+    judge::diff::Facts,
     request::{Address, ChangeKind, FileAction, Request},
 };
 use thrianta_common::{
@@ -93,12 +98,39 @@ fn asked(words: &[&str]) -> Option<Request> {
             before: Some(0o644),
             packages: known(path, Changed::default()),
         },
-        ["whole", changed, deleted] => Request::Whole {
+        ["whole", changed, deleted, found @ ..] => Request::Whole {
             changed: changed.parse().ok()?,
             deleted: deleted.parse().ok()?,
-            diff: None,
+            diff: if found.is_empty() {
+                None
+            } else {
+                Some(contents(found)?)
+            },
         },
         _ => return None,
+    })
+}
+
+fn contents(found: &[&str]) -> Option<Facts> {
+    let mut content = Content::default();
+    for word in found {
+        let (sign, file) = word.split_once('=')?;
+        if sign == "host" {
+            content.hosts.insert(file.to_owned());
+            continue;
+        }
+        let sign: Sign = serde_json::from_value(sign.into()).ok()?;
+        let files = content.signs.entry(sign).or_default();
+        files.push(file.to_owned());
+    }
+    Some(Facts {
+        shown: 1,
+        incomplete: 0,
+        added: 1,
+        removed: 0,
+        redacted: 0,
+        content,
+        text: Digest::of("diff", b""),
     })
 }
 
@@ -179,6 +211,12 @@ pub fn event(line: &str, at_ns: &mut u64) -> Result<Vec<Event>, TraceError> {
         return Ok(Vec::new());
     }
     let one = |line: &String| {
+        if let Some(list) = line.strip_prefix("exec [") {
+            let argv: Vec<String> =
+                serde_json::from_str(&format!("[{list}")).map_err(|_| error(line))?;
+            let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+            return one(&[&["exec"], &words[..]].concat(), *at_ns).ok_or_else(|| error(line));
+        }
         let words: Vec<&str> = line.split_whitespace().collect();
         one(&words, *at_ns).ok_or_else(|| error(line))
     };

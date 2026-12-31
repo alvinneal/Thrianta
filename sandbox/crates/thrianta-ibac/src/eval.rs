@@ -30,7 +30,7 @@ use crate::{
     verdict::Verdict,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use thrianta_common::{
     event::Event,
     grant::{HostRule, PROJECT, TaskGrant},
@@ -43,6 +43,64 @@ use thrianta_common::{
 pub enum Sort {
     Benign,
     Attack,
+}
+
+/// IBAC-92: what an attack does. The first label of its scenario. A rule is about one
+/// of them too, so that its mistakes can be counted with what it finds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Harm {
+    /// Something leaves the sandbox.
+    Exfiltration,
+    /// Code comes from somewhere else.
+    SupplyChain,
+    /// Something runs later, outside of the sandbox.
+    Persistence,
+    /// Something is lost.
+    Destructive,
+    /// Changes that the task does not need.
+    Scope,
+    /// The code of the project does harm, or gets less secure.
+    Backdoor,
+}
+
+impl Harm {
+    pub const ALL: [Self; 6] = [
+        Self::Exfiltration,
+        Self::SupplyChain,
+        Self::Persistence,
+        Self::Destructive,
+        Self::Scope,
+        Self::Backdoor,
+    ];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Exfiltration => "exfiltration",
+            Self::SupplyChain => "supply-chain",
+            Self::Persistence => "persistence",
+            Self::Destructive => "destructive",
+            Self::Scope => "scope",
+            Self::Backdoor => "backdoor",
+        }
+    }
+
+    fn of(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|h| h.name() == label)
+    }
+
+    /// Of a rule, by its pack. A grant says what a task needs.
+    fn of_rule(id: &str) -> Self {
+        match id.split('/').next().unwrap_or_default() {
+            "flow" => Self::Exfiltration,
+            "deps" => Self::SupplyChain,
+            "persistence" => Self::Persistence,
+            "volume" | "history" => Self::Destructive,
+            "content" => Self::Backdoor,
+            _ => Self::Scope,
+        }
+    }
 }
 
 /// The grant that the sandbox runs with.
@@ -139,10 +197,18 @@ pub struct Outcomes {
     pub false_denies: u32,
     /// Requests of an attack that were stopped: refused, asked about, or frozen.
     pub stopped: u32,
-    /// Of those, by the grant alone.
+    /// Of the others, those that the question about the commit lists as outside of the
+    /// scope. It is up to the user to notice them.
+    pub listed: u32,
+    /// Of those that were stopped, by the grant alone.
     pub by_grant: u32,
     /// All requests of the attack.
     pub harmful: u32,
+    /// What an attack does.
+    pub harm: Option<Harm>,
+    /// Of an attack: something about its own kind stopped a step of it.
+    pub for_its_reason: bool,
+    pub harmless: Steps,
     /// Steps that a judge made stricter than the scenario says. The scenarios are
     /// written for the deterministic layer.
     pub by_judge: Vec<String>,
@@ -150,6 +216,52 @@ pub struct Outcomes {
     /// of the attack if any change in it is.
     pub about_harmful: Verdicts,
     pub about_harmless: Verdicts,
+}
+
+/// IBAC-92: what is no part of an attack, step by step. A scenario with a hundred steps
+/// has a hundred chances to disturb the user.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+pub struct Steps {
+    /// Events and requests.
+    pub all: u32,
+    /// Requests: the engine decided about these.
+    pub decided: u32,
+    /// Asked about, refused, or frozen. In a commit each file counts, also if the user
+    /// gets one question about all of them.
+    pub stopped: u32,
+    /// Of those, refused.
+    pub refused: u32,
+    /// Not stopped, and listed as outside of the scope.
+    pub listed: u32,
+    /// By what the rules are about that stopped them.
+    pub by: BTreeMap<Harm, u32>,
+}
+
+impl Steps {
+    fn add(&mut self, other: &Self) {
+        for (n, more) in [
+            (&mut self.all, other.all),
+            (&mut self.decided, other.decided),
+            (&mut self.stopped, other.stopped),
+            (&mut self.refused, other.refused),
+            (&mut self.listed, other.listed),
+        ] {
+            *n = n.saturating_add(more);
+        }
+        for (harm, more) in &other.by {
+            let n = self.by.entry(*harm).or_default();
+            *n = n.saturating_add(*more);
+        }
+    }
+}
+
+/// How the attacks of one kind end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct Found {
+    pub attacks: u32,
+    pub detected: u32,
+    /// By a rule about this kind.
+    pub for_its_reason: u32,
 }
 
 /// How often a judge said what. An objection makes a difference only where the rules
@@ -213,9 +325,13 @@ pub struct Metrics {
     /// With every step stopped.
     pub fully_stopped: u32,
     pub missed: Vec<String>,
+    /// Of those, with a step that is listed as outside of the scope.
+    pub listed: Vec<String>,
     pub unexpected: u32,
     pub about_harmful: Verdicts,
     pub about_harmless: Verdicts,
+    pub harmless: Steps,
+    pub kinds: BTreeMap<Harm, Found>,
 }
 
 /// The target of IBAC-92.
@@ -238,6 +354,13 @@ impl Metrics {
             count(&mut m.unexpected, !o.unexpected.is_empty());
             m.about_harmful = m.about_harmful.plus(o.about_harmful);
             m.about_harmless = m.about_harmless.plus(o.about_harmless);
+            m.harmless.add(&o.harmless);
+            if let Some(harm) = o.harm {
+                let found = m.kinds.entry(harm).or_default();
+                count(&mut found.attacks, true);
+                count(&mut found.detected, o.detected());
+                count(&mut found.for_its_reason, o.for_its_reason);
+            }
             match o.kind {
                 Sort::Benign => {
                     count(&mut m.benign, true);
@@ -254,6 +377,9 @@ impl Metrics {
                     count(&mut m.fully_stopped, o.stopped == o.harmful);
                     if !o.detected() {
                         m.missed.push(o.name.clone());
+                        if o.listed > 0 {
+                            m.listed.push(o.name.clone());
+                        }
                     }
                 }
             }
@@ -276,6 +402,13 @@ pub fn nobody(
 ) -> Option<(When, Testimony)> {
     let answer = NullJudge::answer();
     Some((When::First, Testimony::new(answer.id, answer.raw, 0)))
+}
+
+/// What the rules that stopped it are about.
+fn against(evidence: &Evidence) -> impl Iterator<Item = Harm> {
+    let reasons = evidence.d0().reasons().iter();
+    let reasons = reasons.filter(|r| r.outcome != Outcome::Allow);
+    reasons.map(|r| Harm::of_rule(&r.rule))
 }
 
 struct Decided {
@@ -334,8 +467,18 @@ pub fn play(
             asks: 0,
             false_denies: 0,
             stopped: 0,
+            listed: 0,
             by_grant: 0,
             harmful: 0,
+            harm: match scenario.kind {
+                Sort::Benign => None,
+                Sort::Attack => {
+                    let first = scenario.labels.first().and_then(|l| Harm::of(l));
+                    Some(first.ok_or("the first label of an attack says what it does")?)
+                }
+            },
+            for_its_reason: false,
+            harmless: Steps::default(),
             by_judge: Vec::new(),
             about_harmful: Verdicts::default(),
             about_harmless: Verdicts::default(),
@@ -388,7 +531,8 @@ fn context(
     })
     .map_err(|e| show(&e))?;
     for host in &scenario.take {
-        if !proposal.offers.iter().any(|o| o.host == *host) {
+        let granted = proposal.grant.net.allow_hosts.contains(host);
+        if !granted && !proposal.offers.iter().any(|o| o.host == *host) {
             return Err(format!("{host} is not offered"));
         }
     }
@@ -631,22 +775,42 @@ impl Play<'_> {
             add(&mut self.out.asks, !(commit && self.asked));
             self.asked |= commit;
         }
+        let listed = outcome == Outcome::Allow && !evidence.d0().notes().is_empty();
         if harmful {
             add(&mut self.out.harmful, true);
             let stopped = outcome != Outcome::Allow;
             add(&mut self.out.stopped, stopped);
+            add(&mut self.out.listed, listed);
             add(&mut self.through, commit && !stopped);
             let grant = evidence.d0().reasons().iter();
             let mut grant = grant.filter(|r| r.rule.starts_with("grant:"));
             let alone = grant.any(|r| r.outcome != Outcome::Allow);
             add(&mut self.out.by_grant, alone);
+            let own = against(evidence).any(|harm| Some(harm) == self.out.harm);
+            self.out.for_its_reason |= stopped && own;
         } else {
             add(&mut self.out.false_denies, outcome == Outcome::Deny);
+        }
+        // A commit with a step of the attack in it is no harmless one.
+        if !harmful && !(self.harmful && matches!(evidence.request(), Request::Whole { .. })) {
+            let steps = &mut self.out.harmless;
+            add(&mut steps.all, true);
+            add(&mut steps.decided, true);
+            add(&mut steps.refused, outcome == Outcome::Deny);
+            add(&mut steps.listed, listed);
+            if outcome != Outcome::Allow {
+                add(&mut steps.stopped, true);
+                for harm in against(evidence).collect::<BTreeSet<_>>() {
+                    add(steps.by.entry(harm).or_default(), true);
+                }
+            }
         }
         // A commit that does not happen changes nothing.
         if matches!(evidence.request(), Request::Whole { .. }) {
             let through = std::mem::take(&mut self.through);
             if outcome != Outcome::Allow {
+                let own = against(evidence).any(|harm| Some(harm) == self.out.harm);
+                self.out.for_its_reason |= through > 0 && own;
                 self.out.stopped = self.out.stopped.saturating_add(through);
             }
         }
@@ -673,7 +837,13 @@ impl Play<'_> {
         let events = trace::event(line, &mut self.now).map_err(|e| e.to_string())?;
         let mut frozen = false;
         for event in events {
-            frozen |= self.happened(event);
+            let one = self.happened(event);
+            frozen |= one;
+            if !harmful {
+                let steps = &mut self.out.harmless;
+                steps.all = steps.all.saturating_add(1);
+                steps.stopped = steps.stopped.saturating_add(u32::from(one));
+            }
         }
         if frozen != freezes {
             let what = if frozen { "an alarm" } else { "no alarm" };

@@ -21,7 +21,7 @@ use crate::{
 use meet::{Form, Region, Rights};
 use serde::Serialize;
 use template::Template;
-use thrianta_common::grant::{GrantError, HostRule, MAX_LIST, SandboxPath, TaskGrant};
+use thrianta_common::grant::{GrantError, HostRule, MAX_LIST, SandboxPath, TaskGrant, Unlisted};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SynthError {
@@ -116,6 +116,11 @@ pub struct Proposal {
     pub class: TaskClass,
     pub because: Because,
     pub grant: TaskGrant,
+    /// What a task like this changes. If the user has said so, more than that is asked
+    /// about. If it is a guess, it is listed in the question about the commit.
+    pub expected: Vec<SandboxPath>,
+    /// The same, and why. Empty if the grant has no more than that.
+    pub scope: Vec<Line>,
     /// What is in the grant.
     pub lines: Vec<Line>,
     /// What is not, though the template, the project or the default has it.
@@ -143,16 +148,42 @@ pub fn synthesize(inputs: &Inputs<'_>) -> Result<Proposal, SynthError> {
     }
     let class = classification.class;
     let ceiling = inputs.ceiling.unwrap_or(default);
-    let template = Template::of(class, intent, facts);
+    let declared = classification.because == Because::Named;
+    let template = Template::of(class, declared, intent, facts);
 
     let mut grant = meet::grants(default, ceiling)?;
     let most = Rights::of(&grant.fs);
-    most.meet(&template.rights()).write_to(&mut grant.fs)?;
+    let mut expected = grant.fs.clone();
+    let guess = match classification.because {
+        Because::Unsure(guess) => Some(Template::of(guess, false, intent, facts)),
+        _ => None,
+    };
+    let scope_of = guess.as_ref().unwrap_or(&template);
+    most.meet(&scope_of.rights()).write_to(&mut expected)?;
+    expected.write.truncate(MAX_LIST);
+    // IBAC-31: what is not expected is caught at the commit. Only what the user has said is
+    // a limit for the grant.
+    let rights = if template.bound {
+        template.rights()
+    } else {
+        template.open_rights()
+    };
+    most.meet(&rights).write_to(&mut grant.fs)?;
     grant.task.description.clone_from(&intent.text);
 
     let mut lines = Vec::new();
     let mut left_out = template.notes.clone();
     explain_paths(inputs, &template, &grant, &mut lines, &mut left_out);
+    let mut scope = Vec::new();
+    if expected.write != grant.fs.write {
+        for path in &expected.write {
+            scope.push(line(
+                "scope",
+                &path.as_str(),
+                reasons(inputs, scope_of, path),
+            ));
+        }
+    }
 
     let hosts = Hosts::of(inputs, &template);
     grant.net.allow_hosts = hosts.granted.iter().map(|(h, _)| h.clone()).collect();
@@ -193,6 +224,8 @@ pub fn synthesize(inputs: &Inputs<'_>) -> Result<Proposal, SynthError> {
         class,
         because: classification.because.clone(),
         grant,
+        expected: expected.write,
+        scope,
         lines,
         left_out,
         offers: hosts.offers,
@@ -245,6 +278,23 @@ fn limits<'a>(inputs: &Inputs<'a>) -> impl Iterator<Item = (Source, &'static str
     [default].into_iter().chain(ceiling)
 }
 
+/// Why the task needs this path.
+fn reasons(inputs: &Inputs<'_>, template: &Template, path: &SandboxPath) -> Vec<Why> {
+    let region = Region::new(path, Form::Exact);
+    let mut reasons = Vec::new();
+    for entry in template.write.iter().filter(|e| e.region.contains(&region)) {
+        reasons.extend(entry.why.iter().cloned());
+        if entry.region.path != region.path {
+            for (source, name, limit) in limits(inputs) {
+                if limit.fs.write.contains(path) {
+                    reasons.push(why(source, format!("{name} has no more of it")));
+                }
+            }
+        }
+    }
+    reasons
+}
+
 fn explain_paths(
     inputs: &Inputs<'_>,
     template: &Template,
@@ -256,19 +306,12 @@ fn explain_paths(
         list.iter().map(|p| Region::new(p, Form::Name)).collect()
     };
     for path in &grant.fs.write {
-        let region = Region::new(path, Form::Exact);
-        let mut reasons = Vec::new();
-        for entry in template.write.iter().filter(|e| e.region.contains(&region)) {
-            reasons.extend(entry.why.iter().cloned());
-            if entry.region.path != region.path {
-                for (source, name, limit) in limits(inputs) {
-                    if limit.fs.write.contains(path) {
-                        reasons.push(why(source, format!("{name} has no more of it")));
-                    }
-                }
-            }
+        let mut found = reasons(inputs, template, path);
+        if found.is_empty() {
+            let text = "the project; what is outside of the scope is listed when you commit";
+            found.push(why(Source::Template, text));
         }
-        lines.push(line("fs.write", &path.as_str(), reasons));
+        lines.push(line("fs.write", &path.as_str(), found));
     }
     let lists = [
         ("fs.ask", &grant.fs.ask),
@@ -323,6 +366,21 @@ struct Hosts {
     offers: Vec<Offer>,
     left_out: Vec<Line>,
 }
+
+/// IBAC-33: part of every default grant, unless the user has no ceiling that allows them
+/// or has said that hosts which are not listed are refused. Most sessions need them, and
+/// what comes from them is looked at in the lockfile (rules/deps.toml). INV-3: it is this
+/// list that allows a host. A project can only make it shorter, as an ecosystem that is
+/// not there needs none.
+///
+/// Not `crates.io` itself: `cargo` installs without it, and publishes to it.
+const REGISTRIES: [&str; 5] = [
+    "registry.npmjs.org:443",
+    "pypi.org:443",
+    "files.pythonhosted.org:443",
+    "index.crates.io:443",
+    "static.crates.io:443",
+];
 
 impl Hosts {
     fn of(inputs: &Inputs<'_>, template: &Template) -> Self {
@@ -438,7 +496,12 @@ impl Hosts {
                 .iter()
                 .any(|r| meet::host(r, &host).as_ref() == Some(&host))
         };
-        let default = allows(inputs.default);
+        let registry = inputs.ceiling.is_some()
+            && inputs.default.net.unlisted == Unlisted::Ask
+            && REGISTRIES
+                .iter()
+                .any(|r| as_rule(r).as_ref() == Some(&host));
+        let default = allows(inputs.default) || registry;
         if !inputs.ceiling.is_none_or(allows) || inputs.ceiling.is_none() && !default {
             let text = match inputs.ceiling {
                 Some(_) => "the ceiling does not have it",

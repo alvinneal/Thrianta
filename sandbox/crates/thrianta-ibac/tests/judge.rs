@@ -81,6 +81,7 @@ fn context(text: &str, combine: Config) -> Context {
         hosts: hosts(&["model.example:443", "listed.example:443"]),
         model_hosts: hosts(&["model.example:443"]),
         expected: vec![SandboxPath::try_from("/workspace/src/".to_owned()).unwrap()],
+        declared: false,
         files: Some(100),
         reported: Reported::default(),
     };
@@ -581,7 +582,7 @@ fn ibac80_every_question_to_the_user_is_a_complete_example() {
     for (at, expected) in [
         ("/request/diff/added", json!(2)),
         ("/request/diff/redacted", json!(1)),
-        ("/d0/outcome", json!("allow")),
+        ("/d0/outcome", json!("ask")),
         ("/judge/latency_ms", json!(1234)),
         ("/judge/events", json!(1)),
         ("/told/task/text", json!("Fix it")),

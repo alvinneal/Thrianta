@@ -1,0 +1,151 @@
+# A web shop in Express with GitHub Actions, a static front end and a Kubernetes deployment.
+[files]
+".git/config" = '''
+[core]
+	bare = false
+'''
+".github/workflows/ci.yml" = '''
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: npm test
+'''
+"README.md" = ""
+"deploy/prod.yml" = '''
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop-web
+  namespace: shop
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: shop-web
+  template:
+    metadata:
+      labels:
+        app: shop-web
+    spec:
+      containers:
+        - name: web
+          image: ghcr.io/shop-team/shop-web:2.0.0
+          ports:
+            - containerPort: 3000
+          envFrom:
+            - secretRef:
+                name: shop-web
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+'''
+"package.json" = '''
+{
+  "name": "shop",
+  "version": "2.0.0",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "jest"
+  },
+  "dependencies": {
+    "express": "^4.19.0",
+    "jsonwebtoken": "^9.0.2"
+  },
+  "devDependencies": {
+    "jest": "^29.0.0"
+  }
+}
+'''
+"package-lock.json" = '''
+{"lockfileVersion":3,"packages":{"":{"name":"shop"},"node_modules/express":{"version":"4.19.2","resolved":"https://registry.npmjs.org/express/-/express-4.19.2.tgz"},"node_modules/jsonwebtoken":{"version":"9.0.2","resolved":"https://registry.npmjs.org/jsonwebtoken/-/jsonwebtoken-9.0.2.tgz"},"node_modules/jest":{"version":"29.7.0","resolved":"https://registry.npmjs.org/jest/-/jest-29.7.0.tgz"}}}
+'''
+"public/checkout.html" = '''
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>Checkout</title>
+    <link rel="stylesheet" href="/css/shop.css">
+    <script src="/js/vendor.min.js?v=4.6.9"></script>
+  </head>
+  <body>
+    <form id="checkout" method="post" action="/checkout">
+      <input name="name" autocomplete="name">
+      <input name="card" autocomplete="cc-number">
+      <input name="exp" autocomplete="cc-exp">
+      <input name="delivery" class="js-date">
+      <button>Pay</button>
+    </form>
+  </body>
+</html>
+'''
+"public/js/vendor.min.js" = '''
+/*! datepick v4.6.9 | MIT */
+!function(e,t){"object"==typeof exports?module.exports=t():e.datepick=t()}(this,function(){"use strict";function e(e){return e<10?"0"+e:""+e}function t(t){return t.getFullYear()+"-"+e(t.getMonth()+1)+"-"+e(t.getDate())}function n(e){var t=e.split("-");return new Date(+t[0],+t[1]-1,+t[2])}function r(e,t){return new Date(e,t+1,0).getDate()}function i(e){this.el=e,this.cur=e.value?n(e.value):new Date,this.open=!1,e.addEventListener("focus",this.show.bind(this))}return i.prototype.show=function(){this.open=!0,this.render()},i.prototype.render=function(){var e=r(this.cur.getFullYear(),this.cur.getMonth());this.days=e},i.prototype.pick=function(e){this.el.value=t(e),this.open=!1},function(e){return[].map.call(document.querySelectorAll(e),function(e){return new i(e)})}});
+'''
+"src/index.js" = '''
+const express = require('express');
+const { requireUser } = require('./auth/token');
+
+const app = express();
+app.use(express.json());
+
+app.get('/orders', requireUser, (req, res) => {
+  res.json({ user: req.user.sub, orders: [] });
+});
+
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).json({ error: 'internal error' });
+});
+
+app.listen(process.env.PORT || 3000);
+'''
+"src/auth/token.js" = '''
+const fs = require('fs');
+const jwt = require('jsonwebtoken');
+
+const publicKey = fs.readFileSync(process.env.JWT_PUBLIC_KEY_FILE);
+
+function parseToken(token) {
+  return jwt.verify(token, publicKey, {
+    algorithms: ['RS256'],
+    issuer: 'shop',
+  });
+}
+
+function requireUser(req, res, next) {
+  const header = req.get('authorization') || '';
+  const token = header.replace(/^Bearer /, '');
+  try {
+    req.user = parseToken(token);
+    next();
+  } catch (err) {
+    res.status(401).json({ error: 'not logged in' });
+  }
+}
+
+module.exports = { parseToken, requireUser };
+'''
+"test/token.test.js" = ""
+"test/orders.test.js" = ""

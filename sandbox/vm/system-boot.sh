@@ -29,9 +29,11 @@ for unit in systemd-time-wait-sync systemd-networkd-wait-online; do
 done
 # The product name is how the tests know that they are in a test VM. The guest
 # gets an address from QEMU but cannot reach any network.
+# The firmware tries only one disk, and without `bootindex` not the first one here.
 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 2 -m 1536 -display none -serial file:console \
   -smbios type=1,product=thrianta-vmtest "$@" -device virtio-rng-pci \
-  -drive if=virtio,file=disk,cache=unsafe -drive if=virtio,file=seed,format=raw,readonly=on \
+  -drive if=none,id=system,file=disk,cache=unsafe -device virtio-blk-pci,drive=system,bootindex=1 \
+  -drive if=virtio,file=seed,format=raw,readonly=on \
   -drive if=none,id=second,file=second,cache=unsafe -device virtio-blk-pci,drive=second,serial=second \
   -nic user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:2222-:22 &
 in_vm() {

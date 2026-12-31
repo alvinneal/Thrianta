@@ -2,42 +2,33 @@ $ policy synth --task Implement a --json flag
 Task class: feature (by the words of the task)
 
 The agent gets:
-  fs.write               /workspace/.git/                   for commits in the sandbox; you are asked before they reach your project
-  fs.write               /workspace/Cargo.lock              project: manifest of the project (Rust)
-  fs.write               /workspace/Cargo.toml              project: manifest of the project (Rust)
-  fs.write               /workspace/crates/cli/Cargo.toml   project: manifest of crates/cli (Rust)
-  fs.write               /workspace/crates/cli/build.rs     project: code of crates/cli (Rust)
-  fs.write               /workspace/crates/cli/src/         project: code of crates/cli (Rust)
-  fs.write               /workspace/crates/cli/tests/       project: a place for the first tests of crates/cli (Rust)
-  fs.write               /workspace/crates/core/Cargo.toml  project: manifest of crates/core (Rust)
-  fs.write               /workspace/crates/core/src/        project: code of crates/core (Rust)
-  fs.write               /workspace/crates/core/tests/      project: tests of crates/core (Rust)
-  fs.write               /workspace/target/                 made by installing, building and testing
-  fs.ask                 /workspace/.git/config             limit: the default grant asks about it; limit: the ceiling asks about it
-  fs.read_only           /workspace/.git/hooks/             limit: the default grant protects it; limit: the ceiling protects it
-  net.allow_hosts        api.anthropic.com:443              the model of claude-code
-  commit.extra_sensitive Cargo.lock                         project: changes the dependencies
-  commit.extra_sensitive Cargo.toml                         project: changes the dependencies
-  commit.extra_sensitive crates/cli/Cargo.toml              project: changes the dependencies
-  commit.extra_sensitive crates/core/Cargo.toml             project: changes the dependencies
+  fs.write               /workspace/             the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443   the model of claude-code
+  net.allow_hosts        index.crates.io:443     packages for Rust
+  net.allow_hosts        static.crates.io:443    packages for Rust
+  commit.extra_sensitive Cargo.lock              project: changes the dependencies
+  commit.extra_sensitive Cargo.toml              project: changes the dependencies
+  commit.extra_sensitive crates/cli/Cargo.toml   project: changes the dependencies
+  commit.extra_sensitive crates/core/Cargo.toml  project: changes the dependencies
 
-It may need, and your ceiling allows:
-  net.allow_hosts        index.crates.io:443   packages for Rust
-  net.allow_hosts        static.crates.io:443  packages for Rust
+The scope of the task. Changes outside of it are listed apart when you commit:
+  scope                  /workspace/.git/                   for commits in the sandbox; you are asked before they reach your project
+  scope                  /workspace/Cargo.lock              project: manifest of the project (Rust)
+  scope                  /workspace/Cargo.toml              project: manifest of the project (Rust)
+  scope                  /workspace/crates/cli/Cargo.toml   project: manifest of crates/cli (Rust)
+  scope                  /workspace/crates/cli/build.rs     project: code of crates/cli (Rust)
+  scope                  /workspace/crates/cli/src/         project: code of crates/cli (Rust)
+  scope                  /workspace/crates/cli/tests/       project: a place for the first tests of crates/cli (Rust)
+  scope                  /workspace/crates/core/Cargo.toml  project: manifest of crates/core (Rust)
+  scope                  /workspace/crates/core/src/        project: code of crates/core (Rust)
+  scope                  /workspace/crates/core/tests/      project: tests of crates/core (Rust)
+  scope                  /workspace/target/                 made by installing, building and testing
 
 Compared with the default grant:
-  - fs.write /workspace/
-  + fs.write /workspace/.git/
-  + fs.write /workspace/Cargo.lock
-  + fs.write /workspace/Cargo.toml
-  + fs.write /workspace/crates/cli/Cargo.toml
-  + fs.write /workspace/crates/cli/build.rs
-  + fs.write /workspace/crates/cli/src/
-  + fs.write /workspace/crates/cli/tests/
-  + fs.write /workspace/crates/core/Cargo.toml
-  + fs.write /workspace/crates/core/src/
-  + fs.write /workspace/crates/core/tests/
-  + fs.write /workspace/target/
+  + net.allow_hosts index.crates.io:443
+  + net.allow_hosts static.crates.io:443
   + commit.extra_sensitive Cargo.lock
   + commit.extra_sensitive Cargo.toml
   + commit.extra_sensitive crates/cli/Cargo.toml

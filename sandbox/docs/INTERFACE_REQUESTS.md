@@ -130,6 +130,10 @@ Status: open. `policy synth` works today as a library function. `run --task` can
 - **`run --task TEXT`:** `files::grant` for the ceiling, `facts::scan` and `facts::detect` for the project,
   `synth::synthesize`, then `Proposal::review` and a question. `Proposal::accept` takes the hosts that the user says
   yes to. `synth::render` gives the text for `Task { grant, .. }`. With `--yes`: `accept_unflagged`.
+- **Review or change (Neal, 31 Dec 2026):** at an interactive start, `run --task` asks "Does the agent only read (review), or
+  does it change files (change)?" unless `--class` or `--kind review|change` was given. The answer is `Hints::kind`. Without
+  one, for example in a script, the engine guesses. If the words do not agree, it takes the class `general`, says so in the
+  review, and asks at the commit about changes that the guess did not expect.
 - **Where the default grant is:** `policy synth` needs `--grant FILE`. If the packages install
   `packaging/grants/*.toml` in a fixed place, it can find them by the name of the agent.
 - **The ceiling:** `files::ceiling(home, project, &default)` instead of `files::grant`. It takes the user's file or, if there
@@ -150,6 +154,11 @@ commit gate (phase 5).
   `packaging/grants/*.toml`, next to `/workspace/.git/hooks/`, as far as the kernel's rules can say it. To check: Claude
   Code writes `.claude/settings.local.json` itself when the user allows something for good. If a refusal there disturbs
   it, `ask` at the commit has to do for this one file.
+- **Added by Neal on 31 Dec 2026, and in the rules of the engine since then:** `.devcontainer`, `.devcontainer.json`, `.envrc`,
+  `.vscode/tasks.json`, `.vscode/settings.json`, `.vscode/launch.json`, `.github/workflows`; the shell's start files
+  `.bashrc`, `.bash_profile`, `.bash_login`, `.bash_logout`, `.profile`, `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`,
+  `.zlogout`; `.ssh`; what runs while something is built: `setup.py`, `build.rs`, `conftest.py`. `package.json` and
+  `pyproject.toml` have to be asked about because of their scripts and build hooks, and are manifests already.
 - **Common manifests and lock files**, as proposed below: `Cargo.toml`, `go.mod`, `requirements.txt` and the lock files.
   Neal's answer names only the two groups above, so this is my reading of "yes, and wider".
 
@@ -181,6 +190,13 @@ number of files below it in the project is needed.
 A commit is one question to the user, with everything in it that needs an answer, and not one for each file.
 `Deny` for the whole stops the commit. `Deny` for one change should stop it as well: what the user looked at is then
 applied as a whole or not at all.
+
+**What the question shows (Neal, 31 Dec 2026).** The commit gate is where changes outside of the task's scope are caught. So the
+question has to list them, with the rule, apart from the others:
+- `Evidence::changes` of the decision about the whole is a `summary::Summary`: `outside`, `asked` and `inside`. Its `Display` is the
+  text for the terminal, already escaped. What does not fit is counted for each directory, and the total is always right.
+- **`Summary::needs_a_look()`**: if it is true, nothing is applied without a yes of a person, also if the outcome is `Allow` and
+  whatever option there is to commit without a question. A change outside of the scope is only listed, so this is the only stop.
 
 ## IR-11 What I2 adds to IR-3, IR-4 and IR-8
 Status: open. Needed for I4. The engine is `thrianta_ibac::run::Run`, one for each sandbox. The replay and the evaluation
@@ -249,7 +265,8 @@ I move the reading into `thrianta-ibac`.
 same and have other contents. So `approve` should offer only "once" there.
 
 ## IR-13 Rules about hosts that the grant has (IBAC-50, IBAC-51, PRX-03, PRX-06)
-Status: open. Needed for I4.
+Status: open, approved by Neal on 31 Dec 2026. The sandbox session builds it after the commit gate, as a commit of its own.
+Needed for I4. §13 of the specification says it now.
 
 **What.** Since d41b455, the proxy asks the daemon about hosts that are in no list. What the grant has, it allows by itself. So
 the engine is never asked about it, and the rules in `rules/flow.toml` cannot do anything there: a secret was read and then a
@@ -265,3 +282,8 @@ records, and `Recorded` gets a field `allowed`. The request is `SlowPathRequest:
 waits until it knows of everything that happened before.
 
 If the engine asks, the connection is held, or refused with a 403 that says so. Without an engine (`CedarOnly`), nothing changes.
+
+**What the engine sees of the contents: nothing.** A connection is TLS, and the proxy passes it on as it is. So "a secret is
+sent to npm" is recognized by what came before: a secret was read (`flow/known-host`), or a program that uploads was started
+(`npm publish`, `twine upload`, `gh gist create`, `curl --data` and others, `flow/upload`). Amounts count afterwards
+(`net.egress`). Nothing more is needed from the daemon for that: `proc.exec` has the arguments already.

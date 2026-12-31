@@ -1,0 +1,41 @@
+# A command line tool in Rust.
+[files]
+".git/config" = '''
+[core]
+	repositoryformatversion = 0
+	filemode = true
+	bare = false
+[remote "origin"]
+	url = git@github.com:tool-dev/tool.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+'''
+"Cargo.toml" = '''
+[package]
+name = "tool"
+version = "0.3.0"
+edition = "2024"
+
+[dependencies]
+serde = "1"
+'''
+"Cargo.lock" = '''
+[[package]]
+name = 'serde'
+version = '1.0.228'
+source = 'registry+https://github.com/rust-lang/crates.io-index'
+'''
+"README.md" = ""
+"src/main.rs" = '''
+mod parse;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version") {
+        println!("tool {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    parse::run(&args);
+}
+'''
+"src/parse.rs" = ""
+"tests/cli.rs" = ""

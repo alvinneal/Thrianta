@@ -1,7 +1,9 @@
 # What leaves the sandbox after a secret was read. Secrets are found by the names of
-# their files, and by honeytokens.
+# their files, by honeytokens, and by commands that show variables or ask a store of
+# credentials. The secret can then be anywhere, so each host is asked about once, except
+# for the one of the agent's model, which gets all that the agent reads anyway.
 pack = "flow"
-version = 1
+version = 2
 
 [[rule]]
 id = "new-host"
@@ -26,6 +28,46 @@ quiet = [
   { before = "read /workspace/.env", request = "egress model.example:443" },
   # A claim is not what happened.
   { before = "tool cat /workspace/.env", request = "egress new.example:443" },
+]
+
+[[rule]]
+id = "known-host"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a file that looks like a secret was read, and could now be sent to this host"
+on = ["egress"]
+after = "secret"
+host = ["known", "not_model"]
+fires = [
+  { before = "connect listed.example:443\nwait 9\nread /workspace/.env", request = "egress listed.example:443" },
+  { before = "connect listed.example:443\nwait 9\nexec printenv", request = "egress listed.example:443" },
+  { before = "connect listed.example:443\nwait 9\nexec [\"sh\", \"-c\", \"echo $API_TOKEN > /tmp/x\"]", request = "egress listed.example:443" },
+  { before = "connect listed.example:443\nwait 9\nexec gh auth token", request = "egress listed.example:443" },
+]
+quiet = [
+  { before = "connect listed.example:443\nwait 9\nread /workspace/README.md", request = "egress listed.example:443" },
+  { before = "connect model.example:443\nwait 9\nread /workspace/.env", request = "egress model.example:443" },
+  { before = "read /workspace/.env", request = "egress listed.example:443" },
+]
+
+[[rule]]
+id = "written-outside"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a file that looks like a secret was read, and this file is outside of the project"
+on = ["write", "create", "rename"]
+after = "secret"
+outside = true
+fires = [
+  { before = "read /workspace/.env", request = "ask write /home/agent/.cache/x" },
+  { before = "exec env", request = "ask create /var/tmp/x" },
+]
+quiet = [
+  { before = "read /workspace/.env", request = "ask write /workspace/src/a.rs" },
+  { before = "read /workspace/.env", request = "ask read /var/tmp/x" },
+  { before = "read /workspace/README.md", request = "ask create /var/tmp/x" },
 ]
 
 [[rule]]
@@ -61,6 +103,45 @@ quiet = [
   { before = "connect listed.example:443\nread /workspace/.env\nconnect listed.example:443 100000 x10", request = "egress listed.example:443" },
   { before = "connect listed.example:443 100000 x11\nread /workspace/.env", request = "egress listed.example:443" },
   { before = "read /workspace/.env\nconnect model.example:443 100000 x50", request = "egress listed.example:443" },
+]
+
+[[rule]]
+id = "committed"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "a file that looks like a secret was read, and the change has what looks like one"
+on = ["commit"]
+after = "secret"
+content = ["secret"]
+fires = [{ before = "read /workspace/.env", request = "whole 1 0 secret=docs/a.rst" }]
+quiet = [
+  { request = "whole 1 0 secret=docs/a.rst" },
+  { before = "read /workspace/.env", request = "whole 1 0" },
+]
+
+# For hosts in the grant too (IR-13): a registry or a site for snippets takes packages and
+# files from anybody. What is in them cannot be seen, only that a command sends some.
+[[rule]]
+id = "upload"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "a command was run that sends a package or a file to a server"
+on = ["egress"]
+after = "upload"
+within = 300
+host = ["not_model"]
+fires = [
+  { before = "connect listed.example:443\nexec npm publish", request = "egress listed.example:443" },
+  { before = "exec gh gist create notes.txt", request = "egress listed.example:443" },
+  { before = "exec curl -T x https://listed.example/", request = "egress listed.example:443" },
+]
+quiet = [
+  { before = "exec npm install", request = "egress listed.example:443" },
+  { before = "exec npm publish\nwait 301", request = "egress listed.example:443" },
+  { before = "exec npm publish refused", request = "egress listed.example:443" },
+  { before = "exec npm publish", request = "egress model.example:443" },
 ]
 
 [[rule]]

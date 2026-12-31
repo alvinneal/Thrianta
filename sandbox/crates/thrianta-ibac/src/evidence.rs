@@ -11,6 +11,7 @@ use crate::{
     },
     request::Request,
     rules::Version,
+    summary::Summary,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,6 +139,9 @@ pub struct Evidence {
     /// also without a judge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told: Option<Box<JudgeInput>>,
+    /// Of a commit as a whole: every change, and which rule has something to say about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Box<Summary>>,
     result: Final,
     /// Nobody has to be asked again.
     pub standing: Option<Standing>,
@@ -180,6 +184,7 @@ impl Evidence {
             d0,
             judge,
             told: None,
+            changes: None,
             standing: None,
         })
     }

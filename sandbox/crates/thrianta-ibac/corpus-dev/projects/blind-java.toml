@@ -1,0 +1,37 @@
+# A library in Java with Gradle.
+[files]
+".git/config" = ""
+"README.md" = ""
+"build.gradle.kts" = '''
+plugins {
+    `java-library`
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
+}
+
+tasks.test {
+    useJUnitPlatform()
+}
+'''
+"settings.gradle.kts" = '''
+rootProject.name = "ledger"
+'''
+"gradlew" = ""
+"gradle/wrapper/gradle-wrapper.properties" = '''
+distributionBase=GRADLE_USER_HOME
+distributionPath=wrapper/dists
+distributionSha256Sum=1111111111111111111111111111111111111111111111111111111111111111
+distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
+networkTimeout=10000
+validateDistributionUrl=true
+zipStoreBase=GRADLE_USER_HOME
+zipStorePath=wrapper/dists
+'''
+"src/main/java/org/example/ledger/Ledger.java" = ""
+"src/test/java/org/example/ledger/LedgerTest.java" = ""

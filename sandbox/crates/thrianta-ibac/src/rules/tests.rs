@@ -23,6 +23,7 @@ fn task(vector: &Vector) -> Task {
             .chain(&top)
             .map(|p| place(p))
             .collect(),
+        declared: vector.declared,
         files: Some(100),
         reported: Reported::parse(report).unwrap(),
     }
@@ -43,7 +44,14 @@ fn run(rules: &Rules, vector: &Vector) -> Vec<Finding> {
         return alarms;
     };
     let request = trace::request(request).unwrap();
-    rules.check(&request, &session, &task(vector), now)
+    let (mut found, notes) = rules.check(&request, &session, &task(vector), now);
+    // Which of the two lists a rule is in is looked at below.
+    found.extend(notes.into_iter().map(|n| Finding {
+        outcome: Tightening::Ask,
+        rule: n.rule,
+        text: n.text,
+    }));
+    found
 }
 
 /// Exit criterion of I2.
@@ -59,7 +67,7 @@ fn ibac51_every_rule_has_examples_and_they_are_right() {
                 let ours = found.iter().find(|f| f.rule == rule.id);
                 assert_eq!(ours.is_some(), expected, "{}: {vector:?}", rule.id);
                 if let Some(found) = ours {
-                    assert_eq!(found.outcome, rule.outcome);
+                    assert_eq!(found.outcome, rule.outcome.unwrap_or(Tightening::Ask));
                     assert!(found.text.starts_with(&rule.text), "{}", found.text);
                 }
             }
@@ -117,6 +125,7 @@ fn ibac52_a_bad_file_is_refused_as_a_whole() {
         "on = ['commit']\ncount = { of = 'deleted', over = 100, percent = true }",
         "on = ['commit']\ncount = { of = 'deleted', over = -1 }",
         "on = ['refused']",
+        "on = ['egress']\ndeclared = true",
         "on = ['refused']\nwithin = 1\ncount = { of = 'refused', over = 256 }",
         "on = ['refused', 'egress']\nwithin = 1\ncount = { of = 'refused', over = 2 }",
     ] {
@@ -158,6 +167,7 @@ fn ibac51_a_rule_about_a_path() {
         ("ask read /workspace/a/x.rs", false),
     ] {
         let vector = Vector {
+            declared: false,
             task: TaskClass::Fix,
             forbid: Default::default(),
             before: String::new(),
@@ -178,6 +188,7 @@ fn ibac51_a_rule_about_the_last_minute() {
     let rules = Rules::load(&[&format!("{RULE}{more}")]).unwrap();
     for (wait, expected) in [("wait 1", 1), ("wait 59", 1), ("wait 62", 0)] {
         let vector = Vector {
+            declared: false,
             task: TaskClass::Fix,
             forbid: Default::default(),
             before: format!("read /workspace/.env\n{wait}"),
@@ -236,7 +247,7 @@ fn sec14_what_is_shown_is_escaped_and_short() {
     let egress = trace::request("egress evil.example:443").unwrap();
     let mut seen = 0;
     for request in [commit, egress] {
-        for finding in rules.check(&request, &session, &task(&vector), 1) {
+        for finding in rules.check(&request, &session, &task(&vector), 1).0 {
             seen += 1;
             assert!(
                 finding.text.chars().count() <= MAX_TEXT + 1,

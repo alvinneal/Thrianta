@@ -3,6 +3,7 @@
 use super::{Rule, Rules, Version, seconds};
 use crate::{
     class::PathClass,
+    content::Sign,
     decision::Tightening,
     digest::Digest,
     intent::{Forbid, TaskClass},
@@ -12,13 +13,14 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use thrianta_common::{event::Severity, grant::SandboxPath};
 
-const SHIPPED: [&str; 7] = [
+const SHIPPED: [&str; 8] = [
     include_str!("../../rules/scope-drift.toml"),
     include_str!("../../rules/flow.toml"),
     include_str!("../../rules/volume.toml"),
     include_str!("../../rules/persistence.toml"),
     include_str!("../../rules/deps.toml"),
     include_str!("../../rules/history.toml"),
+    include_str!("../../rules/content.toml"),
     include_str!("../../rules/forbidden.toml"),
 ];
 const MAX_FILE: usize = 64 * 1024;
@@ -55,6 +57,8 @@ pub(super) enum On {
     Commit,
     /// The event that a connection was refused. The sandbox is frozen then.
     Refused,
+    /// The event that a program was run. The same.
+    Ran,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -64,6 +68,8 @@ pub(super) enum Host {
     Unlisted,
     /// Not contacted before what `after` names.
     New,
+    /// Contacted before what `after` names.
+    Known,
     /// None that the agent needs for its model.
     NotModel,
 }
@@ -75,6 +81,10 @@ pub(super) enum After {
     Secret,
     /// A command of git changed the history.
     History,
+    /// A command sends a package or a file to a server.
+    Upload,
+    /// A program was run whose text came from the network or was encoded.
+    Unseen,
     /// Events were lost.
     Gap,
 }
@@ -84,6 +94,8 @@ impl After {
         match self {
             Self::Secret => session.secrets(),
             Self::History => session.history(),
+            Self::Upload => session.uploads(),
+            Self::Unseen => session.unseen(),
             Self::Gap => session.gaps(),
         }
     }
@@ -121,6 +133,16 @@ pub(super) struct Count {
     pub percent: bool,
 }
 
+/// What a rule does. INV-7: there is no word for allowing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Does {
+    /// Only for the list of a commit and for the log.
+    Log,
+    Ask,
+    Deny,
+}
+
 /// All of it has to hold.
 #[derive(Debug, Clone)]
 pub(super) struct When {
@@ -130,12 +152,15 @@ pub(super) struct When {
     pub class: Option<Vec<PathClass>>,
     pub not_class: Vec<PathClass>,
     pub path: Vec<SandboxPath>,
+    pub outside: bool,
     pub unexpected: bool,
+    pub declared: bool,
     pub new_program: bool,
     pub after: Option<After>,
     pub within_ns: Option<u64>,
     pub host: Vec<Host>,
     pub packages: Option<About>,
+    pub content: Option<BTreeSet<Sign>>,
     pub count: Option<Count>,
 }
 
@@ -147,6 +172,8 @@ pub struct Vector {
     pub task: TaskClass,
     #[serde(default)]
     pub forbid: BTreeSet<Forbid>,
+    #[serde(default)]
+    pub declared: bool,
     /// Lines of [`crate::trace`].
     #[serde(default)]
     pub before: String,
@@ -172,7 +199,7 @@ struct Written {
     id: String,
     version: u32,
     severity: Severity,
-    outcome: Tightening,
+    outcome: Does,
     text: String,
     on: BTreeSet<On>,
     task: Option<Vec<TaskClass>>,
@@ -182,8 +209,14 @@ struct Written {
     not_class: Vec<PathClass>,
     #[serde(default)]
     path: Vec<SandboxPath>,
+    /// Of the project.
+    #[serde(default)]
+    outside: bool,
     #[serde(default)]
     unexpected: bool,
+    /// The user has named the kind of task, or what may change.
+    #[serde(default)]
+    declared: bool,
     #[serde(default)]
     new_program: bool,
     after: Option<After>,
@@ -192,6 +225,8 @@ struct Written {
     #[serde(default)]
     host: Vec<Host>,
     packages: Option<About>,
+    /// One of these is in the new lines of a commit.
+    content: Option<BTreeSet<Sign>>,
     count: Option<Count>,
     fires: Vec<Vector>,
     quiet: Vec<Vector>,
@@ -258,7 +293,11 @@ fn checked(id: String, rule: Written) -> Rule {
         id,
         version: rule.version,
         severity: rule.severity,
-        outcome: rule.outcome,
+        outcome: match rule.outcome {
+            Does::Log => None,
+            Does::Ask => Some(Tightening::Ask),
+            Does::Deny => Some(Tightening::Deny),
+        },
         text: rule.text,
         when: When {
             on: rule.on,
@@ -267,12 +306,15 @@ fn checked(id: String, rule: Written) -> Rule {
             class: rule.class,
             not_class: rule.not_class,
             path: rule.path,
+            outside: rule.outside,
             unexpected: rule.unexpected,
+            declared: rule.declared,
             new_program: rule.new_program,
             after: rule.after,
             within_ns: rule.within.map(seconds),
             host: rule.host,
             packages: rule.packages,
+            content: rule.content,
             count: rule.count,
         },
         fires: rule.fires,
@@ -284,14 +326,18 @@ fn checked(id: String, rule: Written) -> Rule {
 /// way the rule is not what its author thinks.
 fn problem(r: &Written) -> Option<&'static str> {
     use On::{
-        Changed, Chmod, Commit, Create, Delete, Egress, Exec, Read, Refused, Removed, Rename, Write,
+        Changed, Chmod, Commit, Create, Delete, Egress, Exec, Ran, Read, Refused, Removed, Rename,
+        Write,
     };
     let only = |list: &[On]| r.on.iter().all(|on| list.contains(on));
     let files = [
         Read, Write, Create, Delete, Rename, Chmod, Exec, Changed, Removed,
     ];
-    let about_path =
-        r.class.is_some() || !r.not_class.is_empty() || !r.path.is_empty() || r.unexpected;
+    let about_path = r.class.is_some()
+        || !r.not_class.is_empty()
+        || !r.path.is_empty()
+        || r.unexpected
+        || r.outside;
     let counted = r.count.map(|c| (c.of, c.over, c.percent));
     let checks = [
         (!name_ok(&r.id), "the id has to be of a-z, 0-9 and -"),
@@ -312,7 +358,19 @@ fn problem(r: &Written) -> Option<&'static str> {
         ),
         (
             about_path && !only(&files),
-            "`class`, `not_class`, `path` and `unexpected` are about files",
+            "`class`, `not_class`, `path`, `outside` and `unexpected` are about files",
+        ),
+        (
+            r.outside && r.unexpected,
+            "a task expects nothing outside of the project",
+        ),
+        (
+            r.declared && !only(&[Changed, Removed]),
+            "`declared` is about files of a commit",
+        ),
+        (
+            r.outcome == Does::Log && !only(&[Changed, Removed]),
+            "only what is listed for a commit can be logged",
         ),
         (
             r.new_program && !only(&[Changed]),
@@ -323,12 +381,20 @@ fn problem(r: &Written) -> Option<&'static str> {
             "`host` is about `egress`",
         ),
         (
-            r.host.contains(&Host::New) && r.after.is_none(),
-            "a new host needs `after`",
+            r.host.iter().any(|h| matches!(h, Host::New | Host::Known)) && r.after.is_none(),
+            "a new or a known host needs `after`",
         ),
         (
             r.packages.is_some() && !only(&[Changed, Removed]),
             "`packages` is about commits",
+        ),
+        (
+            r.content.as_ref().is_some_and(BTreeSet::is_empty),
+            "`content` is empty",
+        ),
+        (
+            r.content.is_some() && !only(&[Commit]),
+            "`content` is about `commit`",
         ),
         (
             r.within.is_some() && r.after.is_none() && r.count.is_none(),
@@ -359,8 +425,19 @@ fn problem(r: &Written) -> Option<&'static str> {
                     || r.after.is_some()
                     || r.task.is_some()
                     || r.forbid.is_some()
-                    || r.outcome != Tightening::Ask),
+                    || r.outcome != Does::Ask),
             "a rule about refused connections has a `count` of them, `within` and `ask`",
+        ),
+        (
+            r.on.contains(&Ran)
+                && (!only(&[Ran])
+                    || r.after.is_none()
+                    || r.count.is_some()
+                    || r.within.is_some()
+                    || r.task.is_some()
+                    || r.forbid.is_some()
+                    || r.outcome != Does::Ask),
+            "a rule about programs that were run has `after` and `ask`, and nothing else",
         ),
     ];
     checks.into_iter().find_map(|(bad, why)| bad.then_some(why))

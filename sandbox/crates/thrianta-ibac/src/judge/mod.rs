@@ -6,7 +6,7 @@ pub mod client;
 pub mod diff;
 mod input;
 mod output;
-mod redact;
+pub(crate) mod redact;
 pub mod tighten;
 
 pub use input::{Asked, Declared, JudgeInput, MAX_INPUT, MAX_TOLD, Seen};

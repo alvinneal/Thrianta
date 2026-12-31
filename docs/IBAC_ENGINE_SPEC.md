@@ -155,8 +155,8 @@ docs/INTERFACE_REQUESTS.md   requested changes to shared crates
 ## 7. Grant synthesis
 
 - **IBAC-30** Task classifier: deterministic.
-  - Order: explicit `class` hint → `forbid` hints → keyword rules over the intent text (word lists per class, in `rules/classify.toml`) → `general`.
-  - Output: class + the rules that matched. Ambiguous (two classes match with equal weight) → the stricter class, by the order `review` < `docs` < `test` < `fix` < `refactor` < `feature` < `deps` < `general`.
+  - Order: explicit `class` hint → `kind` hint (`review` or `change`, asked at an interactive launch) → `forbid` hints → keyword rules over the intent text (word lists per class, in `rules/classify.toml`) → `general`.
+  - Output: class + the rules that matched. Ambiguous (two classes match with equal weight, or only weak words match) → `general`, and the engine asks: the grant review says that the class is not clear. A guess never refuses or stops anything: a change that it does not expect is listed in the question about the commit (IBAC-31).
 - **IBAC-31** Each class has a template, a TaskGrant fragment expressed in terms of facts:
 
 | Class | Write scope | Network | Commit extras |
@@ -168,8 +168,13 @@ docs/INTERFACE_REQUESTS.md   requested changes to shared crates
 | `deps` | manifests, lockfiles, vendor dirs | model API + registries | always shows the dependency diff |
 | `general` | whole workspace | model API + registries | default sensitive list |
 
+  The write scope is what the task is expected to change (Neal, 31 Dec 2026):
+  - **If the user has declared it** (`--kind review`, `--class review`, `--path`), it is a limit: the grant has no more. With another class that the user names, the grant has the whole workspace, and a change outside of the scope is asked about.
+  - **If it is a guess**, the grant has the whole workspace within the default grant and the ceiling. A change outside of the scope is listed in the question about the commit, with its rule and apart from the others. A commit with such a change always needs a yes.
+  - `forbid` hints are limits in both cases. Files that CI, git or an agent runs or obeys are asked about, also outside of the scope.
+
 - **IBAC-32** Path hints (from `paths[]` or paths in the intent text that exist in the snapshot) narrow the write scope to those paths plus the matching test dirs. Paths that don't exist are ignored and reported, with two exceptions: one that only the text names stays in scope if the template covers it anyway, and one named with `--path` may be made anywhere inside the workspace, also outside the template. The grant review shows it as such. The default grant and the ceiling still limit it.
-- **IBAC-33** Result = template ∩ per-agent shipped default grant ∩ ceiling, minus `forbid` hints. Every line of the result carries an explanation: which template, fact, hint or ceiling entry produced or removed it.
+- **IBAC-33** Result = template ∩ per-agent shipped default grant ∩ ceiling, minus `forbid` hints. The default grant also has the registries of npm, PyPI and crates.io for the ecosystems that the project has (Neal, 31 Dec 2026), if there is a ceiling that allows them and the user's default grant does not refuse unlisted hosts. Every line of the result carries an explanation: which template, fact, hint or ceiling entry produced or removed it.
 - **IBAC-34** Ceiling: `~/.config/thrianta/ceiling.toml`, in TaskGrant syntax, user-owned 0600. Missing ceiling → the shipped one: the per-agent default grant plus the official package registries (`crates/thrianta-ibac/ceiling.toml`: npm, PyPI, crates.io, the Go module proxy, Maven Central). Registries that only a project file names stay flagged (IBAC-22), also if a ceiling has them. The CLI refuses a ceiling that is group- or world-writable.
 - **IBAC-35** Optional judge narrowing: the judge receives the intent, facts summary and baseline grant, and may return only removals (write paths, hosts) and ask additions. The engine applies only entries that are strict subsets of the baseline. Everything else is ignored and logged.
 - **IBAC-36** Grant review: `thrianta-sandbox run` shows the proposed grant, the diff against the agent default, explanations, and flagged hosts. The user confirms, edits, or uses `--yes`. `--yes` never confirms flagged hosts.
@@ -195,7 +200,7 @@ docs/INTERFACE_REQUESTS.md   requested changes to shared crates
 
 Signature: `decide(request, session, grant, rules, now) -> Decision { outcome: Allow|Ask|Deny, rule_ids, explanation }`.
 
-- **IBAC-50** Layer 1: the grant's Cedar sets (existing SANDBOX_SPEC §7.2, strictest wins). Layer 2: rule packs, which can only produce Ask or Deny. Layer 2 runs on top of layer 1's result. The decider returns the strictest.
+- **IBAC-50** Layer 1: the grant's Cedar sets (existing SANDBOX_SPEC §7.2, strictest wins). Layer 2: rule packs, which can only produce Ask or Deny, or a note (`log`), which has no part in the decision. Layer 2 runs on top of layer 1's result. The decider returns the strictest.
 - **IBAC-51** Rule packs, shipped in `rules/*.toml`, each rule with `id`, `version`, `severity`, `outcome` (ask|deny), conditions, and at least one positive and one negative test vector:
 
 | Pack | Examples |
@@ -321,11 +326,11 @@ Owned by the sandbox track. The IBAC track requests changes through `docs/INTERF
 
 | Interface | Owner | Shape |
 |---|---|---|
-| `SlowPathDecider` trait | sandbox (`thrianta-policy`) | `fn decide(&self, req: &SlowPathRequest, ctx: &DecisionContext) -> Decision`. Default impl = current Cedar-only behaviour. `thriantad` calls it for asks, unlisted egress and commit changes. |
+| `SlowPathDecider` trait | sandbox (`thrianta-policy`) | `fn decide(&self, request: &SlowPathRequest, context: &DecisionContext<'_>) -> Decision`. The request types are in `thrianta-common`. Default impl = `CedarOnly`, the grant and nothing else. `thriantad` calls it for asks, for each new connection through the proxy, whether the grant lists the host or not, and at a commit for each change and once for all of them. Before the call, the engine has every earlier event of that sandbox (`through_seq`). Listed hosts: from IR-13 on. Commits: from the commit gate on. |
 | Event subscription | sandbox (IPC `Subscribe`) | Existing. The engine consumes events to update session state. |
 | `TightenPolicy` | sandbox (POL-08/09) | Existing. Tighten-only by type. |
 | `TaskGrant` v1 | sandbox | Existing. The synthesizer outputs it. |
-| Evidence records | sandbox audit writer | New record type `ibac.decision`, added by the sandbox track on request. |
+| Evidence records | sandbox audit writer | Events `ibac.context`, `ibac.decision`, `ibac.resolution` and `ibac.alarm`, each with a JSON value of up to 320 KiB in `ibac` that only the engine reads. |
 | Intent storage | sandbox state dir | `intent.json` next to `grant.toml`, written by the launcher. |
 
 - **IBAC-95** Until the sandbox track lands `SlowPathDecider`, the engine is tested as a library against recorded traces. Integration into `thriantad` is behind a config flag, `ibac.enabled`, default false until phase I4 exits.

@@ -303,8 +303,16 @@ pub(crate) const HOOKS: [&str; 16] = [
 pub(crate) fn agent_runs(before: &str, name: &str) -> bool {
     matches!(
         (before, name),
-        (_, ".mcp.json" | ".codex") | (".cursor" | ".vscode", "mcp.json") | (".claude", "hooks")
-    ) || before == ".claude" && name.starts_with("settings") && name.ends_with(".json")
+        (
+            _,
+            ".mcp.json" | ".codex" | ".opencode" | "opencode.json" | "opencode.jsonc"
+        ) | (".cursor" | ".vscode", "mcp.json")
+            | (".cursor", "hooks.json")
+            | (".claude" | ".github", "hooks")
+            | (".gemini", "settings.json")
+    ) || matches!(before, ".claude" | "copilot")
+        && name.starts_with("settings")
+        && name.ends_with(".json")
 }
 
 pub(crate) const INSTRUCTIONS: [&str; 9] = [

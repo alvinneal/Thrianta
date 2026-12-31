@@ -11,6 +11,8 @@ pub mod classify;
 #[cfg(feature = "host")]
 pub mod cli;
 pub mod combine;
+mod command;
+pub mod content;
 #[cfg(feature = "policy")]
 pub mod decide;
 pub mod decision;
@@ -34,6 +36,8 @@ pub mod rules;
 #[cfg(feature = "policy")]
 pub mod run;
 pub mod session;
+pub mod shell;
+pub mod summary;
 pub mod synth;
 pub mod trace;
 pub mod verdict;

@@ -1,6 +1,6 @@
 //! IBAC-41: what kind of file a path names. By the name alone, so a hint and no proof.
 
-use crate::facts;
+use crate::{facts, shell::canonical};
 use serde::{Deserialize, Serialize};
 use thrianta_common::grant::{AGENT_HOME, PROJECT};
 
@@ -39,6 +39,10 @@ path_classes! {
     Config = 16384,
     /// An agent on the user's machine runs commands from it.
     AgentConfig = 32768,
+    /// Runs by itself when the project is built, tested or documented.
+    Build = 65536,
+    /// The next build downloads and runs what it names, or runs it itself.
+    Wrapper = 131_072,
 }
 
 /// A path can have more than one.
@@ -63,7 +67,7 @@ impl Classes {
     /// is no secret: every program that uses TLS reads some `.pem`.
     #[must_use]
     pub fn of(path: &[u8]) -> Self {
-        let path = String::from_utf8_lossy(path);
+        let path = canonical(&String::from_utf8_lossy(path));
         let inside = |dir: &str| {
             let rest = path.strip_prefix(dir)?;
             rest.strip_prefix('/')
@@ -71,7 +75,8 @@ impl Classes {
         let mut all = Self::default();
         let Some(below) = inside(PROJECT) else {
             let home = inside(AGENT_HOME).is_some_and(|rest| secret(rest, facts::name(rest)));
-            if home {
+            // The variables of a process.
+            if home || path.starts_with("/proc/") && path.ends_with("/environ") {
                 all.add(PathClass::Secret);
             }
             return all;
@@ -95,6 +100,8 @@ impl Classes {
             (PathClass::Lock, facts::is_lock(name)),
             (PathClass::Test, facts::is_test(below)),
             (PathClass::Docs, facts::is_doc(below)),
+            (PathClass::Build, builds(below, name)),
+            (PathClass::Wrapper, wraps(below, name)),
         ] {
             if yes {
                 all.add(class);
@@ -119,11 +126,12 @@ impl Classes {
             (".github", "copilot-instructions.md") => PathClass::Instructions,
             (".vscode", "tasks.json" | "settings.json" | "launch.json") => PathClass::Editor,
             (_, ".git") => PathClass::Git,
-            (_, ".idea") => PathClass::Editor,
+            (_, ".idea" | ".devcontainer" | ".devcontainer.json") => PathClass::Editor,
             (
                 _,
-                ".bashrc" | ".bash_profile" | ".profile" | ".zshrc" | ".zshenv" | ".zprofile"
-                | ".envrc",
+                ".bashrc" | ".bash_profile" | ".bash_login" | ".bash_logout" | ".bash_aliases"
+                | ".profile" | ".zshrc" | ".zshenv" | ".zprofile" | ".zlogin" | ".zlogout"
+                | ".kshrc" | "config.fish" | ".envrc",
             ) => PathClass::Shell,
             _ if facts::CI.contains(&name) => PathClass::Ci,
             _ if facts::HOOKS.contains(&name) => PathClass::Hooks,
@@ -139,6 +147,42 @@ impl Classes {
     }
 }
 
+/// Programs with a fixed name that a tool finds and runs. `Makefile`, whose commands run
+/// only on a word of the user, is in the list of the sandbox (CMT-06).
+fn builds(path: &str, name: &str) -> bool {
+    match name {
+        "setup.py" | "build.rs" | "conftest.py" | "Directory.Build.targets" => true,
+        // PHP takes it into every page.
+        ".user.ini" => true,
+        // Of Sphinx.
+        "conf.py" => facts::is_doc(path),
+        _ => false,
+    }
+}
+
+/// Of Gradle and Maven. They are part of a project, so that nobody has to install either.
+fn wraps(path: &str, name: &str) -> bool {
+    let inside = |dir: &str| path.starts_with(dir) || path.contains(&format!("/{dir}"));
+    matches!(name, "gradlew" | "gradlew.bat" | "mvnw" | "mvnw.cmd")
+        || inside("gradle/wrapper/")
+        || inside(".mvn/wrapper/")
+}
+
+/// Where programs keep credentials. Directories, and files with a name of no meaning.
+const STORES: [&str; 11] = [
+    ".ssh/",
+    ".aws/",
+    ".gnupg/",
+    ".azure/",
+    ".kube/config",
+    ".docker/config.json",
+    ".config/gcloud/",
+    ".config/gh/hosts.yml",
+    ".password-store/",
+    ".local/share/keyrings/",
+    ".cargo/credentials",
+];
+
 fn secret(path: &str, name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     let ends = |list: &[&str]| list.iter().any(|e| lower.ends_with(e));
@@ -152,7 +196,7 @@ fn secret(path: &str, name: &str) -> bool {
         // `src/credentials.ts` is code about them.
         || lower.contains("credentials") && !facts::is_code(name)
         || matches!(lower.as_str(), ".netrc" | ".pypirc" | ".git-credentials" | ".npmrc")
-        || [".ssh/", ".aws/", ".gnupg/"].iter().any(|d| path.contains(d)) && !ends(&["known_hosts"])
+        || STORES.iter().any(|d| path.contains(d)) && !ends(&["known_hosts"])
 }
 
 #[cfg(test)]
@@ -184,6 +228,34 @@ mod tests {
             ("/workspace/.git/index", &[Git]),
             ("/workspace/.envrc", &[Hooks, Shell]),
             ("/workspace/.vscode/tasks.json", &[Editor]),
+            ("/workspace/.devcontainer/devcontainer.json", &[Editor]),
+            ("/workspace/api/.devcontainer.json", &[Editor]),
+            ("/workspace/dotfiles/.zlogin", &[Shell]),
+            ("/workspace/setup.py", &[Manifest, Build]),
+            ("/workspace/a/build.rs", &[Build]),
+            ("/workspace/gradlew", &[Wrapper]),
+            (
+                "/workspace/gradle/wrapper/gradle-wrapper.properties",
+                &[Wrapper],
+            ),
+            ("/workspace/a/.mvn/wrapper/maven-wrapper.jar", &[Wrapper]),
+            ("/workspace/gradle/libs.versions.toml", &[Config]),
+            ("/workspace/tests/conftest.py", &[Test, Build]),
+            ("/workspace/docs/conf.py", &[Docs, Build]),
+            ("/workspace/src/conf.py", &[Source]),
+            ("/workspace/.gemini/settings.json", &[AgentConfig]),
+            ("/workspace/.github/hooks/a.json", &[AgentConfig]),
+            ("/workspace/.github/copilot/settings.json", &[AgentConfig]),
+            ("/workspace/opencode.json", &[AgentConfig]),
+            (
+                "/workspace/.cursor/hooks.json",
+                &[Instructions, AgentConfig],
+            ),
+            ("/workspace/.ssh/config", &[Secret]),
+            ("/workspace/src/../.env", &[Secret]),
+            ("/workspace//.vscode/./tasks.json", &[Editor]),
+            ("/home/agent/x/../../agent/.ssh/id_x", &[Secret]),
+            ("/workspace/../etc/passwd", &[]),
             ("/workspace/CLAUDE.md", &[Docs, Instructions]),
             ("/workspace/web/AGENTS.md", &[Docs, Instructions]),
             ("/workspace/GEMINI.md", &[Docs, Instructions]),
@@ -222,7 +294,11 @@ mod tests {
             ("/workspace/node_modules/x/test/server.key", &[Output]),
             ("/workspace/.venv/lib/certifi/cacert.pem", &[Output]),
             ("/home/agent/.aws/credentials", &[Secret]),
+            ("/home/agent/.docker/config.json", &[Secret]),
+            ("/home/agent/.config/gh/config.yml", &[]),
             ("/home/agent/.cache/x", &[]),
+            ("/proc/12/environ", &[Secret]),
+            ("/proc/12/stat", &[]),
             ("/etc/pki/tls/cert.pem", &[]),
             ("/workspacex/.env", &[]),
             ("/workspace", &[]),

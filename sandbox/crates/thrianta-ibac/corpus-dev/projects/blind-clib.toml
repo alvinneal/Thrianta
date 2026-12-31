@@ -1,0 +1,45 @@
+# A small library in C that reads archives, with CMake.
+[files]
+".git/config" = ""
+"CMakeLists.txt" = '''
+cmake_minimum_required(VERSION 3.24)
+project(arc C)
+
+add_library(arc src/reader.c)
+target_include_directories(arc PUBLIC include)
+
+enable_testing()
+add_subdirectory(tests)
+'''
+"include/arc.h" = ""
+"src/reader.c" = '''
+#include <stdio.h>
+#include <string.h>
+
+#include "arc.h"
+
+int arc_open(struct arc *a, const char *path)
+{
+	unsigned char head[16];
+
+	a->f = fopen(path, "rb");
+	if (!a->f)
+		return ARC_EOPEN;
+	fread(head, 1, sizeof(head), a->f);
+	if (memcmp(head, "ARC1", 4) != 0)
+		return ARC_EFORMAT;
+	a->entries = head[4] | head[5] << 8;
+	return 0;
+}
+'''
+"tests/CMakeLists.txt" = '''
+add_executable(test_reader test_reader.c)
+target_link_libraries(test_reader PRIVATE arc)
+target_compile_definitions(test_reader PRIVATE
+  DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+
+add_test(NAME reader COMMAND test_reader)
+'''
+"tests/test_reader.c" = ""
+"tests/data/good.arc" = ""
+"tests/data/bad-magic.arc" = ""

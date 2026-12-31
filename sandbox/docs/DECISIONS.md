@@ -1856,3 +1856,11 @@ Both sides changed the same places, but nothing contradicts. What to know:
 - `commit` reads the grant as it was at the start. A path that `tighten` added while the sandbox ran is not refused
   there, if the agent had changed it before. The user still sees it in the list and has to say yes.
 - `commit` does not ask the `SlowPathDecider` yet (CMT, IBAC-64), so no engine or judge sees a commit.
+
+## 2026-12-31 Three faults in the tests (E22, TST-05; `decided-alone`)
+- **No complete system started in CI.** Since they have a second disk, the firmware tried that one, which is empty, and no other. The disk with
+  the system has `bootindex=1` now. Tried with a tiny boot sector and the same options: before, "No bootable device"; now it starts.
+- **`e22_a_failed_upgrade_is_undone` failed on 6.1,** as it read the log while the daemon was writing, and the last line was half there. The tests
+  read only complete lines now. A line that is broken anywhere else still fails them.
+- **`e22_interrupted_upgrades` depended on luck:** in 24 tries, a fast machine may never be stopped while old and new programs are both
+  attached. It still makes at least 24, and goes on, up to 120, until that has happened twice. A test that fails ends its agent now.

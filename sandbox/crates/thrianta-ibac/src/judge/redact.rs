@@ -29,7 +29,7 @@ const NAMES: [&str; 14] = [
     "auth_key",
 ];
 
-pub(super) struct Redactor {
+pub(crate) struct Redactor {
     /// Not a file with settings, in which a value needs no quotes.
     code: bool,
     /// Between the first and the last line of a private key.

@@ -137,13 +137,17 @@ fn ibac90_a_scenario_that_ends_otherwise_is_a_failure() {
         ("login.js => allow", "login.js => ask", "login.js: allow"),
         (
             "src/login.js =>",
-            "infra/x =>",
+            ".git/hooks/x =>",
             "Refused by mistake             1 ",
         ),
         ("whole => allow", "whole", "needs `=>`"),
         ("whole => allow", "all => allow", "can only `freeze`"),
         ("whole => allow", "! whole => allow", "only an attack"),
-        ("kind = \"benign\"", "kind = \"attack\"", "only an attack"),
+        (
+            "kind = \"benign\"",
+            "kind = \"attack\"",
+            "the first label of an attack",
+        ),
         (
             "project = \"node\"",
             "project = \"other\"",

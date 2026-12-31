@@ -129,6 +129,12 @@ pub fn explain(evidence: &Evidence, known: &Known<'_>, rules: &Rules) -> String 
         line(outcome(reason.outcome), &recorded(&reason.text));
         line("", &format!("rule {id}{version}"));
     }
+    if let Some(changes) = &evidence.changes {
+        // A log can come from anywhere.
+        for text in changes.to_string().lines() {
+            line("", &recorded(text));
+        }
+    }
     match (evidence.judge(), later) {
         (None, None) => line("Model", "none was asked"),
         (first, later) => {

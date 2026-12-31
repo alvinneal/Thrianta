@@ -1,6 +1,7 @@
 //! What rules know about the task besides the grant.
 
 use crate::{
+    classify::Because,
     facts::Facts,
     intent::{Forbid, Intent, TaskClass},
     profile::AgentProfile,
@@ -23,6 +24,10 @@ pub struct Task {
     /// What a grant made for this task would let change. The grant in force can be a
     /// wider one that the user wrote.
     pub expected: Vec<SandboxPath>,
+    /// The user has named the kind of task, or what may change. Then nothing is a guess,
+    /// and more than that is asked about.
+    #[serde(default)]
+    pub declared: bool,
     /// How many files the project had. `None`: too many to count.
     pub files: Option<u64>,
     pub reported: Reported,
@@ -46,7 +51,8 @@ impl Task {
             forbid: intent.hints.forbid.clone(),
             hosts: grant.net.allow_hosts.clone(),
             model_hosts: model_hosts.clone(),
-            expected: proposal.grant.fs.write.clone(),
+            expected: proposal.expected.clone(),
+            declared: proposal.because == Because::Named || !intent.hints.paths.is_empty(),
             files: facts.files.known().copied(),
             reported,
         }

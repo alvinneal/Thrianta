@@ -4,6 +4,7 @@
 //! is tested is what runs. It reads no clock and no file.
 
 use crate::{
+    class::{Classes, PathClass},
     combine::{Config, Influence, combine},
     decide::{Decider, InForce},
     decision::{Decision, Outcome, Tightening},
@@ -317,6 +318,18 @@ impl<'a> Run<'a> {
         !expected || evidence.d0().outcome() != Outcome::Allow
     }
 
+    /// Of a commit: a task like this is not expected to change this file. What git or a
+    /// build makes is never expected, and says nothing.
+    fn outside(&self, evidence: &Evidence) -> bool {
+        let path = evidence.request().path();
+        path.is_some_and(|p| {
+            let classes = Classes::of(p);
+            !self.context.task.expects(p)
+                && !classes.has(PathClass::Git)
+                && !classes.has(PathClass::Output)
+        })
+    }
+
     /// IBAC-69: what follows from the suggestions in an answer. They count only with an
     /// objection that counts: a judge that is sure enough, and was not stopped because
     /// it objects to everything.
@@ -386,7 +399,11 @@ impl<'a> Run<'a> {
             let told = self.told(evidence.request(), evidence.d0(), None);
             evidence.told = Some(Box::new(told));
         }
-        self.session.decided(&evidence, !self.unusual(&evidence));
+        if matches!(evidence.request(), Request::Whole { .. }) {
+            evidence.changes = Some(Box::new(self.session.summary().clone()));
+        }
+        let (usual, outside) = (!self.unusual(&evidence), self.outside(&evidence));
+        self.session.decided(&evidence, usual, outside);
         Ok(evidence)
     }
 

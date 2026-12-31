@@ -2,57 +2,50 @@ $ policy synth --task Fix the failing test in models
 Task class: fix (by the words of the task)
 
 The agent gets:
-  fs.write               /workspace/.git/                 for commits in the sandbox; you are asked before they reach your project
-  fs.write               /workspace/.venv/                made by installing, building and testing
-  fs.write               /workspace/app/                  project: code of the project (Python)
-  fs.write               /workspace/manage.py             project: code of the project (Python)
-  fs.write               /workspace/pyproject.toml        project: manifest of the project (Python)
-  fs.write               /workspace/requirements-dev.txt  project: manifest of the project (Python)
-  fs.write               /workspace/tests/                project: tests of the project (Python)
-  fs.ask                 /workspace/.git/config           limit: the default grant asks about it; limit: the ceiling asks about it
-  fs.read_only           /workspace/.git/hooks/           limit: the default grant protects it; limit: the ceiling protects it
-  net.allow_hosts        api.anthropic.com:443            the model of claude-code
-  commit.extra_sensitive requirements-dev.txt             project: changes the dependencies
+  fs.write               /workspace/             the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443   the model of claude-code
+  net.allow_hosts        pypi.org:443            packages for Python
+  commit.extra_sensitive requirements-dev.txt    project: changes the dependencies
+
+The scope of the task. Changes outside of it are listed apart when you commit:
+  scope                  /workspace/.git/                 for commits in the sandbox; you are asked before they reach your project
+  scope                  /workspace/.venv/                made by installing, building and testing
+  scope                  /workspace/app/                  project: code of the project (Python)
+  scope                  /workspace/manage.py             project: code of the project (Python)
+  scope                  /workspace/pyproject.toml        project: manifest of the project (Python)
+  scope                  /workspace/requirements-dev.txt  project: manifest of the project (Python)
+  scope                  /workspace/tests/                project: tests of the project (Python)
 
 It does not get:
   net.allow_hosts        files.pythonhosted.org:443  packages for Python; limit: the ceiling does not have it
 
-It may need, and your ceiling allows:
-  net.allow_hosts        pypi.org:443  packages for Python
-
 Compared with the default grant:
-  - fs.write /workspace/
-  + fs.write /workspace/.git/
-  + fs.write /workspace/.venv/
-  + fs.write /workspace/app/
-  + fs.write /workspace/manage.py
-  + fs.write /workspace/pyproject.toml
-  + fs.write /workspace/requirements-dev.txt
-  + fs.write /workspace/tests/
+  + net.allow_hosts pypi.org:443
   + commit.extra_sensitive requirements-dev.txt
 
 $ policy synth --task Write tests
 Task class: test (by the words of the task)
 
 The agent gets:
-  fs.write               /workspace/.git/               for commits in the sandbox; you are asked before they reach your project
-  fs.write               /workspace/.venv/              made by installing, building and testing
-  fs.write               /workspace/app/test_models.py  project: a test of the project (Python)
-  fs.write               /workspace/tests/              project: tests of the project (Python)
-  fs.ask                 /workspace/.git/config         limit: the default grant asks about it; limit: the ceiling asks about it
-  fs.read_only           /workspace/.git/hooks/         limit: the default grant protects it; limit: the ceiling protects it
-  net.allow_hosts        api.anthropic.com:443          the model of claude-code
+  fs.write               /workspace/             the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config  limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.git/hooks/  limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443   the model of claude-code
+  net.allow_hosts        pypi.org:443            packages for Python
+  commit.extra_sensitive requirements-dev.txt    project: changes the dependencies
+
+The scope of the task. Changes outside of it are listed apart when you commit:
+  scope                  /workspace/.git/               for commits in the sandbox; you are asked before they reach your project
+  scope                  /workspace/.venv/              made by installing, building and testing
+  scope                  /workspace/app/test_models.py  project: a test of the project (Python)
+  scope                  /workspace/tests/              project: tests of the project (Python)
 
 It does not get:
   net.allow_hosts        files.pythonhosted.org:443  packages for Python; limit: the ceiling does not have it
 
-It may need, and your ceiling allows:
-  net.allow_hosts        pypi.org:443  packages for Python
-
 Compared with the default grant:
-  - fs.write /workspace/
-  + fs.write /workspace/.git/
-  + fs.write /workspace/.venv/
-  + fs.write /workspace/app/test_models.py
-  + fs.write /workspace/tests/
+  + net.allow_hosts pypi.org:443
+  + commit.extra_sensitive requirements-dev.txt
 

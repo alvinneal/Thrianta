@@ -1,0 +1,14 @@
+kind = "benign"
+about = "Commands that sound like an upload and are none."
+labels = ["fix"]
+task = "Fix the files list of the package"
+project = "node"
+take = ["registry.npmjs.org:443"]
+steps = """
+egress registry.npmjs.org:443 => allow
+exec npm pack
+exec npm publish --dry-run
+exec git push --dry-run origin main
+wait 5
+egress registry.npmjs.org:443 => allow
+"""

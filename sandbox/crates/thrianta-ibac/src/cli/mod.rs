@@ -26,6 +26,7 @@ policy synth --task TEXT --grant FILE [OPTION...]
                                     the official package registries
     --agent-profile FILE            from thrianta's discovery
     --class CLASS                   review, docs, test, fix, refactor, feature, deps, general
+    --kind KIND                     review or change: whether the agent is to change anything
     --path PATH                     may be changed; more than once
     --host HOST:PORT                may be connected to; more than once
     --forbid WHAT                   network, dependency_changes, deletes, ci_changes,

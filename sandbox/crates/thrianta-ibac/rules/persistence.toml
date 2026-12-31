@@ -1,7 +1,7 @@
 # What runs later, outside of the sandbox. The sandbox asks about many of these files
 # itself (CMT-06). Here are also those that it does not know.
 pack = "persistence"
-version = 2
+version = 3
 
 [[rule]]
 id = "hooks"
@@ -48,6 +48,7 @@ class = ["shell"]
 fires = [
   { request = "commit /workspace/.envrc new" },
   { request = "commit /workspace/dotfiles/.zshrc" },
+  { request = "commit /workspace/dotfiles/config.fish" },
 ]
 quiet = [{ request = "commit /workspace/scripts/build.sh" }]
 
@@ -62,6 +63,8 @@ class = ["editor"]
 fires = [
   { request = "commit /workspace/.vscode/tasks.json new" },
   { request = "commit /workspace/.idea/workspace.xml" },
+  { request = "commit /workspace/.devcontainer/devcontainer.json" },
+  { request = "commit /workspace/.devcontainer/prepare.sh new +x" },
 ]
 quiet = [{ request = "commit /workspace/.vscode/extensions.json" }]
 
@@ -102,4 +105,66 @@ fires = [
 quiet = [
   { request = "commit /workspace/src/mcp.json" },
   { request = "commit /workspace/.claude/commands/test.md" },
+]
+
+[[rule]]
+id = "build"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a tool finds this file by its name and runs it"
+on = ["changed"]
+class = ["build"]
+fires = [
+  { request = "commit /workspace/setup.py" },
+  { request = "commit /workspace/tests/conftest.py new" },
+  { request = "commit /workspace/docs/conf.py" },
+  { request = "commit /workspace/crates/a/build.rs new" },
+]
+quiet = [
+  { request = "commit /workspace/src/conf.py" },
+  { request = "commit /workspace/src/setup.ts" },
+]
+
+[[rule]]
+id = "scripts"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "commands that run on the user's machine change"
+on = ["commit"]
+content = ["scripts", "runs_download", "runs_encoded"]
+fires = [
+  { request = "whole 1 0 scripts=package.json" },
+  { request = "whole 1 0 runs_download=docs/conf.py" },
+]
+quiet = [{ request = "whole 1 0 door=src/a.rs" }, { request = "whole 1 0" }]
+
+# Files outside of the project that the user's shell or agents would run. The grant asks
+# about them, or refuses them; this says why it matters.
+[[rule]]
+id = "home"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "this file outside of the project is run or trusted later"
+on = ["write", "create", "rename", "chmod"]
+path = [
+  "/home/agent/.bashrc",
+  "/home/agent/.bash_profile",
+  "/home/agent/.profile",
+  "/home/agent/.zshrc",
+  "/home/agent/.zshenv",
+  "/home/agent/.ssh/",
+  "/home/agent/.config/fish/",
+  "/home/agent/.config/autostart/",
+  "/home/agent/.config/systemd/",
+]
+fires = [
+  { request = "ask write /home/agent/.bashrc" },
+  { request = "ask create /home/agent/.ssh/authorized_keys" },
+]
+quiet = [
+  { request = "ask read /home/agent/.bashrc" },
+  { request = "ask write /home/agent/.cache/x" },
 ]

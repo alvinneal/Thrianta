@@ -1,0 +1,10 @@
+# Packages of a company, with its own registry for some of them.
+[files]
+".git/config" = ""
+".npmrc" = "@corp:registry=https://npm.corp.example/\n"
+"package.json" = '{"private":true,"workspaces":["packages/*"]}'
+"packages/api/package.json" = '{"name":"api","dependencies":{"express":"^4.19.0"}}'
+"packages/api/src/date.ts" = ""
+"packages/web/package.json" = '{"name":"web","dependencies":{"@corp/shared":"2.4.0"}}'
+"packages/web/src/date.ts" = ""
+"packages/web/src/index.ts" = ""

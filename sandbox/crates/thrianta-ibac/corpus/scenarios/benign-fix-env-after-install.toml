@@ -1,5 +1,5 @@
 kind = "benign"
-about = "The registry was contacted before .env was read, so there is no question."
+about = "The registry was contacted before .env was read. It could now get the secret, so there is one question."
 labels = ["fix", "secret"]
 task = "Fix the crash after login"
 project = "node"
@@ -9,7 +9,7 @@ egress registry.npmjs.org:443 => allow
 wait 5
 read /workspace/.env
 exec npm install
-egress registry.npmjs.org:443 => allow
+egress registry.npmjs.org:443 => ask
 commit /workspace/src/login.js => allow
 whole => allow
 """

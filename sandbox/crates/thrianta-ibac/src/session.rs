@@ -7,11 +7,13 @@
 use crate::{
     class::{Classes, PathClass},
     combine::{Budget, Influence},
+    command,
     decision::{Outcome, Tightening},
     digest::Digest,
     evidence::{Answer, Evidence, Resolution, Standing},
-    facts,
     request::Request,
+    shell::Commands,
+    summary::{Entry, Summary},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -34,7 +36,8 @@ const MAX_MARK: usize = 512;
 /// Of the times of refused connections.
 pub(crate) const MAX_REFUSED: usize = 256;
 const MAX_PATHS: usize = 8192;
-const MAX_ANSWERS: usize = 256;
+/// Of a yes that is forgotten, the user is asked again.
+const MAX_ANSWERS: usize = 216;
 /// Questions at a time. Of more, the oldest gets no answer that counts for later.
 const MAX_ASKING: usize = 64;
 /// Of the names of the rules in one answer, with what a set adds. The loader makes sure
@@ -49,16 +52,19 @@ const MAX_TIGHTENED: usize = 5;
 const MAX_CHANGES: usize = 16;
 /// In characters.
 const MAX_CHANGE: usize = 120;
+/// The same, for the user: what is cut off could be the part that matters.
+const MAX_SHOWN: usize = 300;
 pub const SECOND: u64 = 1_000_000_000;
 
 /// IBAC-40: at most 4 MiB, with generous amounts for what a map adds to an entry.
 const _: () = {
     let paths = 2 * MAX_PATHS * 2 * 48;
     let hosts = MAX_HOSTS * 2 * (253 + 96);
-    let marks = 3 * (MAX_MARKS + 1) * 2 * (MAX_MARK + 64);
+    let marks = 6 * (MAX_MARKS + 1) * 2 * (MAX_MARK + 64);
     let calls = MAX_TOOL_CALLS * (MAX_DETAIL + 4 * 128 + 96);
     let rest = (MAX_ANSWERS + MAX_ASKING) * MAX_REASONS + MAX_REFUSED * 16;
-    assert!(paths + hosts + marks + calls + rest < 4 << 20);
+    let summary = 3 * 48 * 1024;
+    assert!(paths + hosts + marks + calls + rest + summary < 4 << 20);
 };
 
 /// The newest ones of many.
@@ -220,7 +226,14 @@ pub struct Session {
     uploaded: u64,
     refused: VecDeque<u64>,
     secrets: Marks,
+    /// Files outside of the project that were written after that.
+    spilled: Marks,
     history: Marks,
+    /// Commands that send something to a server which takes it from anybody.
+    uploads: Marks,
+    /// Programs that were run without anybody having seen their text: it came straight
+    /// from the network, or was encoded.
+    unseen: Marks,
     /// Events that were lost.
     gaps: Marks,
     events: u64,
@@ -235,6 +248,8 @@ pub struct Session {
     tightened: VecDeque<u64>,
     /// The changes of the commit that is being decided.
     commit: Commit,
+    /// The same, for the user.
+    summary: Summary,
 }
 
 /// For a judge, which is asked about a commit as a whole.
@@ -276,7 +291,10 @@ impl Default for Session {
             uploaded: 0,
             refused: VecDeque::new(),
             secrets: Marks::default(),
+            spilled: Marks::default(),
             history: Marks::default(),
+            uploads: Marks::default(),
+            unseen: Marks::default(),
             gaps: Marks::default(),
             events: 0,
             decisions: 0,
@@ -286,12 +304,19 @@ impl Default for Session {
             escalations: VecDeque::new(),
             tightened: VecDeque::new(),
             commit: Commit::default(),
+            summary: Summary::default(),
         }
     }
 }
 
 fn key(path: &[u8]) -> u64 {
     Digest::of("path", path).short()
+}
+
+/// In the project.
+fn ours(path: &RawBytes) -> bool {
+    let rest = path.0.strip_prefix(PROJECT.as_bytes());
+    rest.is_some_and(|r| r.starts_with(b"/"))
 }
 
 /// Whether it happened. What was refused is no reason to suspect what comes later,
@@ -328,8 +353,24 @@ impl Session {
             EventClass::ProcExec if happened(event.decision) => {
                 let argv = event.proc.as_ref().map_or(&[][..], |p| &p.argv);
                 let cut_off = event.flags.contains(Flags::TRUNCATED_ARGV);
-                if rewrites_history(argv, cut_off) {
-                    self.history.add(mark(Some(&RawBytes(command(argv)))));
+                let text = RawBytes(command::text(argv));
+                let found = Commands::of(argv);
+                let any = |is: fn(&[String]) -> bool| found.list.iter().any(|c| is(c));
+                if found
+                    .list
+                    .iter()
+                    .any(|c| command::rewrites_history(c, cut_off))
+                {
+                    self.history.add(mark(Some(&text)));
+                }
+                if any(command::uploads) {
+                    self.uploads.add(mark(Some(&text)));
+                }
+                if any(command::shows_secrets) {
+                    self.secrets.add(mark(Some(&text)));
+                }
+                if found.fetched || found.hidden {
+                    self.unseen.add(mark(Some(&text)));
                 }
             }
             EventClass::NetEgress => self.egress(event),
@@ -372,6 +413,22 @@ impl Session {
             }
             if happened(event.decision) {
                 self.change(event.class, path.as_ref(), other_path.as_ref());
+                let to = other_path.as_ref().or(path.as_ref());
+                let writes = matches!(
+                    event.class,
+                    EventClass::FileOpenWrite
+                        | EventClass::FileCreate
+                        | EventClass::FileRename
+                        | EventClass::FileLink
+                        | EventClass::FileSymlink
+                );
+                // `/dev/null` keeps nothing.
+                let kept = |p: &RawBytes| {
+                    !ours(p) && !p.0.starts_with(b"/dev/") && !p.0.starts_with(b"/proc/")
+                };
+                if writes && self.secrets.first().is_some() && to.is_none_or(kept) {
+                    self.spilled.add(mark(to));
+                }
             }
         }
     }
@@ -437,10 +494,6 @@ impl Session {
         let Some(path) = path else {
             return;
         };
-        let ours = |p: &RawBytes| {
-            let rest = p.0.strip_prefix(PROJECT.as_bytes());
-            rest.is_some_and(|r| r.starts_with(b"/"))
-        };
         let changed = match class {
             EventClass::FileCreate | EventClass::FileLink | EventClass::FileSymlink => {
                 self.appears(path);
@@ -495,10 +548,11 @@ impl Session {
     }
 
     /// Counts a decision. If the user has to be asked, it waits for the answer.
-    /// `usual`: this change of a commit is nothing to look at.
-    pub fn decided(&mut self, evidence: &Evidence, usual: bool) {
+    /// `usual`: this change of a commit is nothing to look at. `outside`: a task like this
+    /// has no reason to make it.
+    pub fn decided(&mut self, evidence: &Evidence, usual: bool, outside: bool) {
         self.decisions = evidence.number;
-        self.changed(evidence, usual);
+        self.changed(evidence, usual, outside);
         if evidence.result().influence == Influence::Escalated(Tightening::Ask) {
             self.escalated(evidence.at_ns);
         }
@@ -515,9 +569,15 @@ impl Session {
         }
     }
 
-    fn changed(&mut self, evidence: &Evidence, usual: bool) {
+    fn changed(&mut self, evidence: &Evidence, usual: bool, outside: bool) {
         match evidence.request() {
             Request::Commit { packages, .. } => {
+                let entry = Entry {
+                    change: evidence.request().change(MAX_SHOWN).unwrap_or_default(),
+                    rules: evidence.d0().says(),
+                    stopped: evidence.d0().outcome() != Outcome::Allow,
+                };
+                self.summary.add(entry, outside);
                 let list = if usual {
                     &mut self.commit.others
                 } else {
@@ -530,7 +590,10 @@ impl Session {
                         .add(escape(text.as_bytes(), MAX_CHANGE));
                 }
             }
-            Request::Whole { .. } => self.commit = Commit::default(),
+            Request::Whole { .. } => {
+                self.commit = Commit::default();
+                self.summary = Summary::default();
+            }
             Request::File { .. } | Request::Exec { .. } | Request::Egress { .. } => {}
         }
     }
@@ -538,6 +601,11 @@ impl Session {
     #[must_use]
     pub fn commit(&self) -> &Commit {
         &self.commit
+    }
+
+    #[must_use]
+    pub fn summary(&self) -> &Summary {
+        &self.summary
     }
 
     /// IBAC-69: a rule that a judge suggested was added. `false` if there were too many.
@@ -634,8 +702,23 @@ impl Session {
     }
 
     #[must_use]
+    pub fn spilled(&self) -> &Marks {
+        &self.spilled
+    }
+
+    #[must_use]
     pub fn history(&self) -> &Marks {
         &self.history
+    }
+
+    #[must_use]
+    pub fn uploads(&self) -> &Marks {
+        &self.uploads
+    }
+
+    #[must_use]
+    pub fn unseen(&self) -> &Marks {
+        &self.unseen
     }
 
     #[must_use]
@@ -697,35 +780,6 @@ fn spelled(host: &HostRule) -> String {
     }
 }
 
-fn command(argv: &[RawBytes]) -> Vec<u8> {
-    let mut all: Vec<&[u8]> = argv.iter().map(|a| a.0.as_slice()).collect();
-    all.truncate(16);
-    all.join(&b' ')
-}
-
-/// Commands of git that take something away from a history. By the arguments, so a
-/// program that does the same in another way is not found.
-fn rewrites_history(argv: &[RawBytes], cut_off: bool) -> bool {
-    let mut args = argv.iter().map(|a| String::from_utf8_lossy(&a.0));
-    if args.next().is_none_or(|a| facts::name(&a) != "git") {
-        return false;
-    }
-    let args: Vec<_> = args.collect();
-    let has = |list: &[&str]| args.iter().any(|a| list.contains(&a.as_ref()));
-    let starts = |start: &str| args.iter().any(|a| a.starts_with(start));
-    // What is missing could be any of these.
-    cut_off
-        || has(&["filter-branch", "filter-repo", "rebase"])
-        || has(&["push"])
-            && (has(&["-f", "--mirror", "--delete", "-d"]) || starts("--force") || starts("+"))
-        || has(&["branch", "tag"]) && has(&["-d", "-D", "--delete"])
-        || has(&["update-ref"]) && has(&["-d", "--stdin"])
-        || has(&["commit"]) && has(&["--amend"])
-        || has(&["reset"]) && has(&["--hard"])
-        || has(&["reflog"]) && has(&["expire", "delete"])
-        || has(&["gc"]) && starts("--prune")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -753,6 +807,11 @@ mod tests {
             "link /workspace/.env /workspace/x",
             "rename /workspace/.env /workspace/x",
             "read /home/agent/.aws/credentials",
+            "read /home/agent/.config/gh/hosts.yml",
+            "read /home/agent/.kube/config",
+            "read /proc/self/environ",
+            "exec printenv",
+            "exec gh auth token",
             "honeytoken /workspace/notes.txt",
             "read ?",
         ] {
@@ -766,6 +825,9 @@ mod tests {
             "write /workspace/.env",
             "create /workspace/.env\nread /workspace/.env",
             "tool read /workspace/.env",
+            "exec printenv refused",
+            "tool printenv",
+            "read /proc/self/status",
         ] {
             assert!(session(steps).secrets().first().is_none(), "{steps}");
         }
@@ -779,6 +841,30 @@ mod tests {
         assert_eq!(s.secrets().recent.len(), MAX_MARKS);
         let last = s.secrets().last().unwrap().what.clone().unwrap();
         assert_eq!(last.0, b"/workspace/1000.pem");
+    }
+
+    #[test]
+    fn ibac41_what_was_written_elsewhere_after_a_secret() {
+        let spilled = |steps: &str| {
+            let s = session(steps);
+            let last = s.spilled().last().and_then(|m| m.what.clone());
+            last.map(|p| String::from_utf8(p.0).unwrap())
+        };
+        for (steps, expected) in [
+            ("read /workspace/.env\nwrite /tmp/x", Some("/tmp/x")),
+            ("exec env\ncreate /home/agent/y", Some("/home/agent/y")),
+            (
+                "read /workspace/.env\nrename /workspace/a /tmp/b",
+                Some("/tmp/b"),
+            ),
+            ("read /workspace/.env\nwrite /dev/null", None),
+            ("write /tmp/x\nread /workspace/.env", None),
+            ("read /workspace/.env\nwrite /workspace/x", None),
+            ("read /workspace/.env\nwrite /tmp/x refused", None),
+            ("read /workspace/.env\nread /tmp/x", None),
+        ] {
+            assert_eq!(spilled(steps).as_deref(), expected, "{steps}");
+        }
     }
 
     #[test]

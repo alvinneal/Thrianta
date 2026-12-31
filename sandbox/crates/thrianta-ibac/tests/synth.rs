@@ -13,9 +13,9 @@ mod common;
 
 use common::random::{Random, Rules, in_parallel};
 use std::{collections::BTreeMap, thread};
-use thrianta_common::grant::{HostRule, SandboxPath, TaskGrant};
+use thrianta_common::grant::{HostRule, SandboxPath, TaskGrant, Unlisted};
 use thrianta_ibac::{
-    classify::Words,
+    classify::{Because, Words},
     decide::Decider,
     decision::Outcome,
     deps::Packages,
@@ -395,6 +395,7 @@ fn random_intent(r: &mut Random) -> Intent {
             .collect(),
         forbid: forbid.into_iter().filter(|_| few(r)).collect(),
         class: Some(r.pick(&all)),
+        kind: None,
     };
     let text = r.pick(&[
         "do it",
@@ -437,7 +438,21 @@ fn inv6_a_synthesized_grant_is_within_the_default_and_the_ceiling() {
         let ceiling = (r.below(3) > 0).then_some(&ceiling);
         let (intent, mut tree) = (random_intent(r), random_tree(r));
         let mut new = propose(&intent, &mut tree, &default, ceiling).unwrap();
-        let limits: Vec<&TaskGrant> = [&default].into_iter().chain(ceiling).collect();
+        // INV-3, IBAC-33: these and no others, whatever is in the project.
+        let mut most = default.clone();
+        if ceiling.is_some() && most.net.unlisted == Unlisted::Ask {
+            most.net.allow_hosts.extend(
+                [
+                    "registry.npmjs.org:443",
+                    "pypi.org:443",
+                    "files.pythonhosted.org:443",
+                    "index.crates.io:443",
+                    "static.crates.io:443",
+                ]
+                .map(|h| HostRule::try_from(h.to_owned()).unwrap()),
+            );
+        }
+        let limits: Vec<&TaskGrant> = [&most].into_iter().chain(ceiling).collect();
         no_wider(&new.grant, &limits, &requests);
 
         // What is ruled out stays out, and a review changes nothing.
@@ -468,7 +483,8 @@ fn inv6_a_synthesized_grant_is_within_the_default_and_the_ceiling() {
                 ruled_out("/workspace/package.json");
             }
         }
-        if new.class == TaskClass::Review {
+        // IBAC-31: only if the user has said that it is one.
+        if new.class == TaskClass::Review && new.because == Because::Named {
             ruled_out("/workspace");
         }
         let network = has(Forbid::Network);

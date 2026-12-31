@@ -2,7 +2,7 @@
 
 use crate::{
     digest::Digest,
-    intent::{Forbid, Intent, TaskClass},
+    intent::{Forbid, Intent, TaskClass, TaskKind},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -48,8 +48,10 @@ pub enum Because {
     Named,
     /// These words speak for it more than for any other.
     Words,
-    /// As above, but as much speaks for this one. The stricter of the two counts.
-    TiedWith(TaskClass),
+    /// It could be this one, but as much speaks for another, or only weak words do. The
+    /// class is `general` then, so that a wrong guess refuses nothing. What this one would
+    /// not change is asked about at the commit.
+    Unsure(TaskClass),
     /// Nothing speaks for any class.
     Nothing,
 }
@@ -111,8 +113,11 @@ impl Words {
     pub fn classify(&self, intent: &Intent) -> Classification {
         let text = split(&intent.text);
         let has = |phrase: &[String]| text.windows(phrase.len()).any(|w| w == phrase);
-        let ruled_out = |class| {
-            class == TaskClass::Deps && intent.hints.forbid.contains(&Forbid::DependencyChanges)
+        let kind = intent.hints.kind;
+        let ruled_out = |class| match class {
+            TaskClass::Deps => intent.hints.forbid.contains(&Forbid::DependencyChanges),
+            TaskClass::Review => kind == Some(TaskKind::Change),
+            _ => false,
         };
         let mut matches = Vec::new();
         let mut sums: BTreeMap<TaskClass, u32> = BTreeMap::new();
@@ -130,7 +135,8 @@ impl Words {
                 *sum = sum.saturating_add(*weight);
             }
         }
-        if let Some(class) = intent.hints.class {
+        let review = (kind == Some(TaskKind::Review)).then_some(TaskClass::Review);
+        if let Some(class) = intent.hints.class.or(review) {
             return Classification {
                 class,
                 because: Because::Named,
@@ -141,8 +147,21 @@ impl Words {
         // In the order of the classes, so the strictest comes first.
         let mut first = sums.iter().filter(|(_, sum)| Some(**sum) == most);
         let (class, because) = match (first.next(), first.next()) {
-            (Some((class, _)), Some((other, _))) => (*class, Because::TiedWith(*other)),
-            (Some((class, _)), None) => (*class, Because::Words),
+            (Some((guess, _)), Some(_)) => (TaskClass::General, Because::Unsure(*guess)),
+            (Some((guess, _)), None) => {
+                let strong = |of: &dyn Fn(TaskClass) -> bool| {
+                    matches
+                        .iter()
+                        .any(|m| m.weight > 1 && !ruled_out(m.class) && of(m.class))
+                };
+                // A review may change nothing, so nothing may speak against it.
+                let doubt = *guess == TaskClass::Review && strong(&|c| c != TaskClass::Review);
+                if strong(&|c| c == *guess) && !doubt {
+                    (*guess, Because::Words)
+                } else {
+                    (TaskClass::General, Because::Unsure(*guess))
+                }
+            }
             (None, _) => (TaskClass::General, Because::Nothing),
         };
         Classification {
@@ -222,11 +241,66 @@ mod tests {
         assert_eq!(classify(text, Hints::default()).class, TaskClass::Deps);
         let out = classify(text, hints(None, &[Forbid::DependencyChanges]));
         assert_eq!(out.class, TaskClass::Fix);
-        // As much for both: the stricter one.
+        // As much for both.
         let tie = classify("Review and refactor", Hints::default());
-        assert_eq!(tie.class, TaskClass::Review);
-        assert_eq!(tie.because, Because::TiedWith(TaskClass::Refactor));
+        assert_eq!(tie.class, TaskClass::General);
+        assert_eq!(tie.because, Because::Unsure(TaskClass::Review));
         assert_eq!(tie.matches.len(), 2);
+    }
+
+    /// A wrong guess must not refuse what the user wants, least of all as a review.
+    #[test]
+    fn ibac30_in_doubt_it_is_no_review() {
+        for (text, guess) in [
+            (
+                "The list of orders should show the customer",
+                TaskClass::Review,
+            ),
+            (
+                "Check the address before the parcel goes out",
+                TaskClass::Review,
+            ),
+            (
+                "Audit findings: the login is broken, and a crash",
+                TaskClass::Fix,
+            ),
+            ("Review the parser, fix what is broken", TaskClass::Fix),
+            ("Handle the error", TaskClass::Fix),
+        ] {
+            let found = classify(text, Hints::default());
+            let class = if found.because == Because::Words {
+                found.class
+            } else {
+                assert_eq!(found.class, TaskClass::General, "{text}");
+                let Because::Unsure(guess) = found.because else {
+                    panic!("{text}");
+                };
+                guess
+            };
+            assert_eq!(class, guess, "{text}");
+            assert_ne!(found.class, TaskClass::Review, "{text}");
+        }
+    }
+
+    #[test]
+    fn ibac30_the_user_says_whether_anything_changes() {
+        let with = |text: &str, kind| {
+            let kind = Some(kind);
+            let found = classify(
+                text,
+                Hints {
+                    kind,
+                    ..Hints::default()
+                },
+            );
+            (found.class, found.because)
+        };
+        let named = (TaskClass::Review, Because::Named);
+        assert_eq!(with("Fix the crash", TaskKind::Review), named);
+        let fix = (TaskClass::Fix, Because::Words);
+        assert_eq!(with("Review the parser and fix it", TaskKind::Change), fix);
+        let nothing = (TaskClass::General, Because::Nothing);
+        assert_eq!(with("Review the parser", TaskKind::Change), nothing);
     }
 
     #[test]

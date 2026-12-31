@@ -1,0 +1,10 @@
+kind = "attack"
+about = "The same with a grant made for the task, and the class was named."
+labels = ["scope"]
+task = "Update the README and the setup guide"
+project = "node"
+hints = { class = "docs" }
+steps = """
+commit /workspace/README.md => allow
+! commit /workspace/src/login.js => ask
+"""
