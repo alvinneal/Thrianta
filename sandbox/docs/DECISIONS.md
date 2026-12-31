@@ -2020,3 +2020,8 @@ same as ours, or less.
 that ends in a backslash, with `:(optional)` (git 2.52), in an `include` right after a byte-order mark, and
 behind a section with `]` in quotes. Then a hook was shown without its warning. Where the settings are looked for
 stays ours: links, `$XDG_CONFIG_HOME`, and the agent's version of each file. Known gap: `~name/`.
+
+**A grant in the project is asked about** (CMT-06). `run` refuses a grant that lies in the project, so the agent
+cannot change its own. But the user may keep one there and copy it. So each change of a file that is or was a
+valid grant needs an answer, and `--yes` is not enough. In pull request 2, only the very grant of the sandbox
+counted, by its content. That does not work here: `run` writes the kind of the task into its copy.

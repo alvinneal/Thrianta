@@ -470,6 +470,13 @@ fn attention(
         } else if f.reviewed.verdict != Verdict::Allow {
             let _ = writeln!(out, "! {path}: {}", reason(&f.reviewed));
         }
+        if f.grant {
+            let _ = writeln!(
+                out,
+                "! {path}: is or was a grant, which says what an agent may do. If you use it for the \
+                 next one, that may do more"
+            );
+        }
         if !f.reviewed.explanation.is_empty() && f.sensitive.is_some() {
             let _ = writeln!(out, "  {}", escape_str(&f.reviewed.explanation));
         }
@@ -579,6 +586,7 @@ mod tests {
             sensitive: sensitive.map(str::to_owned),
             secrets: vec![],
             more_secrets: 0,
+            grant: false,
         }
     }
 

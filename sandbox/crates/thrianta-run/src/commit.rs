@@ -15,7 +15,6 @@ use std::{
 use thrianta_commit::{
     apply::{self, Applied, Failed},
     content,
-    diff::Trees,
     hooks::{self, Host},
     moves,
     project::{self, Now, Since, notes},
@@ -25,7 +24,7 @@ use thrianta_commit::{
 use thrianta_common::{
     bytes::RawBytes,
     escape::escape,
-    grant::PROJECT,
+    grant::{MAX_GRANT_BYTES, PROJECT, TaskGrant},
     id::SandboxId,
     ipc::{MAX_BODY, MAX_REVIEW, Outcome, Request, Response, Reviewed},
     request::{ChangeKind, Runs, SlowPathRequest, Verdict},
@@ -49,13 +48,16 @@ pub struct Facts {
     /// like. Never the value.
     pub secrets: Vec<(usize, &'static str)>,
     pub more_secrets: usize,
+    /// It is or was a grant. The one of a sandbox is never in the project, but this can be
+    /// where the user copies the next one from.
+    pub grant: bool,
 }
 
 impl Facts {
     /// Whether the user has to say yes to it, and not only to the whole.
     #[must_use]
     pub fn needs_answer(&self) -> bool {
-        self.reviewed.verdict != Verdict::Allow || !self.secrets.is_empty()
+        self.reviewed.verdict != Verdict::Allow || !self.secrets.is_empty() || self.grant
     }
 }
 
@@ -143,7 +145,7 @@ pub fn review(id: SandboxId, mut choice: Choice) -> Result<Result<Review, Refusa
             return Ok(Err(Refusal::Conflicts(conflicts)));
         }
     };
-    let mut facts = facts(trees, &set, &home, path, &kept.commit.extra_sensitive).map_err(file)?;
+    let mut facts = facts(&kept, &set, &home, path).map_err(file)?;
     let whole = judge(&mut client, id, &set, &mut facts).map_err(|e| match e {
         RunError::Refused("not found") => RunError::NoRules(
             id,
@@ -184,13 +186,9 @@ pub fn review(id: SandboxId, mut choice: Choice) -> Result<Result<Review, Refusa
 }
 
 /// What the content of each change tells. The answer of the rules comes later.
-fn facts(
-    trees: Trees<'_>,
-    set: &Set,
-    home: &Path,
-    project: &Path,
-    extra: &[String],
-) -> io::Result<Vec<(Facts, Runs)>> {
+fn facts(kept: &Kept, set: &Set, home: &Path, project: &Path) -> io::Result<Vec<(Facts, Runs)>> {
+    let trees = kept.trees();
+    let extra = &kept.commit.extra_sensitive;
     let by_path: HashMap<&Path, &Item> = set.items.iter().map(|i| (i.path.as_path(), i)).collect();
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
     let config = config.filter(|c| c.is_absolute());
@@ -210,8 +208,19 @@ fn facts(
     let one = |item: &Item| -> io::Result<_> {
         let both = match item.to {
             To::File { .. } => Some(content::read(trees, item)?),
+            // It may have been a grant.
+            _ if item.before.is_some_and(|b| {
+                usize::try_from(b.size).is_ok_and(|n| n > 0 && n <= MAX_GRANT_BYTES)
+            }) =>
+            {
+                Some(content::read(trees, item)?)
+            }
             _ => None,
         };
+        let grant = both.as_ref().is_some_and(|b| {
+            let mut sides = [&b.before, &b.after].into_iter().flatten();
+            sides.any(|raw| TaskGrant::parse(raw).is_ok())
+        });
         let runs = content::runs(item, both.as_ref(), &hooks);
         let path = item.path.as_os_str().as_bytes();
         let sensitive = sensitive::kind(path, item.is_directory(), extra, runs);
@@ -226,6 +235,7 @@ fn facts(
             sensitive: sensitive.map(str::to_owned),
             secrets,
             more_secrets,
+            grant,
         };
         Ok((facts, runs))
     };
