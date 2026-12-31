@@ -631,3 +631,12 @@ Decided by Neal: `thrianta.slice` becomes a unit with `Delegate=yes` in v0 (Q10;
 - `sign-release` also wants this test to have passed for the commit, so the workflow runs for each change of `Cargo.toml`.
 - The key signs its own public file once. So the minisign of each Tier 1 system is tested with the real key, before there is a release.
 - The secret scan has a rule for secret keys of minisign, as gitleaks has none.
+
+## 2026-12-31 Replay of a daemon that was started again, and of decisions that are written down late (IBAC-81, IBAC-82, DMN-03, IR-11) `decided-alone`
+- **A context with the same generation is a new engine**, which has seen nothing and counts from 1. Its task, grant, additions and suggestions have to be the ones from before, or that is a problem. A higher
+  generation changes the rules of the engine that runs, as before; a lower one is an error.
+- **A decision is made again where it was made**, after as many events as its `basis.events` says, and not where its line stands. The log is not locked while the engine thinks. Up to 4096 lines can
+  be in between. Rules with a higher generation than its own wait as well. Alarms may come later than the next decision for the same reason, but not before their event.
+- What this no longer notices: a decision that was moved in the log, or that claims to have known less, if the outcome is the same. The chain of hashes shows a log that was changed, not the replay.
+- `explain` shows all decisions of a sandbox with that number, the oldest first, and says why there are several.
+- **For v0.1:** `suggested`, the limits that a judge proposed, has to survive a restart of the daemon, as `added` does. Otherwise a restart would loosen them. The replay would report it.

@@ -27,7 +27,10 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use thrianta_common::escape::{ascii_json, escape_str};
+use thrianta_common::{
+    escape::{ascii_json, escape_str},
+    id::SandboxId,
+};
 
 #[derive(Debug, Default)]
 struct Args {
@@ -100,14 +103,25 @@ fn rules() -> Result<Rules, String> {
 #[derive(Default)]
 struct Search {
     contexts: BTreeMap<String, Context>,
-    found: BTreeMap<String, Found>,
+    /// More than one of a sandbox if the daemon was started again: a new engine counts
+    /// from 1.
+    found: BTreeMap<String, Vec<Found>>,
 }
 
 struct Found {
     evidence: Evidence,
+    /// Of the engine that runs now. What comes later is about its decisions.
+    current: bool,
     context: Option<Context>,
     later: Option<Opinion>,
     answer: Option<Resolution>,
+}
+
+impl Search {
+    fn current(&mut self, id: &SandboxId) -> Option<&mut Found> {
+        let last = self.found.get_mut(&id.to_string())?.last_mut()?;
+        last.current.then_some(last)
+    }
 }
 
 pub(super) fn explain(args: &[OsString]) -> Result<Report, Failure> {
@@ -131,6 +145,11 @@ pub(super) fn explain(args: &[OsString]) -> Result<Report, Failure> {
             Record::Context(context) => {
                 let id = context.sandbox_id.to_string();
                 if ours(&id) {
+                    let before = search.contexts.get(&id);
+                    if before.is_some_and(|b| context.starts_again(b)) {
+                        let found = search.found.get_mut(&id).into_iter().flatten();
+                        found.for_each(|f| f.current = false);
+                    }
                     search.contexts.insert(id, *context);
                 }
             }
@@ -140,20 +159,21 @@ pub(super) fn explain(args: &[OsString]) -> Result<Report, Failure> {
                     let context = search.contexts.get(&id).cloned();
                     let found = Found {
                         evidence: *evidence,
+                        current: true,
                         context,
                         later: None,
                         answer: None,
                     };
-                    search.found.insert(id, found);
+                    search.found.entry(id).or_default().push(found);
                 }
             }
             Record::Opinion(opinion) if opinion.number == number => {
-                if let Some(found) = search.found.get_mut(&opinion.sandbox_id.to_string()) {
+                if let Some(found) = search.current(&opinion.sandbox_id) {
                     found.later = Some(*opinion);
                 }
             }
             Record::Resolution(answer) if answer.number == number => {
-                if let Some(found) = search.found.get_mut(&answer.sandbox_id.to_string()) {
+                if let Some(found) = search.current(&answer.sandbox_id) {
                     found.answer = Some(answer);
                 }
             }
@@ -161,6 +181,8 @@ pub(super) fn explain(args: &[OsString]) -> Result<Report, Failure> {
         }
     })
     .map_err(show(&log))?;
+    let id_of = |f: &[Found]| f.first().map(|f| f.evidence.sandbox_id.to_string());
+    let id_of = |f: &[Found]| id_of(f).unwrap_or_default();
     let mut found = search.found.into_values();
     let Some(first) = found.next() else {
         return Err(Failure::Other(format!("the log has no decision {number}")));
@@ -169,15 +191,30 @@ pub(super) fn explain(args: &[OsString]) -> Result<Report, Failure> {
         return Err(Failure::Other(format!(
             "several sandboxes have a decision {number}, for example {} and {}: name one with \
              --sandbox",
-            first.evidence.sandbox_id, other.evidence.sandbox_id
+            id_of(&first),
+            id_of(&other)
         )));
     }
-    let known = explain::Known {
-        context: first.context.as_ref(),
-        later: first.later.as_ref(),
-        answer: first.answer.as_ref(),
-    };
-    let text = explain::explain(&first.evidence, &known, &rules()?);
+    let (rules, several) = (rules()?, first.len() > 1);
+    let mut text = String::new();
+    if several {
+        let n = first.len();
+        let _ = writeln!(
+            text,
+            "The daemon was started again, and then counts from 1. So there are {n}, the oldest first."
+        );
+    }
+    for one in &first {
+        let known = explain::Known {
+            context: one.context.as_ref(),
+            later: one.later.as_ref(),
+            answer: one.answer.as_ref(),
+        };
+        if several {
+            text.push('\n');
+        }
+        text += &explain::explain(&one.evidence, &known, &rules);
+    }
     Ok(Report { text, good: true })
 }
 

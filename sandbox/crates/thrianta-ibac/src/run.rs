@@ -105,6 +105,26 @@ impl Context {
         }
     }
 
+    /// DMN-03: after a restart, the daemon has a new engine for a sandbox that still runs.
+    /// It has seen nothing and counts from 1. In the log, that is a context with the number
+    /// of the one before; whatever changes the rules has the next number.
+    #[must_use]
+    pub fn starts_again(&self, before: &Self) -> bool {
+        self.generation == before.generation
+    }
+
+    /// Whether the new engine has what the one before had.
+    #[must_use]
+    pub fn same_rules(&self, before: &Self) -> bool {
+        (&self.intent, &self.grant, &self.added, &self.suggested)
+            == (
+                &before.intent,
+                &before.grant,
+                &before.added,
+                &before.suggested,
+            )
+    }
+
     fn grant(&self) -> Result<TaskGrant, GrantError> {
         TaskGrant::parse_with(self.grant.as_bytes(), self.added.clone())
     }

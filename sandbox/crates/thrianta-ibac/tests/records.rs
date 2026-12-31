@@ -79,6 +79,17 @@ fn ibac81_ibac82_from_a_run_to_an_explanation() {
         "{second}"
     );
 
+    // DMN-03: the daemon was started again, and its new engine counts from 1.
+    let text = fs::read_to_string(&log).unwrap();
+    let twice = at("twice");
+    fs::write(&twice, format!("{text}{text}")).unwrap();
+    assert_eq!(policy(&["replay", &twice]).1, "8 the same, 0 not\n");
+    let (code, out, _) = policy(&["explain", "1", "--log", &twice]);
+    assert_eq!(code, 0);
+    assert!(out.contains("So there are 2, the oldest first"), "{out}");
+    assert_eq!(out.matches("Decision 1 of sandbox").count(), 2);
+    assert_eq!(out.matches("user 1000 said yes").count(), 2, "{out}");
+
     // SEC-14: a log can come from anywhere, whatever its texts claim.
     let text = fs::read_to_string(&log).unwrap();
     let evil = r"x\u001b[2J\u202e\u0007";

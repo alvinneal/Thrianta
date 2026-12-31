@@ -134,11 +134,12 @@ def install():
     print("    ", out.replace("\n", "\n     "), flush=True)
     check("installation", code == 0 and f"Version {OLD} is installed, and this machine can enforce everything" in out, "see above")
     check("it is the program of the release", filecmp.cmp(PROGRAM, program(OLD), shallow=False))
+    check("it says which version it is", sh(PROGRAM, "--version") == (0, f"thrianta-sandbox {OLD}"), sh(PROGRAM, "--version"))
     check("the services run", sh("systemctl", "is-active", "thriantad", "thrianta-proxy.socket")[1].split() == ["active"] * 2)
 
 
 def run(code, **kw):
-    return subprocess.Popen(["thrianta-sandbox", "run", "--grant", GRANT, "--", "python3", "-I", "-c", code], cwd=PROJECT, text=True,
+    return subprocess.Popen(["thrianta-sandbox", "run", "--kind", "change", "--grant", GRANT, "--", "python3", "-I", "-c", code], cwd=PROJECT, text=True,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
 
 
@@ -170,6 +171,7 @@ def update():
     code, out = installer(NEW)
     check("update", code == 0 and f"Version {NEW} is installed" in out, out)
     check("it is the new program", filecmp.cmp(PROGRAM, program(NEW), shallow=False))
+    check("it says so", sh(PROGRAM, "--version")[1] == f"thrianta-sandbox {NEW}")
     check("the service runs", sh("systemctl", "is-active", "thriantad")[1] == "active" and sh("thrianta-sandbox", "ls")[0] == 0)
     out = p.communicate(timeout=60)[0]
     check("the agent went on", p.returncode == 0 and "still here" in out, [p.returncode, out])
