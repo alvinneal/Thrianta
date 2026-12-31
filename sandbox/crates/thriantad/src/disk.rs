@@ -115,14 +115,17 @@ fn error(error: PeerError) -> Response {
     Response::Error { error }
 }
 
-pub fn report(shared: &Shared, s: &Sandbox, usage: Usage) -> Response {
+/// `None`: the launcher cannot tell just now, and it could be too much. That is a pause until
+/// it can.
+pub fn report(shared: &Shared, s: &Sandbox, usage: Option<Usage>) -> Response {
     let mut disk = lock(&s.disk);
     let Some(upper_mb) = disk.upper_mb else {
         return error(PeerError::InvalidRequest);
     };
-    disk.last = Some(usage);
+    disk.last = usage.or(disk.last);
     disk.heard = Some(Instant::now());
-    let next = disk.with(disk.after(usage.problem(upper_mb)));
+    let problem = usage.map_or(Some(Paused::Silent), |u| u.problem(upper_mb));
+    let next = disk.with(disk.after(problem));
     set(shared, s, &mut disk, next);
     Response::Disk {
         upper_mb,

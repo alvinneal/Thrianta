@@ -4,6 +4,7 @@ Version 0.18 · 31 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
 
 **Changes in 0.18** (decided by the owner; reasons: `docs/DECISIONS.md`)
 - POL-02: the grant for Claude Code is the default for `run -- claude`.
+- LCH-18, DMN-18: the limit is noticed within tenths of a second, and a disk that is kept busy cannot hide that it is passed. INI-03: no `fallocate`. DMN-20 comes after the first release. E59.
 
 **Changes in 0.17** (reasons: `docs/DECISIONS.md`)
 - DMN-13 to DMN-15: what a yes covers, how long it holds, and what becomes of questions in a restart. DMN-18: only one place pauses a sandbox.
@@ -359,7 +360,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - A sandbox can be paused for its disk space and for a question at the same time. It goes on when no reason is left. It is frozen before this is saved, and goes on after it, so a daemon that ends in between leaves it paused.
   - Pausing, going on and new limits are recorded (`sandbox.frozen`, `sandbox.thawed`).
 
-- **DMN-20** The daemon limits how fast a sandbox writes to the disk that holds its changes, with `io.max` of its cgroup, to `limits.write_mbps` (200 by default). With the time between two reports (LCH-18), that bounds by how much `upper_mb` can be passed. What takes space without writing, such as `fallocate`, needs a limit of its own.
+- **DMN-20** (after the first release) The daemon limits how fast a sandbox writes to the disk that holds its changes, with `io.max` of its cgroup, to `limits.write_mbps` (200 by default). With the time between two reports (LCH-18), that bounds by how much `upper_mb` can be passed. What takes space without writing is refused (INI-03).
 
 **Rules before programs**
 - **DMN-19** The daemon accepts the project's directory (`SetProject`, a descriptor) once per sandbox, and only on the connection that created it. It checks that it is a directory on an overlay file system, and puts the grant's rules in force for that file system. Until then, no program can be started in an isolated sandbox. A failure ends the sandbox. Before that, on the same connection, it accepts the programs of `exec.allow` (`SetProgram`): regular files only, not more than the grant lists and `thrianta-init`, and only if it lists some. The launcher says which of them are in `exec.jit`.
@@ -449,6 +450,8 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 - **LCH-16** `nested_userns` is off by default. When a grant enables it, the launcher prints a warning before the agent starts: the agent can then reach much more kernel code, such as mounting and network configuration, where most sandbox escapes were found.
 - **LCH-17** A crash in the sandbox MUST NOT start the host's crash handler, which runs as root. `RLIMIT_CORE` is 1, which the kernel takes as "no dump" also when the handler is a program; INI-03 keeps the agent from lowering it. A handler on a socket (`core_pattern` with `@`, Linux 6.16 and later) is contacted in spite of that, so BPF-20 keeps the kernel from making the socket for it.
 - **LCH-18** A process of the launcher, outside of the sandbox, measures about twice a second how much disk space the agent's changes take, and reports it to the daemon (DMN-18). The agent starts only after the first report.
+  - Ten times a second it looks at the free space, at what the sandbox has written, and at what waits in memory. If these say that the limit is passed, it measures at once.
+  - If the disk does not answer for 5 s, or if these signs say for 1 s that the limit is passed and no measurement is done, it reports that it cannot tell. The sandbox is paused until it can. The process that reports never waits for the disk itself.
   - It counts blocks in `upper/` and `work/`, at least 4 KiB for each entry, and files that are deleted but still open. For this it joins the sandbox's user namespace, with the right to read any file of the user's in it, so that the agent cannot lock it out.
   - Counting pauses for 20 times as long as it took. In between, falling free space makes it count again at once.
   - If the process ends, the sandbox ends. If the daemon does not answer and there is a reason to pause, the sandbox ends, too.
@@ -473,6 +476,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   - `personality`: only 0 and 0xffffffff (query).
   - `prctl` with `PR_SET_MM`: denied. It changes which program a process seems to run.
   - `ioctl` with `TIOCSTI` or `TIOCLINUX`: denied. Both can type into a terminal.
+  - `fallocate`: `EOPNOTSUPP`, except to give space back (`PUNCH_HOLE | KEEP_SIZE`, `COLLAPSE_RANGE`), and `ioctl` with `FS_IOC_RESVSP`, `FS_IOC_RESVSP64` or `FS_IOC_ZERO_RANGE`: denied. They take space at once, before anybody can measure (LCH-18).
   - `socket` and `socketpair`: only `AF_UNIX`, `AF_INET`, `AF_INET6`, and `AF_NETLINK` with protocol `NETLINK_ROUTE`. Everything else fails with `EAFNOSUPPORT`. Some families, such as `AF_VSOCK`, ignore the network namespace.
   - `setrlimit` and `prlimit64` that would set `RLIMIT_CORE`: do nothing and report success (LCH-17). Most programs that ask want no dumps.
   - Kill non-native architectures (x32/ia32 on x86_64) with `SECCOMP_RET_KILL_PROCESS`.
@@ -776,6 +780,7 @@ Each test runs a hostile action inside a sandbox and asserts that the action fai
 | E52 | Get a yes without the user: from another user, from a process in a sandbox that can see the socket, by the time, by keys that were typed before the question was there, by an empty line or a short form, by a restart of the daemon, or for a question that was answered | No, and the question stays open or is denied |
 | E53 | Use a yes for more: the neighbour of the file, a new file in an approved directory, the other end of a move or link, after its time, after a stricter rule, after a restart | EPERM, or a new question |
 | E54 | Reach a host that nobody has said yes to: unlisted names, addresses, another port of an approved host, an approved name that leads to a private address; carry data in the names | Nothing gets out and no such name is looked up |
+| E59 | Fill a slow disk as fast as possible: buffered, directly, through memory maps, with small files; on btrfs, ext4 and xfs, with and without LUKS. Take space without writing | Paused, and over the limit by no more than `memory_mb`. Space without writing: refused |
 
 ### 10.3 Fuzzing
 `cargo-fuzz` targets: IPC framing/parsing, intent message parser, TaskGrant parser, proxy request parser, changeset walker (on generated directory trees), event decoding from raw ring buffer bytes. Run each for ≥ 10 min in CI nightly.

@@ -1703,3 +1703,21 @@ the process limit; 6 processes killed at the memory limit". The sandbox had reac
   of a home that would show is for the user to decide.
 - **`thrianta-sandbox grant` prints the rules,** so that they can be changed without looking for a file.
 - The branch `sandbox-v0.1` has its own version 0.18 of the spec, for named presets. It gets another number when it is merged.
+
+## 2026-12-31 The disk limit without a limit for the speed (LCH-18, DMN-18, INI-03, E59; `decided-alone`)
+The limit for the speed of writing (DMN-20) comes after the first release, as the owner decided. What the limit for the space needs is in now:
+- **It is noticed sooner.** Ten times a second, the launcher looks at the free space, at `io.stat` and at `memory.stat` of the sandbox. Only
+  if these say that the limit is passed, it counts the files at once.
+- **A busy disk does not hide it.** On btrfs, an agent that kept a slow disk busy also held up whoever asked for the free space, and was
+  paused 16 s late. Now only child processes ask the disk. If one gets no answer, the daemon is told that nobody can tell, and pauses.
+- **`fallocate` is refused with "not supported",** and three `ioctl` calls that do the same. One call could take the whole disk before anybody
+  has measured. Several file systems give that answer, so programs go on without; the C library writes into each block instead.
+- **Measured** with a disk held at 20 MB/s, `upper_mb = 60` and `memory_mb = 300`, four ways of writing on ext4, btrfs and xfs, each with and
+  without LUKS, on Fedora, Debian 12's 6.1 and Red Hat's kernel: 0 to 229 MB over the limit. Large files are paused after 4 s at most.
+- **What is left, accepted by the owner for the first release:** up to `memory_mb` over the limit (4 GB by default). That is what waits in memory,
+  which belongs to the sandbox and is written after the pause. What a fast disk takes until the pause was not measured.
+- **Known, not explained:** on xfs, an agent that writes very many small files is sometimes paused late (up to 12.9 s). One look at the
+  processes that measure: none is held up. They count 39 MB while the disk is full, so it is the check for 5 % of free space that
+  ends it.
+- **For v0.1:** a limit for what one sandbox may have waiting in memory; why the count is too low on xfs; the limit for the speed (DMN-20).
+- `doctor` and the daemon need the cgroup controller `io` now. All supported systems have it.

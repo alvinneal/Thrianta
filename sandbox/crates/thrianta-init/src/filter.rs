@@ -6,7 +6,7 @@
 
 use libc::{
     BPF_ABS, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_JSET, BPF_K, BPF_LD, BPF_RET, BPF_W, EAFNOSUPPORT,
-    ENOSYS, EPERM, SECCOMP_RET_ALLOW, SECCOMP_RET_ERRNO, SECCOMP_RET_KILL_PROCESS,
+    ENOSYS, EOPNOTSUPP, EPERM, SECCOMP_RET_ALLOW, SECCOMP_RET_ERRNO, SECCOMP_RET_KILL_PROCESS,
     SECCOMP_RET_USER_NOTIF, c_int, c_long, sock_filter,
 };
 
@@ -33,8 +33,8 @@ enum Rule {
     NewUser,
     /// Refused if the argument has one of these values.
     DenyValues(u32, &'static [u32]),
-    /// Refused unless the argument has one of these values.
-    OnlyValues(u32, &'static [u32]),
+    /// Refused with this error unless the argument has one of these values.
+    OnlyValues(u32, &'static [u32], c_int),
     /// `socket` and `socketpair`: only the families programs need.
     Socket,
     /// Does nothing for the core size, and says it did. Most who ask want no
@@ -84,7 +84,14 @@ const ALWAYS: &[(c_long, Rule)] = &[
     (libc::SYS_setns, Deny(EPERM)),
     #[cfg(target_arch = "x86_64")]
     (libc::SYS_uselib, Deny(EPERM)),
-    (libc::SYS_personality, OnlyValues(0, &[0, 0xffff_ffff])),
+    (
+        libc::SYS_personality,
+        OnlyValues(0, &[0, 0xffff_ffff], EPERM),
+    ),
+    // LCH-18: takes space on the disk at once and writes nothing, so all of it would be
+    // gone before anybody has measured. Not every file system can do it, so programs know what to do without.
+    // To give space back is allowed: PUNCH_HOLE | KEEP_SIZE, and COLLAPSE_RANGE.
+    (libc::SYS_fallocate, OnlyValues(1, &[3, 8], EOPNOTSUPP)),
     // With privileges in a namespace of its own, a process can say that it runs
     // another program. What it may do depends on that (BPF-24).
     (
@@ -96,8 +103,12 @@ const ALWAYS: &[(c_long, Rule)] = &[
     (libc::SYS_io_uring_setup, Deny(ENOSYS)),
     (libc::SYS_io_uring_enter, Deny(ENOSYS)),
     (libc::SYS_io_uring_register, Deny(ENOSYS)),
-    // Both can type into a terminal: TIOCSTI and TIOCLINUX.
-    (libc::SYS_ioctl, DenyValues(1, &[0x5412, 0x541c])),
+    // Both can type into a terminal: TIOCSTI and TIOCLINUX. The others are `fallocate` again:
+    // FS_IOC_RESVSP, FS_IOC_RESVSP64 and FS_IOC_ZERO_RANGE.
+    (
+        libc::SYS_ioctl,
+        DenyValues(1, &[0x5412, 0x541c, 0x4030_5828, 0x4030_582a, 0x4030_5839]),
+    ),
     // Some families, such as AF_VSOCK, ignore the network namespace.
     (libc::SYS_socket, Socket),
     (libc::SYS_socketpair, Socket),
@@ -180,12 +191,12 @@ fn body(rule: &Rule, new_user: sock_filter) -> Option<Vec<sock_filter>> {
             }
             out.push(allow);
         }
-        OnlyValues(n, values) => {
+        OnlyValues(n, values, e) => {
             out.push(arg(*n)?);
             for v in *values {
                 out.extend([if_(BPF_JEQ, *v, 1)?, allow]);
             }
-            out.push(errno(EPERM)?);
+            out.push(errno(*e)?);
         }
         Socket => {
             out.push(arg(0)?);
@@ -320,6 +331,20 @@ mod tests {
             assert_eq!(call(false, libc::SYS_ioctl, &[0, cmd]), no(EPERM));
         }
         assert_eq!(call(false, libc::SYS_ioctl, &[0x5412, 0x5413]), YES);
+        for preallocate in [0x4030_5828, 0x4030_582a, 0x4030_5839] {
+            assert_eq!(call(true, libc::SYS_ioctl, &[3, preallocate]), no(EPERM));
+        }
+        for (mode, want) in [
+            (0, no(EOPNOTSUPP)),
+            (1, no(EOPNOTSUPP)),
+            (0x10, no(EOPNOTSUPP)),
+            (0x20, no(EOPNOTSUPP)),
+            (3, YES),
+            (HIGH | 3, YES),
+            (8, YES),
+        ] {
+            assert_eq!(call(true, libc::SYS_fallocate, &[3, mode]), want, "{mode}");
+        }
         assert_eq!(call(true, libc::SYS_prctl, &[HIGH | 35, 13]), no(EPERM));
         for other in [15, 38, 34, 36] {
             assert_eq!(call(true, libc::SYS_prctl, &[other]), YES);

@@ -19,6 +19,7 @@ use libbpf_rs::MapCore as _;
 use serde_json::Value;
 use std::{
     fs,
+    io::Write as _,
     path::Path,
     process::{Command, ExitCode, Output},
 };
@@ -175,6 +176,53 @@ fn with_xfs(test: impl FnOnce()) {
     fs::remove_file("/run/t/xfs.img").unwrap();
 }
 
+/// The same for any kind, with nothing on it. Gives the home to the test.
+fn with_disk(kind: &str, encrypted: bool, test: impl FnOnce(&str)) {
+    let (img, dir) = ("/run/t/own.img", "/run/t/own");
+    // Filled, and it stays so: the image is in memory, and the kernel counts each new page of
+    // it for the sandbox that writes to this disk.
+    let mut file = fs::File::create(img).unwrap();
+    for _ in 0..400 {
+        file.write_all(&[0; 1 << 20]).unwrap();
+    }
+    drop(file);
+    // Nobody here makes the names in /dev but the tool itself.
+    let crypt = |args: &[&str]| {
+        run(
+            "env",
+            &[&["DM_DISABLE_UDEV=1", "cryptsetup", "-q"], args].concat(),
+        );
+    };
+    let device = if encrypted {
+        fs::write("/run/t/key", "a passphrase for a test").unwrap();
+        let fast = ["--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000"];
+        crypt(&[&["luksFormat"], &fast[..], &[img, "/run/t/key"]].concat());
+        crypt(&["open", "--key-file", "/run/t/key", img, "own"]);
+        "/dev/mapper/own"
+    } else {
+        img
+    };
+    make(kind, device);
+    fs::create_dir(dir).unwrap();
+    let options = if encrypted {
+        "nodiscard"
+    } else {
+        "nodiscard,loop"
+    };
+    run("mount", &["-o", options, device, dir]);
+    let home = format!("{dir}/home");
+    fs::create_dir(&home).unwrap();
+    run("chown", &["1000:1000", &home]);
+    test(&home);
+    run("umount", &[dir]);
+    if encrypted {
+        crypt(&["close", "own"]);
+        fs::remove_file("/run/t/key").unwrap();
+    }
+    fs::remove_dir(dir).unwrap();
+    fs::remove_file(img).unwrap();
+}
+
 /// Makes one, and mounts it on /run/t/KIND, with a home for the user.
 fn file_system(kind: &str, size_mb: u64) {
     let (img, dir) = (format!("/run/t/{kind}.img"), format!("/run/t/{kind}"));
@@ -182,6 +230,14 @@ fn file_system(kind: &str, size_mb: u64) {
         .unwrap()
         .set_len(size_mb << 20)
         .unwrap();
+    make(kind, &img);
+    fs::create_dir(&dir).unwrap();
+    run("mount", &["-o", "loop", &img, &dir]);
+    fs::create_dir(format!("{dir}/home")).unwrap();
+    run("chown", &["1000:1000", &format!("{dir}/home")]);
+}
+
+fn make(kind: &str, device: &str) {
     let mut options = vec!["-q"];
     // That machine has newer tools than any system with such a kernel, and what they make
     // by default, it cannot mount.
@@ -189,12 +245,12 @@ fn file_system(kind: &str, size_mb: u64) {
     if kind == "xfs" && kernel.starts_with("6.1.") {
         options.extend(["-c", "options=/usr/share/xfsprogs/mkfs/lts_6.1.conf"]);
     }
-    options.push(&img);
+    options.extend(match kind {
+        "ext4" => &["-E", "nodiscard"][..],
+        _ => &["-K"],
+    });
+    options.push(device);
     run(&format!("mkfs.{kind}"), &options);
-    fs::create_dir(&dir).unwrap();
-    run("mount", &["-o", "loop", &img, &dir]);
-    fs::create_dir(format!("{dir}/home")).unwrap();
-    run("chown", &["1000:1000", &format!("{dir}/home")]);
 }
 
 fn mounted(path: &str) -> bool {

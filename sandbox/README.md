@@ -183,6 +183,7 @@ stays blocked. Tell them to skip their own permission questions and sandbox, whi
 cannot start in this one. Do that only in here.
 
     thrianta-sandbox run -- claude --dangerously-skip-permissions
+
     thrianta-sandbox run --grant ~/.config/thrianta/codex.toml -- codex --dangerously-bypass-approvals-and-sandbox \
       -c 'model_provider="openai-key"' \
       -c 'model_providers.openai-key={name="openai-key",base_url="https://api.openai.com/v1",env_key="OPENAI_API_KEY",wire_api="responses"}'
@@ -250,8 +251,10 @@ The first three will always be true. Later phases improve the others.
   provider's API.
 - **Protocols other than HTTP and TLS through a proxy.** Tools that ignore the
   proxy settings, such as `git` over ssh, have no network.
-- **Filling your disk quickly.** The limit is checked about twice a second, and a
-  fast disk takes a few GB in that time. An agent that tries hard can also hide
+- **Passing the disk limit for a moment.** What the agent has written but is still
+  in memory is written after the pause: up to `memory_mb`, which is 4 GB if the
+  grant says nothing. On a fast disk, what it writes in the few tenths of a second
+  until the pause comes on top. An agent that tries hard can also hide
   some of what it uses from the count, but not from the check that 5 % of the
   disk stay free.
 - **Reading its own API key**, if you pass one in with `env.pass`.

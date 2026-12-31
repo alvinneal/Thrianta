@@ -4,12 +4,16 @@
 //! A process of its own, started by the launcher, outside of the sandbox. Each
 //! measurement is a child of it that joins the sandbox's user namespace: the
 //! agent can lock directories, and only there this does not hold for its user.
+//!
+//! Only children touch the disk. While an agent keeps it busy, whoever asks it something
+//! can stand still for many seconds, and cannot even be ended. This process must go on
+//! then, to say that nobody can tell how much it is.
 
 use crate::{Client, RunError, tree};
 use rustix::{
     fs::{AtFlags, CWD, FileType, OFlags, StatxFlags, fstatvfs, statx},
     io::Errno,
-    process::{Pid, Signal},
+    process::{Pid, Signal, WaitOptions, waitpid},
 };
 use std::{
     collections::HashSet,
@@ -31,11 +35,17 @@ use thrianta_sys::{self as sys, caps::Caps, fsmagic, ns, pidfd::PidFd, stub};
 pub const ROLE: &str = "__gauge";
 /// Between two reports.
 const TICK: Duration = Duration::from_millis(500);
+/// Between two looks at whether the disk fills up.
+const LOOK: Duration = Duration::from_millis(100);
 /// Between two measurements, or 20 times as long as one took.
 const PAUSE: Duration = Duration::from_secs(1);
 const DUTY: u32 = 20;
 /// A measurement that shows no progress for this long has failed.
 const STUCK: Duration = Duration::from_secs(5);
+/// For so long, the signs may say that the limit is passed without a measurement that says
+/// how it is. An agent that writes a lot can slow down whoever reads the same disk, and must
+/// not gain time with that.
+const HELD_UP: Duration = Duration::from_secs(1);
 /// Nothing takes less, not even an empty file.
 const SMALLEST: u64 = 4096;
 /// Files with several names that are remembered. Those above count each time.
@@ -122,16 +132,35 @@ fn say(text: &str) {
     eprint!("\r\nthrianta-sandbox: {text}\r\n");
 }
 
+#[derive(Clone, Copy)]
+struct Measured {
+    used: u64,
+    /// When that was begun: the free space of the disk, and what the sandbox had written that was
+    /// still in memory only. Not every file system counts that as used.
+    free: u64,
+    waiting: u64,
+    /// Since it began. btrfs says only twice a minute how much is free.
+    written: u64,
+}
+
 struct Reporter {
     dir: OwnedFd,
     id: SandboxId,
     stub: PidFd,
     cgroup: String,
     client: Option<Client>,
+    /// How much room there is, again and again.
+    look: Helper,
+    room: Option<(Room, Room)>,
     walk: Option<Walk>,
-    /// The last measurement: how much, and how much was free then. None if it
-    /// failed.
-    last: Option<(u64, u64)>,
+    /// Was told to end, and has not yet.
+    leaving: Option<(Pid, Instant)>,
+    /// The last measurement. None if it failed.
+    last: Option<Measured>,
+    /// Since when the signs say that it takes too much.
+    filling: Option<Instant>,
+    /// The last measurement failed.
+    failed: bool,
     /// When to measure again, if the disk fills up and if not.
     earliest: Instant,
     next: Instant,
@@ -152,15 +181,21 @@ impl Reporter {
             return Err(RunError::Unexpected);
         }
         let now = Instant::now();
+        let dir = io::stdin().as_fd().try_clone_to_owned()?;
         Ok(Self {
-            dir: io::stdin().as_fd().try_clone_to_owned()?,
+            look: Helper::start(|out| look(&dir, out))?,
+            dir,
             id: id.parse().map_err(|_| RunError::Unexpected)?,
             // Not waited for by its parent, so the number is still its own.
             stub: PidFd::open(number(stub)?).map_err(io::Error::from)?,
             cgroup: cgroup.to_owned(),
             client: None,
+            room: None,
             walk: None,
+            leaving: None,
             last: None,
+            filling: None,
+            failed: false,
             earliest: now,
             next: now,
             reported: None,
@@ -172,75 +207,132 @@ impl Reporter {
 
     fn run(&mut self) -> Result<(), RunError> {
         while self.stub.alive().map_err(io::Error::from)? {
-            let (space, files) = room(&self.dir)?;
-            self.measure(space.free)?;
-            if let Some(used) = self.used()
-                && (self.over(used) || self.reported.is_none_or(|r| r.elapsed() >= TICK))
+            for line in self.look.lines()? {
+                self.room = Some(parse_room(&line).ok_or(RunError::Unexpected)?);
+            }
+            if let Some((space, _)) = self.room {
+                self.measure(space.free)?;
+            }
+            let due = self.reported.is_none_or(|r| r.elapsed() >= TICK);
+            if self.blind() {
+                if due || self.paused.is_none() {
+                    self.report(None)?;
+                    self.reported = Some(Instant::now());
+                }
+            } else if let (Some(used), Some((space, files))) = (self.used(), self.room)
+                && (self.over(used) || due)
             {
-                self.report(&Usage { used, space, files })?;
+                self.report(Some(&Usage { used, space, files }))?;
                 if self.reported.replace(Instant::now()).is_none() {
                     // The agent may start.
                     io::stdout().write_all(b"1")?;
                     io::stdout().flush()?;
                 }
             }
-            let progress = self.walk.as_ref().map(|w| w.out.as_fd());
-            self.stub.wait_or(progress, TICK).map_err(io::Error::from)?;
+            let progress = self.walk.as_ref().map(|w| w.helper.out.as_fd());
+            self.stub.wait_or(progress, LOOK).map_err(io::Error::from)?;
         }
         Ok(())
     }
 
     /// More than allowed, and the daemon does not know yet.
     fn over(&self, used: u64) -> bool {
+        self.paused.is_none() && self.too_much(used)
+    }
+
+    fn too_much(&self, used: u64) -> bool {
         let limit = self.upper_mb.map(|mb| u64::from(mb) << 20);
-        self.paused.is_none() && limit.is_some_and(|l| used > l)
+        limit.is_some_and(|l| used > l)
+    }
+
+    /// Whether nobody can tell how much it takes now. Not before the agent has started.
+    fn blind(&self) -> bool {
+        let now = Instant::now();
+        let since = [
+            Some(self.look.sign_of_life),
+            self.walk.as_ref().map(|w| w.helper.sign_of_life),
+            self.leaving.map(|(_, since)| since),
+        ];
+        let still = since.into_iter().flatten();
+        let still = still.map(|s| now.saturating_duration_since(s)).max();
+        let stuck = still.is_some_and(|s| s > STUCK);
+        let late = self.filling.is_some_and(|f| f.elapsed() > HELD_UP);
+        self.reported.is_some() && (self.failed || stuck || late)
+    }
+
+    /// Between measurements, a disk or a memory that fills up is the first sign. Of these,
+    /// only the free space comes from the disk itself.
+    fn fills(&self) -> bool {
+        self.last.is_some_and(|last| {
+            let free = self.room.map_or(last.free, |(space, _)| space.free);
+            let more = last.free.saturating_sub(free);
+            let more = more.max(written(&self.cgroup).saturating_sub(last.written));
+            let more = more.saturating_add(waiting(&self.cgroup).saturating_sub(last.waiting));
+            self.too_much(last.used.saturating_add(more))
+        })
     }
 
     /// The last measurement, or the one that is running if it is higher.
     fn used(&self) -> Option<u64> {
         let so_far = self.walk.as_ref().map_or(0, |w| w.so_far);
         match self.last {
-            Some((used, _)) => Some(used.max(so_far)),
+            Some(last) => Some(last.used.max(so_far)),
             None => Some(so_far).filter(|n| self.over(*n)),
         }
     }
 
     fn measure(&mut self, free: u64) -> Result<(), RunError> {
         let now = Instant::now();
+        self.filling = self.fills().then(|| self.filling.unwrap_or(now));
+        if let Some((child, _)) = self.leaving {
+            if waitpid(Some(child), WaitOptions::NOHANG)
+                .map_err(io::Error::from)?
+                .is_none()
+            {
+                return Ok(());
+            }
+            self.leaving = None;
+        }
+        let fills = matches!(self.paused, None | Some(Paused::Silent)) && self.filling.is_some();
+        // It is paused, or will be in a moment, so do not wait any longer.
+        let blind = self.blind();
         let Some(walk) = &mut self.walk else {
-            // Between measurements, a disk that fills up is the first sign.
-            let fills = self.last.is_some_and(|(used, then)| {
-                self.over(used.saturating_add(then.saturating_sub(free)))
-            });
-            if now >= self.next || fills && now >= self.earliest {
-                self.walk = Some(Walk::start(self)?);
+            if now >= self.next || fills && (blind || now >= self.earliest) {
+                self.walk = Some(Walk::start(self, free)?);
             }
             return Ok(());
         };
         let result = match walk.progress() {
             Ok(None) => return Ok(()),
-            Ok(Some(used)) => Ok((used, free)),
+            Ok(Some(used)) => Ok(Measured {
+                used,
+                ..walk.before
+            }),
             Err(e) => Err(e),
         };
         let took = walk.begun.elapsed();
-        self.walk = None;
+        if let Some(walk) = self.walk.take() {
+            self.leaving = Some((walk.helper.end(), now));
+        }
+        self.failed = result.is_err();
+        self.filling = None;
         if let Err(e) = &result
             && !std::mem::replace(&mut self.complained, true)
         {
             say(&format!("{CANNOT}: {e}"));
         }
-        // Without one there is no report, and then the daemon pauses it.
         self.last = result.ok();
-        let after = |times| now.checked_add(took.saturating_mul(times).max(PAUSE));
-        self.earliest = after(2).unwrap_or(now);
-        self.next = after(DUTY).unwrap_or(now);
+        let after = |times, least| now.checked_add(took.saturating_mul(times).max(least));
+        self.earliest = after(2, LOOK).unwrap_or(now);
+        self.next = after(DUTY, PAUSE).unwrap_or(now);
         Ok(())
     }
 
-    fn report(&mut self, usage: &Usage) -> Result<(), RunError> {
+    /// `None`: it is not known just now, and could be too much.
+    fn report(&mut self, usage: Option<&Usage>) -> Result<(), RunError> {
         let request = Request::ReportUsage {
             sandbox_id: self.id,
-            usage: *usage,
+            usage: usage.copied(),
         };
         let answer = match &mut self.client {
             Some(c) => c.request(&request, None),
@@ -248,7 +340,9 @@ impl Reporter {
         };
         match answer {
             Ok(Response::Disk { upper_mb, paused }) => {
-                if let Some(why) = paused.filter(|_| self.paused != paused) {
+                // Without a measurement, the pause is over or has another reason in a moment.
+                if let (Some(why), Some(usage)) = (paused.filter(|_| self.paused != paused), usage)
+                {
                     self.explain(why, usage, upper_mb);
                 }
                 (self.upper_mb, self.paused) = (Some(upper_mb), paused);
@@ -270,7 +364,8 @@ impl Reporter {
                 };
                 // The daemon is restarting, and nobody can pause the sandbox.
                 // One that takes too much ends (fail closed).
-                if let Some(why) = usage.problem(upper_mb).filter(|_| self.paused.is_none()) {
+                let problem = usage.map_or(Some(Paused::Silent), |u| u.problem(upper_mb));
+                if let Some(why) = problem.filter(|_| self.paused.is_none()) {
                     say(&format!(
                         "ending the sandbox: {why}, and the daemon does not answer, which could pause it"
                     ));
@@ -310,43 +405,62 @@ impl Reporter {
     }
 }
 
-/// One measurement, in a child of this process. Ends it on drop.
-struct Walk {
+/// The first child's work, until nobody listens.
+fn look(dir: &OwnedFd, mut out: File) -> u8 {
+    loop {
+        let line = match room(dir) {
+            Ok((s, f)) => format!("{} {} {} {}\n", s.total, s.free, f.total, f.free),
+            Err(e) => format!("!{e}\n"),
+        };
+        if out.write_all(line.as_bytes()).is_err() || line.starts_with('!') {
+            return 1;
+        }
+        std::thread::sleep(LOOK);
+    }
+}
+
+fn parse_room(line: &str) -> Option<(Room, Room)> {
+    let mut numbers = line.split(' ').map(|n| n.parse().ok());
+    let mut one = || {
+        Some(Room {
+            total: numbers.next()??,
+            free: numbers.next()??,
+        })
+    };
+    Some((one()?, one()?))
+}
+
+/// A child of this process that writes lines. A line that begins with `!` is an error.
+struct Helper {
     child: Pid,
     out: File,
     text: Vec<u8>,
-    so_far: u64,
-    begun: Instant,
     sign_of_life: Instant,
 }
 
-impl Walk {
-    fn start(r: &Reporter) -> io::Result<Self> {
+impl Helper {
+    fn start(work: impl FnOnce(File) -> u8) -> io::Result<Self> {
         let (read, write) = io::pipe()?;
         let child = ns::fork_child(|| {
-            let mut sum = Sum::new(File::from(OwnedFd::from(write)));
-            let (line, code) = match sum.everything(r) {
-                Ok(()) => (format!("={}\n", sum.total), 0),
-                Err(e) => (format!("!{e}\n"), 1),
-            };
-            let _ = sum.out.write_all(line.as_bytes());
-            code
+            // The launcher takes the end of this output for the end of this process, and a
+            // child can outlive it.
+            match rustix::stdio::dup2_stdout(io::stderr()) {
+                Ok(()) => work(File::from(OwnedFd::from(write))),
+                Err(_) => 1,
+            }
         })?;
         let out = File::from(OwnedFd::from(read));
         rustix::fs::fcntl_setfl(&out, OFlags::NONBLOCK)?;
-        let now = Instant::now();
         Ok(Self {
             child,
             out,
             text: Vec::new(),
-            so_far: 0,
-            begun: now,
-            sign_of_life: now,
+            sign_of_life: Instant::now(),
         })
     }
 
-    /// The result, once it is there.
-    fn progress(&mut self) -> io::Result<Option<u64>> {
+    /// What it has written since the last time. An error if it has ended before that.
+    fn lines(&mut self) -> io::Result<Vec<String>> {
         let mut piece = [0u8; 4096];
         match self.out.read(&mut piece) {
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
@@ -354,36 +468,77 @@ impl Walk {
                 self.text.extend(piece.get(..n).unwrap_or_default());
                 self.sign_of_life = Instant::now();
             }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                if self.sign_of_life.elapsed() > STUCK {
-                    return Err(io::ErrorKind::TimedOut.into());
-                }
-            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e),
         }
+        let mut all = Vec::new();
         while let Some(end) = self.text.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = self.text.drain(..=end).collect();
-            let line = String::from_utf8_lossy(&line);
-            let line = line.trim_end();
+            let line = String::from_utf8_lossy(&line).trim_end().to_owned();
             if let Some(why) = line.strip_prefix('!') {
                 return Err(io::Error::other(why.to_owned()));
             }
+            all.push(line);
+        }
+        Ok(all)
+    }
+
+    /// Does not wait for it: that can take as long as the disk does.
+    fn end(self) -> Pid {
+        // Not waited for yet, so the number is still its own.
+        let _ = rustix::process::kill_process(self.child, Signal::KILL);
+        self.child
+    }
+}
+
+/// One measurement.
+struct Walk {
+    helper: Helper,
+    /// What is written from then on, it may miss.
+    before: Measured,
+    so_far: u64,
+    begun: Instant,
+}
+
+impl Walk {
+    fn start(r: &Reporter, free: u64) -> io::Result<Self> {
+        let before = Measured {
+            used: 0,
+            free,
+            waiting: waiting(&r.cgroup),
+            written: written(&r.cgroup),
+        };
+        let helper = Helper::start(|out| {
+            let mut sum = Sum::new(out);
+            let (line, code) = match sum.everything(r) {
+                Ok(()) => (format!("={}\n", sum.total), 0),
+                Err(e) => (format!("!{e}\n"), 1),
+            };
+            let _ = sum.out.write_all(line.as_bytes());
+            code
+        })?;
+        Ok(Self {
+            helper,
+            before,
+            so_far: 0,
+            begun: Instant::now(),
+        })
+    }
+
+    /// The result, once it is there.
+    fn progress(&mut self) -> io::Result<Option<u64>> {
+        for line in self.helper.lines()? {
             let number = |s: &str| s.parse().map_err(io::Error::other);
             if let Some(total) = line.strip_prefix('=') {
                 return number(total).map(Some);
             }
-            self.so_far = number(line)?;
+            self.so_far = number(&line)?;
+        }
+        if self.helper.sign_of_life.elapsed() > STUCK {
+            return Err(io::ErrorKind::TimedOut.into());
         }
         Ok(None)
-    }
-}
-
-impl Drop for Walk {
-    fn drop(&mut self) {
-        // Not waited for yet, so the number is still its own.
-        let _ = rustix::process::kill_process(self.child, Signal::KILL);
-        let _ = ns::wait_for(self.child);
     }
 }
 
@@ -489,6 +644,29 @@ impl Sum {
     }
 }
 
+/// What the sandbox has written that is not on the disk yet. Only a sign, so without the
+/// file it is nothing.
+fn waiting(cgroup: &str) -> u64 {
+    let stat = fs::read_to_string(format!("/sys/fs/cgroup{cgroup}/memory.stat"));
+    let stat = stat.unwrap_or_default();
+    let of = |name: &str| {
+        let line = stat.lines().find_map(|l| l.strip_prefix(name));
+        line.and_then(|n| n.trim().parse().ok()).unwrap_or(0u64)
+    };
+    of("file_dirty ").saturating_add(of("file_writeback "))
+}
+
+/// To the disk that got the most: what goes to an encrypted one is counted again for the
+/// disk below it. Also only a sign.
+fn written(cgroup: &str) -> u64 {
+    let stat = fs::read_to_string(format!("/sys/fs/cgroup{cgroup}/io.stat"));
+    let stat = stat.unwrap_or_default();
+    let of = stat
+        .split_whitespace()
+        .filter_map(|w| w.strip_prefix("wbytes=")?.parse().ok());
+    of.max().unwrap_or(0)
+}
+
 /// The entries of a directory in /proc that are numbers. None if it is gone.
 fn numbered(dir: &str) -> Vec<String> {
     let entries = fs::read_dir(dir).into_iter().flatten().flatten();
@@ -523,6 +701,15 @@ mod tests {
             ("", false),
         ] {
             assert_eq!(is_in(line, own), want, "{line}");
+        }
+    }
+
+    #[test]
+    fn lch18_the_room_as_a_line() {
+        let room = |total, free| Room { total, free };
+        assert_eq!(parse_room("4 3 2 1"), Some((room(4, 3), room(2, 1))));
+        for bad in ["", "4 3 2", "4 3 2 x", "4  3 2 1", "-4 3 2 1"] {
+            assert_eq!(parse_room(bad), None, "{bad}");
         }
     }
 

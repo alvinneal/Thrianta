@@ -110,7 +110,8 @@ pub enum Request {
     /// DMN-18, from the launcher, about twice a second.
     ReportUsage {
         sandbox_id: SandboxId,
-        usage: Usage,
+        /// `None`: it cannot tell just now, and it could be too much.
+        usage: Option<Usage>,
     },
     /// Lets a paused sandbox go on, if there is no reason left to pause it.
     ResumeSandbox {

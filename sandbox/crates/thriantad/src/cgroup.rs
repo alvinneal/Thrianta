@@ -14,7 +14,7 @@ const ROOT: &str = "/sys/fs/cgroup";
 pub const SLICE: &str = "thrianta.slice";
 const PREFIX: &str = "sbx-";
 const SELF_TEST: &str = "selftest";
-const CONTROLLERS: &str = "+cpu +memory +pids";
+const CONTROLLERS: &str = "+cpu +io +memory +pids";
 
 pub struct Slice {
     path: PathBuf,

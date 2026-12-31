@@ -289,7 +289,7 @@ fn cgroup(f: &Facts, c: &mut Checks) {
         .unwrap_or("")
         .split_whitespace()
         .collect();
-    let missing: Vec<&str> = ["cpu", "memory", "pids"]
+    let missing: Vec<&str> = ["cpu", "io", "memory", "pids"]
         .into_iter()
         .filter(|w| !have.contains(w))
         .collect();
