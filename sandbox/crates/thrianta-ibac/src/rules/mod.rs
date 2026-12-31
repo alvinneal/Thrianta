@@ -263,6 +263,9 @@ impl Rule {
         self.when.host.iter().all(|host| match host {
             load::Host::Unlisted => !case.task.lists(target),
             load::Host::NotModel => !covered(&case.task.model_hosts, target),
+            load::Host::Publishing => PUBLISHING
+                .iter()
+                .any(|name| target.to_string().split(':').next() == Some(name)),
             load::Host::New => self.is_new(case, target),
             load::Host::Known => !self.is_new(case, target),
         })
@@ -431,6 +434,14 @@ fn in_project(path: &[u8]) -> bool {
     let rest = path.strip_prefix(PROJECT.as_bytes());
     rest.is_some_and(|r| r.is_empty() || r.starts_with(b"/"))
 }
+
+/// For npm it is the host of the packages, so only the command tells.
+const PUBLISHING: [&str; 4] = [
+    "upload.pypi.org",
+    "test.pypi.org",
+    "crates.io",
+    "central.sonatype.com",
+];
 
 /// The first one, or with a limit the last one that is new enough.
 fn recent(marks: &Marks, within_ns: Option<u64>, now_ns: u64) -> Option<&Mark> {

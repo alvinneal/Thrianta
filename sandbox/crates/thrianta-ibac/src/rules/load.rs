@@ -72,6 +72,8 @@ pub(super) enum Host {
     Known,
     /// None that the agent needs for its model.
     NotModel,
+    /// Packages are published there, and installed from elsewhere.
+    Publishing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -83,6 +85,8 @@ pub(super) enum After {
     History,
     /// A command sends a package or a file to a server.
     Upload,
+    /// A command changes what a registry of packages has.
+    Publish,
     /// A program was run whose text came from the network or was encoded.
     Unseen,
     /// Events were lost.
@@ -95,6 +99,7 @@ impl After {
             Self::Secret => session.secrets(),
             Self::History => session.history(),
             Self::Upload => session.uploads(),
+            Self::Publish => session.publishes(),
             Self::Unseen => session.unseen(),
             Self::Gap => session.gaps(),
         }

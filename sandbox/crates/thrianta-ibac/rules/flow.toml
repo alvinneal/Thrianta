@@ -3,7 +3,7 @@
 # credentials. The secret can then be anywhere, so each host is asked about once, except
 # for the one of the agent's model, which gets all that the agent reads anyway.
 pack = "flow"
-version = 2
+version = 3
 
 [[rule]]
 id = "new-host"
@@ -142,6 +142,49 @@ quiet = [
   { before = "exec npm publish\nwait 301", request = "egress listed.example:443" },
   { before = "exec npm publish refused", request = "egress listed.example:443" },
   { before = "exec npm publish", request = "egress model.example:443" },
+]
+
+# Longer than `upload`, as npm runs the build and the tests of a package before it sends
+# it. A yes is about one of them: the next command asks again (src/session.rs).
+[[rule]]
+id = "publish"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "a command was run that publishes a package, or changes who may"
+on = ["egress"]
+after = "publish"
+within = 86400
+host = ["not_model"]
+fires = [
+  { before = "exec npm publish\nwait 3000", request = "egress listed.example:443" },
+  { before = "exec python3 -m twine upload dist/a.whl", request = "egress listed.example:443" },
+  { before = "exec cargo yank --version 1.0.0", request = "egress listed.example:443" },
+]
+quiet = [
+  { before = "exec npm ci", request = "egress listed.example:443" },
+  { before = "exec npm publish refused", request = "egress listed.example:443" },
+  { before = "exec npm publish --dry-run", request = "egress listed.example:443" },
+  { before = "exec npm publish", request = "egress model.example:443" },
+]
+
+# Also if the grant has it. Nothing is installed from these.
+[[rule]]
+id = "publishing-host"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "packages are published to this host"
+on = ["egress"]
+host = ["publishing"]
+fires = [
+  { request = "egress upload.pypi.org:443" },
+  { request = "egress crates.io:443" },
+]
+quiet = [
+  { request = "egress pypi.org:443" },
+  { request = "egress index.crates.io:443" },
+  { request = "egress crates.io.example:443" },
 ]
 
 [[rule]]

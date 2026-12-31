@@ -662,3 +662,22 @@ fn ibac53_a_decision_is_fast() {
     // The p99 is in the decision log. On a machine that is busy it says little.
     assert!(at(50).as_millis() < 1, "{:?}", at(50));
 }
+
+/// IR-13: a yes for the task is about the package of then. The next one is asked about,
+/// also if the command is the same, and not after five minutes only.
+#[test]
+fn sec15_each_package_that_is_published_is_a_question() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
+    let request = trace::request("egress listed.example:443").unwrap();
+    for _ in 0..3 {
+        observe(&mut run, "exec npm publish");
+        let asked = run.decide(request.clone(), 1, None).unwrap();
+        assert_eq!(asked.outcome(), Outcome::Ask);
+        assert!(asked.d0().rule_ids().any(|r| r == "flow/publish"));
+        run.resolve(&answer(&asked, FOR_THE_TASK));
+        // The other connections of the same command.
+        let again = run.decide(request.clone(), 2, None).unwrap();
+        assert_eq!(again.outcome(), Outcome::Allow);
+    }
+}

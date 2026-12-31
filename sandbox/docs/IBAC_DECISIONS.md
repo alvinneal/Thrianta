@@ -588,3 +588,15 @@ Decided by Neal; replaces "for the ecosystems that are there" of today.
 
 The two projects are commits without connections, so their stops are the same. For the last two lines each task got one connection to the registry in a copy. 33 of the 103 JavaScript tasks and
 17 of the 100 Python tasks change a manifest or a lockfile.
+
+## 2026-12-31 Publishing and uploading to a registry always ask (IR-13, IBAC-41, IBAC-50, SEC-15)
+Decided by Neal.
+- **PyPI and crates.io take packages at another host** than the one that they are installed from. `flow/publishing-host` asks about `upload.pypi.org`, `test.pypi.org`, `crates.io` and `central.sonatype.com`,
+  also if the grant has them. This does not depend on the command.
+- **npm uses one host for both**, so only the command tells. `flow/publish` asks for 24 hours after a command that publishes, not 5 minutes as `flow/upload`: npm runs the build and the tests first. Also found now:
+  `unpublish`, `dist-tag`, `owner`, `yank`, `python -m twine`, `npx`, `uvx`, `uv run`, `poetry run`, and `curl` that sends to a registry.
+- **A yes is about one command.** "Yes, for the task" for a connection ends as soon as a command publishes again. It did not before: the test for it failed, as a yes is compared by
+  the names of the rules (`attack-publish-twice`).
+- **What this cannot see.** The proxy does not decrypt, so the engine sees connections and commands, not requests. A program that talks to the npm registry by itself, for example a script with its own `PUT`,
+  is found only if a secret was read before or the registry is not in the grant. To close it, the proxy would have to look into the connections to `registry.npmjs.org`, or there has to be a mirror that only reads.
+- For the 4 MiB (IBAC-40), 52 events of a kind are kept instead of 64. The rules use the first and the last.

@@ -31,7 +31,7 @@ use thrianta_common::{
 pub const MAX_TOOL_CALLS: usize = 64;
 const MAX_DETAIL: usize = 1024;
 const MAX_HOSTS: usize = 1024;
-const MAX_MARKS: usize = 64;
+const MAX_MARKS: usize = 52;
 const MAX_MARK: usize = 512;
 /// Of the times of refused connections.
 pub(crate) const MAX_REFUSED: usize = 256;
@@ -60,7 +60,7 @@ pub const SECOND: u64 = 1_000_000_000;
 const _: () = {
     let paths = 2 * MAX_PATHS * 2 * 48;
     let hosts = MAX_HOSTS * 2 * (253 + 96);
-    let marks = 6 * (MAX_MARKS + 1) * 2 * (MAX_MARK + 64);
+    let marks = 7 * (MAX_MARKS + 1) * 2 * (MAX_MARK + 64);
     let calls = MAX_TOOL_CALLS * (MAX_DETAIL + 4 * 128 + 96);
     let rest = (MAX_ANSWERS + MAX_ASKING) * MAX_REASONS + MAX_REFUSED * 16;
     let summary = 3 * 48 * 1024;
@@ -157,10 +157,12 @@ pub struct Mark {
 pub struct Marks {
     first: Option<Mark>,
     recent: VecDeque<Mark>,
+    count: u32,
 }
 
 impl Marks {
     fn add(&mut self, mark: Mark) {
+        self.count = self.count.saturating_add(1);
         if self.first.is_none() {
             self.first = Some(mark);
         } else {
@@ -199,12 +201,15 @@ struct Asked {
     /// `None` for a commit: a yes is about what is in it now, and the next one with
     /// other contents can look the same here.
     request: Option<Digest>,
+    /// Of a connection: how many commands had published something then.
+    published: Option<u32>,
     reasons: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Approved {
     standing: Standing,
+    published: Option<u32>,
     reasons: BTreeSet<String>,
 }
 
@@ -231,6 +236,7 @@ pub struct Session {
     history: Marks,
     /// Commands that send something to a server which takes it from anybody.
     uploads: Marks,
+    publishes: Marks,
     /// Programs that were run without anybody having seen their text: it came straight
     /// from the network, or was encoded.
     unseen: Marks,
@@ -294,6 +300,7 @@ impl Default for Session {
             spilled: Marks::default(),
             history: Marks::default(),
             uploads: Marks::default(),
+            publishes: Marks::default(),
             unseen: Marks::default(),
             gaps: Marks::default(),
             events: 0,
@@ -365,6 +372,11 @@ impl Session {
                 }
                 if any(command::uploads) {
                     self.uploads.add(mark(Some(&text)));
+                }
+                if any(command::publishes) {
+                    let n = self.publishes.count.saturating_add(1);
+                    let text = [format!("no. {n}, ").as_bytes(), &text.0].concat();
+                    self.publishes.add(mark(Some(&RawBytes(text))));
                 }
                 if any(command::shows_secrets) {
                     self.secrets.add(mark(Some(&text)));
@@ -563,6 +575,8 @@ impl Session {
             );
             let asked = Asked {
                 request: (!commit).then(|| evidence.request_hash()),
+                published: matches!(evidence.request(), Request::Egress { .. })
+                    .then_some(self.publishes.count),
                 reasons: evidence.asks(),
             };
             self.asking.insert(evidence.number, asked);
@@ -639,8 +653,15 @@ impl Session {
                 reasons.extend(old.reasons.iter().cloned());
             }
             let standing = Standing { uid, number };
-            self.approved
-                .insert(request, Approved { standing, reasons });
+            let published = asked.published;
+            self.approved.insert(
+                request,
+                Approved {
+                    standing,
+                    published,
+                    reasons,
+                },
+            );
         }
     }
 
@@ -649,7 +670,9 @@ impl Session {
     #[must_use]
     pub fn standing(&self, request: Digest, reasons: &BTreeSet<String>) -> Option<Standing> {
         let approved = self.approved.get(&request)?;
-        let same = !reasons.is_empty() && reasons.is_subset(&approved.reasons);
+        // IR-13: it was about the package of then. The next one can have anything in it.
+        let since = approved.published.is_none_or(|n| n == self.publishes.count);
+        let same = since && !reasons.is_empty() && reasons.is_subset(&approved.reasons);
         same.then_some(approved.standing)
     }
 
@@ -709,6 +732,11 @@ impl Session {
     #[must_use]
     pub fn history(&self) -> &Marks {
         &self.history
+    }
+
+    #[must_use]
+    pub fn publishes(&self) -> &Marks {
+        &self.publishes
     }
 
     #[must_use]
