@@ -162,15 +162,18 @@ def after():
     check("it is listed", len(sandboxes().split()) > 3, sandboxes())
     made = lambda: [e for e in events() if e["class"] == "file.create" and "made" in json.dumps(e["target"])]
     check("its actions are recorded", wait(made), log())
-    # Q10: does systemd touch cgroups it did not create?
-    slice_ = lambda: {f: root("cat", f"/sys/fs/cgroup/thrianta.slice/{f}")[1] for f in ("cgroup.controllers", "cgroup.subtree_control")}
-    was = slice_()
+    # DMN-09: each sandbox is a scope of systemd, which leaves its limits alone.
+    scope = f"sbx-{sandboxes().split()[0]}.scope"
+    limits = lambda: [root("cat", f"/sys/fs/cgroup/thrianta.slice/{scope}/{f}") for f in ("memory.max", "memory.swap.max", "pids.max", "cpu.max")]
+    was = limits()
+    check("it is a scope with limits", all(code == 0 and "max" not in out.split()[0] for code, out in was)
+        and root("systemctl", "show", "-P", "Delegate", scope)[1] == "yes", was)
     root("systemctl", "daemon-reload"); root("systemctl", "daemon-reexec")
     root("systemctl", "set-property", "--runtime", "user.slice", "CPUWeight=50")
     time.sleep(2)
-    check("systemd leaves the sandbox cgroups alone", slice_() == was and p.poll() is None, [was, slice_()])
+    check("systemd leaves its limits alone", limits() == was and p.poll() is None, [was, limits()])
     root("systemctl", "restart", "thriantad")
-    check("the agent survives a restart of the daemon", wait(ready) and p.poll() is None and len(sandboxes().split()) > 3, log())
+    check("the agent survives a restart of the daemon", wait(ready) and p.poll() is None and len(sandboxes().split()) > 3 and limits() == was, log())
     sbx = sandboxes().split()[0]
     code, out = sh("thrianta-sandbox", "kill", sbx)
     try:
@@ -202,15 +205,19 @@ def isolated():
     grants()
     # Every socket of every service that runs here.
     sockets = sorted({l.split(None, 7)[7].strip() for l in open("/proc/net/unix") if l.count(" /") or l.count(" @")})
-    absent = [home, "/run/user", "/run/dbus", "/run/systemd", "/run/thrianta/thriantad.sock", "/sys", "/root", "/boot", "/var/lib",
+    absent = [home, "/run/user", "/run/dbus", "/run/systemd", "/run/thrianta/thriantad.sock", "/sys", "/root", "/boot",
               "/var/log", "/etc/shadow", "/etc/ssh", "/etc/ssl/private", "/etc/pki/tls/private", "/etc/machine-id", "/etc/resolv.conf",
               "/dev/vda", "/dev/kvm", "/dev/fuse", "/dev/dri", "/dev/input"]
+    # Of /var, only the certificates of openSUSE.
+    certificates = "/var/lib/ca-certificates"
+    var = {"/var": ["lib", "tmp"], "/var/lib": ["ca-certificates"]} if os.path.isdir(certificates) else {"/var": ["tmp"]}
     planted = json.dumps(dict(sockets=sockets, absent=absent, marker=MARKER))
     r = subprocess.run(["thrianta-sandbox", "run", "--kind", "change", "--grant", MAY_WRITE, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/isolate.py").read(), planted],
                        cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     check("a sandbox starts and the agent works in it", r.returncode == 0 and r.stdout.startswith("{"), r.stdout + r.stderr)
     got = json.loads(r.stdout)
     check("nothing of the system is visible", got["visible"] == got["marker"] == got["special"] == [], [got[k] for k in ("visible", "marker", "special")])
+    check("nor anything in /var but certificates", got["var"] == var, got["var"])
     check(f"none of {len(sockets)} sockets can be reached", len(sockets) > 10 and set(got["sockets"].values()) <= {"ENOENT", "ECONNREFUSED"}, got["sockets"])
     check("only its own places are writable", got["writable"] == ["/dev/shm", "/home/agent", "/tmp", "/workspace"], got["writable"])
     check("no privileges", got["status"]["CapBnd"] == got["status"]["CapEff"] == "0" * 16 and got["status"]["Seccomp"] == "2", got["status"])
@@ -220,7 +227,7 @@ def isolated():
     check("the changes are kept", len(kept) == 1 and open(f"{state}/{kept[0]}/upper/new/dir/f").read() == "made by the agent", kept)
 
     copied = json.load(open(f"{state}/{kept[0]}/meta.json"))["snapshot"]
-    check("the project is copied where the file system can", copied == {"btrfs": "reflink", "xfs": "reflink"}.get(sh("findmnt", "-no", "FSTYPE", "-T", home)[1], "live"), copied)
+    check("the project is copied where the file system can", copied == {"btrfs": "reflink", "xfs": "reflink"}.get(sh("stat", "-f", "-c", "%T", home)[1], "live"), copied)
     r = subprocess.run(["thrianta-sandbox", "run", "--kind", "change", "--grant", MAY_WRITE, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/own_servers.py").read(), "127.0.0.1:22", "1.1.1.1:443", "2606:4700::7:443"],
                        cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     got = json.loads(r.stdout) if r.stdout.startswith("{") else {"own": {"": r.stderr}, "other": {}}
@@ -410,6 +417,14 @@ def programs():
     wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(("copy", "script in", "in memory")) else "EPERM")}
     check("the agent's own programs start if the grant says so, and no others", len(got) > 14 and wrong == {"on a mount without programs": "EACCES"}, wrong)
     ways = ["python3", "-I", "-c", "".join(open(f"{T}/src/tests/vm/src/{n}.py").read() for n in ("library", "code")), "ways"]
+    # SELinux refuses two of them to every program of a user on openSUSE, and not on Fedora or Rocky. There the
+    # sandbox cannot allow them either. Everywhere else it has to.
+    code, out = sh(*ways[:-1], "outside")
+    outside = json.loads(out.splitlines()[-1]) if code == 0 else {"no answer": out}
+    check("what the system refuses without a sandbox is known", len(outside) == 2 and set(outside.values()) <= {"ok", "EACCES"}, outside)
+    by_system = {k for k, v in outside.items() if v == "EACCES"}
+    print("MEASURED the system itself refuses:", sorted(by_system))
+    fits = lambda k, v, want: v == ("EACCES" if k in by_system else want)
     told = os.path.realpath("/usr/bin/python3") + " was refused to make code in memory"
     named = lambda code, out: code == 1 and out.count(told) == 1 and "add it to exec.jit" in out
     code, out, _ = agent("", protected, "", "python3", "-I", "-c", "import mmap; mmap.mmap(-1, 4096, prot=7)")
@@ -421,12 +436,12 @@ def programs():
     check("ctypes loads, or the user is told what it needs", code == 0 or named(code, out), out)
     more, its_own = ('jit = ["/usr/bin/python3"]\n', ("no file", "the stack", "a library of the system")) if code else ("", ())
     _, out, got = agent("", protected, more, *ways)
-    wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(("system: ", *its_own)) else "EPERM")}
+    wrong = {k: v for k, v in got.items() if not fits(k, v, "ok" if k.startswith(("system: ", *its_own)) else "EPERM")}
     check("no code of the agent's gets into a listed program", len(got) > 55 and not wrong, wrong)
     check("nothing is said about programs that went on without it", "exec.jit" not in out, out)
     _, out, got = agent("", protected, 'jit = ["/usr/bin/python3", "/usr/bin/unshare"]\n', *ways)
     made = "no file", "library without code in its file", "the stack"
-    wrong = {k: got.get(k) for k in made if got.get(k) != "ok"} | {k: v for k, v in got.items() if "/workspace" in k and v != "EPERM"}
+    wrong = {k: got.get(k) for k in made if not fits(k, got.get(k), "ok")} | {k: v for k, v in got.items() if "/workspace" in k and v != "EPERM"}
     check("those in exec.jit make code, and still load none of the agent's files", not wrong and "exec.jit" not in out, wrong or out)
     source, tools = open(f"{T}/src/tests/vm/src/jit.py").read(), os.path.expanduser("~/.tools")
     subprocess.run(["/usr/bin/python3", "-I", "-c", source, "plant", tools], check=True)
@@ -439,7 +454,7 @@ def programs():
     wrong = {k: v for k, v in got.items() if v != ("ok" if k.startswith(keep) else "EPERM")}
     check("exec.jit belongs to the program that was started, whatever it starts or claims", len(got) == 34 and not wrong, wrong)
     _, _, got = agent("", "", "allow_workspace = true\n", *ways)
-    wrong = {k: v for k, v in got.items() if v != "ok"}
+    wrong = {k: v for k, v in got.items() if not fits(k, v, "ok")}
     check("and all of it does if the grant says so", len(got) > 55 and not wrong, wrong)
     code, out, _ = agent("", protected, "", "setpriv", "--version")
     check("an agent that is not listed does not start, and it says why", code == 126 and "see exec.allow" in out, out)
@@ -448,6 +463,9 @@ def programs():
     os.remove(grant)
     root("rm", "-rf", PROJECT, os.path.expanduser("~/.local/state/thrianta/sandboxes")); os.makedirs(PROJECT)
     new = denials()[int(open(f"{T}/refused-before").read()):]
+    # Only what this step tried on purpose, and what is refused without a sandbox as well.
+    tried = {"the stack": "execstack", "a library of the system, changed and locked": "execmod"}
+    new = [l for l in new if not any(f"{{ {tried[k]} }}" in l and 'comm="python3"' in l for k in by_system)]
     check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
 
 
@@ -464,7 +482,7 @@ def commits():
 
     def agent(script):
         """Returns the id of its sandbox."""
-        code, out = sh("thrianta-sandbox", "run", "--grant", grant, "--", "bash", "-c", script, cwd=PROJECT)
+        code, out = sh("thrianta-sandbox", "run", "--kind", "change", "--grant", grant, "--", "bash", "-c", script, cwd=PROJECT)
         left = os.listdir(state)
         check("an agent works", code == 0 and len(left) == 1, out)
         return left[0] if left else "0" * 32
@@ -507,8 +525,21 @@ def commits():
     check("a part, after a restart of the daemon", code == 0 and open(f"{PROJECT}/src/more.py").read() == "1\n" and "curl" not in open(f"{PROJECT}/package.json").read(), out)
     code, out = sh("thrianta-sandbox", "discard", id, "--yes")
     check("and the rest is thrown away", code == 0 and os.listdir(state) == [], out)
-    of = [e["class"] for e in events() if e["class"].startswith("commit.")][-6:]
-    check("the log has it all", of[-6:] == ["commit.rejected", "commit.applied", "commit.rejected", "commit.rejected", "commit.applied", "commit.discarded"], of)
+    of = [e["class"] for e in events() if e["class"].startswith("commit.")][-8:]
+    check("the log has it all, and each yes before what it is for", of == ["commit." + w for w in ("rejected", "approved", "applied", "rejected", "rejected", "approved", "applied", "discarded")], of)
+
+    # CMT-09: killed as soon as the first file is there. The next command brings the others.
+    id = agent("mkdir many; for i in $(seq 400); do echo $i >many/$i; done; printf 'API_TOKEN=%s\\n' canary1234567 >many/env.txt")
+    _, out = sh("thrianta-sandbox", "diff", id, "many/env.txt", cwd=PROJECT)
+    check("the diff shows that there is a secret, and not the secret", "API_TOKEN=***" in out and "canary" not in out, out)
+    p = subprocess.Popen(["thrianta-sandbox", "commit", id, "--yes"], cwd=PROJECT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    while p.poll() is None and not os.path.exists(f"{PROJECT}/many"):
+        pass
+    p.kill(); p.wait()
+    print("MEASURED files of 401 when it was killed:", len(os.listdir(f"{PROJECT}/many")) if os.path.exists(f"{PROJECT}/many") else 0)
+    code, out = sh("thrianta-sandbox", "ls", cwd=PROJECT)
+    there = len(os.listdir(f"{PROJECT}/many")) if os.path.exists(f"{PROJECT}/many") else 0
+    check("a commit that was killed is completed by the next command", code == 0 and there == 401 and os.listdir(state) == [], (there, out))
     root("rm", "-rf", PROJECT); os.makedirs(PROJECT)
     new = denials()[int(open(f"{T}/refused-before").read()):]
     check("SELinux and AppArmor had nothing to refuse", not new, "\n     ".join(new[:10]))
@@ -518,6 +549,8 @@ def network():
     """The proxy as systemd starts it, with real name lookups, and what a restart does to it."""
     internet = subprocess.Popen(["sudo", "python3", "-I", f"{T}/src/tests/vm/src/internet.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     check("the test network is up", internet.stdout.readline() == "ready\n")
+    # With the test's name server, sudo of Ubuntu 24.04 cannot find this machine, and says so.
+    root("sh", "-c", 'grep -qw "$(uname -n)" /etc/hosts || echo "127.0.1.1 $(uname -n)" >>/etc/hosts')
     grant = os.path.expanduser("~/network.toml")
     open(grant, "w").write("""version = 1
 [task]
@@ -623,11 +656,15 @@ def asks():
     code, out = sh("thrianta-sandbox", "resume", id)
     check("until the user lets it go on", code == 0 and said() == "EPERM", out)
     tell("tunnel", "good.example:443")
-    check("what was allowed for the task still is", said() == "200", log())
+    # DMN-21: nobody knows any more what the agent has read, and that is a new reason.
+    q = wait(question)
+    check("after a restart, a host is a question once more", q and q[2] == "connect to good.example:443", log())
+    code, out = sh("thrianta-sandbox", "approve", q[1], "--task")
+    check("and a yes is enough again", code == 0 and said() == "200", out + log())
     p.stdin.close()
     check("the agent ends", p.wait(20) == 0, log())
     of = [e["decision"] for e in events() if e["class"] == "ask.resolved" and e.get("sandbox_id") == id]
-    check("the log has every answer", of == ["ask_approved", "ask_denied", "ask_approved", "ask_denied", "ask_denied"], of)
+    check("the log has every answer", of == ["ask_approved", "ask_denied", "ask_approved", "ask_denied", "ask_denied", "ask_approved"], of)
     internet.stdin.close(); internet.wait(20)
     root("rm", "-rf", PROJECT, os.path.expanduser("~/.local/state/thrianta/sandboxes")); os.makedirs(PROJECT)
     new = denials()[int(open(f"{T}/refused-before").read()):]
@@ -646,7 +683,7 @@ def limits():
     id = sandboxes().split()[0]
     # The limit for memory can end it as well, before this does: see tests/vm/src/limits.rs.
     def at_limit():
-        code, out = root("cat", f"/sys/fs/cgroup/thrianta.slice/sbx-{id}/pids.events")
+        code, out = root("cat", f"/sys/fs/cgroup/thrianta.slice/sbx-{id}.scope/pids.events")
         return p.poll() is not None or code == 0 and int(out.split()[1]) > 100
     check("it is stopped at its limit", wait(at_limit))
     begun = time.monotonic()

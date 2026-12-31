@@ -3,17 +3,16 @@
 Description=Thrianta sandbox daemon
 Documentation=https://github.com/alvinneal/Thrianta
 RequiresMountsFor=/sys/fs/bpf /sys/fs/cgroup /var/lib/thrianta
-Wants=thrianta-proxy.socket
-After=thrianta-proxy.socket
+# The sandboxes are scopes in this slice (DMN-09), and not part of this service: they go on
+# when it ends. `systemctl stop thrianta.slice` ends all of them.
+Wants=thrianta-proxy.socket thrianta.slice
+After=thrianta-proxy.socket thrianta.slice dbus.socket
 
 [Service]
 # Ready when it has taken over the running sandboxes, for each of which it compiles and
 # checks the grant again. `systemctl restart` waits for that, and fails if it fails.
 Type=notify
 TimeoutStartSec=5min
-# Creating this takes CAP_DAC_OVERRIDE, which the daemon does not get. "+" runs
-# the command outside the restrictions below.
-ExecStartPre=+/usr/bin/mkdir -p /sys/fs/cgroup/thrianta.slice
 ExecStart=/usr/bin/thrianta-sandbox daemon
 Restart=on-failure
 RestartSec=1

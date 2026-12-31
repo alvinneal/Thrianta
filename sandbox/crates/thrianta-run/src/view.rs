@@ -34,7 +34,7 @@ const SYSTEM: [&str; 6] = ["bin", "sbin", "lib", "lib32", "lib64", "libx32"];
 /// Files of `/etc` that programs need and that hold nothing private. Among
 /// them no directory with keys, such as `/etc/ssl/private`: the agent still
 /// has the user's groups, and one of them might open it.
-const ETC: [&str; 25] = [
+const ETC: [&str; 26] = [
     "alternatives",
     "ca-certificates",
     "ca-certificates.conf",
@@ -54,6 +54,7 @@ const ETC: [&str; 25] = [
     "pki/tls/openssl.d",
     "protocols",
     "services",
+    "ssl/ca-bundle.pem",
     "ssl/cert.pem",
     "ssl/certs",
     "ssl/ct_log_list.cnf",
@@ -61,6 +62,10 @@ const ETC: [&str; 25] = [
     "ssl/openssl.cnf",
     "ssl/openssl.d",
 ];
+
+/// openSUSE has the public certificates in here, and nothing else. Its links in `/etc/ssl` and
+/// its OpenSSL lead to it.
+const CERTIFICATES: &str = "/var/lib/ca-certificates";
 
 const DEVICES: [&str; 6] = ["null", "zero", "full", "random", "urandom", "tty"];
 
@@ -264,6 +269,7 @@ fn etc(root: &Root) -> Result<(), ViewError> {
     for name in ETC {
         root.like_host(&Path::new("/etc").join(name))?;
     }
+    root.like_host(Path::new(CERTIFICATES))?;
     let shell = if Path::new("/usr/bin/bash").exists() {
         "/bin/bash"
     } else {

@@ -126,6 +126,8 @@ is paused as a whole, and `run` says so. Answer in **another terminal**:
 - After more than 20 refused connections in a minute, the agent is paused until `resume`.
 - After more than 10 questions in a minute, all are refused, and the agent stays paused until
   `resume`. The same happens to an open question when the daemon is restarted.
+- After a restart of the daemon, a host outside of the grant is a question once more, also after
+  a yes for the task: what the agent has read before is not known any more.
 - `tighten ID --ask PATH` takes back a yes for the task.
 
 **Never answer a question in the agent's own terminal.** The agent can print anything there,
@@ -153,6 +155,10 @@ Nobody there to answer, as in a script? Set `unlisted = "deny"` and a short `ask
 
 - **All or nothing.** If one change cannot be applied, none is. If you changed one of the files
   yourself since the start, it is a conflict, and nothing is overwritten.
+- If `commit` is killed halfway, or the power fails, the next command completes it. It applies only what you said
+  yes to. Until then no agent starts in that project.
+- Values that look like passwords, tokens or private keys are shown as `***`, on both sides of a change. This finds
+  known forms and names; a secret in an unusual place is shown.
 - `commit ID PATH` applies a part, and the rest stays for later. If the agent made commits, `files` applies
   the files without its `.git`.
 - **You are asked about** git hooks and settings, CI, build files, manifests and lock files of
@@ -320,6 +326,7 @@ nothing uses sudo.
     make fmt clippy test deny audit
     make vm-test     # the kernels of Fedora 45, Ubuntu 26.04, Debian 12 (6.1) and
                      # Rocky Linux 10, and one without BPF LSM
+    vm/scopes        # the daemon with the systemd of Debian 13, Ubuntu 24.04 and Rocky 10
     make system-test # complete systems: Fedora on an encrypted disk, Ubuntu 26.04 and 24.04,
                      # Debian, Arch, Rocky Linux and openSUSE Tumbleweed;
                      # not on a laptop: CI runs them after a push

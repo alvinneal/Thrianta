@@ -133,8 +133,7 @@ for path in ('/dev/tty', '/dev/pts/0', '/proc/self/fd/0'):
 check("keys", session(["sh", "-c", "echo ask; read x; echo got $x"], b"hello\r", b"ask"), b"got hello")
 check("Ctrl-C is for the agent", session(PYTHON + ["""
 import time
-print('waiting', flush=True)
-try: time.sleep(30)
+try: print('waiting', flush=True); time.sleep(30)
 except KeyboardInterrupt: print('caught')"""], b"\x03", b"waiting"), b"caught")
 check("Ctrl-D ends the input", session(["sh", "-c", "echo ask; cat"], b"line\r\x04", b"ask\r\n"), b"line\r\nline")
 check("a new size", session(PYTHON + ["""

@@ -206,5 +206,5 @@ fn place_agent(s: &Sandbox, peer_pid: u32, peer_uid: u32) -> Result<(), Refusal>
     let stub = s.agent.as_ref().ok_or(Refusal::Gone)?;
     let pid = place::check(stub, &Proc, peer_pid, peer_uid)?;
     s.cgroup.add(pid)?;
-    place::check_moved(stub, &Proc, pid, &s.cgroup.name)
+    place::check_moved(stub, &Proc, pid, &s.cgroup.name_inside())
 }

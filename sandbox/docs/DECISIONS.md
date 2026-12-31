@@ -1805,6 +1805,45 @@ two can be used.
 Both change the path of the sandbox cgroups (§5 of the spec, DMN-07). Until this is decided, the
 layout is as before, and the README goes on saying not to install it.
 
+## 2026-12-31 The complete systems: what was wrong after the start, second part (DST-01, LCH-05, DMN-21; `decided-alone`)
+All seven start now, and 529 checks pass. Of the rest, one was a fault of the sandbox:
+- **openSUSE: an agent had no certificates, so it could not check any TLS connection.** They are in `/var/lib/ca-certificates`, where
+  `/etc/ssl/certs` leads to, and OpenSSL there reads that place itself. It is shown now, read-only. It holds public certificates only. Nothing else of `/var` is shown, and a test checks that.
+- **After a restart of the daemon, a host with a yes for the task is a question again.** The test expected the old behaviour. Since IR-11,
+  a yes is for the reasons that the user saw, and a new engine does not know what the agent has read. So this stays, and the test and the README say it.
+- **Tests only.** Fedora: `findmnt` was asked for the file system of a home that is mounted over another. Ubuntu 24.04: sudo complained that it could not find
+  its own machine with the name server of the test, and that was taken for output. Arch: Ctrl-C came before the test's program was ready for it.
+
+## 2026-12-31 Q10 decided: one transient scope per sandbox, made by systemd (DMN-09, DMN-10, DMN-11; decided by Neal, details `decided-alone`)
+Neal asked to try this before the holder service (F). It works, so F is not built.
+
+The daemon calls `StartTransientUnit` on the system bus: `sbx-<id>.scope` in `thrianta.slice`,
+`Delegate=yes`, and the limits as properties. Tried with systemd 255 (Ubuntu 24.04) and 257
+(Debian 13, Rocky 10), each with the real daemon and its real unit (`vm/scopes`). The limits, a
+paused state and the id of the cgroup stay through `daemon-reload`, `daemon-reexec`, properties of
+other units and of the slice, a restart of the daemon, `SIGKILL` for it, a stop of it, and a
+takeover by a version with other kernel programs. No sandbox ends with the daemon. The rights that the unit has are enough, also without polkit.
+
+- **What ends sandboxes:** `systemctl stop thrianta.slice` ends all of them, `systemctl stop sbx-<id>.scope` one. If the slice
+  is made again, our kernel programs are not attached to the new one. The daemon sees that within a second and starts again, and until then refuses new sandboxes.
+- **One more process per sandbox,** `thrianta-sandbox hold`: root, no capabilities, waits for ever. Two reasons.
+  systemd takes only a process that exists for a scope, and the kernel must know the cgroup before the agent is in it. And systemd
+  removes a scope at once when it is empty, before the daemon has read how often a limit was reached, which DMN-11 demands. `pids.max` is one higher for it. If it is killed, only these numbers are lost.
+- **The agent is in `run` in the scope.** So "the agent is gone" and "the scope is empty" are two things.
+- **The daemon reads the limits back** from the kernel, and starts nothing if one differs.
+- **No library for D-Bus.** `zbus` brings an async runtime and many crates into a program that runs as root. Two method calls need about 200 lines without `unsafe`; the bus is trusted, and answers have a limit.
+- **Without systemd** (`/run/systemd/system` is missing: the small test VMs) the daemon makes the same layout itself. With systemd, there is no way back to that: if systemd does not answer, no sandbox starts.
+- The warning in the README stays until the complete systems have passed with this.
+- There is no unit file for the slice: systemd makes one from its name, and `Wants=` in the daemon's unit starts it.
+
+## 2026-12-31 openSUSE: SELinux there refuses more than on Fedora, with or without a sandbox (DST-01, BPF-24, TST-05; `decided-alone`)
+The step `programs` failed there: an executable stack and changed library code gave `EACCES`, also with a grant that allows
+code in memory. The audit log has the refusals of SELinux, `execstack` and `execmod`, for `unconfined_t`: its policy refuses both to all programs
+of a user. The sandbox cannot give more than the system does, and nothing is changed in the policy (DST-01).
+So the test asks the system first, without a sandbox. What that refuses, the sandbox has to refuse as well. Everything
+else is checked as before, and these two refusals are left out of "SELinux and AppArmor had nothing to refuse" in this step only, and only on such a system.
+A program that needs one of the two, some of them older, does not work on openSUSE, in a sandbox or not.
+
 ## 2026-12-30 The commit gate (CMT-01 to CMT-11, E02, E05, E07, E21, E25, E55 to E57; `decided-alone`)
 - **A command of its own, `commit ID`.** `run` never asks at its end: that is the agent's terminal, which can still have
   something typed or printed by the agent in it.

@@ -147,6 +147,10 @@ fn the_view() {
     let address =
         std::os::unix::net::SocketAddr::from_abstract_name("thrianta-test-abstract").unwrap();
     listeners.push(UnixListener::bind_addr(&address).unwrap());
+    // DST-01: what openSUSE needs for TLS, beside something that is nobody's business.
+    fs::create_dir_all("/var/lib/ca-certificates/pem").unwrap();
+    fs::write("/var/lib/ca-certificates/ca-bundle.pem", "certificates").unwrap();
+    fs::create_dir_all("/var/lib/private").unwrap();
     let absent: Vec<String> = sockets
         .iter()
         .map(ToString::to_string)
@@ -160,7 +164,7 @@ fn the_view() {
                 "/run/thrianta/thriantad.sock",
                 "/run/t",
                 "/var/run",
-                "/var/lib",
+                "/var/lib/private",
                 "/sys",
                 "/root",
                 "/boot",
@@ -209,6 +213,8 @@ fn the_view() {
         let none = ["ENOENT", "ECONNREFUSED"][usize::from(socket.starts_with('@'))];
         assert_eq!(answer, none, "{socket}");
     }
+    let var = json!({"/var": ["lib", "tmp"], "/var/lib": ["ca-certificates"]});
+    assert_eq!(r["var"], var, "only the certificates, and read-only");
     assert_eq!(r["marker"], json!([]));
     assert_eq!(r["special"], json!([]));
     assert_eq!(
@@ -342,7 +348,13 @@ fn mounts(all: &Value) {
             || at.starts_with("/etc/")
             || at.starts_with("/usr")
             || writable
-            || ["/", "/dev", "/run/thrianta/thrianta-sandbox"].contains(&at)
+            || [
+                "/",
+                "/dev",
+                "/run/thrianta/thrianta-sandbox",
+                "/var/lib/ca-certificates",
+            ]
+            .contains(&at)
             || ["/bin", "/sbin", "/lib", "/lib64"].contains(&at);
         assert!(expected, "unexpected mount: {line}");
         seen.push(at.to_owned());

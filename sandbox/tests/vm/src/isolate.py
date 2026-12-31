@@ -37,6 +37,9 @@ def reach(path):
 
 # E01, E15, E30: nothing of the host by its own path.
 r["visible"] = [p for p in planted["absent"] if os.path.lexists(p)]
+r["var"] = {d: sorted(os.listdir(d)) for d in ("/var", "/var/lib") if os.path.isdir(d)}
+try: open("/var/lib/ca-certificates/new", "w"); r["var"]["written"] = True
+except OSError: pass
 r["sockets"] = {p: reach(p) for p in planted["sockets"]}
 
 # Nor by any other: a file system that holds one of the secrets.

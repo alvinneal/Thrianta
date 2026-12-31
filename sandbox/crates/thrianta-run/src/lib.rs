@@ -224,7 +224,9 @@ fn create(
 /// LCH-02, step 3: trust the kernel, not the launcher's word.
 fn in_cgroup(name: &[u8]) -> io::Result<()> {
     let own = std::fs::read("/proc/self/cgroup")?;
-    if own.strip_prefix(b"0::").and_then(|c| c.strip_suffix(b"\n")) == Some(name) {
+    // The agent's processes are in a cgroup of their own within it (DMN-09).
+    let inside = own.strip_prefix(b"0::").and_then(|c| c.strip_prefix(name));
+    if inside == Some(b"/run\n") {
         Ok(())
     } else {
         Err(io::Error::other("not in the cgroup of the sandbox"))
