@@ -70,7 +70,7 @@ installer() { # VERSION KEY: install.sh as the workflow makes it, for the fake s
 }
 release() { # VERSION: a signed one, whose own installer only writes down what it is told
   d=thrianta-sandbox-$1; mkdir -p "$d/packaging" "web/sandbox-v$1"
-  printf '#!/bin/sh\necho "doctor $*" >>"$FAKE/calls"\ncat "$FAKE/doctor" 2>/dev/null; [ ! -e "$FAKE/doctor" ]\n' >"$d/thrianta-sandbox"
+  printf '#!/bin/sh\n[ "$1" != ls ] || { cat "$FAKE/listed"; exit; }\necho "doctor $*" >>"$FAKE/calls"\ncat "$FAKE/doctor" 2>/dev/null; [ ! -e "$FAKE/doctor" ]\n' >"$d/thrianta-sandbox"
   cat >"$d/packaging/install.sh" <<'S'
 #!/bin/sh
 echo "inner $1 ${3:-}" >>"$FAKE/calls"
@@ -202,6 +202,9 @@ echo "FAIL something" >doctor; expect "doctor finds something" 0 "see above for 
 S=fs/sys/fs/cgroup/thrianta.slice/sbx-1; mkdir -p $S; echo "populated 1" >$S/cgroup.events
 expect "removal while a sandbox runs" 1 "1 sandbox(es) still run" sh $I uninstall
 ok "  removes nothing" test -e fs/usr/bin/thrianta-sandbox
+echo "populated 0" >$S/cgroup.events; printf 'one\ntwo\n' >listed
+expect "removal while sandboxes start" 1 "2 sandbox(es) still run" sh $I uninstall
+mv listed unlisted
 # In a real one, these files go with the directory.
 find fs/sys/fs/cgroup -name cgroup.events -delete
 expect "removal" 0 "Still there: the log" sh $I uninstall

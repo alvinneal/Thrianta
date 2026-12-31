@@ -88,7 +88,8 @@ def prepare():
     check("it says that minisign is missing", "minisign" in out.split("not installed:")[-1].split("\n")[0], out)
     files = glob.glob(f"{T}/minisign/{OS}/*")
     if OS == "fedora":
-        must("the keys of Fedora", "sudo", "sh", "-c", "rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-x86_64")
+        keys = glob.glob("/usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-x86_64") + glob.glob("/etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-x86_64")
+        must("the keys of Fedora", "sudo", "rpm", "--import", *keys[:1])
         must("minisign", "sudo", "rpm", "-U", "--replacepkgs", *files)
         must("the certificate", "sudo", "sh", "-c", f"cp {T}/more/server.crt /etc/pki/ca-trust/source/anchors/test.crt && update-ca-trust")
     else:
@@ -165,6 +166,9 @@ print('done')""")
 def update():
     serve()
     p = run("import time\nprint('ready', flush=True)\ntime.sleep(20)\nprint('still here', flush=True)")
+    first = p.stdout.readline()
+    code, out = installer(OLD, "uninstall")
+    check("no removal while an agent starts", "sandbox " in first and code == 1 and "still run" in out and os.path.exists(PROGRAM), [first, out])
     check("an agent runs", p.stdout.readline() == "ready\n")
     code, out = installer(OLD, "uninstall")
     check("no removal while it does", code == 1 and "still run" in out and os.path.exists(PROGRAM), out)
