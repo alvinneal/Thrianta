@@ -163,7 +163,8 @@ Nobody there to answer, as in a script? Set `unlisted = "deny"` and a short `ask
   the files without its `.git`.
 - **You are asked about** git hooks and settings, CI, build files, manifests and lock files of
   packages, editor tasks, settings and instructions for agents, and lines that look like a key.
-  Of `package.json` and `pyproject.toml`, only parts that name commands count.
+  Of `package.json` and `pyproject.toml`, you are not asked about names, versions, texts and
+  lists of packages, and about every other part.
 - **Refused:** links that lead out of the project, devices, pipes and sockets, and more than 500 files or 50 MB
   (`max_files`, `max_bytes` in `[commit]`). Setuid bits are taken off.
 - **Left out:** `node_modules`, virtual environments, caches and build results, as your tools can make them

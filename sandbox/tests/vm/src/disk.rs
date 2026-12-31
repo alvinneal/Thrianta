@@ -333,7 +333,7 @@ fn fast(kind: &str, encrypted: bool) {
             assert!(o.status.success() || ended, "{}", text(&o));
             launcher.wait().unwrap();
             wait_for(|| sandboxes().is_empty());
-            let o = at(&["discard", &id]).output().unwrap();
+            let o = at(&["discard", &id, "--yes"]).output().unwrap();
             assert!(o.status.success(), "{}", text(&o));
         }
         result = bad;

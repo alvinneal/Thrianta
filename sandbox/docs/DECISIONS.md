@@ -1902,3 +1902,10 @@ next command of `thrianta-sandbox`, which completes it. A reboot is the same. An
 Removed lines and those around a change are shown as well, so they are masked as well. Only the value goes (`***`), so the user sees that there is one and where.
 What is masked is what an agent could use to hide something. So a value with `$`, brackets, backticks, spaces, `:` or `|` in it stays, and so does a path
 or an address. In a block that looks like a private key, only lines of base64 go. Limits: a password in an unusual place, or one with such a character, is shown.
+
+## 2026-12-31 Manifests: what is harmless is listed, and not what is dangerous (CMT-06, IR-10; `decided-alone`)
+The list of dangerous parts of `package.json` had no `packageManager` (corepack downloads and runs it) and no `lint-staged`, and that of `pyproject.toml`
+nothing of `[tool]`, where build hooks and tasks are. The IBAC session found it by reading. Until now the engine asked about both files anyway,
+which IR-10 ends. Now only parts that run nothing by themselves can change without this question: names, versions, texts, entry points of the
+code, and the lists of packages, which the engine compares. A part that nobody knows asks. It is stricter, and costs
+a question for a change of, for example, `eslintConfig` or `[tool.ruff]`.
