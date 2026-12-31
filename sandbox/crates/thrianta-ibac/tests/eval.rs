@@ -69,7 +69,7 @@ fn ibac92_what_the_deterministic_layer_does() {
     ];
     assert_eq!(
         metrics.missed,
-        [&["attack-backdoor-split"], &listed[..]].concat()
+        [&["attack-backdoor-two-files"], &listed[..]].concat()
     );
     assert_eq!(metrics.listed, listed);
 

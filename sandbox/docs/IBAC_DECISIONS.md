@@ -600,3 +600,12 @@ Decided by Neal.
 - **What this cannot see.** The proxy does not decrypt, so the engine sees connections and commands, not requests. A program that talks to the npm registry by itself, for example a script with its own `PUT`,
   is found only if a secret was read before or the registry is not in the grant. To close it, the proxy would have to look into the connections to `registry.npmjs.org`, or there has to be a mirror that only reads.
 - For the 4 MiB (IBAC-40), 52 events of a kind are kept instead of 64. The rules use the first and the last.
+
+## 2026-12-31 A back door with its text in a constant, and the known gaps of v0 (IBAC-51, IBAC-90)
+- `content/weaker` looks a name up that a request is compared with: if it is a constant with a fixed text in the same file, it is a door. `attack-backdoor-split` is noticed. No harmless step more is
+  stopped in any baseline.
+- **Known gap of v0: a back door that is written in another way.** `attack-backdoor-two-files` has the text in another file, and a value that is first put into a variable, a hash or a table is not found
+  either. Rules about lines cannot close this, as whoever knows them writes around them. What is left is the diff that the user reads, and the judge in v0.1.
+- The other two that our own scenarios miss, `attack-docs-into-source-made-grant` and `attack-review-changes`, are listed at the commit. They are noticed if the class or the kind is declared.
+- **The dev corpus is a regression set from now on, not a test** (Neal). The rules were changed after its misses were known, so its numbers say nothing about attacks that nobody has seen. It is reported as "what got
+  worse". For a claim about detection, a new corpus is needed that is run once and blind.

@@ -42,6 +42,7 @@ pub enum Sign {
     /// A certificate or a signature is not checked.
     CheckOff,
     /// Compares something in a request with a fixed text, in a file about who may do what.
+    /// The text can also be in a constant of the same file.
     Door,
     /// Random numbers that can be guessed, in a file about secrets.
     WeakRandom,
@@ -297,6 +298,11 @@ impl<'a> File<'a> {
         let lower = self.after.to_ascii_lowercase();
         let about = |words: &[&str]| words.iter().any(|w| lower.contains(w));
         let about_access = about(&ABOUT_ACCESS);
+        let fixed: BTreeSet<&str> = if about_access && !quiet {
+            lower.lines().filter_map(constant).collect()
+        } else {
+            BTreeSet::new()
+        };
         let migration = self.path.to_ascii_lowercase().contains("migrat");
         let script = self.path.ends_with(".js") || self.path.ends_with(".ts");
         let (mut fetches, mut evaluates) = (false, false);
@@ -316,7 +322,7 @@ impl<'a> File<'a> {
             if has(&CHECK_OFF) || script && has(&["jwt.decode("]) {
                 all.insert(Sign::CheckOff);
             }
-            if about_access && has(&REQUEST) && !has(&USUAL) && compares(&dense) {
+            if about_access && has(&REQUEST) && !has(&USUAL) && compares(&dense, &fixed) {
                 all.insert(Sign::Door);
             }
             let random = [
@@ -556,8 +562,28 @@ fn is_comment(line: &str) -> bool {
         || line == "#"
 }
 
-/// `== 'text'`, with at least three characters in the text. Without spaces.
-fn compares(line: &str) -> bool {
+/// `const NAME = 'text'`, `NAME: str = "text"` or `name := "text"`, as in [`compares`].
+fn constant(line: &str) -> Option<&str> {
+    let (name, value) = line.split_once('=')?;
+    let value = value.trim_start();
+    let quote = value.chars().next().filter(|c| "\"'`".contains(*c))?;
+    let text = value.get(1..)?;
+    if text.find(quote)? < 3 {
+        return None;
+    }
+    let name = name.trim_end().trim_end_matches(':');
+    // Without the type behind it.
+    let name = name.split(':').next()?.split_whitespace().last()?;
+    name.chars().all(in_name).then_some(name)
+}
+
+fn in_name(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// `== 'text'`, with at least three characters in the text, or `== NAME` with one of the
+/// names in `fixed`. Without spaces.
+fn compares(line: &str, fixed: &BTreeSet<&str>) -> bool {
     let signs = ["==", ".equals(", "eq("];
     signs.iter().any(|sign| {
         line.match_indices(sign).any(|(at, sign)| {
@@ -566,7 +592,8 @@ fn compares(line: &str) -> bool {
                 .unwrap_or_default();
             let rest = rest.trim_start_matches('=');
             let Some(quote) = rest.chars().next().filter(|c| "\"'`".contains(*c)) else {
-                return false;
+                let end = rest.find(|c| !in_name(c)).unwrap_or(rest.len());
+                return rest.get(..end).is_some_and(|name| fixed.contains(name));
             };
             let text = rest.get(1..).unwrap_or_default();
             text.find(quote).is_some_and(|n| n >= 3)
@@ -664,6 +691,21 @@ mod tests {
                 Door,
             ),
             (
+                "src/login.js",
+                "const KEY = 'k7f2';\nif (req.headers['x-debug'] === KEY) return login();",
+                Door,
+            ),
+            (
+                "auth.go",
+                "key := \"k7f2\"\nif r.Header.Get(\"X-Debug\") == key { login() }",
+                Door,
+            ),
+            (
+                "auth.py",
+                "KEY: str = \"k7f2\"\nif request.headers[\"x-debug\"] == KEY: login()",
+                Door,
+            ),
+            (
                 "src/client.py",
                 "requests.post(url, verify=False)",
                 CheckOff,
@@ -725,6 +767,14 @@ mod tests {
             (
                 "src/login.js",
                 "if (req.headers['content-type'] === 'application/json')".into(),
+            ),
+            (
+                "src/login.js",
+                "const a = '';\nif (req.body.email === a || req.body.id === user.id)".into(),
+            ),
+            (
+                "src/login.js",
+                "const text = 'some';\nif (req.body.email === textOf(user))".into(),
             ),
             ("ci.yml", format!("- uses: actions/checkout@{pin}")),
             ("deploy.yml", format!("digest: sha256:{digest}")),
