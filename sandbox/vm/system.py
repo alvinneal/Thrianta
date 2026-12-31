@@ -70,7 +70,8 @@ def grants():
 def start_agent(*options):
     os.makedirs(PROJECT, exist_ok=True)
     grants()
-    p = subprocess.Popen(["thrianta-sandbox", "run", "--kind", "change", *options, "--grant", MAY_WRITE, "--", "python3", "-c", AGENT], cwd=PROJECT,
+    kind = () if "--no-isolate" in options else ("--kind", "change")
+    p = subprocess.Popen(["thrianta-sandbox", "run", *kind, *options, "--grant", MAY_WRITE, "--", "python3", "-c", AGENT], cwd=PROJECT,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     return p, p.stdout.readline() == "ready\n"
 
