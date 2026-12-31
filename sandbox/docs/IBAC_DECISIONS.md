@@ -506,3 +506,11 @@ Now that the recorded commands can be read, B1 and B2 are measured on real work 
 - **The proposal (Neal), not built:** a change inside of the project that is outside of the scope, not on the sensitive list and has no other
   reason against it is logged, and is in the summary of the commit. The numbers come from the recorded decisions, with a script that first
   gave exactly the counts of the evaluation.
+
+## 2026-12-31 The secret scan runs in CI too (SEC-12, Neal)
+- `.github/secret-scan` is what the git hooks call and what CI runs. It refuses if gitleaks is missing, does not scan, or does not find a
+  known token. CI looks at every commit in the history, as what one commit adds and the next one deletes is public all the same.
+- gitleaks is fetched as a release, 8.30.1, with its SHA-256 in the workflow. An update changes both.
+- **Allowed:** the test tokens (`tcanary_`), three old lines whose secret is the word `CANARY`, and one checksum in `go.sum`. The comment
+  `gitleaks:allow` has no effect.
+- **CI finds a secret after the push, not before.** It is then public and has to be revoked. What stops it earlier are the hooks.
