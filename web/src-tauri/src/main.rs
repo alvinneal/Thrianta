@@ -9,6 +9,8 @@ mod login;
 mod mac;
 #[cfg(debug_assertions)]
 mod sample;
+#[cfg(all(debug_assertions, unix))]
+mod vm;
 
 use desk::{Answer, Desk, View};
 use serde::{Deserialize, Serialize};
@@ -301,6 +303,19 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     if std::env::args().any(|a| a == "--sample") {
         sample::play(app.handle().clone());
+    }
+    #[cfg(all(debug_assertions, unix))]
+    if let Some(at) = std::env::args().position(|a| a == "--sandbox") {
+        let words: Vec<_> = std::env::args().skip(at + 1).take(2).collect();
+        let [folder, project] = words.as_slice() else {
+            return Err("--sandbox needs the folder of the VM and a project".into());
+        };
+        let vm = vm::Vm::start(folder.as_ref(), project.as_ref())?;
+        let (handle, project) = (app.handle().clone(), project.clone());
+        std::thread::spawn(move || {
+            let why = vm.serve(&handle.state::<App>(), &project);
+            eprintln!("The VM of the sandbox is gone: {why}");
+        });
     }
     Ok(())
 }
