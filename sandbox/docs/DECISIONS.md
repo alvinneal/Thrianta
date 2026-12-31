@@ -2011,3 +2011,12 @@ Now:
 
 Regression tests: `cmt09_undoing_keeps_what_the_user_saved_meanwhile`,
 `cmt09_recovery_keeps_what_the_user_saved_before_the_kill`, `cmt08_a_change_after_the_last_look_is_kept`.
+
+## 2026-12-31 What the gate takes from pull request 2 (anorak1709)
+Decided by Neal, feature by feature, after a comparison of both versions. The rest of that pull request had the
+same as ours, or less.
+
+**Git's settings are read by its parser** (CMT-06). Ours went by lines and missed `core.hooksPath` after a comment
+that ends in a backslash, with `:(optional)` (git 2.52), in an `include` right after a byte-order mark, and
+behind a section with `]` in quotes. Then a hook was shown without its warning. Where the settings are looked for
+stays ours: links, `$XDG_CONFIG_HOME`, and the agent's version of each file. Known gap: `~name/`.

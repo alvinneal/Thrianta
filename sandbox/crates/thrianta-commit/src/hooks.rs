@@ -148,66 +148,87 @@ enum Setting {
 /// Every `hooksPath`, and every `path` of a section `include` or `includeIf`, whatever its
 /// condition is.
 fn settings(raw: &[u8]) -> Vec<(Setting, Vec<u8>)> {
+    let raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
     let mut out = Vec::new();
     let mut section = Vec::new();
-    // A backslash at the end of a line continues it.
-    let mut whole: Vec<u8> = Vec::new();
-    let lines = raw.split(|b| *b == b'\n').chain([&b""[..]]);
-    for line in lines {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        whole.extend_from_slice(line);
-        if whole.ends_with(b"\\") && !whole.ends_with(b"\\\\") {
-            whole.pop();
-            continue;
+    let mut rest = raw.iter().copied().peekable();
+    while let Some(b) = rest.next() {
+        match b {
+            // To the end of the line, also behind a backslash.
+            b'#' | b';' => while rest.next().is_some_and(|b| b != b'\n') {},
+            b'[' => section = section_name(&mut rest),
+            b if b.is_ascii_whitespace() => {}
+            first => {
+                let mut name = vec![first];
+                while let Some(b) = rest.next_if(|b| !matches!(b, b'=' | b'\n')) {
+                    name.push(b);
+                }
+                // Without `=` it is a switch, and no path.
+                if rest.next() != Some(b'=') {
+                    continue;
+                }
+                let value = value(&mut rest);
+                let setting = match name.trim_ascii().to_ascii_lowercase().as_slice() {
+                    b"hookspath" => Setting::Hooks,
+                    b"path" if section.starts_with(b"include") => Setting::Include,
+                    _ => continue,
+                };
+                // Since git 2.52.
+                let value = value.strip_prefix(b":(optional)").unwrap_or(&value);
+                out.push((setting, value.to_vec()));
+            }
         }
-        let line = std::mem::take(&mut whole);
-        let mut rest = line.trim_ascii();
-        if let Some(after) = rest.strip_prefix(b"[") {
-            // A name can follow on the same line.
-            let end = after.iter().position(|b| *b == b']').unwrap_or(after.len());
-            let name = after.get(..end).unwrap_or_default();
-            let word = name
-                .split(|b| matches!(b, b' ' | b'\t' | b'"' | b'.'))
-                .next();
-            section = word.unwrap_or_default().to_ascii_lowercase();
-            rest = after
-                .get(end.saturating_add(1)..)
-                .unwrap_or_default()
-                .trim_ascii();
-        }
-        let Some(eq) = rest.iter().position(|b| *b == b'=') else {
-            continue;
-        };
-        let (name, value) = rest.split_at_checked(eq).unwrap_or_default();
-        let value = value.strip_prefix(b"=").unwrap_or_default();
-        let setting = match name.trim_ascii().to_ascii_lowercase().as_slice() {
-            b"hookspath" => Setting::Hooks,
-            b"path" if section.starts_with(b"include") => Setting::Include,
-            _ => continue,
-        };
-        out.push((setting, unquote(value.trim_ascii())));
     }
     out
 }
 
-/// Quotes, escapes, and comments at the end.
-fn unquote(value: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut quoted = false;
-    let mut bytes = value.iter().copied();
-    while let Some(b) = bytes.next() {
+/// In lower case, and without its second part, as in `[includeIf "gitdir:x"]`.
+fn section_name(rest: &mut impl Iterator<Item = u8>) -> Vec<u8> {
+    let (mut name, mut quoted) = (Vec::new(), false);
+    while let Some(b) = rest.next() {
         match b {
             b'"' => quoted = !quoted,
-            b'#' | b';' if !quoted => break,
-            b'\\' => out.extend(match bytes.next() {
-                Some(b'n') => Some(b'\n'),
-                Some(b't') => Some(b'\t'),
-                other => other,
-            }),
-            b => out.push(b),
+            b'\\' if quoted => {
+                rest.next();
+            }
+            b']' if !quoted => break,
+            b'\n' => break,
+            _ => {}
+        }
+        name.push(b.to_ascii_lowercase());
+    }
+    let end = |b: &u8| matches!(b, b' ' | b'\t' | b'"' | b'.');
+    name.split(end).next().unwrap_or_default().to_vec()
+}
+
+/// Without quotes, escapes, and a comment at the end.
+fn value(rest: &mut impl Iterator<Item = u8>) -> Vec<u8> {
+    let (mut out, mut quoted) = (Vec::new(), false);
+    while let Some(b) = rest.next() {
+        match b {
+            b'\n' => break,
+            b'"' => quoted = !quoted,
+            b'#' | b';' if !quoted => {
+                while rest.next().is_some_and(|b| b != b'\n') {}
+                break;
+            }
+            b'\\' => match rest.next() {
+                // The value goes on in the next line.
+                Some(b'\n') | None => {}
+                Some(b'\r') => {
+                    rest.next();
+                }
+                Some(b'n') => out.push(b'\n'),
+                Some(b't') => out.push(b'\t'),
+                Some(b'b') => {
+                    out.pop();
+                }
+                Some(b) => out.push(b),
+            },
+            _ => out.push(b),
         }
     }
-    out.trim_ascii_end().to_vec()
+    out.trim_ascii().to_vec()
 }
 
 #[cfg(test)]
@@ -243,6 +264,21 @@ mod tests {
         );
         assert_eq!(of("[core]\n; hooksPath = x\nhooksPath\n[["), []);
         let _ = settings(&[b'\\'; 1000]);
+        // What an earlier version of this missed.
+        for raw in [
+            "[core]\nhooksPath = :(optional).hooks",
+            "[core]\n# a comment \\\nhooksPath = .hooks",
+            "[core]\nx = 1 ; and one \\\nhooksPath = .hooks",
+            "\u{feff}[include]\r\n\tpath = .hooks\r\n",
+            "[core \"]\"] hooksPath = .hooks",
+            "[a \"]\\\"\"]\nx = \"#[core]\"\n[core]\nhookspath = .hooks",
+            "[core]\nbare\nhooksPath = .ho\\\noks",
+            "\u{feff}[CORE]\r\n\tHOOKSPATH=.hooks\r\n",
+        ] {
+            let found = of(raw);
+            assert_eq!(found.len(), 1, "{raw}");
+            assert_eq!(found[0].1, ".hooks", "{raw}");
+        }
     }
 
     #[test]
