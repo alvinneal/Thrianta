@@ -182,12 +182,17 @@ fn numbers_on_btrfs() {
     let more = format!("{home}/.more");
     fs::create_dir_all(&more).unwrap();
     fs::copy("/usr/bin/setpriv", format!("{more}/other")).unwrap();
-    // So that the numbers are ahead of those that the agent's files get.
-    for n in 0..3000 {
-        let path = format!("{project}/tools/{n}");
+    // So that the numbers are ahead of those that the agent's files get, however many files
+    // the tests before this one have made there.
+    let next = |dir: &str| {
+        let path = format!("{dir}/next");
         fs::write(&path, "").unwrap();
+        let number = fs::metadata(&path).unwrap().ino();
         fs::remove_file(path).unwrap();
-    }
+        number
+    };
+    let ahead = next(home) + 3000;
+    while next(&format!("{project}/tools")) < ahead {}
     let mut listed = Vec::new();
     for _ in 0..5 {
         let new = format!("{project}/tools/new");
