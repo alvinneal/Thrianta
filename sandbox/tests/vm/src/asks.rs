@@ -794,7 +794,7 @@ fn engine() {
     // The same host as before, and the user has said yes to it. But not to this.
     assert_eq!(a.does(json!(["read", ".env"])), "of the user");
     let ask = a.asks(tunnel("good.example:80"));
-    assert_eq!(ask.rules, ["flow/new-host"]);
+    assert_eq!(ask.rules, ["flow/known-host", "net.unlisted"]);
     assert_eq!(a.after(&ask, NO), "403");
     assert_eq!(a.does(tunnel("six.example:443")), "403");
     // Many refused connections: it stands still until the user has looked.

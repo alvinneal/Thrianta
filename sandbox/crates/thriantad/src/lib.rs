@@ -59,11 +59,15 @@ use thrianta_common::{
     id::SandboxId,
 };
 use thrianta_policy::Engine;
-use thrianta_sys::stub::fork_stub;
+use thrianta_sys::stub::{Stub, fork_patient_stub};
 
 const STATE: &str = "/var/lib/thrianta";
 const RUN: &str = "/run/thrianta";
 const SOCKET: &str = "/run/thrianta/thriantad.sock";
+
+/// How long the process of the self test waits, at most. It ends with the daemon anyway. As
+/// long as a start can take with the rules of many sandboxes: systemd gives up after 90 s.
+const PROBE_PATIENCE: Duration = Duration::from_secs(120);
 
 struct Shared {
     pub slice: Slice,
@@ -122,6 +126,12 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     // Until the threads start, only one may do something: umask is shared by all of them,
     // and the self test forks.
     thrianta_sys::umask(0o077); // DMN-02
+    // Before there was any thread: one that has ended can still be in the way of a fork for
+    // a moment, and then the daemon would not start. Before the lock, which a child would
+    // hold as well.
+    let probe = fork_patient_stub(PROBE_PATIENCE, |_, _| {
+        u8::from(File::open("/proc/self/status").is_err())
+    })?;
     private_dir(Path::new(STATE), 0o700)?;
     let lock = OpenOptions::new()
         .write(true)
@@ -154,8 +164,10 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
         Ok((policy, saved, thrianta_engine::Local::new()?))
     })?;
     let self_test_cgroup = Cell::new(0);
+    let probe = Cell::new(Some(probe));
     let (observer, start) = Observer::start(&slice.file, !live.is_empty(), |observer| {
-        prove_programs_run(&slice, observer).map(|id| self_test_cgroup.set(id))
+        let probe = probe.take().ok_or("the programs were tried already")?;
+        prove_programs_run(&slice, observer, probe).map(|id| self_test_cgroup.set(id))
     })?;
     let engine: Arc<dyn thrianta_engine::Engine> = Arc::new(engine);
     let log = Log::open(&audit, engine.clone())?;
@@ -254,18 +266,21 @@ fn listen() -> io::Result<UnixListener> {
     listener
 }
 
-/// DOC-02: programs can be attached and still never be called. Runs a process
+/// DOC-02: programs can be attached and still never be called. Lets the waiting process go on
 /// in a cgroup and asks the kernel side whether it saw it.
-fn prove_programs_run(slice: &Slice, observer: &Observer) -> Result<u64, Box<dyn Error>> {
+fn prove_programs_run(
+    slice: &Slice,
+    observer: &Observer,
+    mut probe: Stub,
+) -> Result<u64, Box<dyn Error>> {
     let cg = slice.self_test()?;
     if observer.counters(cg.id)?.is_none() {
         observer.add(cg.id, false)?;
     }
     let (code, ran) = observer.ran_during(|| -> io::Result<_> {
-        let mut child = fork_stub(|_, _| u8::from(File::open("/proc/self/status").is_err()))?;
-        cg.add(child.pid())?;
-        child.release("")?;
-        Ok(child.wait()?)
+        cg.add(probe.pid())?;
+        probe.release("")?;
+        Ok(probe.wait()?)
     })?;
     observer.remove(cg.id)?;
     // For a moment after `wait`, the kernel still counts the process.

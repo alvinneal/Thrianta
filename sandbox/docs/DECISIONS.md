@@ -1909,3 +1909,18 @@ nothing of `[tool]`, where build hooks and tasks are. The IBAC session found it 
 which IR-10 ends. Now only parts that run nothing by themselves can change without this question: names, versions, texts, entry points of the
 code, and the lists of packages, which the engine compares. A part that nobody knows asks. It is stricter, and costs
 a question for a change of, for example, `eslintConfig` or `[tool.ruff]`.
+
+## 2026-12-31 One start of the daemon in 70 failed on Linux 6.1: "Resource busy" (DMN-01, DMN-03; found in CI, asked for by Neal)
+**Cause.** Nothing was held: no socket, lock, cgroup or pinned program. `fork` in `thrianta-sys` refuses in a process with several threads, and said `EBUSY`.
+The daemon reads its policy in a thread with a large stack, joins it, and then forked the process of the self test. After the join, the kernel
+can still list that thread in `/proc/self/task` for a moment. Fedora: 0 of 1258 starts. Debian's 6.1: 14 of about 950.
+**What it meant for users.** The daemon ended with an error, and systemd started it again after a second. Rules of running sandboxes stayed in force. Questions and the
+proxy waited for that long.
+**Fix.** That process is forked first, before there is any thread, and before the lock, which it would have held as well. It waits until the programs are attached. No retry.
+The error says now how many threads there are. The launcher forks before it has threads, so it was right.
+**Tests.** `dmn03_a_hundred_starts`; 1000 of 1000 on 6.1. The test that failed, `e22_a_failed_upgrade_is_undone`: 50 of 50 on Fedora, 52 of 52 on 6.1. That loop
+found a fault in a helper of the tests: it read the `.torn` file, into which the daemon puts a record that its end cut in two, as if it were the log. `--part 'NAME*50'` runs a VM test 50 times.
+
+## 2026-12-31 The tests for VMs: four parts, and a label for a file (TST-02, TST-05; `decided-alone`)
+- `vm/test` starts four VMs for each kernel, and no longer two. Those of 6.1 needed 545 to 600 s, which is the limit.
+- On the complete Fedora, chronyd was refused the `resolv.conf` of the test network. That file has the label of the real one now (`net_conf_t`). SELinux stays enforcing, without an exception.

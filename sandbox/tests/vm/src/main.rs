@@ -104,7 +104,11 @@ fn main() -> ExitCode {
         .split_once('/')
         .and_then(|(n, of)| Some((n.parse::<usize>().ok()?, of.parse::<usize>().ok()?)));
     let (mut ran, mut failed) = (0, 0);
-    for (i, (name, test)) in tests.iter().enumerate() {
+    // NAME*50 runs it that often: for those that fail now and then.
+    let (arg, times) = arg.split_once('*').unwrap_or((&arg, "1"));
+    let times = times.parse().expect("a number after *");
+    let all = tests.iter().enumerate();
+    for (i, (name, test)) in all.flat_map(|t| std::iter::repeat_n(t, times)) {
         let wanted = match part {
             Some((n, of)) => i % of == n - 1,
             None => arg.split(',').any(|a| name.contains(a)),

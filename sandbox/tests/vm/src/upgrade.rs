@@ -30,6 +30,7 @@ pub const TESTS: &[(&str, fn())] = &[
     ("e22_upgrades_without_a_gap", without_a_gap),
     ("e22_interrupted_upgrades", interrupted),
     ("e22_a_failed_upgrade_is_undone", undone),
+    ("dmn03_a_hundred_starts", many_starts),
     ("dmn03_another_layout_is_refused", another_layout),
     ("dmn03_unreadable_state_is_refused", unreadable_state),
     ("pol08_rules_become_stricter", stricter),
@@ -299,6 +300,20 @@ fn interrupted() {
     one_set(programs);
     agent.goes_on();
     agent.end("interrupted upgrades");
+    finish(d);
+}
+
+/// Every single one works, also when something runs meanwhile. On Linux 6.1, one of 70 did
+/// not: a thread that had ended was in the way.
+fn many_starts() {
+    let mut d = Daemon::start();
+    let agent = Knocking::start();
+    for n in 0..100 {
+        d.crash();
+        d = Daemon::start_build(CLI).unwrap_or_else(|e| panic!("start {n}: {e}"));
+        forget_records();
+    }
+    agent.end("a hundred starts");
     finish(d);
 }
 
