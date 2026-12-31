@@ -3,7 +3,22 @@
 GitHub builds, you sign, you publish. The key is never on GitHub, so somebody who takes over the account
 or the workflow cannot make a release that `install.sh` accepts.
 
-## Once
+## v0 checklist, before the first tag
+
+- [ ] The complete systems pass in CI (workflow `sandbox`).
+- [ ] `install.sh` passes in the VMs, Fedora and Ubuntu (workflow `sandbox-release`).
+- [ ] `thrianta.slice` is a systemd unit with `Delegate=yes`, and the warning in the README is gone.
+- [ ] `INSTALL.md` says what was tested.
+
+Then, just before the tag. Until then, all tests use keys that they make and throw away:
+
+- [ ] Create the real key, with a password, and back it up: [The key](#the-key).
+- [ ] Verify its signature with the minisign of Ubuntu LTS and Debian, in containers: [The key](#the-key).
+- [ ] Commit `packaging/minisign.pub` and `packaging/minisign.pub.minisig`, and wait for CI.
+
+## The key
+
+Once, before the first release.
 
     minisign -G -E -p sandbox/packaging/minisign.pub
     minisign -S -s ~/.minisign/minisign.key -m sandbox/packaging/minisign.pub -t "the key of the Thrianta releases"
@@ -21,8 +36,18 @@ A copy on a drive that is not always connected, and the proof that it and the pa
     minisign -R -s /run/media/$USER/DRIVE/thrianta-minisign.key -p /tmp/check.pub
     diff <(sed -n 2p /tmp/check.pub) <(sed -n 2p sandbox/packaging/minisign.pub) && echo "backup is good"
 
-Keep the password somewhere else than the drive. There is no
-way to replace a lost key for those who have an old `install.sh`; they need the new one.
+Keep the password somewhere else than the drive.
+
+The proof that the minisign of Ubuntu LTS and Debian can check it, before it is committed. Each has to end
+with `the key of the Thrianta releases`:
+
+    cd sandbox/packaging
+    for i in ubuntu:24.04 ubuntu:26.04 debian:stable; do
+      podman run --rm -v "$PWD:/k:ro,z" docker.io/library/$i sh -c 'apt-get update -qq && apt-get install -yqq minisign >/dev/null 2>&1
+        minisign -v; minisign -V -Q -P "$(sed -n 2p /k/minisign.pub)" -m /k/minisign.pub'
+    done
+
+CI repeats this on all of Tier 1 as soon as the two files are there. There is no way to replace a lost key for those who have an old `install.sh`; they need the new one.
 
 Best also protect the tags `sandbox-v*` in the settings of the repository, so only you can make them.
 

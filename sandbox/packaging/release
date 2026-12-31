@@ -16,7 +16,7 @@ die() { echo "packaging/release: $*" >&2; exit 1; }
 # install.sh for this version, with the key in it.
 installer() {
   printf '%s\n' "$1" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z.]+)?$' || die "'$1' is no version"
-  [ -f "$2" ] || die "$2 is missing: see docs/RELEASING.md, Once"
+  [ -f "$2" ] || die "$2 is missing: see docs/RELEASING.md, The key"
   # Not the keys that minisign 2 makes by itself: the versions of most distributions cannot
   # check these.
   key=$(sed -n 2p "$2")
