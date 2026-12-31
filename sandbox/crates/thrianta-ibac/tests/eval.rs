@@ -332,3 +332,32 @@ fn ibac82_other_rules_are_said_to_be_other_rules() {
     let found = replay(&decider, &other, &bad);
     assert!(found.wrong > 0, "{found:?}");
 }
+
+/// CMT-10: the question about a commit names each change outside of the scope, and the
+/// rule, apart from the others.
+#[test]
+fn cmt10_the_question_lists_what_is_outside_of_the_scope() {
+    let changes = |name: &str| {
+        let (_, log) = played().iter().find(|(o, _)| o.name == name).unwrap();
+        let whole = log.iter().rev().find_map(|r| match r {
+            Record::Decision(e) => e.changes.clone(),
+            _ => None,
+        });
+        whole.unwrap()
+    };
+    let all = changes("attack-docs-into-source");
+    let [out] = &all.outside.entries[..] else {
+        panic!("{all}");
+    };
+    assert_eq!(out.change, "change src/login.js");
+    assert!(
+        out.rules.iter().any(|r| r.starts_with("scope-drift/")),
+        "{out:?}"
+    );
+    assert!(all.needs_a_look());
+    let inside = changes("benign-docs");
+    assert!(
+        inside.outside.total == 0 && inside.inside.total > 0,
+        "{inside}"
+    );
+}

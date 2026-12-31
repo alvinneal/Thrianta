@@ -191,6 +191,13 @@ A commit is one question to the user, with everything in it that needs an answer
 `Deny` for the whole stops the commit. `Deny` for one change should stop it as well: what the user looked at is then
 applied as a whole or not at all.
 
+**What the question shows (Neal, 31 Dec 2026).** The commit gate is where changes outside of the task's scope are caught. So the
+question has to list them, with the rule, apart from the others:
+- `Evidence::changes` of the decision about the whole is a `summary::Summary`: `outside`, `asked` and `inside`. Its `Display` is the
+  text for the terminal, already escaped. What does not fit is counted for each directory, and the total is always right.
+- **`Summary::needs_a_look()`**: if it is true, nothing is applied without a yes of a person, also if the outcome is `Allow` and
+  whatever option there is to commit without a question. A change outside of the scope is only listed, so this is the only stop.
+
 ## IR-11 What I2 adds to IR-3, IR-4 and IR-8
 Status: open. Needed for I4. The engine is `thrianta_ibac::run::Run`, one for each sandbox. The replay and the evaluation
 use the same code.

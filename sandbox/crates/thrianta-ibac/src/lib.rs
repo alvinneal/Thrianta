@@ -37,6 +37,7 @@ pub mod rules;
 pub mod run;
 pub mod session;
 pub mod shell;
+pub mod summary;
 pub mod synth;
 pub mod trace;
 pub mod verdict;

@@ -514,3 +514,10 @@ Now that the recorded commands can be read, B1 and B2 are measured on real work 
 - **Allowed:** the test tokens (`tcanary_`), three old lines whose secret is the word `CANARY`, and one checksum in `go.sum`. The comment
   `gitleaks:allow` has no effect.
 - **CI finds a secret after the push, not before.** It is then public and has to be revoked. What stops it earlier are the hooks.
+
+## 2026-12-31 The question about a commit lists what is outside of the scope (CMT-10, IBAC-32, IR-10)
+- The decision about a commit has every change in one of three lists: outside of the scope, in the scope with a rule that asks, and the
+  others. With each the rule and its reason, but not for the others, where there is none.
+- **Many files hide nothing.** A list has up to 256 entries. Those that a rule asks about stay, others make room for them. The rest is counted
+  for each directory, and the title has the whole number.
+- **For IBAC-40** (4 MiB) the engine remembers 216 answers "yes, for the whole task" and not 256. If one is forgotten, the user is asked again.

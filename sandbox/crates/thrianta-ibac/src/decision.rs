@@ -83,6 +83,21 @@ impl Decision {
         &self.reasons
     }
 
+    /// What the rules say that ask or refuse, for people: "pack/id: text".
+    #[must_use]
+    pub fn says(&self) -> Vec<String> {
+        let says = self.reasons.iter().filter(|r| r.outcome != Outcome::Allow);
+        says.map(|r| {
+            // The grant repeats the request.
+            if r.rule.starts_with("grant:") {
+                r.rule.clone()
+            } else {
+                format!("{}: {}", r.rule, r.text)
+            }
+        })
+        .collect()
+    }
+
     /// The rules that made this outcome.
     pub fn rule_ids(&self) -> impl Iterator<Item = &str> {
         let decided = self.reasons.iter().filter(|r| r.outcome == self.outcome);

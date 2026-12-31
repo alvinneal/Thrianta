@@ -13,6 +13,7 @@ use crate::{
     evidence::{Answer, Evidence, Resolution, Standing},
     request::Request,
     shell::Commands,
+    summary::{Entry, Summary},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -35,7 +36,8 @@ const MAX_MARK: usize = 512;
 /// Of the times of refused connections.
 pub(crate) const MAX_REFUSED: usize = 256;
 const MAX_PATHS: usize = 8192;
-const MAX_ANSWERS: usize = 256;
+/// Of a yes that is forgotten, the user is asked again.
+const MAX_ANSWERS: usize = 216;
 /// Questions at a time. Of more, the oldest gets no answer that counts for later.
 const MAX_ASKING: usize = 64;
 /// Of the names of the rules in one answer, with what a set adds. The loader makes sure
@@ -50,6 +52,8 @@ const MAX_TIGHTENED: usize = 5;
 const MAX_CHANGES: usize = 16;
 /// In characters.
 const MAX_CHANGE: usize = 120;
+/// The same, for the user: what is cut off could be the part that matters.
+const MAX_SHOWN: usize = 300;
 pub const SECOND: u64 = 1_000_000_000;
 
 /// IBAC-40: at most 4 MiB, with generous amounts for what a map adds to an entry.
@@ -59,7 +63,8 @@ const _: () = {
     let marks = 6 * (MAX_MARKS + 1) * 2 * (MAX_MARK + 64);
     let calls = MAX_TOOL_CALLS * (MAX_DETAIL + 4 * 128 + 96);
     let rest = (MAX_ANSWERS + MAX_ASKING) * MAX_REASONS + MAX_REFUSED * 16;
-    assert!(paths + hosts + marks + calls + rest < 4 << 20);
+    let summary = 3 * 48 * 1024;
+    assert!(paths + hosts + marks + calls + rest + summary < 4 << 20);
 };
 
 /// The newest ones of many.
@@ -243,6 +248,8 @@ pub struct Session {
     tightened: VecDeque<u64>,
     /// The changes of the commit that is being decided.
     commit: Commit,
+    /// The same, for the user.
+    summary: Summary,
 }
 
 /// For a judge, which is asked about a commit as a whole.
@@ -297,6 +304,7 @@ impl Default for Session {
             escalations: VecDeque::new(),
             tightened: VecDeque::new(),
             commit: Commit::default(),
+            summary: Summary::default(),
         }
     }
 }
@@ -540,10 +548,11 @@ impl Session {
     }
 
     /// Counts a decision. If the user has to be asked, it waits for the answer.
-    /// `usual`: this change of a commit is nothing to look at.
-    pub fn decided(&mut self, evidence: &Evidence, usual: bool) {
+    /// `usual`: this change of a commit is nothing to look at. `outside`: a task like this
+    /// has no reason to make it.
+    pub fn decided(&mut self, evidence: &Evidence, usual: bool, outside: bool) {
         self.decisions = evidence.number;
-        self.changed(evidence, usual);
+        self.changed(evidence, usual, outside);
         if evidence.result().influence == Influence::Escalated(Tightening::Ask) {
             self.escalated(evidence.at_ns);
         }
@@ -560,9 +569,15 @@ impl Session {
         }
     }
 
-    fn changed(&mut self, evidence: &Evidence, usual: bool) {
+    fn changed(&mut self, evidence: &Evidence, usual: bool, outside: bool) {
         match evidence.request() {
             Request::Commit { packages, .. } => {
+                let entry = Entry {
+                    change: evidence.request().change(MAX_SHOWN).unwrap_or_default(),
+                    rules: evidence.d0().says(),
+                    stopped: evidence.d0().outcome() != Outcome::Allow,
+                };
+                self.summary.add(entry, outside);
                 let list = if usual {
                     &mut self.commit.others
                 } else {
@@ -575,7 +590,10 @@ impl Session {
                         .add(escape(text.as_bytes(), MAX_CHANGE));
                 }
             }
-            Request::Whole { .. } => self.commit = Commit::default(),
+            Request::Whole { .. } => {
+                self.commit = Commit::default();
+                self.summary = Summary::default();
+            }
             Request::File { .. } | Request::Exec { .. } | Request::Egress { .. } => {}
         }
     }
@@ -583,6 +601,11 @@ impl Session {
     #[must_use]
     pub fn commit(&self) -> &Commit {
         &self.commit
+    }
+
+    #[must_use]
+    pub fn summary(&self) -> &Summary {
+        &self.summary
     }
 
     /// IBAC-69: a rule that a judge suggested was added. `false` if there were too many.
