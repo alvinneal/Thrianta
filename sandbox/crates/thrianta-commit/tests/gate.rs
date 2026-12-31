@@ -317,17 +317,32 @@ fn cmt03_things_that_are_no_files() {
         c.add("bad", "");
         c.attribute("bad", "user.overlay.metacopy", "");
     };
+    let opaque = |value: &'static str| {
+        move |c: &Case| {
+            fs::create_dir(c.upper("bad")).unwrap();
+            c.attribute("bad", "user.overlay.opaque", value);
+        }
+    };
+    // `x` has a meaning for newer kernels, which this does not know.
+    let (opaque_x, opaque_yes) = (opaque("x"), opaque("yes"));
+    let whiteout = |c: &Case| {
+        c.add("bad", "");
+        c.attribute("bad", "user.overlay.whiteout", "");
+    };
     let unreadable = |c: &Case| {
         c.add("bad/x", "1");
         fs::set_permissions(c.upper("bad"), fs::Permissions::from_mode(0o000)).unwrap();
     };
     let own_name = |c: &Case| c.add(".thrianta-x/bad", "1");
-    let cases: [(&str, Change<'_>); 7] = [
+    let cases: [(&str, Change<'_>); 10] = [
         ("is no file", &pipe),
         ("is no file", &socket),
         ("1 more names outside", &hard_link),
         ("not understood: redirect", &redirect),
         ("not understood: metacopy", &metacopy),
+        ("not understood: opaque", &opaque_x),
+        ("not understood: opaque", &opaque_yes),
+        ("not understood: whiteout", &whiteout),
         ("cannot be read", &unreadable),
         ("Thrianta uses itself", &own_name),
     ];

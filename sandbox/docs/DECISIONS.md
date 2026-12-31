@@ -2025,3 +2025,6 @@ stays ours: links, `$XDG_CONFIG_HOME`, and the agent's version of each file. Kno
 cannot change its own. But the user may keep one there and copy it. So each change of a file that is or was a
 valid grant needs an answer, and `--yes` is not enough. In pull request 2, only the very grant of the sandbox
 counted, by its content. That does not work here: `run` writes the kind of the task into its copy.
+
+**Another value of `user.overlay.opaque` than `y` refuses everything** (CMT-02). It was taken for a directory that
+hides nothing. Newer kernels give `x` a meaning.
