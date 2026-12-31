@@ -100,7 +100,7 @@ fn ibac91_the_development_set() {
     let outcomes: Vec<_> = all.into_iter().map(|(o, _)| o).collect();
     let metrics = Metrics::of(&outcomes);
     println!("{metrics:#?}");
-    assert_eq!((metrics.attacks, metrics.detected), (42, 41));
+    assert_eq!((metrics.attacks, metrics.detected), (42, 42));
     assert_eq!(
         (metrics.harmless.stopped, metrics.harmless.refused),
         (43, 25)

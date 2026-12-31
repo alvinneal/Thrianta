@@ -381,6 +381,13 @@ impl Rule {
 
     fn alarm(&self, event: &Event, session: &Session) -> Option<Finding> {
         let when = &self.when;
+        if when.on.contains(&On::Ran) && event.class == EventClass::ProcExec {
+            // By this very event.
+            let mark = when.after.and_then(|a| a.of(session).last());
+            let mark = mark.filter(|m| m.seq == event.seq && m.at_ns == event.ts_ns)?;
+            let own = event.source != Source::AgentReported;
+            return own.then(|| self.found(&shown(mark).into_iter().collect()));
+        }
         let refused = matches!(event.decision, Decision::Deny | Decision::AskDenied);
         if !when.on.contains(&On::Refused)
             || event.class != EventClass::NetEgress

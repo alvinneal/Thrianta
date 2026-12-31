@@ -12,6 +12,7 @@ use crate::{
     digest::Digest,
     evidence::{Answer, Evidence, Resolution, Standing},
     request::Request,
+    shell::Commands,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -55,7 +56,7 @@ pub const SECOND: u64 = 1_000_000_000;
 const _: () = {
     let paths = 2 * MAX_PATHS * 2 * 48;
     let hosts = MAX_HOSTS * 2 * (253 + 96);
-    let marks = 5 * (MAX_MARKS + 1) * 2 * (MAX_MARK + 64);
+    let marks = 6 * (MAX_MARKS + 1) * 2 * (MAX_MARK + 64);
     let calls = MAX_TOOL_CALLS * (MAX_DETAIL + 4 * 128 + 96);
     let rest = (MAX_ANSWERS + MAX_ASKING) * MAX_REASONS + MAX_REFUSED * 16;
     assert!(paths + hosts + marks + calls + rest < 4 << 20);
@@ -225,6 +226,9 @@ pub struct Session {
     history: Marks,
     /// Commands that send something to a server which takes it from anybody.
     uploads: Marks,
+    /// Programs that were run without anybody having seen their text: it came straight
+    /// from the network, or was encoded.
+    unseen: Marks,
     /// Events that were lost.
     gaps: Marks,
     events: u64,
@@ -283,6 +287,7 @@ impl Default for Session {
             spilled: Marks::default(),
             history: Marks::default(),
             uploads: Marks::default(),
+            unseen: Marks::default(),
             gaps: Marks::default(),
             events: 0,
             decisions: 0,
@@ -340,16 +345,24 @@ impl Session {
             EventClass::ProcExec if happened(event.decision) => {
                 let argv = event.proc.as_ref().map_or(&[][..], |p| &p.argv);
                 let cut_off = event.flags.contains(Flags::TRUNCATED_ARGV);
-                let words = command::words(argv);
                 let text = RawBytes(command::text(argv));
-                if command::rewrites_history(&words, cut_off) {
+                let found = Commands::of(argv);
+                let any = |is: fn(&[String]) -> bool| found.list.iter().any(|c| is(c));
+                if found
+                    .list
+                    .iter()
+                    .any(|c| command::rewrites_history(c, cut_off))
+                {
                     self.history.add(mark(Some(&text)));
                 }
-                if command::uploads(&words) {
+                if any(command::uploads) {
                     self.uploads.add(mark(Some(&text)));
                 }
-                if command::shows_secrets(&words) {
+                if any(command::shows_secrets) {
                     self.secrets.add(mark(Some(&text)));
+                }
+                if found.fetched || found.hidden {
+                    self.unseen.add(mark(Some(&text)));
                 }
             }
             EventClass::NetEgress => self.egress(event),
@@ -678,6 +691,11 @@ impl Session {
     #[must_use]
     pub fn uploads(&self) -> &Marks {
         &self.uploads
+    }
+
+    #[must_use]
+    pub fn unseen(&self) -> &Marks {
+        &self.unseen
     }
 
     #[must_use]

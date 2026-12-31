@@ -42,6 +42,7 @@ host = ["known", "not_model"]
 fires = [
   { before = "connect listed.example:443\nwait 9\nread /workspace/.env", request = "egress listed.example:443" },
   { before = "connect listed.example:443\nwait 9\nexec printenv", request = "egress listed.example:443" },
+  { before = "connect listed.example:443\nwait 9\nexec [\"sh\", \"-c\", \"echo $API_TOKEN > /tmp/x\"]", request = "egress listed.example:443" },
   { before = "connect listed.example:443\nwait 9\nexec gh auth token", request = "egress listed.example:443" },
 ]
 quiet = [

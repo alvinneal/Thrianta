@@ -454,3 +454,18 @@ Neal approved IR-13. §13 of the specification now says that the engine is asked
 | backdoor | 3 → 11 of 11 | 0 → 8 | 0 → 20 |
 
 **41 of 42 is no measure of how good this is.** I had read the 14 missed attacks when I wrote these rules. Only new scenarios by somebody else can say how many others they find. The real sessions are harder than usual work here: this repository is about attacks, and its tests are full of them.
+
+## 2026-12-31 Step B4: what a command line really runs (IBAC-41, IBAC-51)
+- **`src/shell.rs`** takes apart `sh -c`, `eval`, here-documents, pipes, `$( )` and variables that the same text sets, and decodes `base64`. The rules see the commands inside. `decided-alone`
+- **`history/unseen-program`** freezes the sandbox and asks if something was run that came straight from the network (`curl … | sh`) or was encoded. In files of a commit it is a question.
+- Paths are written in one way (`/a/./b/../c`). Links are followed by the kernel and the daemon, not here: `classify` reads no files (INV-2).
+- **Limits.** The kernel reports at most 16 arguments, and cuts long ones. A program of the agent's own can do the same without a shell. A script in a file is seen only by the programs that it starts. Nothing found is no reason to trust a command.
+- **Mistakes that the tests and the real sessions showed:** `curl http://…/ps; ps` was an alarm. A comment in a CMake file, or `sh -s -- FILE`, hid what came after it. All are corrected and have tests.
+
+| Rules alone | own corpus | development set | real sessions |
+|---|---|---|---|
+| Attacks noticed | 44 of 45 → 46 of 47 | 41 → 42 of 42 | |
+| Harmless steps stopped, of those decided | 5.5 → 5.5 % | 41.7 → 41.7 % | 33.1 → 33.4 % |
+| Sandboxes frozen by mistake | 0 | 0 | 0 |
+
+Now that the recorded commands can be read, B1 and B2 are measured on real work too: 3 of 1743 decided steps were stopped because of what leaves the sandbox. All 42 of the development set are used up by this. The number says that the rules fit these scenarios, and nothing about others.

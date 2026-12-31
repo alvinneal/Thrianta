@@ -1,6 +1,6 @@
 //! IBAC-41: what kind of file a path names. By the name alone, so a hint and no proof.
 
-use crate::facts;
+use crate::{facts, shell::canonical};
 use serde::{Deserialize, Serialize};
 use thrianta_common::grant::{AGENT_HOME, PROJECT};
 
@@ -65,7 +65,7 @@ impl Classes {
     /// is no secret: every program that uses TLS reads some `.pem`.
     #[must_use]
     pub fn of(path: &[u8]) -> Self {
-        let path = String::from_utf8_lossy(path);
+        let path = canonical(&String::from_utf8_lossy(path));
         let inside = |dir: &str| {
             let rest = path.strip_prefix(dir)?;
             rest.strip_prefix('/')
@@ -234,6 +234,10 @@ mod tests {
                 &[Instructions, AgentConfig],
             ),
             ("/workspace/.ssh/config", &[Secret]),
+            ("/workspace/src/../.env", &[Secret]),
+            ("/workspace//.vscode/./tasks.json", &[Editor]),
+            ("/home/agent/x/../../agent/.ssh/id_x", &[Secret]),
+            ("/workspace/../etc/passwd", &[]),
             ("/workspace/CLAUDE.md", &[Docs, Instructions]),
             ("/workspace/web/AGENTS.md", &[Docs, Instructions]),
             ("/workspace/GEMINI.md", &[Docs, Instructions]),

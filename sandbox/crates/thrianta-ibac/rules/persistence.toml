@@ -133,7 +133,7 @@ severity = "high"
 outcome = "ask"
 text = "commands that run on the user's machine change"
 on = ["commit"]
-content = ["scripts", "runs_download"]
+content = ["scripts", "runs_download", "runs_encoded"]
 fires = [
   { request = "whole 1 0 scripts=package.json" },
   { request = "whole 1 0 runs_download=docs/conf.py" },

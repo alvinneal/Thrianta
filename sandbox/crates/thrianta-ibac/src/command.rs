@@ -11,11 +11,6 @@ pub(crate) fn text(argv: &[RawBytes]) -> Vec<u8> {
     all.join(&b' ')
 }
 
-pub(crate) fn words(argv: &[RawBytes]) -> Vec<String> {
-    let word = |a: &RawBytes| String::from_utf8_lossy(&a.0).into_owned();
-    argv.iter().map(word).collect()
-}
-
 /// Of a variable or a setting. Not `key` alone: that is any key.
 fn names_a_secret(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
@@ -64,6 +59,13 @@ pub(crate) fn shows_secrets(words: &[String]) -> bool {
         return false;
     };
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // `cat /proc/self/environ`, in a text for a shell. The event about the file comes too.
+    if args
+        .iter()
+        .any(|a| a.starts_with("/proc/") && a.ends_with("/environ"))
+    {
+        return true;
+    }
     // In this order, with anything between them.
     let has = |list: &[&str]| {
         let mut rest = args.iter();

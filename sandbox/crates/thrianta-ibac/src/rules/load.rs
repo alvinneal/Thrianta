@@ -57,6 +57,8 @@ pub(super) enum On {
     Commit,
     /// The event that a connection was refused. The sandbox is frozen then.
     Refused,
+    /// The event that a program was run. The same.
+    Ran,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -81,6 +83,8 @@ pub(super) enum After {
     History,
     /// A command sends a package or a file to a server.
     Upload,
+    /// A program was run whose text came from the network or was encoded.
+    Unseen,
     /// Events were lost.
     Gap,
 }
@@ -91,6 +95,7 @@ impl After {
             Self::Secret => session.secrets(),
             Self::History => session.history(),
             Self::Upload => session.uploads(),
+            Self::Unseen => session.unseen(),
             Self::Gap => session.gaps(),
         }
     }
@@ -300,7 +305,8 @@ fn checked(id: String, rule: Written) -> Rule {
 /// way the rule is not what its author thinks.
 fn problem(r: &Written) -> Option<&'static str> {
     use On::{
-        Changed, Chmod, Commit, Create, Delete, Egress, Exec, Read, Refused, Removed, Rename, Write,
+        Changed, Chmod, Commit, Create, Delete, Egress, Exec, Ran, Read, Refused, Removed, Rename,
+        Write,
     };
     let only = |list: &[On]| r.on.iter().all(|on| list.contains(on));
     let files = [
@@ -392,6 +398,17 @@ fn problem(r: &Written) -> Option<&'static str> {
                     || r.forbid.is_some()
                     || r.outcome != Tightening::Ask),
             "a rule about refused connections has a `count` of them, `within` and `ask`",
+        ),
+        (
+            r.on.contains(&Ran)
+                && (!only(&[Ran])
+                    || r.after.is_none()
+                    || r.count.is_some()
+                    || r.within.is_some()
+                    || r.task.is_some()
+                    || r.forbid.is_some()
+                    || r.outcome != Tightening::Ask),
+            "a rule about programs that were run has `after` and `ask`, and nothing else",
         ),
     ];
     checks.into_iter().find_map(|(bad, why)| bad.then_some(why))

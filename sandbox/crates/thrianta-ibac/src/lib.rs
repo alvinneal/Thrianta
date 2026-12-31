@@ -36,6 +36,7 @@ pub mod rules;
 #[cfg(feature = "policy")]
 pub mod run;
 pub mod session;
+pub mod shell;
 pub mod synth;
 pub mod trace;
 pub mod verdict;
