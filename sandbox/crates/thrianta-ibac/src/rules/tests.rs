@@ -127,6 +127,7 @@ fn ibac52_a_bad_file_is_refused_as_a_whole() {
         "on = ['refused']",
         "on = ['egress']\ndeclared = true",
         "on = ['refused']\nwithin = 1\ncount = { of = 'refused', over = 256 }",
+        "on = ['changed']\nunmanaged = true",
         "on = ['refused', 'egress']\nwithin = 1\ncount = { of = 'refused', over = 2 }",
     ] {
         assert!(load(bad).is_err(), "{bad}");

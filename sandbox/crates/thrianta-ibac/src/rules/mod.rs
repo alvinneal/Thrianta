@@ -216,6 +216,7 @@ impl Rule {
             && self.about_mode(case)
             && self.about_mark(case, &mut details)
             && self.about_host(case)
+            && (!when.unmanaged || !case.session.managed_packages())
             && self.about_packages(case, &mut details)
             && self.about_content(case, &mut details)
             && self.about_number(case, &mut details);
@@ -312,17 +313,31 @@ impl Rule {
         };
         match want {
             load::About::Unknown => changed.unclear,
-            load::About::Changed => {
-                let all = changed.packages.iter().map(|p| p.to_string());
-                details.extend(all.take(6).map(|line| escape(line.as_bytes(), 80)));
-                let listed = changed.packages.len().saturating_sub(6);
-                let more = u32::try_from(listed)
-                    .unwrap_or(u32::MAX)
-                    .saturating_add(changed.more);
+            load::About::Changed | load::About::New | load::About::Known => {
+                let ours = |p: &&crate::deps::Package| match want {
+                    load::About::New => p.is_new(),
+                    load::About::Known => !p.is_new(),
+                    _ => true,
+                };
+                let ours: Vec<_> = changed.packages.iter().filter(ours).collect();
+                if ours.is_empty() {
+                    return false;
+                }
+                let lines = ours.iter().map(|p| p.to_string());
+                details.extend(lines.take(5).map(|l| escape(l.as_bytes(), 120)));
+                // New ones are listed first. So what is only counted can be new only if all of
+                // the list is.
+                let counted = want != load::About::New || ours.len() == changed.packages.len();
+                let more = u32::try_from(ours.len().saturating_sub(5)).unwrap_or(u32::MAX);
+                let more = more.saturating_add(if counted { changed.more } else { 0 });
                 if more > 0 {
                     details.push(format!("and {more} more"));
                 }
-                !changed.packages.is_empty()
+                true
+            }
+            load::About::Outside => {
+                details.extend(changed.outside.iter().map(|p| escape(p.as_bytes(), 120)));
+                !changed.outside.is_empty()
             }
             load::About::Source => {
                 let known = |h: &&String| {

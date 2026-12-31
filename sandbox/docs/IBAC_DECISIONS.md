@@ -661,3 +661,17 @@ Decided by Neal: a host that the user has allowed for the task asks after a secr
   there the command tells.
 - Questions per task: own 0.81 to 0.82, dev 2.19, sessions 1.04 to 1.05, JS 0.59, Python 0.21, the last two and dev without a change. The JS and Python tasks have no connections in them, so they say nothing about these rules.
   Nothing got worse in the dev corpus.
+
+## 2026-12-31 POLICY_DESIGN group 2: dependencies (DEP-02 to DEP-05, DEP-08, DEP-09, CMT-06, IBAC-51)
+Decided by Neal: every change of a manifest or a lock file stays a question, split into new packages and other versions; DEP-02 asks from the start; DEP-08 and DEP-09 are only noted at first. The rest is `decided-alone`.
+- **`deps/new`** names each new package with its version, its registry if the file says it, and whether it has install scripts. Only the lock file of npm says that; for all others it is "not known", which is no "no".
+  **`deps/changed`** lists other versions and what is gone, and marks a version that does not promise to work like the old one with `MAJOR`. Before 1.0, that is the second number.
+- **New packages come first in the list**, so that they are not among those that are only counted. A package that gets one more version is not a new one.
+- **A git address, a tarball or "user/repository" is a source like a registry**, so `deps/source` refuses it unless the grant has the host. **`deps/outside`** refuses a directory outside of the project, by the text
+  of its path. A `replace` in `go.mod` with another module still only asks, as it comes through the same proxy.
+- A project that already takes packages from a git host can take more from it. That is a new package, so it is a question, but no refusal.
+- **`deps/lock-alone`** and **`deps/manifest-alone`** are notes about the commit as a whole. The first one needs that no command of a package manager ran. The recorded JS tasks have no commands in them, so its 0.19 for each
+  task there is too high.
+- `packages = "changed"` in a rule still means both. A first version of the split made `forbidden/dependencies` let new packages through to a question; its examples found that.
+- Questions per task do not change in any baseline (own 0.85, dev 2.19, sessions 1.05, JS 0.59, Python 0.21), as those files asked before. `deps/new` is a reason in 0.25, 0.05 and 0.01 of the sessions, the JS and the Python
+  tasks. Nothing harmless is refused by the new rules. Nothing got worse in the dev corpus.

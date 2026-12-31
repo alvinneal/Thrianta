@@ -224,6 +224,35 @@ pub(crate) fn is_lock(name: &str) -> bool {
 }
 
 /// Of the languages that `file` could be about.
+/// What a file says about the packages of a language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// What is wanted, and a lock file says what that is.
+    Wants,
+    Locks,
+}
+
+/// Not for files that nobody has a lock file for, and not for settings of a workspace.
+pub(crate) fn role(name: &str) -> Option<(Ecosystem, Role)> {
+    let settings = [
+        "pnpm-workspace.yaml",
+        "go.work",
+        "settings.gradle",
+        "settings.gradle.kts",
+        "Directory.Packages.props",
+    ];
+    if settings.contains(&name) || name.starts_with("requirements") || name.starts_with("setup.") {
+        return None;
+    }
+    ALL.iter().find_map(|c| {
+        if c.locks.contains(&name) {
+            Some((c.kind, Role::Locks))
+        } else {
+            manifest_of(c, name).then_some((c.kind, Role::Wants))
+        }
+    })
+}
+
 pub(crate) fn is_public_registry(file: &str, host: &str) -> bool {
     let about = |c: &&Convention| manifest_of(c, file) || c.locks.contains(&file);
     let some = ALL.iter().any(|c| about(&c));

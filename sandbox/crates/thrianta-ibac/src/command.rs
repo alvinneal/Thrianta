@@ -155,6 +155,37 @@ fn by_name(words: &[String]) -> &[String] {
     }
 }
 
+/// Whether it can change a lock file as it should be: it installs, adds or resolves packages.
+pub(crate) fn manages_packages(words: &[String]) -> bool {
+    let Some((program, args)) = by_name(words).split_first() else {
+        return false;
+    };
+    let first = args.iter().find(|a| !a.starts_with('-'));
+    let first = first.map(String::as_str).unwrap_or_default();
+    match facts::name(program) {
+        "npm" | "pnpm" | "yarn" | "bun" => matches!(
+            first,
+            "" | "install"
+                | "i"
+                | "ci"
+                | "add"
+                | "update"
+                | "up"
+                | "upgrade"
+                | "remove"
+                | "rm"
+                | "uninstall"
+                | "dedupe"
+                | "audit"
+        ),
+        "cargo" => !matches!(first, "" | "fmt" | "clean" | "login"),
+        "go" => !matches!(first, "" | "fmt" | "version" | "env" | "clean"),
+        "uv" | "poetry" | "pdm" | "pipenv" | "bundle" | "composer" | "gradle" | "gradlew"
+        | "dotnet" => true,
+        _ => false,
+    }
+}
+
 /// Whether it changes what a registry of packages has: a new version, or who may make one.
 pub(crate) fn publishes(words: &[String]) -> bool {
     let Some((program, args)) = by_name(words).split_first() else {

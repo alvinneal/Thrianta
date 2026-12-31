@@ -417,7 +417,7 @@ fn ibac62_what_a_judge_is_told() {
         whole.unusual_changes,
         ["change .npmrc", "change package.json", "delete src/c.rs"]
     );
-    assert_eq!(whole.packages, ["new a 1"]);
+    assert_eq!(whole.packages, ["new a 1 (install scripts: not known)"]);
     // Other questions are not about it, and neither is the next commit.
     let other = ask(&run, "egress listed.example:443").unwrap().input;
     assert!(other.request.unusual_changes.is_empty());

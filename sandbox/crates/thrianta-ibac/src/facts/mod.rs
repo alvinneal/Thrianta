@@ -12,7 +12,7 @@ mod scan;
 mod workspace;
 
 pub use ecosystem::Ecosystem;
-pub(crate) use ecosystem::{is_code, is_lock, is_manifest, is_public_registry};
+pub(crate) use ecosystem::{Role, is_code, is_lock, is_manifest, is_public_registry, role};
 #[cfg(feature = "host")]
 pub use scan::{Limits, scan};
 

@@ -239,6 +239,8 @@ pub struct Session {
     /// Commands that send something to a server which takes it from anybody.
     uploads: Marks,
     publishes: Marks,
+    /// A command ran that installs or resolves packages.
+    managed: bool,
     /// Programs that were run without anybody having seen their text: it came straight
     /// from the network, or was encoded.
     unseen: Marks,
@@ -302,6 +304,7 @@ impl Default for Session {
             history: Marks::default(),
             uploads: Marks::default(),
             publishes: Marks::default(),
+            managed: false,
             unseen: Marks::default(),
             gaps: Marks::default(),
             events: 0,
@@ -371,6 +374,7 @@ impl Session {
                 {
                     self.history.add(mark(Some(&text)));
                 }
+                self.managed |= any(command::manages_packages);
                 if any(command::uploads) {
                     self.uploads.add(mark(Some(&text)));
                 }
@@ -754,6 +758,11 @@ impl Session {
     #[must_use]
     pub fn history(&self) -> &Marks {
         &self.history
+    }
+
+    #[must_use]
+    pub fn managed_packages(&self) -> bool {
+        self.managed
     }
 
     #[must_use]

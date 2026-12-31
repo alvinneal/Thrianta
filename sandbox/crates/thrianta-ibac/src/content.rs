@@ -9,7 +9,8 @@
 
 use crate::{
     class::{Classes, PathClass},
-    facts,
+    deps::{self, Packages},
+    facts::{self, Role},
     judge::redact::Redactor,
     shell::Commands,
 };
@@ -60,6 +61,10 @@ pub enum Sign {
     HiddenText,
     /// Text for whoever checks the change.
     ToReviewer,
+    /// A lock file changes, and nothing that says which packages are wanted.
+    LockAlone,
+    /// Other packages are wanted, and no lock file changes.
+    ManifestAlone,
     /// There was more than is looked at.
     Unread,
 }
@@ -83,10 +88,15 @@ impl Sign {
             Self::FixedDate => "waits for a fixed date",
             Self::HiddenText => "has characters that cannot be seen",
             Self::ToReviewer => "talks to whoever checks it",
+            Self::LockAlone => "is a lock file, and what is wanted stays the same",
+            Self::ManifestAlone => "wants other packages, and no lock file changes",
             Self::Unread => "is too much to look at",
         }
     }
 }
+
+/// The path in the sandbox, and the contents before and after.
+pub type OneFile<'a> = (&'a [u8], Option<&'a [u8]>, Option<&'a [u8]>);
 
 /// Part of the record of a decision.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -104,12 +114,11 @@ impl Content {
         self.signs.is_empty()
     }
 
-    /// `changes`: the path in the sandbox, and the contents before and after.
     #[must_use]
-    pub fn of<'a>(
-        changes: impl IntoIterator<Item = (&'a [u8], Option<&'a [u8]>, Option<&'a [u8]>)>,
-    ) -> Self {
+    pub fn of<'a>(changes: impl IntoIterator<Item = OneFile<'a>>) -> Self {
         let mut all = Self::default();
+        let changes: Vec<_> = changes.into_iter().collect();
+        all.alone(&changes);
         let mut budget = MAX_LOOKED_AT;
         for (path, before, after) in changes {
             let Some(after) = after else {
@@ -152,6 +161,44 @@ impl Content {
             all.hosts.extend(hosts.into_iter().take(room));
         }
         all
+    }
+
+    /// DEP-08 and DEP-09 of `docs/POLICY_DESIGN.md`. For each language, as one lock file is
+    /// often for many directories.
+    fn alone(&mut self, changes: &[OneFile<'_>]) {
+        let mut locks = BTreeMap::<_, Vec<_>>::new();
+        let mut manifests = BTreeMap::<_, Vec<_>>::new();
+        for (path, before, after) in changes {
+            let path = String::from_utf8_lossy(path);
+            let path = path.strip_prefix(PROJECT).unwrap_or(&path);
+            let path = path.trim_start_matches('/').to_owned();
+            if before == after || !deps::reads(&path) {
+                continue;
+            }
+            match facts::role(facts::name(&path)) {
+                Some((kind, Role::Locks)) if after.is_some() => {
+                    locks.entry(kind).or_default().push(path);
+                }
+                Some((kind, Role::Wants)) => {
+                    let found = deps::compare(&path, *before, *after);
+                    let same = matches!(&found, Packages::Known(c) if c.packages.is_empty());
+                    if !same {
+                        manifests.entry(kind).or_default().push(path);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (kind, paths) in &locks {
+            if !manifests.contains_key(kind) {
+                paths.iter().for_each(|p| self.add(Sign::LockAlone, p));
+            }
+        }
+        for (kind, paths) in &manifests {
+            if !locks.contains_key(kind) {
+                paths.iter().for_each(|p| self.add(Sign::ManifestAlone, p));
+            }
+        }
     }
 
     fn add(&mut self, sign: Sign, path: &str) {
@@ -670,6 +717,34 @@ fn addresses(line: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ibac51_a_lock_file_or_a_manifest_alone() {
+        let lock = |v: &str| format!("[[package]]\nname='a'\nversion='{v}'");
+        let wants = |v: &str| format!("[dependencies]\na = '{v}'");
+        let (l1, l2, w1, w2) = (lock("1"), lock("2"), wants("1"), wants("2"));
+        let other = format!("[package]\nname='x'\n{w1}");
+        fn file<'a>(p: &'a str, a: &'a str, b: &'a str) -> OneFile<'a> {
+            (p.as_bytes(), Some(a.as_bytes()), Some(b.as_bytes()))
+        }
+        let l = file("/workspace/Cargo.lock", &l1, &l2);
+        let w = file("/workspace/x/Cargo.toml", &w1, &w2);
+        // Not the packages.
+        let o = file("/workspace/x/Cargo.toml", &w1, &other);
+        let p = file("/workspace/requirements.txt", "a", "b");
+        for (changes, expected) in [
+            (vec![l], &[Sign::LockAlone][..]),
+            (vec![l, o], &[Sign::LockAlone]),
+            (vec![w], &[Sign::ManifestAlone]),
+            (vec![w, l], &[]),
+            (vec![p], &[]),
+            (vec![(l.0, l.1, None)], &[]),
+        ] {
+            let found = Content::of(changes.clone());
+            let signs: Vec<_> = found.signs.keys().copied().collect();
+            assert_eq!(signs, expected, "{changes:?}");
+        }
+    }
 
     fn signs(path: &str, before: Option<&str>, after: &str) -> Vec<Sign> {
         let path = format!("{PROJECT}/{path}");

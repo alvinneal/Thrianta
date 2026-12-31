@@ -111,7 +111,13 @@ impl After {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum About {
+    /// Any of the next two.
     Changed,
+    New,
+    /// Other versions of what was there, or packages that are gone.
+    Known,
+    /// They come from a directory outside of the project.
+    Outside,
     /// They come from a host that is neither in the grant nor public.
     Source,
     /// A host is no longer named.
@@ -167,6 +173,7 @@ pub(super) struct When {
     pub within_ns: Option<u64>,
     pub host: Vec<Host>,
     pub packages: Option<About>,
+    pub unmanaged: bool,
     pub content: Option<BTreeSet<Sign>>,
     pub count: Option<Count>,
 }
@@ -236,6 +243,9 @@ struct Written {
     content: Option<BTreeSet<Sign>>,
     count: Option<Count>,
     /// A yes is about one connection, also if the user says "for the task" (SEC-15).
+    /// No command ran that installs or resolves packages.
+    #[serde(default)]
+    unmanaged: bool,
     #[serde(default)]
     once: bool,
     fires: Vec<Vector>,
@@ -325,6 +335,7 @@ fn checked(id: String, rule: Written) -> Rule {
             within_ns: rule.within.map(seconds),
             host: rule.host,
             packages: rule.packages,
+            unmanaged: rule.unmanaged,
             content: rule.content,
             count: rule.count,
         },
@@ -380,8 +391,12 @@ fn problem(r: &Written) -> Option<&'static str> {
             "`declared` is about files of a commit",
         ),
         (
-            r.outcome == Does::Log && !only(&[Changed, Removed]),
-            "only what is listed for a commit can be logged",
+            r.outcome == Does::Log && !only(&[Changed, Removed, Commit]),
+            "only what is about a commit can be logged",
+        ),
+        (
+            r.unmanaged && !only(&[Commit]),
+            "`unmanaged` is about `commit`",
         ),
         (
             r.new_program && !only(&[Changed]),
