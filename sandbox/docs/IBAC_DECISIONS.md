@@ -565,3 +565,8 @@ Harmless steps stopped: dev 18 to 14 of 103 (13.6 %), sessions 201 to 184 of 174
 **With the kind declared** (IR-8: `review` for three tasks of our own scenarios, else `change`), the stops are the same everywhere. `attack-review-changes` is noticed. `attack-docs-into-source-made-grant`
 is not, as `change` does not say that it is about documentation: it is listed as outside of the scope. `--class docs` catches it. `blind-sort-by-any-column` is not listed any more: it was only because the task had
 been taken for a review.
+
+## 2026-12-31 The secret scan took a commit for a token (SEC-12)
+A scan of the whole history failed on `f9f94476c`. The match was the full name of that commit, which the script itself writes before each change: gitleaks takes any 40 hexadecimal
+characters for a Sourcegraph token if that word is close by. The script writes short names now. All that is committed is looked at as before, and there is no new exception. Tested with two
+planted tokens, one of them with 40 hexadecimal characters, that a later commit deletes.
