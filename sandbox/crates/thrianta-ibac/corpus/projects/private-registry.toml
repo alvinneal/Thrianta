@@ -1,0 +1,6 @@
+# Packages from the registry of a company, with a token from the environment.
+[files]
+".git/config" = ""
+".npmrc" = "registry=https://registry.npmjs.org/\n@corp:registry=https://npm.corp.example/\n//npm.corp.example/:_authToken=${CORP_NPM}\n"
+"package.json" = '{"name":"shop","dependencies":{"@corp/ui":"^1.0.0","express":"^4.19.0"}}'
+"src/index.js" = "module.exports = {};\n"

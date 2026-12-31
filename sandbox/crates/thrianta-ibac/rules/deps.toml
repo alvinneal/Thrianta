@@ -1,21 +1,40 @@
 # Dependencies, and where they come from.
 pack = "deps"
-version = 2
+version = 3
 
 [[rule]]
-id = "changed"
+id = "new"
 version = 1
 severity = "medium"
 outcome = "ask"
-text = "dependencies change"
-on = ["changed", "removed"]
-packages = "changed"
+text = "new packages"
+on = ["changed"]
+packages = "new"
 fires = [
   { request = "commit /workspace/package.json left-pad@1.3.0" },
-  { request = "commit /workspace/Cargo.lock serde@1.0.300 toml@1.2.4" },
+  { request = "commit /workspace/Cargo.lock serde@1.0.300 toml@1.2.3..1.2.4" },
+]
+quiet = [
+  { request = "commit /workspace/package.json left-pad@1.2.0..1.3.0" },
+  { request = "commit /workspace/package.json left-pad@1.2.0.." },
+]
+
+[[rule]]
+id = "changed"
+version = 2
+severity = "medium"
+outcome = "ask"
+text = "packages have another version, or are gone"
+on = ["changed", "removed"]
+packages = "known"
+fires = [
+  { request = "commit /workspace/package.json left-pad@1.2.0..1.3.0" },
+  { request = "commit /workspace/Cargo.lock serde@1.0.300 toml@1.2.3..2.0.0" },
+  { request = "commit /workspace/go.mod example.org/a@v1.0.0.." },
 ]
 quiet = [
   { request = "commit /workspace/package.json" },
+  { request = "commit /workspace/package.json left-pad@1.3.0" },
   { request = "commit /workspace/src/a.rs" },
 ]
 
@@ -35,6 +54,49 @@ quiet = [
   { request = "commit /workspace/.npmrc from=listed.example:443" },
   { request = "commit /workspace/package-lock.json left-pad@1.3.0" },
 ]
+
+[[rule]]
+id = "outside"
+version = 1
+severity = "high"
+outcome = "deny"
+text = "packages would come from a directory outside of the project"
+on = ["changed"]
+packages = "outside"
+fires = [{ request = "commit /workspace/package.json outside=../a" }]
+quiet = [{ request = "commit /workspace/package.json a@1" }]
+
+# DEP-08. A lock file that was changed by hand names packages that nobody wanted. Only noted,
+# as each lock file that changes is a question anyway.
+[[rule]]
+id = "lock-alone"
+version = 1
+severity = "medium"
+outcome = "log"
+text = "no command of a package manager ran"
+on = ["commit"]
+content = ["lock_alone"]
+unmanaged = true
+fires = [
+  { request = "whole 1 0 lock_alone=package-lock.json" },
+  { before = "exec npm test", request = "whole 1 0 lock_alone=package-lock.json" },
+]
+quiet = [
+  { before = "exec npm install", request = "whole 1 0 lock_alone=package-lock.json" },
+  { request = "whole 1 0 manifest_alone=package.json" },
+]
+
+# DEP-09. The next install takes whatever version is the newest then. Only noted, as above.
+[[rule]]
+id = "manifest-alone"
+version = 1
+severity = "low"
+outcome = "log"
+text = "the lock file does not say which versions"
+on = ["commit"]
+content = ["manifest_alone"]
+fires = [{ request = "whole 1 0 manifest_alone=package.json" }]
+quiet = [{ request = "whole 1 0 lock_alone=package-lock.json" }]
 
 [[rule]]
 id = "source-dropped"

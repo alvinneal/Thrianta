@@ -294,10 +294,11 @@ uninstall() {
   esac
   need_root "uninstall${1:+ $1}"
   # The daemon knows a sandbox before anything runs in it. If the daemon is down, the
-  # kernel still knows the ones where something does.
+  # kernel still knows the ones where something does. The agent is in "run"; next to it is
+  # a process of ours, which can be there for longer.
   known=$("$fs/usr/bin/$name" ls 2>/dev/null | grep -c . || true)
   running=0
-  for d in "$fs"/sys/fs/cgroup/thrianta.slice/*/; do
+  for d in "$fs"/sys/fs/cgroup/thrianta.slice/sbx-*.scope/run; do
     if grep -qs '^populated 1' "$d/cgroup.events"; then running=$((running + 1)); fi
   done
   [ "$running" -ge "$known" ] || running=$known
@@ -308,10 +309,6 @@ uninstall() {
     die "$lib/packaging is missing. Install the version again, and then remove it"
   else say "It is not installed"; fi
   rm -rf "${lib:?}" "$fs/run/thrianta"
-  # From the innermost, and only if empty.
-  if [ -d "$fs/sys/fs/cgroup/thrianta.slice" ]; then
-    find "$fs/sys/fs/cgroup/thrianta.slice" -depth -type d -exec rmdir {} + 2>/dev/null || true
-  fi
   if [ -n "$purge" ]; then
     rm -rf "$fs/var/lib/thrianta"
     if getent passwd thrianta-proxy >/dev/null; then userdel thrianta-proxy; fi

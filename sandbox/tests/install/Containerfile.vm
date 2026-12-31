@@ -9,6 +9,8 @@ RUN dnf -y --setopt=install_weak_deps=False install \
       qemu-system-x86-core qemu-img openssh-clients dosfstools mtools openssl python3 && dnf clean all
 RUN mkdir -p /minisign/fedora && cd /minisign/fedora && dnf -y download --arch x86_64 minisign libsodium && rpm -K ./*.rpm
 COPY --from=ubuntu /minisign /minisign/ubuntu
+# A download that breaks off once does not end the job. The checksum decides what is taken.
+RUN printf 'retry = 6\nretry-all-errors\nretry-delay = 10\nconnect-timeout = 20\n' >/root/.curlrc
 ARG FEDORA_URL FEDORA_SHA256 UBUNTU_URL UBUNTU_SHA256
 RUN mkdir /images && cd /images && curl -fsSLo fedora "$FEDORA_URL" && echo "$FEDORA_SHA256  fedora" | sha256sum -c
 RUN cd /images && curl -fsSLo ubuntu "$UBUNTU_URL" && echo "$UBUNTU_SHA256  ubuntu" | sha256sum -c

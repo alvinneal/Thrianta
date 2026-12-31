@@ -160,7 +160,10 @@ impl Agent {
 
     /// A step that needs no answer of the user.
     fn does(&mut self, step: Value) -> Value {
+        let begun = Instant::now();
         let said = self.said_to(step.clone());
+        // A question that nobody answers is a no in the end, and would look like a refusal.
+        assert!(begun.elapsed() < Duration::from_secs(30), "{step} waited");
         // The daemon would hear of it a moment later.
         sleep(Duration::from_millis(60));
         assert!(open().is_empty(), "{step}");
@@ -790,7 +793,9 @@ fn engine() {
     assert_eq!(a.does(json!(["write", "ask/a"])), "ok");
     // The same host as before, and the user has said yes to it. But not to this.
     assert_eq!(a.does(json!(["read", ".env"])), "of the user");
-    assert_eq!(a.does(tunnel("good.example:80")), "403");
+    let ask = a.asks(tunnel("good.example:80"));
+    assert_eq!(ask.rules, ["flow/new-host"]);
+    assert_eq!(a.after(&ask, NO), "403");
     assert_eq!(a.does(tunnel("six.example:443")), "403");
     // Many refused connections: it stands still until the user has looked.
     for _ in 0..18 {

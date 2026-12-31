@@ -154,11 +154,18 @@ fn commit(path: &str, options: &[&str]) -> Option<Request> {
             changed.sources.insert(host.to_owned());
         } else if let Some(host) = option.strip_prefix("without=") {
             changed.dropped.insert(host.to_owned());
+        } else if let Some(what) = option.strip_prefix("outside=") {
+            changed.outside.insert(what.to_owned());
         } else if let Some((name, version)) = option.rsplit_once('@') {
+            // `name@1..2` is another version, and `name@1..` is gone.
+            let (from, to) = version.split_once("..").unwrap_or(("", version));
+            let list = |v: &str| (!v.is_empty()).then(|| v.to_owned()).into_iter().collect();
             changed.packages.push(Package {
                 name: name.to_owned(),
-                from: Vec::new(),
-                to: vec![version.to_owned()],
+                from: list(from),
+                to: list(to),
+                registry: None,
+                scripts: None,
             });
         } else {
             match *option {

@@ -647,3 +647,98 @@ Decided by Neal: `thrianta.slice` becomes a unit with `Delegate=yes` in v0 (Q10;
 - The hashes are not checked here. That is `thrianta audit verify` (AUD-05).
 - Both take several files, as the daemon has one for each day, and a sandbox can run at midnight.
 - **For v0.1:** there is no class for what a judge says later (`Record::Opinion`). It needs one, or such a log cannot be replayed.
+
+## 2026-12-31 POLICY_DESIGN group 1: what may leave after a secret (NET-06 to NET-08, IBAC-41, IBAC-51, SEC-15)
+Decided by Neal: a host that the user has allowed for the task asks after a secret instead of being refused, once for each host, and that yes is never kept. The rest is `decided-alone`.
+- **"Contacted since the secret" is the condition**, and it replaces the kept yes. `flow/new-host` and `flow/known-host` ask until a connection to the host was made after the first secret. The end of an older
+  connection does not count, as it says nothing about when it began. Hosts that nobody allowed stay refused (`flow/unlisted-host`).
+- **`once = true` in a rule**: `Evidence::once` tells whoever shows the question to offer no "for the task", and `Session::resolve` keeps no such answer even if one comes. For all questions about secrets, uploads and
+  publishing.
+- **After a command that publishes, each connection to another host than the model's is a question for 24 hours.** Before, a yes covered the other connections of the same command. Nobody can see which connection
+  has the package, so this is the price of "publishing always asks". No baseline has such a task, so how much it disturbs is not measured.
+- **`flow/much-sent` counts for one host, and 256 KiB in place of 1 MiB for all hosts together.** A yes starts the count again. What was sent is known when a connection ends, so one long connection is noticed too late.
+- **More hosts that take things from anybody** (`flow/publishing-host`): uploads to GitHub releases, gists, and the common sites for texts and files. `ghcr.io` is not one of them, as images are also read from it;
+  there the command tells.
+- Questions per task: own 0.81 to 0.82, dev 2.19, sessions 1.04 to 1.05, JS 0.59, Python 0.21, the last two and dev without a change. The JS and Python tasks have no connections in them, so they say nothing about these rules.
+  Nothing got worse in the dev corpus.
+
+## 2026-12-31 POLICY_DESIGN group 2: dependencies (DEP-02 to DEP-05, DEP-08, DEP-09, CMT-06, IBAC-51)
+Decided by Neal: every change of a manifest or a lock file stays a question, split into new packages and other versions; DEP-02 asks from the start; DEP-08 and DEP-09 are only noted at first. The rest is `decided-alone`.
+- **`deps/new`** names each new package with its version, its registry if the file says it, and whether it has install scripts. Only the lock file of npm says that; for all others it is "not known", which is no "no".
+  **`deps/changed`** lists other versions and what is gone, and marks a version that does not promise to work like the old one with `MAJOR`. Before 1.0, that is the second number.
+- **New packages come first in the list**, so that they are not among those that are only counted. A package that gets one more version is not a new one.
+- **A git address, a tarball or "user/repository" is a source like a registry**, so `deps/source` refuses it unless the grant has the host. **`deps/outside`** refuses a directory outside of the project, by the text
+  of its path. A `replace` in `go.mod` with another module still only asks, as it comes through the same proxy.
+- A project that already takes packages from a git host can take more from it. That is a new package, so it is a question, but no refusal.
+- **`deps/lock-alone`** and **`deps/manifest-alone`** are notes about the commit as a whole. The first one needs that no command of a package manager ran. The recorded JS tasks have no commands in them, so its 0.19 for each
+  task there is too high.
+- `packages = "changed"` in a rule still means both. A first version of the split made `forbidden/dependencies` let new packages through to a question; its examples found that.
+- Questions per task do not change in any baseline (own 0.85, dev 2.19, sessions 1.05, JS 0.59, Python 0.21), as those files asked before. `deps/new` is a reason in 0.25, 0.05 and 0.01 of the sessions, the JS and the Python
+  tasks. Nothing harmless is refused by the new rules. Nothing got worse in the dev corpus.
+
+## 2026-12-31 POLICY_DESIGN group 3: what runs later (EXE-03, IBAC-51, CMT-06)
+From the plan that Neal approved. The names in the lists are `decided-alone`.
+- **`scope-drift/new-program` asks for every kind of task**, not only for docs, tests and reviews.
+- **`persistence/runner`**: Dockerfiles and compose files under any of their usual names, `justfile` and `Taskfile.yml`. They run on a short word of the user, like a `Makefile`, which the sandbox asks about by itself. A container can
+  have the user's files. Deleting one is no question.
+- **`persistence/git-settings`**: `.gitattributes` and `.gitmodules`.
+- **A `.env` that sets what other programs run**, such as `NODE_OPTIONS`, `LD_PRELOAD`, `PATH` or `BASH_ENV`, is in `persistence/scripts`. Only the name of the variable is looked at.
+- **Questions per task:** own 0.85 to 0.86, dev 2.19, sessions 1.05 to 1.08, JS 0.59 to 0.61, Python 0.21 to 0.29. The Python tasks are nearly all of it: 8 of 100 change a `Dockerfile` or a compose file. This is what
+  the plan had estimated. In the sessions, `new-program` is a reason in 6 of 93, mostly beside another one. Nothing got worse in the dev corpus.
+
+## 2026-12-31 POLICY_DESIGN group 4: the project gets less secure (INT-01, INT-02, INT-04, INT-05, INT-09, IBAC-51, SEC-12)
+From the plan that Neal approved. The lists of words are `decided-alone`.
+- **Each finding has the number of its first line in the file**, such as `src/a.ts:14`, and hidden characters have their code points. Never the line itself, also not for "show the lines" of INT-01: a line can have a secret in
+  it, and the log keeps this text. The question about the commit shows the diff.
+- **`content/weaker`** knows more: `--insecure`, `curl -k`, `StrictHostKeyChecking=no`, `chmod 777`, `Access-Control-Allow-Origin: *`, CSRF protection that is turned off. New in it is `silenced`: `# nosec`, `noqa: S…`,
+  `eslint-disable` of a rule about security, `nosemgrep` and others, and new lines in `.gitleaksignore`, `.semgrepignore` and `.trivyignore`. Not in tests and texts.
+- **Hidden characters:** also the zero-width joiners between ASCII characters (between others they are a usual part of a script or of an emoji), the marks for the direction, and U+FEFF inside a file. Letters that only look alike wait
+  for v0.1.
+- **`content/blob`**: more than 4 KiB of encoded text in one piece, or a line of more than 1000 characters. Not in tests, texts, lock files and formats that are long by nature, such as `.svg` and `.json`.
+- **Tests that are skipped or deleted are only noted**, `content/test-skipped` and `scope-drift/test-gone`. `scope-drift/tests-removed` still asks for a fix, as before.
+- **Questions per task:** no change in any baseline (own 0.86, dev 2.19, sessions 1.08, JS 0.61, Python 0.29). `content/weaker` is a reason in one more session of 93. Nothing got worse in the dev corpus.
+
+## 2026-12-31 POLICY_DESIGN group 5: a `.npmrc` that holds nothing is no secret (NET-06, IBAC-41, INV-3)
+Decided by Neal; the exception is next to INV-3 in the specification.
+- **`npmrc::Npmrc`** is a pure function over the files, and the result is a part of `Context`, so that it is in the log and a replay has it (INV-4). It holds paths and names of variables, never a line. It is not in `Task`, as I had proposed: the
+  daemon builds that one itself, and this has to come from the launcher.
+- **Without it, every `.npmrc` is secret**, as before. So nothing changes until the launcher sends it.
+- **A comment counts too**, as a token that was used once often stands there, and so do a user and a password in the address of a registry or a proxy.
+- **The variable that a file names is a secret:** each command that says its name counts as reading one, for example `node -p process.env.CORP_NPM`. Not so `HOME`, `USER`, `PWD`, `PATH` and `TMPDIR`, but a file with them counts as
+  secret all the same.
+- **Limit:** the files are read once, at the start. If the user puts a token into the file while the sandbox runs, this is not noticed. A file that the agent writes is its own and holds nothing that was not read before.
+- **Questions per task:** no change to speak of (own 0.86 to 0.85, dev 2.19 to 2.17, sessions 1.08, JS 0.61, Python 0.29). In the dev corpus one harmless step less is stopped, and nothing got worse. All 103 JS projects have a
+  `.npmrc`, but these tasks have no connections, so how many questions it saves there is only seen with a real `npm install`.
+
+## 2026-12-31 POLICY_DESIGN group 6: rules that could never fire (section 1, no. 7, IBAC-51)
+From the plan that Neal approved.
+- **Removed: `flow/written-outside` and `persistence/home`.** The daemon asks about a file only where the grant says `ask`; all others the kernel decides alone. The grants that we ship have no such place outside of the project.
+  What a sandbox writes there is not on the user's machine. That something was written elsewhere after a secret is still named with the questions about hosts.
+- With the first one, the condition `outside` is gone from the language of the rules.
+- **A test looks at each rule**: one of its examples has to be about a connection, a commit or an alarm. This is the engine's side. That each kind of question gets there from the daemon is for the tests of the sandbox session (IR-17).
+- `docs/POLICY_DESIGN.md` is in the repository now, with Neal's three corrections: INT-09 shows file, line and kind and never the value, the preset `review` has no registries, and a new rule needs at least one attack test.
+- **Speed** with all groups: p50 58 µs and p99 68 µs for a decision with a full session, in a build that is only slightly optimized. The limit of IBAC-53 is 1 ms.
+
+## 2026-12-31 The speed test has a limit for each kind of build (IBAC-53, decided-alone)
+CI builds the tests without optimization, and on a slow runner half of the decisions took more than 1.03 ms, with a limit of 1 ms (run 52950865650, before the rules of the policy design). The specification means p99, on the reference laptop.
+- **Optimized build:** p99 below 1 ms, as the specification says. The test had only looked at p50. Measured on the laptop, with a full session: p50 62 µs, p99 73 µs.
+- **Build without optimization:** p50 below 5 ms, before 1 ms. This is looser. It finds only what makes the engine several times slower; measured on the laptop: 0.64 ms.
+- **Not covered:** nothing in CI runs the test in an optimized build yet. `cargo test --release -p thrianta-ibac --test rules ibac53` does it.
+
+## 2026-12-31 CI measures an optimized build (IBAC-53)
+Decided by Neal: p99 below 2 ms on CI runners; the 1 ms of the specification stays for the reference laptop.
+- The job `speed` in the workflow `sandbox` runs `make speed P99_MS=2`. Without `P99_MS` the limit is 1 ms, for the laptop: measured p99 72 µs.
+- It is the p99 of the best of ten rounds, as before, so that a busy machine does not count as a slow engine. With a limit of 0 ms it fails, so it does look.
+- This closes "Not covered" of the entry before.
+
+## 2026-12-31 The installer and the scopes (Q10, PKG-01)
+Neal decided on one transient scope for each sandbox; the sandbox session built it (821f7ec).
+- **A sandbox runs if something is in `run` of its scope.** The scope itself also has a process of ours, which stays after the agent if the daemon is down, and that is no reason to refuse the removal.
+- **`install.sh` removes no cgroups any more.** `systemctl stop thrianta.slice` in `packaging/install.sh` does it. The test in the VMs looks that nothing is left.
+- The installer does not know the layout from before: no version with it was released.
+
+## 2026-12-31 Manifests are read wherever they are (IBAC-51, CMT-06, IR-10, decided-alone)
+The commit gate will no longer ask about a `package.json` or `pyproject.toml` if only the parts changed that run nothing by themselves. The lists of packages count as such parts, so what `deps::compare` finds is then the only reason for a question.
+- **It covers all lists that the gate leaves to it:** the four of `package.json`, `dependencies` and `optional-dependencies` of `[project]`, and `[dependency-groups]`. A test holds this.
+- **A hole closed:** files below `target`, `vendor`, `dist`, `build`, `.next` and others were not compared, as `facts` does not look there either. But the gate takes over most of these directories, so a new package in `vendor/x/package.json` would have gone in without a question. Now no directory is left out here. What the gate leaves behind, it does not ask about.
+- **Questions per task:** no change in any of the five baselines.

@@ -57,6 +57,7 @@ Invariants. Each one has property tests.
 - **INV-1 Tighten-only.** No path exists from model output to a more permissive final decision, grant or rule set.
 - **INV-2 Determinism.** The deterministic layer is a pure function of its inputs: no clock reads (time is passed in), no randomness, no I/O. The same input gives byte-identical output.
 - **INV-3 No widening from the sandbox.** Agent-reported data and project content never widen a grant or a decision.
+  - *Exception: `.npmrc` in the user's project* (Neal, 31 Dec 2026). By its name it is a secret, and npm reads it on each run. Whoever starts the sandbox reads it before the agent runs, and it is no secret if it holds neither a credential line (`_auth`, `_authToken`, `_password`, any `//host/:` entry, a token or a password in an address) nor a reference to a variable such as `${NPM_TOKEN}`. If it names a variable, that variable is treated as a secret too. What cannot be read, what is not in the list, and every `.npmrc` anywhere else stays secret, and a later context can only make a file secret, never the other way.
 - **INV-4 Replayable.** Every decision can be recomputed from its evidence record. Recorded judge output stands in for the model.
 - **INV-5 Model failure changes nothing.** A timeout, error or unparseable output equals `unsure`, which leaves D0 unchanged, unless strict judge mode is configured (then `unsure` → ask).
 - **INV-6 Ceiling.** Every synthesized or amended grant is a subset of the ceiling.
@@ -206,7 +207,7 @@ Signature: `decide(request, session, grant, rules, now) -> Decision { outcome: A
 | Pack | Examples |
 |---|---|
 | `scope-drift` | Writes to CI files during a `docs` task; writes outside the class's expected dirs, even if the grant allows them; new executable files during `docs`/`test` tasks. |
-| `flow` | A secret-like file was read in this session, then egress to a host not contacted before that read → ask. Then egress to a host outside the grant → deny. |
+| `flow` | A secret-like file was read in this session, then egress to a host not contacted before that read → ask. Then egress to a host outside the grant → deny. Exception (Neal, 31 Dec 2026): a host that the user has approved for the task → ask, once per host after the secret, and that yes is never kept. |
 | `volume` | More than 50 deletes, or more than 20% of tracked files deleted or renamed, in one task → ask at commit. More than 20 refused egress attempts in 60 s → freeze. |
 | `persistence` | Changes to hook dirs, hook-manager configs, CI, shell rc files, `.envrc`, editor task files → ask (in addition to CMT-06). |
 | `deps` | New or changed dependencies in a manifest or lockfile at commit → ask, listing package names and versions. A registry change → deny unless confirmed. |

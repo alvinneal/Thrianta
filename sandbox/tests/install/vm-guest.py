@@ -163,13 +163,24 @@ print('done')""")
     check("its change is kept", len(made) == 1 and open(made[0]).read() == "after", made)
 
 
+def until(p, is_it):
+    """All lines up to the one that is meant. Others can come first: ext4 has no instant copy, and the user is told so."""
+    lines = []
+    for line in p.stdout:
+        lines.append(line)
+        if is_it(line):
+            return True, lines
+    return False, lines
+
+
 def update():
     serve()
     p = run("import time\nprint('ready', flush=True)\ntime.sleep(20)\nprint('still here', flush=True)")
-    first = p.stdout.readline()
+    named, lines = until(p, lambda line: "sandbox " in line)
     code, out = installer(OLD, "uninstall")
-    check("no removal while an agent starts", "sandbox " in first and code == 1 and "still run" in out and os.path.exists(PROGRAM), [first, out])
-    check("an agent runs", p.stdout.readline() == "ready\n")
+    check("no removal while an agent starts", named and code == 1 and "still run" in out and os.path.exists(PROGRAM), [lines, out])
+    ready, lines = until(p, lambda line: line == "ready\n")
+    check("an agent runs", ready, lines)
     code, out = installer(OLD, "uninstall")
     check("no removal while it does", code == 1 and "still run" in out and os.path.exists(PROGRAM), out)
     code, out = installer(NEW)
@@ -184,7 +195,7 @@ def update():
 
 
 def left():
-    # The kernel's cgroups for units of systemd go when it cleans up, so only ours counts there.
+    # The cgroup of a service can go a little later. The slice is gone when "systemctl stop" is done.
     out = sh("sudo", "find", "/usr", "/etc", "/var/lib", "/run", "/sys/fs/bpf", "-name", "*thrianta*", "-not", "-path", "/run/systemd/*")[1].split("\n")
     return [l for l in out if l] + glob.glob("/sys/fs/cgroup/thrianta.slice")
 

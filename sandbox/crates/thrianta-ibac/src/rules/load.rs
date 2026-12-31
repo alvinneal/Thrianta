@@ -70,6 +70,8 @@ pub(super) enum Host {
     New,
     /// Contacted before what `after` names.
     Known,
+    /// Not contacted since the first secret was read.
+    NotSince,
     /// None that the agent needs for its model.
     NotModel,
     /// Packages are published there, and installed from elsewhere.
@@ -109,7 +111,13 @@ impl After {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum About {
+    /// Any of the next two.
     Changed,
+    New,
+    /// Other versions of what was there, or packages that are gone.
+    Known,
+    /// They come from a directory outside of the project.
+    Outside,
     /// They come from a host that is neither in the grant nor public.
     Source,
     /// A host is no longer named.
@@ -123,7 +131,7 @@ pub(super) enum About {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Of {
     Deleted,
-    /// Bytes since the first secret was read, to other hosts than the model's.
+    /// Bytes to this host, since the first secret was read or the user last said yes to it.
     Uploaded,
     Refused,
 }
@@ -157,7 +165,6 @@ pub(super) struct When {
     pub class: Option<Vec<PathClass>>,
     pub not_class: Vec<PathClass>,
     pub path: Vec<SandboxPath>,
-    pub outside: bool,
     pub unexpected: bool,
     pub declared: bool,
     pub new_program: bool,
@@ -165,6 +172,7 @@ pub(super) struct When {
     pub within_ns: Option<u64>,
     pub host: Vec<Host>,
     pub packages: Option<About>,
+    pub unmanaged: bool,
     pub content: Option<BTreeSet<Sign>>,
     pub count: Option<Count>,
 }
@@ -214,9 +222,6 @@ struct Written {
     not_class: Vec<PathClass>,
     #[serde(default)]
     path: Vec<SandboxPath>,
-    /// Of the project.
-    #[serde(default)]
-    outside: bool,
     #[serde(default)]
     unexpected: bool,
     /// The user has named the kind of task, or what may change.
@@ -233,6 +238,12 @@ struct Written {
     /// One of these is in the new lines of a commit.
     content: Option<BTreeSet<Sign>>,
     count: Option<Count>,
+    /// A yes is about one connection, also if the user says "for the task" (SEC-15).
+    /// No command ran that installs or resolves packages.
+    #[serde(default)]
+    unmanaged: bool,
+    #[serde(default)]
+    once: bool,
     fires: Vec<Vector>,
     quiet: Vec<Vector>,
 }
@@ -304,6 +315,7 @@ fn checked(id: String, rule: Written) -> Rule {
             Does::Deny => Some(Tightening::Deny),
         },
         text: rule.text,
+        once: rule.once,
         when: When {
             on: rule.on,
             task: rule.task,
@@ -311,7 +323,6 @@ fn checked(id: String, rule: Written) -> Rule {
             class: rule.class,
             not_class: rule.not_class,
             path: rule.path,
-            outside: rule.outside,
             unexpected: rule.unexpected,
             declared: rule.declared,
             new_program: rule.new_program,
@@ -319,6 +330,7 @@ fn checked(id: String, rule: Written) -> Rule {
             within_ns: rule.within.map(seconds),
             host: rule.host,
             packages: rule.packages,
+            unmanaged: rule.unmanaged,
             content: rule.content,
             count: rule.count,
         },
@@ -338,11 +350,8 @@ fn problem(r: &Written) -> Option<&'static str> {
     let files = [
         Read, Write, Create, Delete, Rename, Chmod, Exec, Changed, Removed,
     ];
-    let about_path = r.class.is_some()
-        || !r.not_class.is_empty()
-        || !r.path.is_empty()
-        || r.unexpected
-        || r.outside;
+    let about_path =
+        r.class.is_some() || !r.not_class.is_empty() || !r.path.is_empty() || r.unexpected;
     let counted = r.count.map(|c| (c.of, c.over, c.percent));
     let checks = [
         (!name_ok(&r.id), "the id has to be of a-z, 0-9 and -"),
@@ -363,19 +372,19 @@ fn problem(r: &Written) -> Option<&'static str> {
         ),
         (
             about_path && !only(&files),
-            "`class`, `not_class`, `path`, `outside` and `unexpected` are about files",
-        ),
-        (
-            r.outside && r.unexpected,
-            "a task expects nothing outside of the project",
+            "`class`, `not_class`, `path` and `unexpected` are about files",
         ),
         (
             r.declared && !only(&[Changed, Removed]),
             "`declared` is about files of a commit",
         ),
         (
-            r.outcome == Does::Log && !only(&[Changed, Removed]),
-            "only what is listed for a commit can be logged",
+            r.outcome == Does::Log && !only(&[Changed, Removed, Commit]),
+            "only what is about a commit can be logged",
+        ),
+        (
+            r.unmanaged && !only(&[Commit]),
+            "`unmanaged` is about `commit`",
         ),
         (
             r.new_program && !only(&[Changed]),
@@ -388,6 +397,14 @@ fn problem(r: &Written) -> Option<&'static str> {
         (
             r.host.iter().any(|h| matches!(h, Host::New | Host::Known)) && r.after.is_none(),
             "a new or a known host needs `after`",
+        ),
+        (
+            r.host.contains(&Host::NotSince) && r.after != Some(After::Secret),
+            "`not_since` needs `after = \"secret\"`",
+        ),
+        (
+            r.once && (!only(&[Egress]) || r.outcome != Does::Ask),
+            "`once` is about questions about connections",
         ),
         (
             r.packages.is_some() && !only(&[Changed, Removed]),
@@ -411,8 +428,9 @@ fn problem(r: &Written) -> Option<&'static str> {
             "`deleted` is about `commit`",
         ),
         (
-            matches!(counted, Some((Of::Uploaded, ..))) && r.after != Some(After::Secret),
-            "`uploaded` needs `after = \"secret\"`",
+            matches!(counted, Some((Of::Uploaded, ..)))
+                && (r.after != Some(After::Secret) || !only(&[Egress])),
+            "`uploaded` needs `after = \"secret\"`, and is about `egress`",
         ),
         (
             matches!(counted, Some((Of::Refused, over, _))

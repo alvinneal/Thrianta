@@ -76,7 +76,8 @@ release() { # VERSION: a signed one, whose own installer only writes down what i
 echo "inner $1 ${3:-}" >>"$FAKE/calls"
 case $1 in
   install) [ ! -e "$FAKE/broken" ] || exit 1; cp "$2" "$FAKE/fs/usr/bin/thrianta-sandbox"; chmod 755 "$FAKE/fs/usr/bin/thrianta-sandbox" ;;
-  remove) rm -f "${FAKE:?}/fs/usr/bin/thrianta-sandbox" ;;
+  # systemd removes the cgroups when the slice stops.
+  remove) rm -rf "${FAKE:?}/fs/usr/bin/thrianta-sandbox" "$FAKE/fs/sys/fs/cgroup/thrianta.slice" ;;
 esac
 S
   tar -czf "web/sandbox-v$1/$d-linux-x86_64.tar.gz" "$d"
@@ -199,15 +200,15 @@ touch broken; expect "a version that does not start" 1 "version 1.10.0 was not i
 ok "  the one from before stays" test "$(cat fs/usr/lib/thrianta/version)" = 1.9.0
 ok "  without leftovers" test ! -e fs/usr/lib/thrianta/packaging.new
 echo "FAIL something" >doctor; expect "doctor finds something" 0 "see above for what is missing" sh install-1.10.0.sh --user tester; mv doctor undoctor
-S=fs/sys/fs/cgroup/thrianta.slice/sbx-1; mkdir -p $S; echo "populated 1" >$S/cgroup.events
+# The scope has a process of ours, which can be there for longer than the agent in "run".
+S=fs/sys/fs/cgroup/thrianta.slice/sbx-1.scope; mkdir -p $S/run
+echo "populated 1" | tee $S/cgroup.events >$S/run/cgroup.events
 expect "removal while a sandbox runs" 1 "1 sandbox(es) still run" sh $I uninstall
 ok "  removes nothing" test -e fs/usr/bin/thrianta-sandbox
-echo "populated 0" >$S/cgroup.events; printf 'one\ntwo\n' >listed
+echo "populated 0" >$S/run/cgroup.events; printf 'one\ntwo\n' >listed
 expect "removal while sandboxes start" 1 "2 sandbox(es) still run" sh $I uninstall
 mv listed unlisted
-# In a real one, these files go with the directory.
-find fs/sys/fs/cgroup -name cgroup.events -delete
-expect "removal" 0 "Still there: the log" sh $I uninstall
+expect "removal when the agent has ended" 0 "Still there: the log" sh $I uninstall
 ok "  nothing but the log is left" test -z "$(find fs -name '*thrianta*' ! -path '*/var/lib/*')"
 ok "  the log is" test -d fs/var/lib/thrianta/audit
 expect "removal when there is nothing" 0 "It is not installed" sh $I uninstall --purge

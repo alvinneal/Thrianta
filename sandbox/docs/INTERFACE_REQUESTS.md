@@ -290,3 +290,31 @@ If the engine asks, the connection is held, or refused with a 403 that says so. 
 sent to npm" is recognized by what came before: a secret was read (`flow/known-host`), or a program that uploads was started
 (`npm publish`, `twine upload`, `gh gist create`, `curl --data` and others, `flow/upload`). Amounts count afterwards
 (`net.egress`). Nothing more is needed from the daemon for that: `proc.exec` has the arguments already.
+
+## IR-15 A yes that is good for one connection (SEC-15, IBAC-41, NET-06 to NET-08)
+Status: open. Decided by Neal on 31 Dec 2026. `IR-14` stays free for the store of diffs (v0.1).
+
+**What.** `Evidence::once: bool` is new. If it is true, the question offers "once" and "no", and not "for the task". The engine keeps no such yes, whatever scope the answer has.
+
+**What the daemon has to do.**
+- Carry the field to the question, and send `Scope::Once` back.
+- **A yes for one connection must not replace an earlier one for the task.** `Asks::allow` in `asks.rs` removes the entry of the host first. The engine still counts the earlier yes: it is why the host asks after a
+  secret instead of being refused.
+- After such a yes, report the connection (`net.egress` without `ended`) as for every other one. The engine asks about the host until it has seen that.
+
+## IR-16 Which `.npmrc` holds nothing (NET-06, INV-3)
+Status: open. Decided by Neal on 31 Dec 2026. Until then every `npm install` counts as reading a secret, and the next connection asks.
+
+**The launcher**, as the user, before the agent starts: for the `.npmrc` at the top of the project, and for those in other directories if it walks the project anyway,
+`npmrc.add("web/.npmrc", &bytes)`, starting with `Npmrc::default()`. Read as CMT-01 does, without following links, and no more than `npmrc::MAX_BYTES + 1`. What cannot be read is left out, and so stays secret. With `run --task`,
+`Npmrc::of(&tree)` does the same with what `facts::scan` has read.
+
+**The daemon** gets it with the grant and puts it into `Context::npmrc` before `Run::new`. It has names of files and of variables, and no value. After a restart it is the same as before. `Run::amend` can only make it stricter.
+
+## IR-17 What the rules of the policy design need from a commit (IR-10, section 11 of `docs/POLICY_DESIGN.md`)
+Status: open. Belongs to IR-10; the functions have the same signatures as before.
+- `deps::compare` now says more about each package: `registry`, `scripts`, and whether it is new. `Package`'s `Display` has all of it in one line, for example `new left-pad 1.3.0 (registry.npmjs.org:443, install scripts: yes)`. New ones are first.
+- `Content::of` needs **all** changes of a commit in one call, also those of lock files, or `deps/lock-alone` and `deps/manifest-alone` are wrong. Its files have a line number now, such as `src/a.ts:14`.
+- `Evidence::d0().notes()` of the question about the **whole** commit can have notes too, and not only those about one file. They belong into the list of what is only noted.
+- **To test on your side, once for each way into the engine:** a connection (`flow/new-host`), a file of a commit (`deps/new`), a commit as a whole (`content/weaker`), and an alarm. Then every rule is reachable, as the test in the engine shows that each
+  of them is about one of these.

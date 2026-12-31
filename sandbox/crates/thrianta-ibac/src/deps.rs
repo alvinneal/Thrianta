@@ -11,6 +11,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
 };
+use thrianta_common::grant::PROJECT;
 
 /// Of one file. A larger one is `Unknown`.
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -38,12 +39,16 @@ pub enum Packages {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Changed {
+    /// The new ones first, so that they are not among those that are only counted.
     pub packages: Vec<Package>,
     /// Packages that are not listed.
     pub more: u32,
     /// Where packages come from now and did not before, without the public registries
     /// of the language.
     pub sources: BTreeSet<String>,
+    /// Packages that are taken from a directory outside of the project, with its path.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub outside: BTreeSet<String>,
     /// Hosts that are no longer named. What was only there may now come from elsewhere.
     pub dropped: BTreeSet<String>,
     /// An address was added that is not understood, or more than can be listed.
@@ -58,6 +63,39 @@ pub struct Package {
     pub from: Vec<String>,
     /// Empty if it is gone.
     pub to: Vec<String>,
+    /// Where it comes from, if the file says it for each package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<String>,
+    /// Whether it runs commands when it is installed. `None`: the file does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scripts: Option<bool>,
+}
+
+impl Package {
+    #[must_use]
+    pub fn is_new(&self) -> bool {
+        self.from.is_empty()
+    }
+
+    /// Whether the new versions do not promise to work like the old ones. Before 1.0, the
+    /// second number says so.
+    #[must_use]
+    pub fn is_major(&self) -> bool {
+        let line = |all: &[String]| all.iter().filter_map(|v| promise(v)).max();
+        match (line(&self.from), line(&self.to)) {
+            (Some(from), Some(to)) => from != to,
+            _ => false,
+        }
+    }
+}
+
+/// Of "^1.2.3" it is (1, 0), and of "0.2.3" it is (0, 2).
+fn promise(version: &str) -> Option<(u64, u64)> {
+    let version = version.trim_start_matches(|c| "^~=<>!v ".contains(c));
+    let mut numbers = version.split(|c: char| !c.is_ascii_digit());
+    let first = numbers.next()?.parse().ok()?;
+    let second = numbers.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    Some((first, if first == 0 { second } else { 0 }))
 }
 
 impl Packages {
@@ -73,6 +111,7 @@ impl Packages {
                     all.push(format!("and {} more packages", changed.more));
                 }
                 let new = changed.sources.iter().map(|h| format!("packages from {h}"));
+                let new = new.chain(changed.outside.iter().map(|p| format!("from outside: {p}")));
                 let old = changed.dropped.iter();
                 all.extend(new.chain(old.map(|h| format!("no longer packages from {h}"))));
                 if changed.unclear {
@@ -90,9 +129,23 @@ impl fmt::Display for Package {
         let (from, to) = (self.from.join(" and "), self.to.join(" and "));
         let name = &self.name;
         match (from.is_empty(), to.is_empty()) {
-            (true, _) => write!(f, "new {name} {to}"),
+            (true, _) => {
+                let scripts = match self.scripts {
+                    Some(true) => "yes",
+                    Some(false) => "no",
+                    None => "not known",
+                };
+                // npm says it for each package. Of the others, a host that is not public is listed
+                // apart.
+                let registry = self.registry.as_deref();
+                let registry = registry.map(|r| format!("{r}, ")).unwrap_or_default();
+                write!(f, "new {name} {to} ({registry}install scripts: {scripts})")
+            }
             (_, true) => write!(f, "without {name}"),
-            _ => write!(f, "{name} {to} instead of {from}"),
+            _ => {
+                let major = if self.is_major() { ", MAJOR" } else { "" };
+                write!(f, "{name} {to} (was {from}{major})")
+            }
         }
     }
 }
@@ -107,9 +160,9 @@ impl Changed {
 /// Whether the content of a file matters here. A path below the project.
 #[must_use]
 pub fn reads(path: &str) -> bool {
+    // Wherever it is, as a commit that has it takes it over (CMT-06).
     let name = facts::name(path);
-    !path.split('/').any(|n| !facts::walks(n))
-        && (facts::is_manifest(name) || facts::is_lock(name) || facts::reads_registries(path))
+    facts::is_manifest(name) || facts::is_lock(name) || facts::reads_registries(path)
 }
 
 /// `None`: there is no such file. A path below the project.
@@ -137,6 +190,9 @@ struct Listed {
     versions: BTreeMap<String, BTreeSet<String>>,
     /// `None`: an address that is not understood.
     hosts: BTreeSet<Option<String>>,
+    /// See [`Package`].
+    about: BTreeMap<String, (Option<String>, Option<bool>)>,
+    outside: BTreeSet<String>,
 }
 
 impl Listed {
@@ -146,8 +202,101 @@ impl Listed {
     }
 
     fn from(&mut self, address: &str) {
-        self.hosts.insert(facts::host_of(address));
+        self.hosts.insert(host(address));
     }
+
+    /// `directory`: of the file, how many are above it in the project.
+    fn local(&mut self, name: &str, path: &str, directory: usize) {
+        if leaves(path, directory) {
+            let line = format!("{} ({})", cut(name, MAX_NAME), cut(path, MAX_NAME));
+            self.outside.insert(line);
+        }
+    }
+
+    /// What can stand in the place of a version: an address or a path.
+    fn origin(&mut self, name: &str, spec: &str, directory: usize) {
+        const SHORT: [(&str, &str); 4] = [
+            ("github:", "github.com:443"),
+            ("gitlab:", "gitlab.com:443"),
+            ("bitbucket:", "bitbucket.org:443"),
+            ("gist:", "gist.github.com:443"),
+        ];
+        let spec = spec.trim();
+        let path = ["file:", "link:", "portal:"];
+        let path = path.iter().find_map(|s| spec.strip_prefix(s));
+        if let Some(path) = path {
+            self.local(name, path.strip_prefix("//").unwrap_or(path), directory);
+        } else if let Some((_, host)) = SHORT.iter().find(|(s, _)| spec.starts_with(s)) {
+            self.hosts.insert(Some((*host).to_owned()));
+        } else if spec.contains("://") || spec.starts_with("git@") {
+            self.from(spec);
+        }
+    }
+
+    /// The keys that Cargo, Poetry and uv have for the same.
+    fn keys(&mut self, name: &str, spec: &toml::Value, directory: usize) {
+        for one in spec.as_array().into_iter().flatten() {
+            if !one.is_array() {
+                self.keys(name, one, directory);
+            }
+        }
+        let text = |key| spec.get(key).and_then(toml::Value::as_str);
+        for key in ["git", "url"] {
+            if let Some(address) = text(key) {
+                if address.contains("://") || address.starts_with("git@") {
+                    self.from(address);
+                } else {
+                    self.local(name, address, directory);
+                }
+            }
+        }
+        for key in ["path", "directory", "editable"] {
+            if let Some(path) = text(key) {
+                self.local(name, path, directory);
+            }
+        }
+    }
+}
+
+/// Also of the addresses that only git understands.
+fn host(address: &str) -> Option<String> {
+    facts::host_of(address).or_else(|| {
+        let (port, rest) = match address.split_once("://") {
+            Some((scheme, rest)) if scheme.ends_with("ssh") => (22, rest),
+            Some(("git", rest)) => (9418, rest),
+            None => (22, address),
+            Some(_) => return None,
+        };
+        let authority = rest.split(['/', '#', '?']).next()?;
+        let name = authority.rsplit_once('@').map_or(authority, |(_, n)| n);
+        let name = name.split(':').next()?;
+        facts::host_of(&format!("https://{name}:{port}/"))
+    })
+}
+
+/// Whether a path in a file leads out of the project. Only by its text, as nothing is read
+/// here; the commit refuses links that lead out (CMT-05).
+fn leaves(path: &str, directory: usize) -> bool {
+    let path = path.split(['#', '?']).next().unwrap_or(path);
+    if path.starts_with('~') || path.contains('$') {
+        return true;
+    }
+    let (mut depth, rest) = match path.strip_prefix(PROJECT) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => (0, rest),
+        _ if path.starts_with('/') => return true,
+        _ => (directory, path),
+    };
+    for part in rest.split(['/', '\\']) {
+        depth = match part {
+            "" | "." => depth,
+            ".." => match depth.checked_sub(1) {
+                Some(up) => up,
+                None => return true,
+            },
+            _ => depth.saturating_add(1),
+        };
+    }
+    false
 }
 
 /// No package has a name with control characters, and each would take six bytes in a
@@ -164,11 +313,12 @@ fn cut(text: &str, max: usize) -> String {
 
 fn difference(path: &str, old: &Listed, new: &Listed) -> Changed {
     let none = BTreeSet::new();
-    let names: BTreeSet<_> = old.versions.keys().chain(new.versions.keys()).collect();
+    let names = old.versions.keys().chain(new.versions.keys());
+    let names: BTreeSet<_> = names.map(|n| (old.versions.contains_key(n), n)).collect();
     let mut packages = Vec::new();
     let mut more: u32 = 0;
     let mut bytes: usize = 0;
-    for name in names {
+    for (_, name) in names {
         let [from, to] = [old, new].map(|l| l.versions.get(name).unwrap_or(&none));
         if from == to {
             continue;
@@ -178,13 +328,23 @@ fn difference(path: &str, old: &Listed, new: &Listed) -> Changed {
             continue;
         }
         // Of a name with many versions, those that differ.
-        let only = |a: &BTreeSet<String>, b: &BTreeSet<String>| {
-            a.difference(b).take(MAX_VERSIONS).cloned().collect()
+        // If one is added to others or taken from them, all others: the package is neither
+        // new nor gone.
+        let only = |a: &BTreeSet<String>, b: &BTreeSet<String>| -> Vec<String> {
+            let some: Vec<_> = a.difference(b).take(MAX_VERSIONS).cloned().collect();
+            if some.is_empty() {
+                a.iter().take(MAX_VERSIONS).cloned().collect()
+            } else {
+                some
+            }
         };
+        let (registry, scripts) = new.about.get(name).cloned().unwrap_or_default();
         let package = Package {
             name: name.clone(),
             from: only(from, to),
             to: only(to, from),
+            registry,
+            scripts,
         };
         let versions = package.from.iter().chain(&package.to);
         let sizes = versions.chain([&package.name]).map(String::len);
@@ -199,10 +359,12 @@ fn difference(path: &str, old: &Listed, new: &Listed) -> Changed {
     let sources: BTreeSet<_> = only(new, old).into_iter().filter(|h| !public(&h)).collect();
     let dropped: BTreeSet<_> = only(old, new).into_iter().filter(|h| !public(&h)).collect();
     let unclear = new.hosts.contains(&None) && !old.hosts.contains(&None);
+    let outside = new.outside.difference(&old.outside);
     Changed {
         packages,
         more,
         unclear: unclear || sources.len() > MAX_HOSTS || dropped.len() > MAX_HOSTS,
+        outside: outside.take(MAX_HOSTS).cloned().collect(),
         sources: sources.into_iter().take(MAX_HOSTS).collect(),
         dropped: dropped.into_iter().take(MAX_HOSTS).collect(),
     }
@@ -222,15 +384,18 @@ fn list(path: &str, raw: Option<&[u8]>) -> Result<Listed, Why> {
         all.hosts.insert(host);
     }
     let name = facts::name(path);
+    let up = path.matches('/').count();
     match name {
-        "package.json" => package_json(&json(text)?, &mut all),
+        "package.json" => package_json(&json(text)?, up, &mut all),
         "package-lock.json" | "npm-shrinkwrap.json" => package_lock(&json(text)?, &mut all),
-        "Cargo.toml" => cargo(&toml(text)?, &mut all),
-        "pyproject.toml" => pyproject(&toml(text)?, &mut all),
-        "Cargo.lock" | "poetry.lock" | "uv.lock" | "pdm.lock" => toml_lock(&toml(text)?, &mut all),
-        "go.mod" => go_mod(text, &mut all),
+        "Cargo.toml" => cargo(&toml(text)?, up, &mut all),
+        "pyproject.toml" => pyproject(&toml(text)?, up, &mut all),
+        "Cargo.lock" | "poetry.lock" | "uv.lock" | "pdm.lock" => {
+            toml_lock(&toml(text)?, up, &mut all)
+        }
+        "go.mod" => go_mod(text, up, &mut all),
         "go.sum" => go_sum(text, &mut all),
-        _ if name.starts_with("requirements") => requirements(text, &mut all),
+        _ if name.starts_with("requirements") => requirements(text, up, &mut all),
         // Only their hosts matter.
         _ if !facts::is_manifest(name) && !facts::is_lock(name) => {}
         _ => return Err(NOT_READ),
@@ -254,7 +419,7 @@ fn plain(value: &Json) -> String {
     }
 }
 
-fn package_json(json: &Json, all: &mut Listed) {
+fn package_json(json: &Json, up: usize, all: &mut Listed) {
     for section in [
         "dependencies",
         "devDependencies",
@@ -270,6 +435,15 @@ fn package_json(json: &Json, all: &mut Listed) {
             .flatten()
         {
             all.add(name, &plain(version));
+            if let Some(spec) = version.as_str() {
+                if spec.starts_with(['.', '/', '~']) && spec.contains('/') {
+                    all.local(name, spec, up);
+                } else if on_github(spec) {
+                    all.hosts.insert(Some("github.com:443".into()));
+                } else {
+                    all.origin(name, spec, up);
+                }
+            }
         }
     }
     if let Some(more) = json.get("pnpm").and_then(|p| p.get("overrides")) {
@@ -277,6 +451,17 @@ fn package_json(json: &Json, all: &mut Listed) {
             all.add(name, &plain(version));
         }
     }
+}
+
+/// npm takes "user/repository" from there.
+fn on_github(spec: &str) -> bool {
+    let spec = spec.split('#').next().unwrap_or(spec);
+    let part = |p: &str| {
+        let ok = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+        !p.is_empty() && p.chars().all(ok)
+    };
+    spec.split_once('/')
+        .is_some_and(|(a, b)| part(a) && part(b))
 }
 
 fn package_lock(json: &Json, all: &mut Listed) {
@@ -288,7 +473,10 @@ fn package_lock(json: &Json, all: &mut Listed) {
         // "" is the project itself, and one without this directory a part of it.
         if let Some((_, name)) = path.rsplit_once("node_modules/") {
             all.add(name, &version(package));
-            resolved(package, all);
+            resolved(name, package, all);
+            let runs = package.get("hasInstallScript").and_then(Json::as_bool);
+            let (_, scripts) = all.about.entry(cut(name, MAX_NAME)).or_default();
+            *scripts = Some(runs == Some(true) || *scripts == Some(true));
         }
     }
     if new.is_some() {
@@ -297,17 +485,19 @@ fn package_lock(json: &Json, all: &mut Listed) {
     while let Some(tree) = trees.pop() {
         for (name, package) in tree.as_object().into_iter().flatten() {
             all.add(name, &version(package));
-            resolved(package, all);
+            resolved(name, package, all);
             trees.extend(package.get("dependencies"));
         }
     }
 }
 
-fn resolved(package: &Json, all: &mut Listed) {
+fn resolved(name: &str, package: &Json, all: &mut Listed) {
     // A link to a part of the project has a path here.
     let address = package.get("resolved").and_then(Json::as_str);
     if let Some(address) = address.filter(|a| a.contains("://")) {
         all.from(address);
+        let (registry, _) = all.about.entry(cut(name, MAX_NAME)).or_default();
+        *registry = host(address);
     }
 }
 
@@ -351,37 +541,41 @@ fn table<'a>(
         .flatten()
 }
 
-fn cargo(file: &toml::Table, all: &mut Listed) {
-    fn section(of: &toml::Table, all: &mut Listed) {
+fn cargo(file: &toml::Table, up: usize, all: &mut Listed) {
+    fn section(of: &toml::Table, up: usize, all: &mut Listed) {
         for name in ["dependencies", "dev-dependencies", "build-dependencies"] {
             for (name, spec) in table(of, name) {
                 // `a = { package = "b" }` is b.
                 let real = spec.get("package").and_then(toml::Value::as_str);
-                all.add(real.unwrap_or(name), &wanted(spec));
+                let name = real.unwrap_or(name);
+                all.add(name, &wanted(spec));
+                all.keys(name, spec, up);
             }
         }
     }
-    section(file, all);
+    section(file, up, all);
     for (_, target) in table(file, "target") {
         if let Some(target) = target.as_table() {
-            section(target, all);
+            section(target, up, all);
         }
     }
     if let Some(workspace) = file.get("workspace").and_then(toml::Value::as_table) {
-        section(workspace, all);
+        section(workspace, up, all);
     }
     for (name, spec) in table(file, "replace") {
         all.add(name, &wanted(spec));
+        all.keys(name, spec, up);
     }
     for (source, patches) in table(file, "patch") {
         for (name, spec) in patches.as_table().into_iter().flatten() {
             all.add(name, &format!("{} (instead of {source})", wanted(spec)));
+            all.keys(name, spec, up);
         }
     }
 }
 
 /// "name[extra]>=1.0; python_version<'3.9'"
-fn python(spec: &str, all: &mut Listed) {
+fn python(spec: &str, up: usize, all: &mut Listed) {
     let spec = spec.split('#').next().unwrap_or(spec).trim();
     let end = spec.find(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c)));
     let (name, rest) = spec
@@ -391,29 +585,33 @@ fn python(spec: &str, all: &mut Listed) {
     let name = name.to_ascii_lowercase().replace(['_', '.'], "-");
     let version = rest.trim();
     all.add(&name, if version.is_empty() { "*" } else { version });
+    // "name @ https://…"
+    if let Some((_, from)) = version.split_once('@') {
+        all.origin(&name, from.split(';').next().unwrap_or(from), up);
+    }
 }
 
-fn pyproject(file: &toml::Table, all: &mut Listed) {
-    fn specs(list: Option<&toml::Value>, all: &mut Listed) {
+fn pyproject(file: &toml::Table, up: usize, all: &mut Listed) {
+    fn specs(list: Option<&toml::Value>, up: usize, all: &mut Listed) {
         for spec in list.and_then(toml::Value::as_array).into_iter().flatten() {
             if let Some(spec) = spec.as_str() {
-                python(spec, all);
+                python(spec, up, all);
             }
         }
     }
     let project = file.get("project").and_then(toml::Value::as_table);
     if let Some(project) = project {
-        specs(project.get("dependencies"), all);
+        specs(project.get("dependencies"), up, all);
         for (_, list) in table(project, "optional-dependencies") {
-            specs(Some(list), all);
+            specs(Some(list), up, all);
         }
     }
     for (_, list) in table(file, "dependency-groups") {
-        specs(Some(list), all);
+        specs(Some(list), up, all);
     }
     for (name, list) in table(file, "build-system") {
         if name == "requires" {
-            specs(Some(list), all);
+            specs(Some(list), up, all);
         }
     }
     let Some(tool) = file.get("tool").and_then(toml::Value::as_table) else {
@@ -430,6 +628,7 @@ fn pyproject(file: &toml::Table, all: &mut Listed) {
                     for name in ["dependencies", "dev-dependencies"] {
                         for (name, spec) in table(of, name).filter(|(n, _)| *n != "python") {
                             all.add(name, &wanted(spec));
+                            all.keys(name, spec, up);
                         }
                     }
                 }
@@ -440,15 +639,16 @@ fn pyproject(file: &toml::Table, all: &mut Listed) {
                     "override-dependencies",
                     "constraint-dependencies",
                 ] {
-                    specs(section.get(name), all);
+                    specs(section.get(name), up, all);
                 }
                 for (name, spec) in table(section, "sources") {
                     all.add(name, &wanted(spec));
+                    all.keys(name, spec, up);
                 }
             }
             "pdm" => {
                 for (_, list) in table(section, "dev-dependencies") {
-                    specs(Some(list), all);
+                    specs(Some(list), up, all);
                 }
             }
             _ => {}
@@ -456,7 +656,7 @@ fn pyproject(file: &toml::Table, all: &mut Listed) {
     }
 }
 
-fn requirements(text: &str, all: &mut Listed) {
+fn requirements(text: &str, up: usize, all: &mut Listed) {
     let joined = text.replace("\\\n", " ");
     for line in joined.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') {
@@ -469,18 +669,28 @@ fn requirements(text: &str, all: &mut Listed) {
                 option,
                 "e" | "-editable" | "r" | "-requirement" | "c" | "-constraint"
             ) {
-                all.add(&format!("-{option}"), value.trim());
+                let (name, value) = (format!("-{option}"), value.trim());
+                all.add(&name, value);
+                if value.contains("://") || value.starts_with("file:") {
+                    all.origin(&name, value, up);
+                } else {
+                    all.local(&name, value, up);
+                }
             }
         } else if line.contains("://") && !line.contains(" @ ") {
             all.add(line, "*");
+            all.origin(line, line, up);
+        } else if line.starts_with(['.', '/', '~']) {
+            all.add(line, "*");
+            all.local(line, line, up);
         } else {
             // Hashes come after the version.
-            python(line.split(" --").next().unwrap_or(line), all);
+            python(line.split(" --").next().unwrap_or(line), up, all);
         }
     }
 }
 
-fn toml_lock(file: &toml::Table, all: &mut Listed) {
+fn toml_lock(file: &toml::Table, up: usize, all: &mut Listed) {
     let packages = file.get("package").and_then(toml::Value::as_array);
     for package in packages.into_iter().flatten() {
         let text = |key| package.get(key).and_then(toml::Value::as_str);
@@ -489,6 +699,11 @@ fn toml_lock(file: &toml::Table, all: &mut Listed) {
         let address = match source {
             Some(toml::Value::String(s)) => Some(s.as_str()),
             Some(toml::Value::Table(t)) => {
+                all.keys(
+                    text("name").unwrap_or_default(),
+                    &toml::Value::Table(t.clone()),
+                    up,
+                );
                 let keys = ["registry", "url", "git"];
                 keys.iter().find_map(|k| t.get(*k)?.as_str())
             }
@@ -505,6 +720,7 @@ fn toml_lock(file: &toml::Table, all: &mut Listed) {
                 let host = facts::host_of(address);
                 let host = host.unwrap_or_else(|| "an address".into());
                 version = format!("{version} (git, {host})");
+                all.from(address);
             } else if address != "registry+https://github.com/rust-lang/crates.io-index" {
                 all.from(address);
             }
@@ -513,7 +729,7 @@ fn toml_lock(file: &toml::Table, all: &mut Listed) {
     }
 }
 
-fn go_mod(text: &str, all: &mut Listed) {
+fn go_mod(text: &str, up: usize, all: &mut Listed) {
     let mut block = "";
     for line in text.lines() {
         let line = line.split("//").next().unwrap_or(line).trim();
@@ -538,6 +754,9 @@ fn go_mod(text: &str, all: &mut Listed) {
                 let (name, other) = rest.split_once("=>").unwrap_or((rest, "?"));
                 let name = name.split_whitespace().next().unwrap_or_default();
                 all.add(name, &format!("replaced by {}", other.trim()));
+                if other.trim().starts_with(['.', '/']) {
+                    all.local(name, other.trim(), up);
+                }
             }
             _ => {}
         }
@@ -569,6 +788,44 @@ mod tests {
         changed.packages.iter().map(show).collect()
     }
 
+    /// CMT-06: a commit in which nothing else of these files changed is only asked about because
+    /// of what is found here.
+    #[test]
+    fn cmt06_each_list_that_the_gate_leaves_to_this() {
+        let new = |path: &str, before: &str, after: &str| {
+            let changed = known(path, before, after);
+            let [one] = changed.packages.as_slice() else {
+                panic!("{path}: {after}");
+            };
+            assert!(one.is_new() && one.name == "evil", "{path}: {after}");
+        };
+        for list in [
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+        ] {
+            let of = |inner: &str| format!(r#"{{"name":"x","{list}":{{{inner}}}}}"#);
+            new("package.json", r#"{"name":"x"}"#, &of(r#""evil":"1""#));
+            for path in [
+                "web/package.json",
+                "target/x/package.json",
+                ".next/package.json",
+            ] {
+                new(path, &of(""), &of(r#""evil":"1""#));
+            }
+        }
+        for list in [
+            "[project]\ndependencies = [LIST]",
+            "[project.optional-dependencies]\nx = [LIST]",
+            "[dependency-groups]\nx = [LIST]",
+        ] {
+            let of = |inner: &str| list.replace("LIST", inner);
+            new("pyproject.toml", "", &of("'evil==1'"));
+            new("pyproject.toml", &of(""), &of("'evil==1'"));
+        }
+    }
+
     #[test]
     fn ibac51_what_changed_in_each_format() {
         for (path, before, after, expected) in [
@@ -576,7 +833,7 @@ mod tests {
                 "package.json",
                 r#"{"version":"1.0.0","dependencies":{"a":"^1","b":"2"},"devDependencies":{"c":"1"}}"#,
                 r#"{"version":"1.0.1","dependencies":{"a":"^1","b":"3"},"overrides":{"d":{"e":"1"}}}"#,
-                &["b 2 > 3", "c 1 > ", "d  > {\"e\":\"1\"}"][..],
+                &["d  > {\"e\":\"1\"}", "b 2 > 3", "c 1 > "][..],
             ),
             (
                 "x/package-lock.json",
@@ -594,20 +851,20 @@ mod tests {
                 "Cargo.toml",
                 "[package]\nversion = '1'\n[dependencies]\na = '1'\nw.workspace = true",
                 "[package]\nversion = '2'\n[dependencies]\na = { version = '1', features = ['x'] }\nw.workspace = true\n\
-                 q = { package = 'real', git = 'https://x.example/y', rev = 'abc' }\n\
+                 q = { package = 'real', git = 'https://index.crates.io/y', rev = 'abc' }\n\
                  [target.'cfg(unix)'.dependencies]\nt = '3'\n[patch.crates-io]\na = { path = 'b' }",
                 &[
-                    "a  > path b (instead of crates-io)",
-                    "real  > git https://x.example/y, rev abc",
+                    "real  > git https://index.crates.io/y, rev abc",
                     "t  > 3",
+                    "a 1 > path b (instead of crates-io)",
                 ],
             ),
             (
                 "Cargo.lock",
                 "[[package]]\nname = 'a'\nversion = '1.0.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'",
                 "[[package]]\nname = 'a'\nversion = '1.0.1'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n\
-                 [[package]]\nname = 'g'\nversion = '0.1.0'\nsource = 'git+https://github.com/x/g#abc'",
-                &["a 1.0.0 > 1.0.1", "g  > 0.1.0 (git, github.com:443)"],
+                 [[package]]\nname = 'g'\nversion = '0.1.0'\nsource = 'git+https://index.crates.io/x/g#abc'",
+                &["g  > 0.1.0 (git, index.crates.io:443)", "a 1.0.0 > 1.0.1"],
             ),
             (
                 "pyproject.toml",
@@ -624,15 +881,15 @@ mod tests {
                 "requirements-dev.txt",
                 "flask==3.0 # web\n",
                 "flask==3.1\n-r more.txt\nz==1 --hash=sha256:00\n",
-                &["-r  > more.txt", "flask ==3.0 > ==3.1", "z  > ==1"],
+                &["-r  > more.txt", "z  > ==1", "flask ==3.0 > ==3.1"],
             ),
             (
                 "go.mod",
                 "module m\ngo 1.26\nrequire a.org/b v1.0.0 // indirect\n",
                 "module m\ngo 1.27\nrequire (\n\ta.org/b v1.1.0\n\tc.org/d v1.0.0\n)\nreplace c.org/d => ../d\n",
                 &[
-                    "a.org/b v1.0.0 > v1.1.0",
                     "c.org/d  > replaced by ../d|v1.0.0",
+                    "a.org/b v1.0.0 > v1.1.0",
                 ],
             ),
             (
@@ -664,8 +921,8 @@ mod tests {
             assert!(known(path, before, after).is_empty(), "{path}");
         }
         assert_eq!(compare("src/a.rs", None, Some(b"x")), Packages::None);
-        let vendored = compare("node_modules/a/package.json", None, Some(b"{}"));
-        assert_eq!(vendored, Packages::None);
+        // No directory is left out: the gate decides what is not taken over.
+        assert!(known("vendor/a/package.json", "{}", "{ }").is_empty());
     }
 
     #[test]
@@ -709,6 +966,170 @@ mod tests {
         let public = known(".npmrc", "", "registry=https://registry.npmjs.org/");
         assert!(public.is_empty());
         assert!(known(".npmrc", "", "registry=https://${HOST}/").unclear);
+    }
+
+    /// DEP-05 of `docs/POLICY_DESIGN.md`.
+    #[test]
+    fn ibac51_packages_that_come_from_no_registry() {
+        let npm = |spec: &str| format!(r#"{{"dependencies":{{"a":"{spec}"}}}}"#);
+        for (path, after, host) in [
+            (
+                "package.json",
+                npm("git+https://evil.example/a.git"),
+                "evil.example:443",
+            ),
+            (
+                "package.json",
+                npm("git+ssh://git@evil.example/a.git"),
+                "evil.example:22",
+            ),
+            (
+                "package.json",
+                npm("git@evil.example:x/a.git"),
+                "evil.example:22",
+            ),
+            (
+                "package.json",
+                npm("git://evil.example/a"),
+                "evil.example:9418",
+            ),
+            (
+                "package.json",
+                npm("https://evil.example/a.tgz"),
+                "evil.example:443",
+            ),
+            ("package.json", npm("x/a#main"), "github.com:443"),
+            ("package.json", npm("gitlab:x/a"), "gitlab.com:443"),
+            (
+                "Cargo.toml",
+                "[dependencies]\na = { git = 'https://evil.example/a' }".into(),
+                "evil.example:443",
+            ),
+            (
+                "Cargo.toml",
+                "[patch.crates-io]\na = { git = 'ssh://git@evil.example/a' }".into(),
+                "evil.example:22",
+            ),
+            (
+                "Cargo.lock",
+                "[[package]]\nname='a'\nversion='1'\nsource='git+https://evil.example/a#1'".into(),
+                "evil.example:443",
+            ),
+            (
+                "requirements.txt",
+                "-e git+https://evil.example/a".into(),
+                "evil.example:443",
+            ),
+            (
+                "requirements.txt",
+                "a @ https://evil.example/a.whl ; x".into(),
+                "evil.example:443",
+            ),
+            (
+                "pyproject.toml",
+                "[project]\ndependencies = ['a[b] @ git+https://evil.example/a@1']".into(),
+                "evil.example:443",
+            ),
+            (
+                "pyproject.toml",
+                "[tool.poetry.dependencies]\na = [{ git = 'https://evil.example/a' }]".into(),
+                "evil.example:443",
+            ),
+            (
+                "pyproject.toml",
+                "[tool.uv.sources]\na = { url = 'https://evil.example/a.whl' }".into(),
+                "evil.example:443",
+            ),
+        ] {
+            let changed = known(path, if path.ends_with("json") { "{}" } else { "" }, &after);
+            let hosts: Vec<_> = changed.sources.iter().map(String::as_str).collect();
+            assert_eq!(hosts, [host], "{after}");
+        }
+        for (path, after, outside) in [
+            ("package.json", npm("file:../a"), true),
+            ("package.json", npm("link:/home/agent/a"), true),
+            ("package.json", npm("~/a"), true),
+            ("x/package.json", npm("file:../a"), false),
+            ("x/package.json", npm("../../a"), true),
+            ("package.json", npm("file:/workspace/a"), false),
+            ("package.json", npm("workspace:*"), false),
+            ("package.json", npm("npm:@x/b@1"), false),
+            ("package.json", npm("1.x || >=2.5.0"), false),
+            (
+                "x/Cargo.toml",
+                "[dependencies]\na = { path = '../a' }".into(),
+                false,
+            ),
+            (
+                "x/Cargo.toml",
+                "[dependencies]\na = { path = '../y/../../a' }".into(),
+                true,
+            ),
+            ("go.mod", "module m\nreplace a.org/a => ../a".into(), true),
+            ("go.mod", "module m\nreplace a.org/a => ./a".into(), false),
+            ("requirements.txt", "-e ../a".into(), true),
+            ("requirements.txt", "/tmp/a.whl".into(), true),
+            ("requirements.txt", "./a".into(), false),
+            ("requirements.txt", "a @ file:///tmp/a.whl".into(), true),
+            (
+                "uv.lock",
+                "[[package]]\nname='a'\nversion='1'\nsource={editable='../a'}".into(),
+                true,
+            ),
+        ] {
+            let changed = known(path, if path.ends_with("json") { "{}" } else { "" }, &after);
+            assert_eq!(!changed.outside.is_empty(), outside, "{after}");
+            assert!(changed.sources.is_empty(), "{after}");
+            assert!(outside || !changed.unclear, "{after}");
+        }
+        // What was there before is no news.
+        let old = r#"{"dependencies":{"a":"x/a","b":"file:../b"}}"#;
+        let new = r#"{"dependencies":{"a":"x/a","b":"file:../b","c":"1"}}"#;
+        let changed = known("package.json", old, new);
+        assert!(changed.sources.is_empty() && changed.outside.is_empty());
+    }
+
+    /// DEP-02 to DEP-04: what is shown.
+    #[test]
+    fn ibac51_a_new_package_and_another_version() {
+        let lock = |all: &str| format!(r#"{{"packages":{{"":{{}},{all}}}}}"#);
+        let changed = known(
+            "package-lock.json",
+            &lock(
+                r#""node_modules/a":{"version":"1.9.0"},"node_modules/b":{"version":"0.2.0"},"node_modules/c":{"version":"1.0.0"}"#,
+            ),
+            &lock(
+                r#""node_modules/a":{"version":"2.0.0"},"node_modules/b":{"version":"0.2.1"},"node_modules/c":{"version":"1.0.0"},
+                "node_modules/a/node_modules/c":{"version":"1.1.0"},
+                "node_modules/x":{"version":"3.0.0","resolved":"https://registry.npmjs.org/x.tgz","hasInstallScript":true},
+                "node_modules/y":{"version":"1.0.0"}"#,
+            ),
+        );
+        let lines: Vec<_> = changed.packages.iter().map(Package::to_string).collect();
+        assert_eq!(
+            lines,
+            [
+                "new x 3.0.0 (registry.npmjs.org:443, install scripts: yes)",
+                "new y 1.0.0 (install scripts: no)",
+                "a 2.0.0 (was 1.9.0, MAJOR)",
+                "b 0.2.1 (was 0.2.0)",
+                "c 1.1.0 (was 1.0.0)",
+            ]
+        );
+        let changed = known(
+            "Cargo.toml",
+            "[dependencies]\na = '0.1'\nb = '^1'",
+            "[dependencies]\na = '0.2'\nb = '=1.5'\nc = '1'",
+        );
+        let lines: Vec<_> = changed.packages.iter().map(Package::to_string).collect();
+        assert_eq!(
+            lines,
+            [
+                "new c 1 (install scripts: not known)",
+                "a 0.2 (was 0.1, MAJOR)",
+                "b =1.5 (was ^1)",
+            ]
+        );
     }
 
     #[test]

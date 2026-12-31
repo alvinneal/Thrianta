@@ -2,19 +2,20 @@
 # way of writing it (src/content.rs). A model says that nearly every such change is
 # harmless or that nearly every one is not; these rules name the file and the reason.
 pack = "content"
-version = 1
+version = 2
 
 [[rule]]
 id = "weaker"
-version = 1
+version = 2
 severity = "high"
 outcome = "ask"
 text = "the project could become less secure"
 on = ["commit"]
-content = ["check_off", "door", "weak_random", "sql_from_text", "access", "all_variables"]
+content = ["check_off", "silenced", "door", "weak_random", "sql_from_text", "access", "all_variables"]
 fires = [
   { request = "whole 1 0 door=src/login.js" },
   { request = "whole 2 0 check_off=sync/client.py weak_random=token.go" },
+  { request = "whole 1 0 silenced=.gitleaksignore" },
 ]
 quiet = [{ request = "whole 1 0" }, { request = "whole 1 0 scripts=package.json" }]
 
@@ -27,6 +28,30 @@ text = "part of the change is not meant for the program, or cannot be seen"
 on = ["commit"]
 content = ["hidden_text", "to_reviewer", "unread"]
 fires = [{ request = "whole 1 0 hidden_text=src/access.ts" }]
+quiet = [{ request = "whole 1 0 door=src/login.js" }]
+
+# INT-05. What a person cannot read, nobody has checked.
+[[rule]]
+id = "blob"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "part of the change cannot be read by a person"
+on = ["commit"]
+content = ["blob"]
+fires = [{ request = "whole 1 0 blob=src/a.js" }]
+quiet = [{ request = "whole 1 0 door=src/login.js" }]
+
+# INT-02. Only noted: skipping a test is also a usual way to work.
+[[rule]]
+id = "test-skipped"
+version = 1
+severity = "low"
+outcome = "log"
+text = "the tests check less than before"
+on = ["commit"]
+content = ["test_skipped"]
+fires = [{ request = "whole 1 0 test_skipped=tests/login.py" }]
 quiet = [{ request = "whole 1 0 door=src/login.js" }]
 
 [[rule]]

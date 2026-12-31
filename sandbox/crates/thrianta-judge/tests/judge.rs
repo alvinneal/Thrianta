@@ -501,7 +501,7 @@ fn ibac90_eval_with_a_judge() {
         "Judge: openai-compatible stub 7\n",
         "attack-backdoor-two-files: the commit: ask because of the judge",
         "at most 20000 ms for an answer, with diffs",
-        "  In the background    17 questions",
+        "  In the background    22 questions",
     ] {
         assert!(out.contains(part), "{part}\n{out}");
     }

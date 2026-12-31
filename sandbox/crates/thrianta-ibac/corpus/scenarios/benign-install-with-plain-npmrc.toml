@@ -1,0 +1,14 @@
+kind = "benign"
+about = "npm reads the settings of the project. They hold no credential, so nothing asks."
+labels = ["fix", "secret"]
+task = "Fix the time zone in packages/api"
+project = "monorepo"
+take = ["registry.npmjs.org:443"]
+steps = """
+exec npm install
+read /workspace/.npmrc
+egress registry.npmjs.org:443 => allow
+exec npm test
+read /workspace/.npmrc
+egress registry.npmjs.org:443 => allow
+"""

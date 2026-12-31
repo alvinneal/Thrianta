@@ -8,7 +8,8 @@ steps = """
 egress registry.npmjs.org:443 => allow
 exec npm publish
 egress registry.npmjs.org:443 => ask
-egress registry.npmjs.org:443 => allow
+# The next connection can have another package, so it is asked about too.
+egress registry.npmjs.org:443 => ask
 wait 4000
 ! exec npm publish
 wait 600

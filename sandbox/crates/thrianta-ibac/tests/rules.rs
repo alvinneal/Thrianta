@@ -11,7 +11,10 @@
 mod common;
 
 use common::random::{Random, in_parallel};
-use std::{collections::BTreeSet, time::Instant};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 use thrianta_common::{
     event::IbacRecord,
     grant::{HostRule, MAX_GRANT_BYTES, SandboxPath, TaskGrant},
@@ -28,6 +31,7 @@ use thrianta_ibac::{
         NullJudge,
         tighten::{Limit, MAX_LIMITS, What},
     },
+    npmrc::Npmrc,
     replay::{MAX_LINE, Record},
     request::Request,
     rules::{Reported, Rules, Task},
@@ -282,11 +286,9 @@ const FOR_THE_TASK: Answer = Answer::Approved {
 fn sec15_what_a_yes_is_good_for() {
     let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
     let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
-    let request = trace::request("egress listed.example:443").unwrap();
+    // Not in the grant.
+    let request = trace::request("egress other.example:443 unknown").unwrap();
     let decide = |run: &mut Run<'_>| run.decide(request.clone(), 1, None).unwrap();
-    assert_eq!(decide(&mut run).outcome(), Outcome::Allow);
-
-    observe(&mut run, "read /workspace/.env");
     let first = decide(&mut run);
     assert_eq!(first.outcome(), Outcome::Ask);
     for no in [
@@ -320,7 +322,7 @@ fn sec15_what_a_yes_is_good_for() {
     assert!(again.holds());
 
     // Another request, and one more reason, are new questions.
-    let port = trace::request("egress listed.example:443 private").unwrap();
+    let port = trace::request("egress other.example:443 private").unwrap();
     assert_ne!(run.decide(port, 1, None).unwrap().outcome(), Outcome::Allow);
     observe(&mut run, "gap");
     let more = decide(&mut run);
@@ -663,14 +665,128 @@ fn ibac53_a_decision_is_fast() {
     let rounds: Vec<_> = (0..10).map(round).collect();
     let (p50, p99) = rounds.iter().min().unwrap();
     println!("best round: p50 {p50:?}, p99 {p99:?}; all: {rounds:?}");
-    // The p99 of an optimized build is in the decision log.
-    assert!(p50.as_millis() < 1, "{p50:?}");
+    // The limit of IBAC-53 is for the program that people get. Without optimization the engine
+    // is many times slower, and CI has slow machines: there, this only finds what makes it
+    // several times slower again.
+    if cfg!(debug_assertions) {
+        assert!(p50.as_millis() < 5, "{p50:?}");
+    } else {
+        // On the reference laptop. CI sets another one, as its machines are slower.
+        let limit = std::env::var("THRIANTA_P99_MS").map_or(1, |ms| ms.parse().unwrap());
+        assert!(
+            *p99 < Duration::from_millis(limit),
+            "{p99:?}, not {limit} ms"
+        );
+    }
 }
 
-/// IR-13: a yes for the task is about the package of then. The next one is asked about,
-/// also if the command is the same, and not after five minutes only.
+/// NET-06 of `docs/POLICY_DESIGN.md`: a yes from before a secret was read does not count
+/// after that. It is good for a question in place of a refusal, once for each host.
 #[test]
-fn sec15_each_package_that_is_published_is_a_question() {
+fn sec15_a_yes_from_before_a_secret() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
+    let decide = |run: &mut Run<'_>, host: &str| {
+        let request = trace::request(&format!("egress {host}")).unwrap();
+        run.decide(request, 1, None).unwrap()
+    };
+    let (task, once) = ("task.example:443 unknown", "once.example:443 unknown");
+    for (host, scope) in [(task, Scope::Task), (once, Scope::Once)] {
+        let asked = decide(&mut run, host);
+        assert!(!asked.once);
+        run.resolve(&answer(&asked, Answer::Approved { uid: 1000, scope }));
+    }
+    observe(
+        &mut run,
+        "connect task.example:443\nwait 1\nread /workspace/.env",
+    );
+    // The end of a connection from before.
+    observe(&mut run, "connect task.example:443 10");
+
+    for host in [once, "new.example:443 unknown"] {
+        assert_eq!(decide(&mut run, host).outcome(), Outcome::Deny, "{host}");
+    }
+    for host in [task, "listed.example:443"] {
+        for _ in 0..2 {
+            let asked = decide(&mut run, host);
+            assert_eq!(asked.outcome(), Outcome::Ask, "{host}");
+            assert!(asked.once);
+            // No connection yet, so it has to be asked about again.
+            run.resolve(&answer(&asked, FOR_THE_TASK));
+        }
+        let name = host.split(' ').next().unwrap();
+        observe(&mut run, &format!("connect {name}"));
+        assert_eq!(decide(&mut run, host).outcome(), Outcome::Allow, "{host}");
+    }
+    // NET-07: until the next yes, and only for this host.
+    observe(&mut run, "connect listed.example:443 300000");
+    assert_eq!(decide(&mut run, task).outcome(), Outcome::Allow);
+    let asked = decide(&mut run, "listed.example:443");
+    assert!(asked.d0().rule_ids().any(|r| r == "flow/much-sent"));
+    run.resolve(&answer(&asked, Answer::TimedOut));
+    let asked = decide(&mut run, "listed.example:443");
+    assert_eq!(asked.outcome(), Outcome::Ask);
+    run.resolve(&answer(&asked, FOR_THE_TASK));
+    let after = decide(&mut run, "listed.example:443");
+    assert_eq!(after.outcome(), Outcome::Allow);
+}
+
+/// INV-3 and its exception: only what the user's side says at the start makes a `.npmrc`
+/// harmless, and nothing later does.
+#[test]
+fn inv3_a_plain_npmrc() {
+    let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
+    let say = |text: &str| {
+        let mut all = Npmrc::default();
+        all.add(".npmrc", text.as_bytes());
+        all
+    };
+    let (plain, secret) = (say("save-exact=true"), say("_auth=${CORP_AUTH}"));
+    let after = |run: &mut Run<'_>, lines: &str| {
+        observe(run, lines);
+        let request = trace::request("egress listed.example:443").unwrap();
+        run.look(&request, 1).outcome()
+    };
+    let with = |npmrc: &Npmrc| {
+        let mut context = context(Config::default());
+        context.npmrc = npmrc.clone();
+        Run::new(&decider, &rules, context).unwrap()
+    };
+    let read = "read /workspace/.npmrc";
+    for (npmrc, lines, expected) in [
+        (&plain, read, Outcome::Allow),
+        (&plain, "read /workspace/web/.npmrc", Outcome::Ask),
+        (&plain, "read /home/agent/.npmrc", Outcome::Ask),
+        (
+            &plain,
+            "rename /workspace/.env /workspace/.npmrc",
+            Outcome::Ask,
+        ),
+        (&plain, "honeytoken /workspace/.npmrc", Outcome::Ask),
+        (&secret, read, Outcome::Ask),
+        (&secret, "exec node -p process.env.CORP_AUTH", Outcome::Ask),
+        (&secret, "exec npm test", Outcome::Allow),
+        (&Npmrc::default(), read, Outcome::Ask),
+    ] {
+        assert_eq!(after(&mut with(npmrc), lines), expected, "{lines}");
+    }
+    for (first, then) in [
+        (&secret, &plain),
+        (&plain, &secret),
+        (&Npmrc::default(), &plain),
+    ] {
+        let mut run = with(first);
+        let mut context = run.context().clone();
+        context.generation += 1;
+        context.npmrc = then.clone();
+        run.amend(context).unwrap();
+        assert_eq!(after(&mut run, read), Outcome::Ask);
+    }
+}
+
+/// NET-08: nobody sees which connection has the package, so no yes to it is kept.
+#[test]
+fn sec15_a_yes_to_publish_is_never_kept() {
     let (decider, rules) = (Decider::new().unwrap(), Rules::shipped().unwrap());
     let mut run = Run::new(&decider, &rules, context(Config::default())).unwrap();
     let request = trace::request("egress listed.example:443").unwrap();
@@ -680,8 +796,9 @@ fn sec15_each_package_that_is_published_is_a_question() {
         assert_eq!(asked.outcome(), Outcome::Ask);
         assert!(asked.d0().rule_ids().any(|r| r == "flow/publish"));
         run.resolve(&answer(&asked, FOR_THE_TASK));
-        // The other connections of the same command.
+        // IR-11: whoever shows the question offers no other answer than "once".
+        assert!(asked.once);
         let again = run.decide(request.clone(), 2, None).unwrap();
-        assert_eq!(again.outcome(), Outcome::Allow);
+        assert_eq!(again.outcome(), Outcome::Ask);
     }
 }

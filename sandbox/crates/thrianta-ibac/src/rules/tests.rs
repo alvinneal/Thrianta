@@ -75,6 +75,26 @@ fn ibac51_every_rule_has_examples_and_they_are_right() {
     }
 }
 
+/// The daemon asks the engine about each connection and each commit, and tells it what happened.
+/// About a file it only asks where the grant says so, as the kernel decides about all others
+/// (POL-11). A rule that needs such a question would protect from nothing.
+#[test]
+fn ibac51_every_rule_is_about_what_the_engine_is_asked() {
+    let rules = Rules::shipped().unwrap();
+    for rule in rules.iter() {
+        let reached = rule.fires.iter().any(|vector| {
+            let Some(line) = &vector.request else {
+                return !run(&rules, vector).is_empty();
+            };
+            matches!(
+                trace::request(line).unwrap(),
+                Request::Egress { .. } | Request::Commit { .. } | Request::Whole { .. }
+            )
+        });
+        assert!(reached, "{} can never fire", rule.id);
+    }
+}
+
 const RULE: &str = r#"
 pack = "p"
 version = 1
@@ -127,6 +147,7 @@ fn ibac52_a_bad_file_is_refused_as_a_whole() {
         "on = ['refused']",
         "on = ['egress']\ndeclared = true",
         "on = ['refused']\nwithin = 1\ncount = { of = 'refused', over = 256 }",
+        "on = ['changed']\nunmanaged = true",
         "on = ['refused', 'egress']\nwithin = 1\ncount = { of = 'refused', over = 2 }",
     ] {
         assert!(load(bad).is_err(), "{bad}");

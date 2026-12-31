@@ -145,6 +145,17 @@ pub struct Evidence {
     result: Final,
     /// Nobody has to be asked again.
     pub standing: Option<Standing>,
+    /// SEC-15: a yes is about this one connection, so "for the task" is no answer to offer.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub once: bool,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde wants it like this"
+)]
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// SEC-15: the user has said yes to this before, for as long as the task runs: to the
@@ -186,6 +197,7 @@ impl Evidence {
             told: None,
             changes: None,
             standing: None,
+            once: false,
         })
     }
 
