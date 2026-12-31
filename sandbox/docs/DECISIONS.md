@@ -2074,3 +2074,10 @@ Asked for by Neal. Until now, the daemon went on writing into a file that was go
 - **Each new connection is asked about.** Those to the same host at the same time share one answer. At most 42 hosts are thought
   about at once: the 32 hosts of the largest shipped grant, and 10 others.
 - **`decided-alone`: too many events to decide in time is a no** for listed hosts as well, as for the others.
+
+## 2027-01-01 Metadata services and other ports (NET-03, NET-09, PRX-03, PRX-04)
+Decided by Neal in the policy design; this is how.
+- In three places: the proxy refuses at once, the policy of the daemon says no, and its second form checks that (POL-05).
+- **A grant that names a metadata service is still read,** and the entry does nothing. Refusing the grant would keep a daemon
+  from starting after an upgrade if a sandbox with such a grant runs.
+- `decided-alone`: also the addresses for the credentials of containers on AWS, and those of Azure, Alibaba and Oracle.

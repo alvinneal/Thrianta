@@ -683,6 +683,10 @@ fn hosts() {
         "1.1.1.1:443",
         "[2606:4700::7]:443",
         "169.254.169.254:80",
+        // NET-03, NET-09
+        "metadata.google.internal:80",
+        "six.example:22",
+        "six.example:8443",
     ] {
         assert_eq!(a.does(tunnel(to)), "403", "{to}");
     }

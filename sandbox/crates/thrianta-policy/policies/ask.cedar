@@ -30,10 +30,11 @@ when { resource.above_ask && resource in principal.task.write };
 permit (principal, action == Action::"commit_change", resource)
 when { resource.sensitive && resource in principal.task.write };
 
-// PRX-03: a name that no entry covers. After a yes, its address is still checked.
+// PRX-03, NET-09: a name that no entry covers, for HTTP or HTTPS. After a yes, its address is
+// still checked.
 @id("net.unlisted")
 permit (principal, action == Action::"net_connect", resource is Host)
 when {
   context.through_proxy && principal.task.ask_unlisted && resource.ip_class == "unknown" &&
-  !(resource in principal.task.hosts)
+  !(resource in principal.task.hosts) && (resource.port == 80 || resource.port == 443)
 };

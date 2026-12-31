@@ -149,8 +149,8 @@ const HOSTS: &str = r#"allow_hosts = ["good.example:443", "good.example:80", "*.
   "mixed.example:443", "rebind.example:8443", "own.example:8443", "loop.example:8443", "private.example:443",
   "metadata.example:80", "zero.example:8443", "mapped.example:8443", "loop6.example:8443", "ula.example:443",
   "nat64.example:8443", "cgnat.example:443", "slow.example:443", "nothing.example:443", "93.184.215.14:443",
-  "127.0.0.1:8443", "localhost:8443", "good.example:81"]
-allow_private = ["ula.example:443", "other.example:443"]
+  "127.0.0.1:8443", "localhost:8443", "good.example:81", "169.254.169.254:80", "metadata.google.internal:80"]
+allow_private = ["ula.example:443", "other.example:443", "metadata.example:80", "169.254.169.254:80"]
 "#;
 
 /// What becomes of each address, and which entry of the grant decided.
@@ -198,7 +198,10 @@ const TUNNELS: &[(&str, &str, Option<&str>)] = &[
     ),
     ("1.1.1.1:443", "403", Some("net.allow_hosts")),
     ("[2606:4700::7]:443", "403", Some("net.allow_hosts")),
-    ("169.254.169.254:80", "403", Some("net.allow_hosts")),
+    // NET-03: also if the grant has it, and as a private one.
+    ("169.254.169.254:80", "403", Some("net.metadata")),
+    ("[::ffff:169.254.169.254]:80", "403", Some("net.metadata")),
+    ("metadata.google.internal:80", "403", Some("net.metadata")),
     // In the grant, but it leads somewhere private.
     ("127.0.0.1:8443", "403", Some("net.allow_private")),
     ("localhost:8443", "403", Some("net.allow_private")),
@@ -210,7 +213,7 @@ const TUNNELS: &[(&str, &str, Option<&str>)] = &[
     ("own.example:8443", "403", Some("net.allow_private")),
     ("private.example:443", "403", Some("net.allow_private")),
     ("cgnat.example:443", "403", Some("net.allow_private")),
-    ("metadata.example:80", "403", Some("net.allow_private")),
+    ("metadata.example:80", "403", Some("net.metadata")),
     // Allowed, and does not work.
     ("nothing.example:443", "502", None),
     ("a.wild.example:443", "502", None),
@@ -353,7 +356,8 @@ fn ways_out() {
     for (to, expected, rule) in TUNNELS {
         let to = to
             .to_lowercase()
-            .replace("[::ffff:93.184.215.14]", "93.184.215.14");
+            .replace("[::ffff:93.184.215.14]", "93.184.215.14")
+            .replace("[::ffff:169.254.169.254]", "169.254.169.254");
         let decision = if rule.is_some() {
             Decision::Deny
         } else {

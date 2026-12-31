@@ -292,6 +292,21 @@ deny = [
   "proxy example.org:443 unknown", "proxy 10.1.2.3:81 unknown",
 ]
 
+[[case]] # NET-03, NET-09
+name = "what no grant can allow, and what nobody is asked about"
+grant = '''
+[net]
+allow_hosts = ["169.254.169.254:80", "[fd00:ec2::254]:80", "metadata.google.internal:80", "*.google.internal:80", "example.org:22"]
+allow_private = ["169.254.169.254:80", "[fd00:ec2::254]:80", "metadata.google.internal:80"]
+'''
+allow = ["proxy example.org:22 public", "proxy x.google.internal:80 public"]
+ask = ["proxy example.com:80 unknown", "proxy example.com:443 unknown"]
+deny = [
+  "proxy 169.254.169.254:80 private", "proxy 169.254.169.254:80 public", "proxy [fd00:ec2::254]:80 private",
+  "proxy metadata.google.internal:80 private", "proxy metadata.google.internal:80 public", "proxy metadata.google.internal:443 unknown",
+  "proxy example.com:22 unknown", "proxy example.com:8443 unknown",
+]
+
 [[case]]
 name = "net.unlisted"
 grant = '''

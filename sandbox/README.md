@@ -76,7 +76,8 @@ Tools from your home directory are shown, read-only, only if a grant names them:
     extra_ro_binds = ["~/.nvm"]
     [net]
     allow_hosts = ["api.anthropic.com:443", "registry.npmjs.org:443", "*.example.org:443"]
-    unlisted = "ask"                            # any other host; "deny" refuses it without asking
+    unlisted = "ask"                            # any other host; "deny" refuses it without asking.
+                                                # Only for ports 80 and 443. Others have to be listed.
 
 The sandbox has no network of its own, only a proxy on 127.0.0.1:3128, which
 common tools find through `HTTPS_PROXY`. It connects to the listed hosts and to those you
@@ -306,8 +307,8 @@ Debian and Arch systems. The agent cannot
 - change the project itself, or in its copy what the grant does not allow, also not
   through links, moved directories, or mounts and overlays of its own;
 - reach a service of the machine: Docker, D-Bus, ssh and GPG agents, the display;
-- reach a host that the grant does not name, your local network, the metadata
-  service of a cloud, or a server on this machine, directly or through a name;
+- reach a host that the grant does not name, your local network, or a server on this machine, directly or through a name;
+- reach the metadata service of a cloud, even if the grant names it;
 - look up names, or connect to anything without a record in the log;
 - see or signal other programs, or trace the first process of the sandbox;
 - type into your terminal, or read or fill your clipboard. Of the questions that

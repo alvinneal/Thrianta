@@ -1,8 +1,12 @@
 //! What something may still wait for an answer to (POL-06, IBAC spec §13): a question that
 //! the kernel or the proxy left open, or a change that is to be applied to the project.
 
-use crate::{bytes::RawBytes, grant::HostRule};
+use crate::{
+    bytes::RawBytes,
+    grant::{HostPattern, HostRule},
+};
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
 
 /// Longest path that is decided about. The kernel's own limit.
 pub const MAX_PATH: usize = 4096;
@@ -49,6 +53,55 @@ pub enum Address {
     Public,
     /// All others.
     Private,
+}
+
+/// NET-03: a service that gives a machine in a cloud its credentials. No grant opens it.
+#[must_use]
+pub fn is_metadata(host: &HostPattern) -> bool {
+    match host {
+        HostPattern::Exact(name) => matches!(
+            name.as_str(),
+            "metadata"
+                | "metadata.google.internal"
+                | "metadata.goog"
+                | "instance-data"
+                | "instance-data.ec2.internal"
+        ),
+        HostPattern::Ip(ip) => is_metadata_address(*ip),
+        HostPattern::Suffix(_) => false,
+    }
+}
+
+#[must_use]
+pub fn is_metadata_address(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => matches!(
+            ip.octets(),
+            // Most clouds; also the credentials of containers on AWS.
+            [169, 254, 169 | 170, _]
+                // Azure, Alibaba, Oracle.
+                | [168, 63, 129, 16]
+                | [100, 100, 100, 200]
+                | [192, 0, 0, 192]
+        ),
+        IpAddr::V6(ip) => match ip.segments() {
+            // AWS and Google.
+            [0xfd00, 0xec2, ..] | [0xfd20, 0xce, ..] => true,
+            // The way to IPv4 in networks that have only IPv6.
+            [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
+                let ([a, b], [c, d]) = (high.to_be_bytes(), low.to_be_bytes());
+                is_metadata_address(IpAddr::from([a, b, c, d]))
+            }
+            _ => false,
+        },
+    }
+}
+
+/// NET-09: whether the user can be asked about a host at this port that the grant does not
+/// have. Only for HTTP and HTTPS.
+#[must_use]
+pub fn can_be_asked(port: u16) -> bool {
+    matches!(port, 80 | 443)
 }
 
 /// Paths are absolute, as in the sandbox. All of it is the agent's: any bytes. Whoever
@@ -197,6 +250,32 @@ pub fn describe(requests: &[SlowPathRequest]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn net03_services_with_credentials() {
+        let is = |h: &str| is_metadata(&HostRule::try_from(h.to_owned()).unwrap().host);
+        for bad in [
+            "169.254.169.254:80",
+            "169.254.170.2:80",
+            "[::ffff:169.254.169.254]:80",
+            "[64:ff9b::a9fe:a9fe]:80",
+            "[fd00:ec2::254]:80",
+            "[fd20:ce::254]:80",
+            "168.63.129.16:80",
+            "Metadata.Google.Internal:443",
+        ] {
+            assert!(is(bad), "{bad}");
+        }
+        for good in [
+            "169.254.1.1:80",
+            "10.0.0.1:80",
+            "metadata.example:80",
+            "*.google.internal:80",
+            "[fd00::1]:80",
+        ] {
+            assert!(!is(good), "{good}");
+        }
+    }
 
     #[test]
     fn sec15_questions_show_the_whole_escaped_name() {
