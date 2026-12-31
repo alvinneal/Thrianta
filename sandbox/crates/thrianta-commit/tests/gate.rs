@@ -7,7 +7,7 @@ use rustix::{
     process::{Pid, Signal, kill_process},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     os::{
         fd::OwnedFd,
@@ -21,7 +21,7 @@ use thrianta_commit::{
     apply::{Applied, Failed, apply},
     diff::Trees,
     moves::moved,
-    project::{Now, Since, compare},
+    project::{Note, Now, Since, compare, notes},
     set::{Choice, Limits, Problem, Set, To, collect},
 };
 use thrianta_common::id::SandboxId;
@@ -142,7 +142,18 @@ impl Case {
     }
 
     fn apply(&self, set: &Set, now: &[Now]) -> Result<Applied, Failed> {
-        apply(id(), &self.open("project"), &self.open("upper"), set, now)
+        let earlier = HashSet::new();
+        self.apply_after(set, now, &earlier)
+    }
+
+    fn apply_after(
+        &self,
+        set: &Set,
+        now: &[Now],
+        earlier: &HashSet<Note>,
+    ) -> Result<Applied, Failed> {
+        let (project, upper) = (self.open("project"), self.open("upper"));
+        apply(id(), &project, &upper, set, now, earlier)
     }
 
     fn commit(&self) -> Applied {
@@ -256,6 +267,28 @@ fn cmt02_a_directory_that_replaces_another() {
     assert!(tree.contains_key("docs/x"));
 }
 
+/// Found by the random work in a real overlay (tests/vm/src/overlay.rs).
+#[test]
+fn cmt02_a_directory_in_the_place_of_a_link() {
+    let c = Case::new("link-dir");
+    c.add("link/inside", "1");
+    c.commit();
+    let tree = c.tree();
+    assert_eq!(tree["link"], "/");
+    assert_eq!(tree["link/inside"], "644 1");
+    assert_eq!(tree["README"], "644 read me");
+    // And the other way round.
+    symlink("src", c.upper("docs")).unwrap();
+    c.commit();
+    assert_eq!(c.tree()["docs"], "-> src");
+    // But not if the user has changed that link.
+    let c = Case::new("link-dir-2");
+    c.add("link/inside", "1");
+    fs::remove_file(c.project("link")).unwrap();
+    symlink("src", c.project("link")).unwrap();
+    assert!(whys(&c.compare(&c.set()).unwrap_err()).contains("link was changed"));
+}
+
 #[test]
 fn e05_links_out_of_the_project() {
     for (link, target, good) in [
@@ -306,17 +339,32 @@ fn cmt03_things_that_are_no_files() {
         c.add("bad", "");
         c.attribute("bad", "user.overlay.metacopy", "");
     };
+    let opaque = |value: &'static str| {
+        move |c: &Case| {
+            fs::create_dir(c.upper("bad")).unwrap();
+            c.attribute("bad", "user.overlay.opaque", value);
+        }
+    };
+    // `x` has a meaning for newer kernels, which this does not know.
+    let (opaque_x, opaque_yes) = (opaque("x"), opaque("yes"));
+    let whiteout = |c: &Case| {
+        c.add("bad", "");
+        c.attribute("bad", "user.overlay.whiteout", "");
+    };
     let unreadable = |c: &Case| {
         c.add("bad/x", "1");
         fs::set_permissions(c.upper("bad"), fs::Permissions::from_mode(0o000)).unwrap();
     };
     let own_name = |c: &Case| c.add(".thrianta-x/bad", "1");
-    let cases: [(&str, Change<'_>); 7] = [
+    let cases: [(&str, Change<'_>); 10] = [
         ("is no file", &pipe),
         ("is no file", &socket),
         ("1 more names outside", &hard_link),
         ("not understood: redirect", &redirect),
         ("not understood: metacopy", &metacopy),
+        ("not understood: opaque", &opaque_x),
+        ("not understood: opaque", &opaque_yes),
+        ("not understood: whiteout", &whiteout),
         ("cannot be read", &unreadable),
         ("Thrianta uses itself", &own_name),
     ];
@@ -516,10 +564,9 @@ fn cmt03_limits() {
     let why = whys(&with(32, 240).unwrap_err());
     assert!(why.contains("241 bytes"), "{why}");
     // One that says it is huge takes neither time nor memory.
-    fs::File::create(c.upper("sparse"))
-        .unwrap()
-        .set_len(1 << 60)
-        .ok();
+    // ext4 has room for 16 TiB in one file.
+    let sparse = fs::File::create(c.upper("sparse")).unwrap();
+    sparse.set_len(1 << 43).unwrap();
     assert!(with(500, 1000).is_err());
 }
 
@@ -750,6 +797,7 @@ fn cmt09_killed_at_any_moment() {
         for i in 0..40 {
             c.add(&format!("src/f{i}"), "new");
         }
+        let earlier = notes(&c.compare(&c.set()).unwrap()).collect();
         let old = c.tree();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "killed_commit", "--nocapture"])
@@ -775,7 +823,10 @@ fn cmt09_killed_at_any_moment() {
             assert!(known || path.contains(".thrianta-"), "{path}: {what}");
         }
         in_between += u32::from(tree != old && tree != wanted);
-        c.commit();
+        let set = c.set();
+        let now = c.compare(&set).unwrap();
+        let done = c.apply_after(&set, &now, &earlier).unwrap();
+        assert!(done.kept.is_empty(), "{:?}", done.kept);
         assert_eq!(c.tree(), wanted, "after {n}");
     }
     println!("{in_between} of 40 were killed in between");
@@ -805,4 +856,90 @@ fn cmt02_the_kinds_of_a_set() {
     // A directory that both have is no change.
     assert_eq!(to("src"), None);
     assert!(set.items.is_sorted_by_key(|i| &i.path));
+}
+
+/// Also what overlayfs shows of the project: a change must not look new.
+#[test]
+fn cmt02_what_cannot_be_read_refuses_everything() {
+    if sys::euid() == 0 {
+        eprintln!("not tested: root can read everything");
+        return;
+    }
+    let mode = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for (path, bits) in [
+        ("upper/new/f", 0o000),
+        ("upper/new", 0o000),
+        ("upper/new", 0o444),
+        ("lower/src/deep", 0o000),
+    ] {
+        let c = Case::new("unreadable");
+        c.add("new/f", "1");
+        c.add("src/deep/a", "changed");
+        let path = c.base.join(path);
+        mode(&path, bits);
+        let (upper, lower) = (c.open("upper"), c.open("lower"));
+        let trees = Trees {
+            upper: &upper,
+            lower: &lower,
+        };
+        let set = collect(trees, &Choice::default(), LIMITS, 0o022);
+        mode(&path, 0o700);
+        assert!(!matches!(set, Ok(Ok(_))), "{path:?} {bits:o}");
+    }
+}
+
+#[test]
+fn cmt03_deep_trees_and_many_reasons_end() {
+    let c = Case::new("many-reasons");
+    for n in 0..100 {
+        symlink("/", c.upper(&n.to_string())).unwrap();
+    }
+    let all = c.collect(&Choice::default(), LIMITS).unwrap_err();
+    assert!((50..60).contains(&all.len()), "{}", all.len());
+    // Deeper than a path can be long.
+    let c = Case::new("deep");
+    let mut dir = c.open("upper");
+    for _ in 0..3000 {
+        rustix::fs::mkdirat(&dir, "deep", Mode::RWXU).unwrap();
+        dir = sys::open_dir_beneath(&dir, Path::new("deep")).unwrap();
+    }
+    let limits = Limits {
+        files: 10_000,
+        ..LIMITS
+    };
+    let (upper, lower) = (c.open("upper"), c.open("lower"));
+    let trees = Trees {
+        upper: &upper,
+        lower: &lower,
+    };
+    let set = collect(trees, &Choice::default(), limits, 0o022);
+    assert!(!matches!(set, Ok(Ok(_))));
+    // The path is too long for the clean-up of this test.
+    thrianta_commit::tree::empty(&upper).unwrap();
+}
+
+#[test]
+fn cmt09_a_project_that_cannot_be_written_stays_as_it_was() {
+    if sys::euid() == 0 {
+        eprintln!("not tested: root can write everywhere");
+        return;
+    }
+    let c = Case::new("read-only");
+    c.add("README", "new");
+    c.add("src/lib.rs", "new");
+    c.delete("run.sh");
+    let old = c.tree();
+    let set = c.set();
+    let now = c.compare(&set).unwrap();
+    let mode = |bits| {
+        fs::set_permissions(c.project("src"), fs::Permissions::from_mode(bits)).unwrap();
+    };
+    mode(0o555);
+    let failed = c.apply(&set, &now).unwrap_err();
+    mode(0o755);
+    assert_eq!(failed.path, Path::new("src/lib.rs"));
+    assert!(failed.left.is_empty(), "{failed:?}");
+    assert_eq!(c.tree(), old);
 }

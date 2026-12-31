@@ -15,17 +15,16 @@ use std::{
 use thrianta_commit::{
     apply::{self, Applied, Failed},
     content,
-    diff::Trees,
     hooks::{self, Host},
     moves,
-    project::{self, Now, Since},
+    project::{self, Now, Since, notes},
     set::{self, Choice, Item, Limits, Problem, Set, To},
     text,
 };
 use thrianta_common::{
     bytes::RawBytes,
     escape::escape,
-    grant::PROJECT,
+    grant::{MAX_GRANT_BYTES, PROJECT, TaskGrant},
     id::SandboxId,
     ipc::{MAX_BODY, MAX_REVIEW, Outcome, Request, Response, Reviewed},
     request::{ChangeKind, Runs, SlowPathRequest, Verdict},
@@ -49,13 +48,16 @@ pub struct Facts {
     /// like. Never the value.
     pub secrets: Vec<(usize, &'static str)>,
     pub more_secrets: usize,
+    /// It is or was a grant. The one of a sandbox is never in the project, but this can be
+    /// where the user copies the next one from.
+    pub grant: bool,
 }
 
 impl Facts {
     /// Whether the user has to say yes to it, and not only to the whole.
     #[must_use]
     pub fn needs_answer(&self) -> bool {
-        self.reviewed.verdict != Verdict::Allow || !self.secrets.is_empty()
+        self.reviewed.verdict != Verdict::Allow || !self.secrets.is_empty() || self.grant
     }
 }
 
@@ -143,7 +145,7 @@ pub fn review(id: SandboxId, mut choice: Choice) -> Result<Result<Review, Refusa
             return Ok(Err(Refusal::Conflicts(conflicts)));
         }
     };
-    let mut facts = facts(trees, &set, &home, path, &kept.commit.extra_sensitive).map_err(file)?;
+    let mut facts = facts(&kept, &set, &home, path).map_err(file)?;
     let whole = judge(&mut client, id, &set, &mut facts).map_err(|e| match e {
         RunError::Refused("not found") => RunError::NoRules(
             id,
@@ -184,13 +186,9 @@ pub fn review(id: SandboxId, mut choice: Choice) -> Result<Result<Review, Refusa
 }
 
 /// What the content of each change tells. The answer of the rules comes later.
-fn facts(
-    trees: Trees<'_>,
-    set: &Set,
-    home: &Path,
-    project: &Path,
-    extra: &[String],
-) -> io::Result<Vec<(Facts, Runs)>> {
+fn facts(kept: &Kept, set: &Set, home: &Path, project: &Path) -> io::Result<Vec<(Facts, Runs)>> {
+    let trees = kept.trees();
+    let extra = &kept.commit.extra_sensitive;
     let by_path: HashMap<&Path, &Item> = set.items.iter().map(|i| (i.path.as_path(), i)).collect();
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
     let config = config.filter(|c| c.is_absolute());
@@ -210,8 +208,19 @@ fn facts(
     let one = |item: &Item| -> io::Result<_> {
         let both = match item.to {
             To::File { .. } => Some(content::read(trees, item)?),
+            // It may have been a grant.
+            _ if item.before.is_some_and(|b| {
+                usize::try_from(b.size).is_ok_and(|n| n > 0 && n <= MAX_GRANT_BYTES)
+            }) =>
+            {
+                Some(content::read(trees, item)?)
+            }
             _ => None,
         };
+        let grant = both.as_ref().is_some_and(|b| {
+            let mut sides = [&b.before, &b.after].into_iter().flatten();
+            sides.any(|raw| TaskGrant::parse(raw).is_ok())
+        });
         let runs = content::runs(item, both.as_ref(), &hooks);
         let path = item.path.as_os_str().as_bytes();
         let sensitive = sensitive::kind(path, item.is_directory(), extra, runs);
@@ -226,6 +235,7 @@ fn facts(
             sensitive: sensitive.map(str::to_owned),
             secrets,
             more_secrets,
+            grant,
         };
         Ok((facts, runs))
     };
@@ -370,6 +380,9 @@ impl Review {
         };
         tell(&mut client, self.id, yes, hash)?;
         let file = |e| RunError::File(self.id.to_string(), e);
+        // An attempt before this one may have left files in the project.
+        let earlier = self.kept.begun().map_err(file)?.map(|b| b.old);
+        let earlier = earlier.unwrap_or_default();
         let begun = Begun {
             version: 1,
             only: self.choice.only.iter().map(|p| tree_bytes(p)).collect(),
@@ -379,9 +392,17 @@ impl Review {
             approved,
             all: self.all,
             changes: self.set.items.iter().map(Item::hash).collect(),
+            old: earlier.iter().copied().chain(notes(&self.now)).collect(),
         };
         self.kept.begin(&begun).map_err(file)?;
-        let result = apply::apply(self.id, &self.top, &self.kept.upper, &self.set, &self.now);
+        let result = apply::apply(
+            self.id,
+            &self.top,
+            &self.kept.upper,
+            &self.set,
+            &self.now,
+            &earlier,
+        );
         let outcome = match &result {
             Ok(applied) => Outcome::Applied {
                 changed: count(applied.changed),
@@ -421,6 +442,8 @@ pub struct Interrupted {
     pub project: RawBytes,
     /// How many changes the user had said yes to, or why they are still not all there.
     pub result: Result<usize, String>,
+    /// [`Applied::kept`]
+    pub kept: Vec<PathBuf>,
 }
 
 /// CMT-09: whoever comes next completes a commit that was killed. The user has said yes to
@@ -440,6 +463,7 @@ pub fn finish_interrupted(only: Option<&Path>) -> Result<Vec<Interrupted>, RunEr
                     id,
                     project: kept.meta.project,
                     result: Err("another command is applying it right now".into()),
+                    kept: Vec::new(),
                 });
             }
             continue;
@@ -451,6 +475,7 @@ pub fn finish_interrupted(only: Option<&Path>) -> Result<Vec<Interrupted>, RunEr
                     id,
                     project: RawBytes::default(),
                     result: Err(e.to_string()),
+                    kept: Vec::new(),
                 });
                 continue;
             }
@@ -463,13 +488,17 @@ pub fn finish_interrupted(only: Option<&Path>) -> Result<Vec<Interrupted>, RunEr
         match kept.begun() {
             Ok(None) => {}
             begun => {
-                let finished = begun
-                    .map_err(|e| e.to_string())
-                    .and_then(|b| b.map_or(Ok(0), |b| finish_one(&home, &base, ended, kept, &b)));
+                let mut old = Vec::new();
+                let finished = begun.map_err(|e| e.to_string()).and_then(|b| {
+                    b.map_or(Ok(0), |b| {
+                        finish_one(&home, &base, ended, kept, &b, &mut old)
+                    })
+                });
                 all.push(Interrupted {
                     id,
                     project,
                     result: finished,
+                    kept: old,
                 });
             }
         }
@@ -483,6 +512,7 @@ fn finish_one(
     ended: Ended,
     kept: Kept,
     begun: &Begun,
+    old: &mut Vec<PathBuf>,
 ) -> Result<usize, String> {
     let text = |e: &dyn std::fmt::Display| e.to_string();
     let id = kept.meta.sandbox_id;
@@ -523,10 +553,16 @@ fn finish_one(
     let now =
         project::compare(&top, trees, kept.since(), &kept.moved(), &set).map_err(|p| list(&p))?;
     let _signals = Signals::take(&[SIGHUP, SIGINT, SIGQUIT, SIGTERM]).map_err(|e| text(&e))?;
-    apply::apply(id, &top, &kept.upper, &set, &now).map_err(|f| {
+    // This attempt can be killed as well.
+    let mut again = begun.clone();
+    again.old.extend(notes(&now));
+    kept.begin(&again).map_err(|e| text(&e))?;
+    let done = apply::apply(id, &top, &kept.upper, &set, &now, &begun.old).map_err(|f| {
+        *old = f.kept;
         let path = escape(f.path.as_os_str().as_bytes(), 200);
         format!("{path}: {}", f.why)
     })?;
+    *old = done.kept;
     let changed = begun.changes.len();
     let outcome = Outcome::Applied {
         changed: u32::try_from(changed).unwrap_or(u32::MAX),

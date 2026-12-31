@@ -26,6 +26,9 @@ You have to log in again afterwards, as you are now in the group `thrianta`. For
 
 ## Before the first run
 
+**Thrianta does not need git.** It reads and applies changes by itself, also those in `.git`, and never runs git.
+An agent that uses git needs it on your system, as it sees the programs that you have.
+
 **No git over ssh; use HTTPS remotes.** An agent has no network but HTTP and HTTPS through the proxy, and does not
 see your ssh keys. `git fetch` from `git@github.com:…` or `ssh://…` fails in a sandbox. To change a remote:
 
@@ -59,13 +62,22 @@ With the GitHub CLI you can also see from which commit GitHub has built it:
 | `/etc/systemd/system` | `thriantad.service`, `thrianta-proxy.socket`, `thrianta-proxy@.service` |
 | `/usr/lib/thrianta` | the version, and what removes it again |
 | `/etc/apparmor.d/thrianta-sandbox` | only where AppArmor restricts user namespaces |
-| `/var/lib/thrianta` | the log |
+| `/var/lib/thrianta` | the log, and the keys of the daemon; without them it does not go on with that log |
 | | the group `thrianta` and the user `thrianta-proxy` |
 
 ## Update
 
 The same way, with the `install.sh` of the new version. Agents that run go on. If the new version does
 not start, the one from before is put back. An older version is refused without `--downgrade`.
+
+## The log
+
+    sudo thrianta-sandbox audit verify
+
+It is signed, and this says whether somebody has changed it. If the daemon finds a log without signatures,
+from a version before there were any, it does not start, and names the command that sets the old log aside:
+`sudo thrianta-sandbox audit archive`. If somebody deletes or changes the log while it runs, it begins a new one,
+and every command shows a warning until you have looked at `/var/lib/thrianta/audit-changed-…` and removed it.
 
 ## Remove
 

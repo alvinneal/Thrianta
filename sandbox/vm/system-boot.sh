@@ -126,7 +126,12 @@ restorecon -RF /home
 V
   ;;
 esac
-stage "copy the tests" 60
+stage "copy git and the tests" 90
+# As a user would install a program that the system does not have.
+if ! in_vm 'command -v git' >/dev/null; then
+  tar -C /git -cf - . | in_vm "sudo python3 -Ic '$unpack' /usr/local"
+  in_vm 'if command -v restorecon; then sudo restorecon -RF /usr/local; fi; git --version'
+fi
 tar -C / -cf - src/vm src/packaging src/tests/vm/src -C /static/out thrianta-sandbox | in_vm "python3 -Ic '$unpack' t"
 # Every step is a new login, as group membership needs one.
 for step in ${THR_STEPS:-before lockdown install after isolated files programs commits network asks limits upgrade remove}; do

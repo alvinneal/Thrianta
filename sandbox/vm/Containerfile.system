@@ -10,6 +10,19 @@ RUN apt-get update && mkdir /debs && cd /debs \
   && apt-get download $(apt-get install -s --no-install-recommends "$image" | sed -n 's/^Inst \(linux-[^ ]*\|wireless-regdb\) .*/\1/p') \
   && ls -l
 
+# Most cloud images have no git, and an agent's project is a repository. One static program
+# for all of them, with only what works without a network.
+FROM docker.io/library/alpine@sha256:4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1 AS git
+RUN apk add --no-cache gcc make musl-dev linux-headers zlib-dev zlib-static xz file
+RUN wget -qO /git.tar.xz https://www.kernel.org/pub/software/scm/git/git-2.98.0.tar.xz \
+  && echo "e47d8a27b093a7f1c3bb7dd0b11af9a9f187b14b62349033f45e7e3c7ad15725  /git.tar.xz" | sha256sum -c \
+  && mkdir /src && tar -C /src --strip-components=1 -xf /git.tar.xz && cd /src \
+  && set -- prefix=/usr/local LDFLAGS=-static NO_RUST=1 NO_CURL=1 NO_EXPAT=1 NO_OPENSSL=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 NO_TCLTK=1 NO_REGEX=NeedsStartEnd NO_INSTALL_HARDLINKS=1 \
+  && make -s -j2 "$@" git && make -s "$@" -C templates \
+  && install -D -m 755 git /out/bin/git && make -s "$@" -C templates DESTDIR=/t install \
+  && mkdir -p /out/share && cp -r /t/usr/local/share/git-core /out/share/ \
+  && file /out/bin/git && file /out/bin/git | grep -E 'static(ally|-pie) linked'
+
 FROM localhost/thrianta-sbx-dev:fedora
 RUN dnf -y --setopt=install_weak_deps=False install qemu-img openssh-clients dosfstools mtools gnupg2 && dnf clean all
 # Fedora's image has no program to make an encrypted disk.
@@ -32,6 +45,7 @@ RUN cd /images \
   && curl -fsSLo ubuntu24 https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img \
   && echo "ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2  ubuntu24" | sha256sum -c
 COPY --from=hwe /debs /hwe
+COPY --from=git /out /git
 RUN cd /images \
   && curl -fsSLo rocky https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base-10.3-20261112.0.x86_64.qcow2 \
   && echo "68eae06d402c8b19e7dca06e85bdc43a3476089afa3ee20d93d0d43cf9871e9e  rocky" | sha256sum -c

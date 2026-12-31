@@ -166,6 +166,7 @@ pub fn finish_interrupted() {
                 escape_str(&why)
             ),
         }
+        say_kept(&half.kept);
     }
 }
 
@@ -189,9 +190,23 @@ fn apply(review: Review) -> Result<ExitCode, String> {
                     name(path)
                 );
             }
+            say_kept(&done.kept);
             Ok(ExitCode::SUCCESS)
         }
-        Err(failed) => Err(describe_failure(&failed)),
+        Err(failed) => {
+            say_kept(&failed.kept);
+            Err(describe_failure(&failed))
+        }
+    }
+}
+
+fn say_kept(kept: &[PathBuf]) {
+    for path in kept {
+        eprintln!(
+            "thrianta-sandbox: a file was saved while the changes were applied. That version is \
+             kept in the project as {}",
+            name(path)
+        );
     }
 }
 
@@ -455,6 +470,13 @@ fn attention(
         } else if f.reviewed.verdict != Verdict::Allow {
             let _ = writeln!(out, "! {path}: {}", reason(&f.reviewed));
         }
+        if f.grant {
+            let _ = writeln!(
+                out,
+                "! {path}: is or was a grant, which says what an agent may do. If you use it for the \
+                 next one, that may do more"
+            );
+        }
         if !f.reviewed.explanation.is_empty() && f.sensitive.is_some() {
             let _ = writeln!(out, "  {}", escape_str(&f.reviewed.explanation));
         }
@@ -564,6 +586,7 @@ mod tests {
             sensitive: sensitive.map(str::to_owned),
             secrets: vec![],
             more_secrets: 0,
+            grant: false,
         }
     }
 

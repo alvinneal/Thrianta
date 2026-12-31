@@ -1972,3 +1972,121 @@ A release had only our own `LICENSE`. The program is static, so it has 98 crates
 - The texts of musl (from its release 1.2.6), zstd, the standard library of Rust, and the GPL 3, which the LGPL of libelf refers to, are in `packaging/licenses`, as no crate has them.
 - It is in the release, and stays in `/usr/lib/thrianta/packaging` after the installation.
 - **This is no legal advice.** For libelf, the way chosen is the LGPL 3 with a public source, so that anybody can link the program again.
+
+## 2026-12-30 The log is signed (AUD-03 to AUD-05), by anorak1709, merged 2026-12-31
+- **A checkpoint is an ordinary record** with the class `audit.checkpoint`. Its signature covers the number and the
+  line hash of the record before it, and so everything before.
+- **A log without its signatures is broken, not old.** Each file starts with a checkpoint, and at most 1,000
+  records follow without one. Otherwise anyone could remove all of them, compute the hashes anew, and it would
+  look like a log from before this step. The price: **a log from before this step has to be moved away**, or the
+  daemon does not start.
+- The first record of a file used to be believed about the file before. Now a signature says it, so one file can
+  be checked by itself.
+- The key is made by the daemon, `keys/audit.ed25519`, root, 0400, like `argv.key`. If it is lost, the daemon
+  does not go on with the old log. `audit verify` needs only the public key.
+- **What a signature cannot show**: records missing at the end, and a new log signed by somebody who is root and
+  read the key. So the public key and once a minute the last signed record go to stderr, which is the journal.
+  Better would be a key that the machine cannot read (a TPM), or a second machine. **v0.1: send the
+  signatures off the machine.**
+- When the daemon ends, up to a minute of records has no signature until it runs again.
+- **Clock jumps** (AUD-04): recorded from one second on, compared with the last jump, so that many small steps add
+  up. A machine that slept looks the same as a clock that was set ahead, and the record says so.
+- Found on the way: if the clock was set back before a restart, the daemon opened a file with an older date, and
+  the chain broke with the next record. It stays with the newest file now.
+- **New dependency: `ed25519-dalek` 3.0** (SEC-04), confirmed on 2026-12-24, without its default features. It brings
+  `curve25519-dalek`, `subtle`, `ed25519`, `signature` and `fiat-crypto`, and `rustc_version` for building. The first
+  two and it itself are BSD-3-Clause, which `deny.toml` now allows for these three only. BSD-3-Clause wants its text
+  and copyright notice to come with the program, so they belong into the package (phase 6).
+
+Tested: every kind of change, a chain computed anew without the key, another key, a removed checkpoint, one file,
+half a line. The test after a real sandbox (`aud03_to_05_the_log_is_signed`) and the one on complete systems need
+`make vm-test` and `make system-test`.
+
+### What the merge changed
+- **An old log without signatures** (decided by Neal): the daemon does not start, and its message names one
+  command, `thrianta-sandbox audit archive`. Nothing is archived by itself. The command works only as root,
+  while no daemon runs, and only for a log in which no file starts with a signature. It writes a new log, whose
+  first records say where the old one is, how many files and records it has, and the SHA-256 of all its files.
+  Then the two directories change places in one step, so a crash leaves either the old state or the new one.
+- The message also says that somebody may have removed the signatures, as the two look the same.
+- **The log is opened before the kernel programs are touched.** If the daemon refuses its log, everything in the
+  kernel stays as it was.
+- **`ed25519-dalek` is pinned to 3.0.0 exactly.** An update is a decision, not something that `cargo update` does.
+- `aud03_the_clock_can_go_back_while_the_daemon_is_down` stays as the regression test for the clock.
+
+## 2026-12-31 A commit never deletes what the user saved meanwhile (CMT-08, CMT-09)
+Found while comparing the gate with that of pull request 2 (anorak1709), whose undo looks before it deletes. Ours
+did not, and two cases lost data:
+
+- **Undoing a failed commit** deleted a new file, or the new version of one, also if the user had saved over it.
+- **The next command after a kill** deleted all files with our temporary names. If the commit was killed between
+  the exchange and the look at the old file, one of them could be what the user had just saved.
+
+Now:
+
+- While undoing, each file is moved away first and compared after that. What is not ours goes back to its place, is
+  named, and what was there before stays beside it under its temporary name.
+- `commit.json` holds inode, mode, size and time of every file that the commit may remove (without the number
+  of the file system, which can change with a restart). After a kill only those are deleted, and new files whose
+  content is the beginning of what was to be written. Everything else stays, and the user is told its name.
+- The old file is looked at once more right before it is deleted. An editor may have had it open.
+- A `commit.json` from before this change has no such list. Then old files stay as well, which is harmless.
+
+Regression tests: `cmt09_undoing_keeps_what_the_user_saved_meanwhile`,
+`cmt09_recovery_keeps_what_the_user_saved_before_the_kill`, `cmt08_a_change_after_the_last_look_is_kept`.
+
+## 2026-12-31 What the gate takes from pull request 2 (anorak1709)
+Decided by Neal, feature by feature, after a comparison of both versions. The rest of that pull request had the
+same as ours, or less.
+
+**Git's settings are read by its parser** (CMT-06). Ours went by lines and missed `core.hooksPath` after a comment
+that ends in a backslash, with `:(optional)` (git 2.52), in an `include` right after a byte-order mark, and
+behind a section with `]` in quotes. Then a hook was shown without its warning. Where the settings are looked for
+stays ours: links, `$XDG_CONFIG_HOME`, and the agent's version of each file. Known gap: `~name/`.
+
+**A grant in the project is asked about** (CMT-06). `run` refuses a grant that lies in the project, so the agent
+cannot change its own. But the user may keep one there and copy it. So each change of a file that is or was a
+valid grant needs an answer, and `--yes` is not enough. In pull request 2, only the very grant of the sandbox
+counted, by its content. That does not work here: `run` writes the kind of the task into its copy.
+
+**Another value of `user.overlay.opaque` than `y` refuses everything** (CMT-02). It was taken for a directory that
+hides nothing. Newer kernels give `x` a meaning.
+
+**`name := value`** counts as an assignment when secrets are looked for and masked (CMT-07, CMT-10, EVT-05).
+
+**Its tests** (CMT-02, CMT-03, CMT-09), on our code. The largest makes 300 rounds of random work in a real overlay and
+compares list, commit and undo with what differs. It needs the right to mount, so it is one of the VM tests and
+takes 10 s. In its first round it found two faults of ours, both fixed:
+
+- A directory in the place of a link was a conflict, so nothing of that sandbox could be applied.
+- A link in the place of a directory failed at the very end, and all was undone.
+
+Not taken: its test that the check needs little stack. Cedar is not used in the launcher any more, and the daemon
+gives it a thread with 8 MiB.
+
+## 2026-12-31 The complete systems get a git of ours if they have none (TST-05, CMT-06)
+Five of the seven cloud images have no git, and the tests have no network. One static git 2.98.0 for all of them,
+built from the release whose checksum is pinned, goes to `/usr/local`, as a user would install one. The two
+Ubuntus keep their own. Packages of each distribution would need five more base images, with everything that git
+depends on there.
+
+## 2026-12-31 A new log is signed when the daemon starts (AUD-03, AUD-05)
+Until something was recorded, the log was empty, and `audit verify` failed on a fresh installation. It should fail
+on an empty log, as somebody may have emptied it. So the daemon writes the first signature at once.
+
+## 2026-12-31 The log is deleted or replaced while the daemon runs (AUD-07)
+Asked for by Neal. Until now, the daemon went on writing into a file that was gone, and nobody was told.
+
+- **A new chain, not the old one continued.** `audit verify` has to pass on the new log alone. The number and hash of the
+  last record of the old one stand in the first record of the new, so a copy of the old log can still be matched.
+- **The first record is number 2.** Number 1 is the signature that opens every file (AUD-03).
+- **What is left is moved aside, never deleted.** That directory is also the warning: it survives a restart, and ends
+  when root has looked and removes it. So there is no other state, and no command that makes it go away.
+- **Told to every client,** also about sandboxes of others. The event names no sandbox and nobody's files.
+- **Also when the daemon starts** and finds a key but no log. Otherwise, deleting it and killing the daemon within that
+  second would go unnoticed.
+- **Compared are** file, size and time of the last write, once a second. Records of that second go to the old file. If it
+  was deleted, they are lost. Root can set the time back and hide a change; `audit verify` finds that.
+- **Open:** a log that was changed while the daemon was stopped still keeps it from starting, and `audit archive`
+  does not take a log with signatures. It has to be moved by hand.
+- After that, `policy replay` cannot make decisions again that rest on records in the old log.

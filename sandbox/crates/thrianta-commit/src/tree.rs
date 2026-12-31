@@ -47,8 +47,7 @@ impl Entry<'_> {
 /// The names of the extended attributes of a file or directory, not those of what a link
 /// leads to.
 pub fn attributes(e: &Entry<'_>) -> io::Result<Vec<Vec<u8>>> {
-    let mut path = format!("/proc/self/fd/{}/", e.dir.as_raw_fd()).into_bytes();
-    path.extend_from_slice(e.name.as_bytes());
+    let path = by_descriptor(e);
     let mut all = Vec::new();
     // The kernel's own limit is the second one.
     for size in [1024, 64 * 1024] {
@@ -65,6 +64,23 @@ pub fn attributes(e: &Entry<'_>) -> io::Result<Vec<Vec<u8>>> {
         }
     }
     Err(Errno::RANGE.into())
+}
+
+/// Whether an attribute has exactly this value.
+pub fn has_attribute(e: &Entry<'_>, name: &[u8], value: &[u8]) -> io::Result<bool> {
+    let mut found = [0u8; 16];
+    match fs::lgetxattr(by_descriptor(e).as_slice(), name, &mut found[..]) {
+        Ok(n) => Ok(found.get(..n) == Some(value)),
+        // It is longer.
+        Err(Errno::RANGE) => Ok(false),
+        Err(why) => Err(why.into()),
+    }
+}
+
+fn by_descriptor(e: &Entry<'_>) -> Vec<u8> {
+    let mut path = format!("/proc/self/fd/{}/", e.dir.as_raw_fd()).into_bytes();
+    path.extend_from_slice(e.name.as_bytes());
+    path
 }
 
 /// Opens `name` in `dir` for reading if it is a regular file. A pipe put in

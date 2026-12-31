@@ -455,6 +455,17 @@ fn unusual(e: &Entry<'_>) -> Option<String> {
         Ok(names) => names,
         Err(why) => return Some(why),
     };
+    let opaque = b"user.overlay.opaque";
+    // The kernel would take another value as something that this does not know.
+    if names.iter().any(|n| n == opaque) {
+        match tree::has_attribute(e, opaque, b"y") {
+            Ok(true) => {}
+            Ok(false) => {
+                return Some("has an attribute of overlayfs that is not understood: opaque".into());
+            }
+            Err(why) => return Some(format!("cannot be read: {why}")),
+        }
+    }
     let known = [
         &b"opaque"[..],
         b"origin",

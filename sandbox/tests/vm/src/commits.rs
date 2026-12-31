@@ -29,6 +29,7 @@ pub const TESTS: &[(&str, fn())] = &[
     ("cmt07_the_rules_of_the_grant", rules),
     ("cmt10_the_prompt", prompt),
     ("cmt11_discard_and_the_log", discard),
+    ("cmt06_the_grant_is_asked_about", the_grant),
 ];
 
 /// Runs the agent, and returns the id of its sandbox if it left changes.
@@ -596,5 +597,43 @@ fn discard() {
         "{log}"
     );
     assert_eq!(tree(PROJECT), before);
+    finish(d);
+}
+
+/// `run` refuses a grant in the project. But the user may have copied it from there, and do so
+/// again.
+fn the_grant() {
+    let d = Daemon::start();
+    let same = format!("{PROJECT}/agent.toml");
+    let grant = format!("{HOME}/commits.toml");
+    fs::write(&grant, GRANT).unwrap();
+    for (script, what) in [
+        ("open('agent.toml', 'a').write('# more')", "changed!"),
+        ("import os; os.remove('agent.toml')", "deleted!"),
+    ] {
+        plant();
+        fs::write(&same, GRANT).unwrap();
+        run("chown", &["1000:1000", &same]);
+        let o = command(&[
+            "run", "--grant", &grant, "--", "python3", "-I", "-c", script,
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        let left = states();
+        let id = left[0].rsplit('/').next().unwrap();
+        let o = commit(&[id, "--yes"]);
+        let said = text(&o);
+        assert!(!o.status.success(), "{said}");
+        assert!(
+            said.contains(what) && said.contains("! agent.toml: is or was a grant"),
+            "{said}"
+        );
+        assert_eq!(read("agent.toml"), GRANT);
+        let said = answered(&["commit", id], "yes");
+        assert!(said.contains("changes applied"), "{said}");
+        assert_ne!(read("agent.toml"), GRANT);
+    }
     finish(d);
 }

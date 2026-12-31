@@ -8,10 +8,14 @@
 //!
 //! If this is killed at any moment, each place has either the old or the new, and the same
 //! commit can be made again.
+//!
+//! Nothing is ever deleted that is not known: neither while undoing, nor what an attempt left
+//! that was killed. The user may have saved a file in between.
 
 use crate::{
     TEMPORARY,
-    project::{Mark, Now},
+    diff::Is,
+    project::{Mark, Note, Now, wanted},
     set::{Item, Set, To, copy, open, parent},
     tree,
 };
@@ -23,7 +27,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ffi::{OsStr, OsString},
     fs::File,
-    io,
+    io::{self, Read as _},
     os::fd::OwnedFd,
     path::{Path, PathBuf},
 };
@@ -36,6 +40,8 @@ pub struct Failed {
     pub why: String,
     /// What could not be undone, and why. Empty: the project is as it was.
     pub left: Vec<(PathBuf, String)>,
+    /// As in [`Applied`].
+    pub kept: Vec<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -45,6 +51,9 @@ pub struct Applied {
     pub already: usize,
     /// Old files that could not be removed, under their temporary names.
     pub leftovers: Vec<PathBuf>,
+    /// The user has saved these while a commit was at it. They are not in their places any
+    /// more, but under temporary names.
+    pub kept: Vec<PathBuf>,
 }
 
 /// One step that was made.
@@ -64,6 +73,8 @@ struct Work<'a> {
     prefix: String,
     next: u64,
     marks: HashMap<&'a Path, Mark>,
+    wants: HashMap<&'a Path, &'a To>,
+    kept: Vec<PathBuf>,
     /// Written, and not in their places yet.
     ready: BTreeMap<&'a Path, OsString>,
     /// Directories that went, each as a whole.
@@ -88,13 +99,15 @@ impl<T, E: std::fmt::Display> At<T> for std::result::Result<T, E> {
 
 const JUST_CHANGED: &str = "was changed in the project just now";
 
-/// `now` is what [`crate::project::compare`] found for each change.
+/// `now` is what [`crate::project::compare`] found for each change. `earlier`: the
+/// [`crate::project::notes`] of attempts of this commit that did not come to an end.
 pub fn apply(
     id: SandboxId,
     project: &OwnedFd,
     upper: &OwnedFd,
     set: &Set,
     now: &[Now],
+    earlier: &HashSet<Note>,
 ) -> std::result::Result<Applied, Failed> {
     let todo: Vec<&Item> = (set.items.iter().zip(now))
         .filter(|(_, n)| **n != Now::Done)
@@ -110,22 +123,34 @@ pub fn apply(
         prefix: format!("{TEMPORARY}{id}-"),
         next: 0,
         marks: marks.collect(),
+        wants: (set.items.iter())
+            .map(|i| (i.path.as_path(), &i.to))
+            .collect(),
+        kept: Vec::new(),
         ready: BTreeMap::new(),
         swept: HashSet::new(),
         steps: Vec::new(),
     };
     // Also those beside places that have what they should.
     let all: Vec<&Item> = set.items.iter().collect();
-    match work.leftovers(&all).and_then(|()| work.everything(&todo)) {
-        Ok(()) => Ok(Applied {
-            changed: todo.len(),
-            already: set.items.len().saturating_sub(todo.len()),
-            leftovers: work.finish(),
-        }),
+    let done = work
+        .leftovers(&all, earlier)
+        .and_then(|()| work.everything(&todo));
+    match done {
+        Ok(()) => {
+            let leftovers = work.finish();
+            Ok(Applied {
+                changed: todo.len(),
+                already: set.items.len().saturating_sub(todo.len()),
+                leftovers,
+                kept: work.kept,
+            })
+        }
         Err(Error(path, why)) => Err(Failed {
             path,
             why,
             left: work.undo(),
+            kept: work.kept,
         }),
     }
 }
@@ -157,16 +182,16 @@ impl<'a> Work<'a> {
             match sys::open_dir_beneath(self.project, here.unwrap_or(Path::new("."))) {
                 Ok(fd) => fs::fsync(&fd).at(dir)?,
                 // It went as well.
-                Err(Errno::NOENT | Errno::NOTDIR) => {}
+                Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => {}
                 Err(e) => return Err(Error(dir.into(), e.to_string())),
             }
         }
         Ok(())
     }
 
-    /// A commit of this sandbox that was killed has left these. There is nothing in them
-    /// that is not in the copies, too.
-    fn leftovers(&self, all: &[&Item]) -> Result<()> {
+    /// A commit of this sandbox that was killed has left these. What the user had just saved
+    /// can be among them, if it was killed between changing places and looking at the old one.
+    fn leftovers(&mut self, all: &[&Item], earlier: &HashSet<Note>) -> Result<()> {
         let places: BTreeSet<&Path> = all.iter().filter_map(|i| i.path.parent()).collect();
         for dir in places {
             let here = Some(dir).filter(|d| !d.as_os_str().is_empty());
@@ -174,17 +199,76 @@ impl<'a> Work<'a> {
                 continue;
             };
             for name in tree::names(&fd).at(dir)? {
-                if name.as_encoded_bytes().starts_with(self.prefix.as_bytes()) {
-                    remove(&fd, &name).at(&dir.join(&name))?;
+                if !name.as_encoded_bytes().starts_with(self.prefix.as_bytes()) {
+                    continue;
+                }
+                let path = dir.join(&name);
+                let here = all.iter().filter(|i| i.path.parent() == Some(dir));
+                if self.is_leftover(&fd, &name, here, earlier).at(&path)? {
+                    remove(&fd, &name).at(&path)?;
+                } else {
+                    self.kept.push(path);
                 }
             }
         }
         Ok(())
     }
 
+    /// Whether this is an old file that was compared, or a new one, perhaps not written to
+    /// its end. For a directory: whether there is nothing else in it.
+    fn is_leftover<'b>(
+        &self,
+        dir: &OwnedFd,
+        name: &OsStr,
+        mut here: impl Iterator<Item = &'b &'b Item>,
+        earlier: &HashSet<Note>,
+    ) -> io::Result<bool> {
+        let stat = fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        let known = |s: &fs::Stat| earlier.contains(&Mark::of(s).note());
+        match FileType::from_raw_mode(stat.st_mode) {
+            _ if known(&stat) => Ok(true),
+            FileType::Directory => {
+                let mut all = true;
+                let top = sys::open_dir_beneath(dir, Path::new(name))?;
+                let look = |e: &tree::Entry<'_>| {
+                    all &= e.kind() == FileType::Directory || known(&e.stat);
+                    Ok(all)
+                };
+                tree::walk(&top, look, |_, e| Err(e))?;
+                Ok(all)
+            }
+            FileType::Symlink => {
+                let target = fs::readlinkat(dir, name, Vec::new())?;
+                Ok(
+                    here.any(
+                        |i| matches!(&i.to, To::Link { target: t } if *t == target.as_bytes()),
+                    ),
+                )
+            }
+            FileType::RegularFile => {
+                for i in here.filter(|i| matches!(i.to, To::File { .. })) {
+                    let mut new = open(self.upper, &i.path)?;
+                    if is_start(&mut tree::open_file(dir, name)?, &mut new)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            _ => Ok(false),
+        }
+    }
+
     fn temporary(&mut self) -> OsString {
-        self.next = self.next.saturating_add(1);
-        format!("{}{}", self.prefix, self.next).into()
+        // What was kept has such a name, too.
+        let taken =
+            |name: &OsString| (self.kept.iter()).any(|k| k.file_name() == Some(name.as_os_str()));
+        loop {
+            self.next = self.next.saturating_add(1);
+            let name = format!("{}{}", self.prefix, self.next).into();
+            if !taken(&name) {
+                return name;
+            }
+        }
     }
 
     fn directory(&mut self, i: &'a Item) -> Result<()> {
@@ -337,24 +421,32 @@ impl<'a> Work<'a> {
     }
 
     /// The old files. Everything new is in its place.
-    fn finish(self) -> Vec<PathBuf> {
+    fn finish(&mut self) -> Vec<PathBuf> {
         let mut left = Vec::new();
-        for step in self.steps {
+        for step in std::mem::take(&mut self.steps) {
             let (Step::Replaced(path, old) | Step::Away(path, old)) = step else {
                 continue;
             };
+            let name = path.with_file_name(&old);
             let done = parent(self.project, &path)
                 .map_err(io::Error::from)
-                .and_then(|(dir, _)| remove(&dir, &old));
+                .and_then(|(dir, _)| {
+                    // An editor may have had it open all the time.
+                    if self.is_known(&path, &dir, &old).is_err() {
+                        self.kept.push(name.clone());
+                        return Ok(());
+                    }
+                    remove(&dir, &old)
+                });
             if done.is_err() {
-                left.push(path.with_file_name(old));
+                left.push(name);
             }
         }
         left
     }
 
     /// In the reverse order. Returns what stays, and why.
-    fn undo(self) -> Vec<(PathBuf, String)> {
+    fn undo(&mut self) -> Vec<(PathBuf, String)> {
         let mut left = Vec::new();
         for (path, name) in &self.ready {
             if let Ok((dir, _)) = parent(self.project, path) {
@@ -366,41 +458,111 @@ impl<'a> Work<'a> {
                 }
             }
         }
-        for step in self.steps.into_iter().rev() {
-            let (path, done) = match step {
-                Step::Directory(path) => {
-                    let undo = |dir: &OwnedFd, name: &OsStr| {
-                        Ok(fs::unlinkat(dir, name, AtFlags::REMOVEDIR)?)
-                    };
-                    let done = at(self.project, &path, undo);
-                    (path, done)
-                }
-                Step::New(path) => {
-                    let done = at(self.project, &path, |dir, name| {
-                        Ok(fs::unlinkat(dir, name, AtFlags::empty())?)
-                    });
-                    (path, done)
-                }
-                Step::Replaced(path, old) => {
-                    let done = at(self.project, &path, |dir, name| {
-                        fs::renameat_with(dir, &old, dir, name, RenameFlags::EXCHANGE)?;
-                        remove(dir, &old)
-                    });
-                    (path, done)
-                }
-                Step::Away(path, old) => {
-                    let done = at(self.project, &path, |dir, name| {
-                        let how = RenameFlags::NOREPLACE;
-                        Ok(fs::renameat_with(dir, &old, dir, name, how)?)
-                    });
-                    (path, done)
-                }
+        for step in std::mem::take(&mut self.steps).into_iter().rev() {
+            let (path, done) = match &step {
+                Step::Directory(path) => (path, self.undo_directory(path)),
+                Step::New(path) => (path, self.undo_new(path)),
+                Step::Replaced(path, old) => (path, self.undo_replaced(path, old)),
+                Step::Away(path, old) => (path, self.put_back(path, old)),
             };
             if let Err(e) = done {
-                left.push((path, e.to_string()));
+                left.push((path.clone(), e.to_string()));
             }
         }
         left
+    }
+
+    fn undo_directory(&self, path: &Path) -> io::Result<()> {
+        at(self.project, path, |dir, name| {
+            match fs::unlinkat(dir, name, AtFlags::REMOVEDIR) {
+                Ok(()) | Err(Errno::NOENT) => Ok(()),
+                Err(Errno::NOTEMPTY | Errno::NOTDIR | Errno::EXIST) => Err(meanwhile("")),
+                Err(e) => Err(e.into()),
+            }
+        })
+    }
+
+    /// Whether what is at `name` is what this commit had put at `path`.
+    fn is_ours(&self, path: &Path, dir: &OwnedFd, name: &OsStr) -> io::Result<bool> {
+        let Some(to) = self.wants.get(path) else {
+            return Ok(false);
+        };
+        let is = Is::of(&fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?);
+        let ours = wanted(dir, name, is, to)?;
+        // All that was in a directory has been taken out before.
+        Ok(ours
+            && (is.kind != FileType::Directory
+                || tree::names(&sys::open_dir_beneath(dir, Path::new(name))?)?.is_empty()))
+    }
+
+    /// Takes it away first, and then looks. So nobody can save it in between.
+    fn undo_new(&mut self, path: &Path) -> io::Result<()> {
+        let away = self.temporary();
+        at(self.project, path, |dir, name| {
+            match fs::renameat_with(dir, name, dir, &away, RenameFlags::NOREPLACE) {
+                // The user has removed it, too.
+                Err(Errno::NOENT) => return Ok(()),
+                done => done?,
+            }
+            if self.is_ours(path, dir, &away)? {
+                return remove(dir, &away);
+            }
+            match fs::renameat_with(dir, &away, dir, name, RenameFlags::NOREPLACE) {
+                Ok(()) => Err(meanwhile("")),
+                Err(_) => Err(meanwhile(&beside("One version is", &away))),
+            }
+        })
+    }
+
+    fn undo_replaced(&self, path: &Path, old: &OsString) -> io::Result<()> {
+        at(self.project, path, |dir, name| {
+            match fs::renameat_with(dir, old, dir, name, RenameFlags::EXCHANGE) {
+                // The user has removed the new one.
+                Err(Errno::NOENT) => return self.put_back(path, old),
+                done => done?,
+            }
+            if self.is_ours(path, dir, old)? {
+                return remove(dir, old);
+            }
+            fs::renameat_with(dir, old, dir, name, RenameFlags::EXCHANGE)?;
+            Err(meanwhile(&beside("What was there before is", old)))
+        })
+    }
+
+    fn put_back(&self, path: &Path, old: &OsString) -> io::Result<()> {
+        at(self.project, path, |dir, name| {
+            match fs::renameat_with(dir, old, dir, name, RenameFlags::NOREPLACE) {
+                Err(Errno::EXIST) => Err(meanwhile(&beside("What was there before is", old))),
+                done => Ok(done?),
+            }
+        })
+    }
+}
+
+fn beside(what: &str, name: &OsStr) -> String {
+    format!(". {what} beside it as {}", name.to_string_lossy())
+}
+
+fn meanwhile(more: &str) -> io::Error {
+    io::Error::other(format!("somebody changed it meanwhile, so it stays{more}"))
+}
+
+/// Whether `whole` begins with all that is in `part`.
+fn is_start(part: &mut File, whole: &mut File) -> io::Result<bool> {
+    let (mut a, mut b) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let n = part.read(&mut a)?;
+        let Some(read) = a.get(..n).filter(|r| !r.is_empty()) else {
+            return Ok(true);
+        };
+        let other = b.get_mut(..n).unwrap_or_default();
+        match whole.read_exact(other) {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
+            done => done?,
+        }
+        if read != other {
+            return Ok(false);
+        }
     }
 }
 
@@ -423,3 +585,6 @@ fn remove(dir: &OwnedFd, name: &OsString) -> io::Result<()> {
     tree::empty(&sys::open_dir_beneath(dir, Path::new(name))?)?;
     Ok(fs::unlinkat(dir, name, AtFlags::REMOVEDIR)?)
 }
+
+#[cfg(test)]
+mod tests;

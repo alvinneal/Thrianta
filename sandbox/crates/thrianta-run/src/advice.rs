@@ -50,7 +50,7 @@ impl Advice {
                 let mut told = BTreeSet::new();
                 let _ = client.follow(|r| {
                     if let Response::Event { event } = r
-                        && let Some(text) = refused.failed(&event)
+                        && let Some(text) = of_daemon(&event, id).or_else(|| refused.failed(&event))
                         && told.len() <= MOST
                     {
                         // SEC-14: a path can be anything.
@@ -80,6 +80,18 @@ impl Advice {
             }
             eprintln!("thrianta-sandbox: {text}");
         }
+    }
+}
+
+/// AUD-07: the daemon tells everybody, and not only about this sandbox.
+fn of_daemon(event: &Event, id: SandboxId) -> Option<RawBytes> {
+    match &event.target {
+        Some(Target::Other { detail })
+            if event.class == EventClass::AuditGap && event.sandbox_id != id =>
+        {
+            Some(detail.clone())
+        }
+        _ => None,
     }
 }
 

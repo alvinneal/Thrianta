@@ -200,6 +200,16 @@ def after():
     check("no cgroup is left", ended, "" if ended else left_over() + log())
     new = denials()[int(open(f"{T}/refused-before").read()):]
     check("nothing was refused by SELinux or AppArmor", not new, "\n     ".join(new[:10]))
+    code, out = root("thrianta-sandbox", "audit", "verify")
+    key = next((l.split()[-1] for l in out.splitlines() if l.startswith("Key:")), "none")
+    check("the log is signed, and the journal names the key", code == 0 and f"signed with {key}" in root("journalctl", "-u", "thriantad", "-o", "cat")[1], out)
+    # AUD-07: with the confined service, too.
+    root("find", "/var/lib/thrianta/audit", "-name", "*.jsonl", "-delete")
+    warned = lambda: "WARNING: somebody has deleted" in sh("thrianta-sandbox", "ls")[1]
+    check("a deleted log is noticed, and clients are warned", wait(warned), log())
+    check("and the new log is whole", root("thrianta-sandbox", "audit", "verify")[0] == 0, log())
+    root("find", "/var/lib/thrianta", "-maxdepth", "1", "-name", "audit-changed-*", "-exec", "rm", "-r", "{}", "+")
+    check("the warning ends when root has looked", not warned())
 
 
 MARKER = "planted-by-the-test-4711"

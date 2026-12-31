@@ -49,6 +49,11 @@ pub const TESTS: &[(&str, fn())] = &[
     ("e22_daemon_restart", e22_daemon_restart),
     ("e23_lost_events_are_counted", e23_lost_events_are_counted),
     ("doc05_unload_is_noticed", unload_is_noticed),
+    ("aud03_to_05_the_log_is_signed", the_log_is_signed),
+    ("aud07_the_log_is_deleted", log_deleted),
+    ("aud07_the_log_is_replaced", log_replaced),
+    ("aud07_the_log_is_cut_short", log_cut_short),
+    ("aud07_the_log_is_gone_at_a_start", log_gone_at_start),
     ("e34_no_secret_in_the_log", no_secret_in_the_log),
 ];
 
@@ -151,8 +156,9 @@ pub fn finish(mut d: Daemon) {
     d.crash();
     let o = as_root(&["doctor", "--unload"]);
     assert!(o.status.success(), "{}", text(&o));
-    // AUD-02: whatever a test did, the chain holds.
-    thrianta_audit::verify(Path::new(AUDIT)).unwrap();
+    // AUD-02, AUD-05: whatever a test did, the chain holds.
+    let o = as_root(&["audit", "verify"]);
+    assert!(o.status.success(), "{}", text(&o));
     // INV-4: and the log is enough to make every decision of the engine again.
     replay();
     fs::remove_dir_all("/var/lib/thrianta").unwrap();
@@ -181,7 +187,9 @@ pub fn wait_for(mut f: impl FnMut() -> bool) {
 pub fn sandboxes() -> Vec<String> {
     let o = as_root(&["ls"]);
     assert!(o.status.success(), "{}", text(&o));
-    text(&o).lines().map(|l| l[..32].to_owned()).collect()
+    // Without warnings, which go to stderr.
+    let list = String::from_utf8_lossy(&o.stdout);
+    list.lines().map(|l| l[..32].to_owned()).collect()
 }
 
 pub fn cli(uid: &str, args: &[&str]) -> Command {
@@ -231,11 +239,17 @@ pub fn replay() -> u64 {
     found.same
 }
 
-/// All of it. What still happens at the same time can end in half a line.
+/// Everything in the log but its signatures.
 pub fn audit() -> Vec<Event> {
-    log_text().lines().map(event).collect()
+    let all = log_text()
+        .lines()
+        .map(event)
+        .collect::<Vec<_>>()
+        .into_iter();
+    all.filter(|e| e.class != C::AuditCheckpoint).collect()
 }
 
+/// All of it. What still happens at the same time can end in half a line.
 fn log_text() -> String {
     let mut files: Vec<_> = fs::read_dir(AUDIT)
         .unwrap()
@@ -820,6 +834,216 @@ fn malformed_input() {
 }
 
 /// DMN-03: what runs keeps running and stays observed.
+fn log_file() -> std::path::PathBuf {
+    let mut all = fs::read_dir(AUDIT).unwrap().map(|e| e.unwrap().path());
+    all.find(|f| f.extension().is_some_and(|e| e == "jsonl"))
+        .unwrap()
+}
+
+/// AUD-07: somebody does `what` to the log while the daemon runs, and an agent too.
+fn tampered(what: impl FnOnce(&Path), expected: &str) {
+    let d = Daemon::start();
+    let mut agent = start_agent("import signal; signal.pause()");
+    let id = sandboxes().remove(0);
+    let mut client = cli(USER, &["events", &id])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sleep(Duration::from_millis(1500)); // until it is subscribed, and the log is written
+    let warned = || {
+        let o = cli(USER, &["ls"]).output().unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        text(&o).contains("WARNING: somebody has deleted, replaced or changed the audit log")
+    };
+    assert!(!warned());
+    what(&log_file());
+
+    // A client that is connected gets it by itself, whatever the event is about.
+    let mut lines = BufReader::new(client.stdout.take().unwrap()).lines();
+    let told = lines.find_map(|l| {
+        let e: Event = serde_json::from_str(&l.unwrap()).unwrap();
+        (e.class == C::AuditGap).then_some(e)
+    });
+    let told = told.expect("the client was told nothing");
+    assert!(path_of(&told).contains(expected), "{}", path_of(&told));
+    // Any other sees it from now on.
+    assert!(warned());
+    // The new log has it before everything else, behind the signature that opens each file.
+    let log = log_text();
+    let first: Vec<_> = log.lines().take(2).map(event).collect();
+    assert_eq!(first[0].class, C::AuditCheckpoint);
+    assert_eq!((first[1].class, first[1].seq), (C::AuditGap, 2));
+    assert_eq!(path_of(&first[1]), path_of(&told));
+    assert!(d.log().contains("THE AUDIT LOG WAS TAMPERED WITH"));
+
+    // It is a complete log, and the sandbox goes on.
+    assert!(as_root(&["audit", "verify"]).status.success());
+    assert_eq!(sandboxes(), std::slice::from_ref(&id));
+    assert!(as_root(&["kill", &id]).status.success());
+    assert_killed(&mut agent);
+    wait_for(|| audit().iter().any(|e| e.class == C::SandboxKilled));
+    client.wait().unwrap();
+    // Also after a restart, until somebody has looked.
+    d.crash();
+    let d = Daemon::start();
+    assert!(warned());
+    let aside = fs::read_dir("/var/lib/thrianta")
+        .unwrap()
+        .map(|e| e.unwrap().path());
+    let aside: Vec<_> = aside
+        .filter(|p| p.to_string_lossy().contains("audit-changed-"))
+        .collect();
+    assert_eq!(aside.len(), 1, "{aside:?}");
+    fs::remove_dir_all(&aside[0]).unwrap();
+    assert!(!warned());
+    finish(d);
+}
+
+fn log_deleted() {
+    tampered(|log| fs::remove_file(log).unwrap(), "was deleted");
+}
+
+fn log_replaced() {
+    // By its own copy, so that only the file is another one.
+    let replace = |log: &Path| {
+        let copy = log.with_extension("new");
+        fs::copy(log, &copy).unwrap();
+        fs::rename(copy, log).unwrap();
+    };
+    tampered(replace, "was replaced");
+}
+
+fn log_cut_short() {
+    let cut = |log: &Path| {
+        let file = fs::File::options().write(true).open(log).unwrap();
+        file.set_len(10).unwrap();
+    };
+    tampered(cut, "was tampered with");
+}
+
+/// Deleted, and the daemon ends before it has noticed.
+fn log_gone_at_start() {
+    let d = Daemon::start();
+    fs::remove_dir_all(AUDIT).unwrap();
+    d.crash();
+    let d = Daemon::start();
+    let first = event(log_text().lines().nth(1).unwrap());
+    assert_eq!(first.class, C::AuditGap);
+    assert!(path_of(&first).contains("there was none when the daemon started"));
+    let o = as_root(&["ls"]);
+    assert!(text(&o).contains("WARNING"), "{}", text(&o));
+    finish(d);
+}
+
+fn the_log_is_signed() {
+    let verify = |args: &[&str]| as_root(&[&["audit", "verify"], args].concat());
+    // A new log is signed before anything has happened, so one with nothing in it was emptied.
+    Daemon::start().crash();
+    let good = text(&verify(&[]));
+    assert!(good.contains("No change was found"), "{good}");
+    for log in fs::read_dir(AUDIT).unwrap() {
+        fs::write(log.unwrap().path(), "").unwrap();
+    }
+    assert!(!verify(&[]).status.success());
+
+    let d = Daemon::start();
+    let mut agent = start_agent("import signal; signal.pause()");
+    let id = sandboxes().remove(0);
+    assert!(as_root(&["kill", &id]).status.success());
+    assert_killed(&mut agent);
+    wait_for(|| sandboxes().is_empty());
+    // AUD-04
+    let set = |by: &str| crate::run("date", &["-s", by]);
+    set("+1 hour");
+    wait_for(|| audit().iter().any(|e| path_of(e).contains("went ahead by")));
+    set("-1 hour");
+    wait_for(|| audit().iter().any(|e| path_of(e).contains("set back by")));
+
+    let good = text(&verify(&[]));
+    assert!(good.contains("No change was found"), "{good}");
+    // The key in the journal is the one that signs, and nobody else reads it.
+    let log = d.log();
+    let line = log.lines().rfind(|l| l.contains("is signed with")).unwrap();
+    let key = line.rsplit(' ').next().unwrap();
+    assert!(verify(&["--key", key]).status.success());
+    let o = cli(USER, &["audit", "verify"]).output().unwrap();
+    assert!(!o.status.success() && text(&o).contains("only for root"));
+    let secret = "/var/lib/thrianta/keys/audit.ed25519";
+    let mode = fs::metadata(secret).unwrap().permissions();
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
+        0o400
+    );
+
+    // One word in a copy, and then in the log itself.
+    d.crash();
+    let mut files: Vec<_> = fs::read_dir(AUDIT)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    let file = files.pop().unwrap();
+    let before = fs::read_to_string(&file).unwrap();
+    let changed = before.replacen("sandbox.killed", "sandbox.thawed", 1);
+    assert_ne!(before, changed);
+    let copy = "/run/t/copy.jsonl";
+    fs::write(copy, &changed).unwrap();
+    let o = verify(&[copy]);
+    assert!(
+        !o.status.success() && text(&o).contains("the record was changed"),
+        "{}",
+        text(&o)
+    );
+    fs::remove_file(copy).unwrap();
+    fs::write(&file, &changed).unwrap();
+    assert!(!verify(&[]).status.success());
+    // The daemon does not go on with it.
+    let mut child = spawn_daemon(crate::CLI);
+    assert!(!child.wait().unwrap().success());
+    // One without any signature, as from a version before there were any.
+    let unsigned: String = (before.split_inclusive('\n'))
+        .filter(|l| !l.contains("\"audit.checkpoint\""))
+        .collect();
+    fs::write(&file, &unsigned).unwrap();
+    let o = as_root(&["daemon"]);
+    assert!(
+        !o.status.success() && text(&o).contains("sudo thrianta-sandbox audit archive"),
+        "{}",
+        text(&o)
+    );
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        unsigned,
+        "nothing by itself"
+    );
+    let o = cli(USER, &["audit", "archive"]).output().unwrap();
+    assert!(!o.status.success() && text(&o).contains("only for root"));
+    let o = as_root(&["audit", "archive"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let aside = fs::read_dir("/var/lib/thrianta")
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_str().unwrap().contains("audit-unsigned-"))
+        .unwrap();
+    let kept = fs::read_to_string(aside.join(file.file_name().unwrap())).unwrap();
+    assert_eq!(kept, unsigned);
+    let d = Daemon::start();
+    let recorded = |e: &Event| path_of(e).contains(aside.to_str().unwrap());
+    assert!(audit().iter().any(recorded));
+    // Neither next to a daemon, nor for a log with signatures.
+    let o = as_root(&["audit", "archive"]);
+    assert!(
+        !o.status.success() && text(&o).contains("is running"),
+        "{}",
+        text(&o)
+    );
+    d.crash();
+    let o = as_root(&["audit", "archive"]);
+    assert!(!o.status.success() && text(&o).contains("nothing was moved"));
+    fs::remove_dir_all(aside).unwrap();
+    finish(Daemon::start());
+}
+
 fn e22_daemon_restart() {
     let d = Daemon::start();
     let script = "import itertools, time\nfor i in itertools.count(): open('tick', 'w').close(); time.sleep(0.01)";

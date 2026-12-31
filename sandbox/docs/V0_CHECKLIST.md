@@ -5,8 +5,8 @@ itself are in [RELEASING.md](RELEASING.md).
 
 | | Item | State |
 |---|---|---|
-| 1 | Commit gate, with interrupted commits and masked secrets | done; not yet run on the complete systems |
-| 2 | **Signed log** (AUD-03 to AUD-05, pull request 3) | **open, not merged.** It is built on the gate of pull request 2, and has to be moved onto the one of item 1 |
+| 1 | Commit gate, with interrupted commits and masked secrets | done; the first run on the complete systems failed by two faults of the tests, both fixed, not yet run again |
+| 2 | **Signed log** (AUD-03 to AUD-05, pull request 3) | done, with `audit archive` for logs from before |
 | 3 | The commit question: changes outside of the task, packages, content checks (IR-10, IR-17) | open |
 | 4 | Content checks on hosts that a grant allows (IR-13) | prepared |
 | 5 | Once-only answers (IR-15) | open |
@@ -28,3 +28,10 @@ Added by Neal on 31 December, for the release itself, in this order:
 | 16 | A clean machine: a fresh Ubuntu VM, installed from a draft release, with Claude Code | open. A draft can only be checked by `install.sh` with a key: a throwaway one, or after 17 |
 | 17 | The real signing key ([The key](RELEASING.md#the-key)) | open, just before the tag |
 | 18 | The tag | open, after everything above |
+
+## For v0.1
+
+Not a complete list. What was moved there earlier stands in [DECISIONS.md](DECISIONS.md).
+
+- Send the signatures of the log off the machine. Until then, root can forge it.
+- Tool calls of the agent as events of the log (pull request 4 by anorak1709).

@@ -255,9 +255,39 @@ starts one without a sandbox and with all of your permissions, and only records
 what it does.
 
 The log is in `/var/lib/thrianta/audit`, readable only by root. Each record
-names the hash of the one before it. When events were lost, the log says how
-many. Secrets in command lines are replaced by `***`. That is pattern matching:
-common forms are caught, an unusual one can be missed.
+names the hash of the one before it, and every minute, or after 1,000 records,
+the daemon signs what is there. When events were lost, it was restarted or the
+clock was changed, the log says so. Secrets in command lines are replaced by `***`.
+That is pattern matching: common forms are caught, an unusual one can be missed.
+
+    sudo thrianta-sandbox audit verify                  # was it changed?
+    thrianta-sandbox audit verify --key KEY PATH        # a copy, on any machine
+
+This finds the first record that was changed, removed or added.
+
+What the signatures show is tampering by users who are not root, and changes made to
+the files offline by somebody without the key. **They do not stop root:** the key is on
+the same machine, in `/var/lib/thrianta/keys`, so root can sign a forged log, unless the
+signatures are kept somewhere else as well. Records cut off at the very end do not show
+in the log itself either. For both, the daemon writes its public key and, once a minute,
+the last signed record into the journal (`journalctl -u thriantad`). Root can change that
+too, so send the journal to another machine if this matters to you. Thrianta does not do
+that yet (v0.1).
+
+If somebody deletes, replaces, shortens or changes the log while the daemon runs, it
+notices within about a second. It moves what is left to `/var/lib/thrianta/audit-changed-…`
+and starts a new log, which says what was found and names the last record of the old one.
+Connected clients are told at once, `run` at its end, and every command shows a warning until
+root removes that directory. The same if the log is gone when the daemon starts. What was
+recorded in that second is lost, and root can hide a change from this check.
+
+A daemon that finds its log changed when it starts, or its key missing, does not start. A log from a
+version without signatures is refused as well. This sets it aside and starts a new one,
+which says where the old one is. Nothing does it for you:
+
+    sudo systemctl stop thriantad
+    sudo thrianta-sandbox audit archive
+    sudo systemctl start thriantad
 
 To see it work, in a test VM and with nothing installed:
 
@@ -375,10 +405,10 @@ version that cannot read the rules of a running sandbox does not take over, and 
 | `crates/thrianta-common` | events, TaskGrant, IPC messages, display escaping | in use |
 | `crates/thrianta-sys` | system calls; the only crate that may use `unsafe` | grows per phase |
 | `crates/thrianta-bpf` | BPF programs and loader | decide about files, programs, connections and mounts, and record |
-| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `approve`, `deny`, `tighten`, `resume`, `diff`, `commit`, `discard` |
+| `crates/thrianta-cli` | the program; picks the role, and the user's commands | `doctor`, `run`, `ls`, `events`, `kill`, `approve`, `deny`, `tighten`, `resume`, `diff`, `commit`, `discard`, `audit verify`, `audit archive` |
 | `crates/thriantad` | the privileged daemon | puts the rules in force, asks the user, records |
 | `crates/thrianta-run` | launcher and client library, runs as the user | private view, terminal, project copy |
-| `crates/thrianta-audit` | hash-chained log | unsigned (signatures: phase 5) |
+| `crates/thrianta-audit` | hash-chained and signed log | in use |
 | `crates/thrianta-init` | first process in the sandbox: gives up privileges, filters system calls | in use |
 | `crates/thrianta-proxy` | the only way to the network, one process per sandbox | in use |
 | `crates/thrianta-policy` | what a grant allows, in Cedar and as rules for the kernel | in force |

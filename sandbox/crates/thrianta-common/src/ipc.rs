@@ -354,6 +354,8 @@ pub enum Response {
     },
     Healthy {
         version: String,
+        /// AUD-07: what everybody who uses this machine should know now.
+        warning: Option<String>,
     },
     Error {
         error: PeerError,

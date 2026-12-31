@@ -32,6 +32,8 @@ const TICK: Duration = Duration::from_millis(20);
 const IDLE_TICK: Duration = Duration::from_millis(100);
 /// Known processes. More than all sandboxes can have at once by default.
 const MAX_PROCESSES: usize = 65536;
+/// AUD-04: less is not worth a record.
+const CLOCK_JUMP_NS: u64 = 1_000_000_000;
 /// Killed processes that take longer than this are worth a message.
 const SLOW_END: Duration = Duration::from_secs(5);
 
@@ -95,6 +97,30 @@ impl Processes {
     }
 }
 
+/// The time of day minus the time that the machine has been running. It only
+/// changes when somebody sets the clock, or the machine sleeps.
+fn clock() -> i128 {
+    i128::from(now_ns()).wrapping_sub(i128::from(thrianta_sys::monotonic_ns()))
+}
+
+/// AUD-04: what to record if the clock is now at `clock` and was at `before`.
+fn clock_jump(before: i128, clock: i128) -> Option<(Severity, String)> {
+    let by = before.abs_diff(clock);
+    if by < u128::from(CLOCK_JUMP_NS) {
+        return None;
+    }
+    let by = Duration::from_nanos(u64::try_from(by).unwrap_or(u64::MAX));
+    Some(if clock < before {
+        (
+            Severity::Medium,
+            format!("the clock was set back by {by:.1?}"),
+        )
+    } else {
+        let what = format!("the clock went ahead by {by:.1?}: it was set, or the machine slept");
+        (Severity::Low, what)
+    })
+}
+
 const fn severity(class: EventClass, decision: Decision) -> Severity {
     match class {
         EventClass::ProcPtrace
@@ -150,6 +176,7 @@ pub fn run(shared: &Arc<Shared>) -> Result<(), BpfError> {
         unusable: 0,
     };
     let mut synced = Instant::now();
+    let mut time = clock();
     loop {
         let live = shared.sandboxes.all();
         let now_ns = thrianta_sys::monotonic_ns();
@@ -170,10 +197,19 @@ pub fn run(shared: &Arc<Shared>) -> Result<(), BpfError> {
         }
         if synced.elapsed() >= Duration::from_secs(1) {
             m.report_losses(&live);
+            // Compared with the last jump, not the last second, so that many
+            // small steps are noticed too.
+            if let Some((severity, what)) = clock_jump(time, clock()) {
+                time = clock();
+                shared
+                    .log
+                    .daemon(None, EventClass::AuditGap, severity, &what);
+            }
             for s in &live {
                 disk::watch(shared, s);
                 asks::watch(shared, s);
             }
+            shared.log.check();
             shared.log.sync();
             if let Err(e) = shared.observer.check() {
                 // Stop: the next start loads them again, and ends the
@@ -453,6 +489,20 @@ mod tests {
         assert!(java.ends_with("add it to exec.jit"), "{java}");
         // The record of its start was lost.
         assert!(text("").starts_with("a program was refused"));
+    }
+
+    #[test]
+    fn aud04_jumps_of_the_clock() {
+        let s = 1_000_000_000;
+        for quiet in [0, s - 1, 1 - s] {
+            assert_eq!(clock_jump(5, 5 + quiet), None);
+        }
+        let (severity, what) = clock_jump(0, -3600 * s).unwrap();
+        assert_eq!(severity, Severity::Medium);
+        assert_eq!(what, "the clock was set back by 3600.0s");
+        assert!(clock_jump(0, 90 * s).unwrap().1.contains("ahead by 90.0s"));
+        assert!(clock_jump(i128::MIN, i128::MAX).is_some());
+        assert_eq!(clock_jump(clock(), clock()), None);
     }
 
     #[test]
