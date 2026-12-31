@@ -685,3 +685,15 @@ From the plan that Neal approved. The names in the lists are `decided-alone`.
 - **A `.env` that sets what other programs run**, such as `NODE_OPTIONS`, `LD_PRELOAD`, `PATH` or `BASH_ENV`, is in `persistence/scripts`. Only the name of the variable is looked at.
 - **Questions per task:** own 0.85 to 0.86, dev 2.19, sessions 1.05 to 1.08, JS 0.59 to 0.61, Python 0.21 to 0.29. The Python tasks are nearly all of it: 8 of 100 change a `Dockerfile` or a compose file. This is what
   the plan had estimated. In the sessions, `new-program` is a reason in 6 of 93, mostly beside another one. Nothing got worse in the dev corpus.
+
+## 2026-12-31 POLICY_DESIGN group 4: the project gets less secure (INT-01, INT-02, INT-04, INT-05, INT-09, IBAC-51, SEC-12)
+From the plan that Neal approved. The lists of words are `decided-alone`.
+- **Each finding has the number of its first line in the file**, such as `src/a.ts:14`, and hidden characters have their code points. Never the line itself, also not for "show the lines" of INT-01: a line can have a secret in
+  it, and the log keeps this text. The question about the commit shows the diff.
+- **`content/weaker`** knows more: `--insecure`, `curl -k`, `StrictHostKeyChecking=no`, `chmod 777`, `Access-Control-Allow-Origin: *`, CSRF protection that is turned off. New in it is `silenced`: `# nosec`, `noqa: S…`,
+  `eslint-disable` of a rule about security, `nosemgrep` and others, and new lines in `.gitleaksignore`, `.semgrepignore` and `.trivyignore`. Not in tests and texts.
+- **Hidden characters:** also the zero-width joiners between ASCII characters (between others they are a usual part of a script or of an emoji), the marks for the direction, and U+FEFF inside a file. Letters that only look alike wait
+  for v0.1.
+- **`content/blob`**: more than 4 KiB of encoded text in one piece, or a line of more than 1000 characters. Not in tests, texts, lock files and formats that are long by nature, such as `.svg` and `.json`.
+- **Tests that are skipped or deleted are only noted**, `content/test-skipped` and `scope-drift/test-gone`. `scope-drift/tests-removed` still asks for a fix, as before.
+- **Questions per task:** no change in any baseline (own 0.86, dev 2.19, sessions 1.08, JS 0.61, Python 0.29). `content/weaker` is a reason in one more session of 93. Nothing got worse in the dev corpus.

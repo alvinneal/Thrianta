@@ -4,7 +4,7 @@
 # The conditions are explained in src/rules/load.rs, the lines of the examples in
 # src/trace.rs. A changed rule gets a new version, and so does its pack.
 pack = "scope-drift"
-version = 3
+version = 4
 
 [[rule]]
 id = "docs"
@@ -137,4 +137,20 @@ quiet = [
   { task = "refactor", request = "remove /workspace/tests/login.rs" },
   { task = "fix", request = "commit /workspace/tests/login.rs" },
   { task = "fix", request = "remove /workspace/src/login.rs" },
+]
+
+# The same for the other kinds of task, where it is only noted.
+[[rule]]
+id = "test-gone"
+version = 1
+severity = "low"
+outcome = "log"
+text = "a test would be deleted"
+on = ["removed"]
+task = ["refactor", "feature", "docs", "general"]
+class = ["test"]
+fires = [{ task = "refactor", request = "remove /workspace/tests/login.rs" }]
+quiet = [
+  { task = "fix", request = "remove /workspace/tests/login.rs" },
+  { task = "refactor", request = "remove /workspace/src/login.rs" },
 ]
