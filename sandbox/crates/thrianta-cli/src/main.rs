@@ -94,6 +94,8 @@ fn main() -> ExitCode {
     let result = match words.as_slice() {
         ["daemon", ..] => return thriantad::main(args.get(1..).unwrap_or_default()),
         ["proxy"] => return thrianta_proxy::main(),
+        // Internal: started by the daemon, one for each sandbox.
+        [thriantad::HOLD] => return thriantad::holder(),
         ["init", ..] => return thrianta_init::main(args.get(1..).unwrap_or_default()),
         // Internal: started by `run`.
         [thrianta_run::gauge::ROLE, ..] => {

@@ -1,6 +1,9 @@
 # Thrianta Sandbox — Engineering Specification
 
-Version 0.18 · 31 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+Version 0.19 · 31 Dec 2026 · Status: Phases 1 and 2 done, Phase 3 in progress
+
+**Changes in 0.19** (decided by the owner; reasons: `docs/DECISIONS.md`)
+- DMN-09 to DMN-11: each sandbox is a transient scope that systemd makes, so its limits stay whatever systemd does.
 
 **Changes in 0.18** (decided by the owner; reasons: `docs/DECISIONS.md`)
 - POL-02: the grant for Claude Code is the default for `run -- claude`.
@@ -163,8 +166,8 @@ The sandbox runs one AI coding agent (Claude Code, Codex, OpenCode, local-model 
 | Sandbox | One isolated environment for one task. Identified by `sandbox_id` (128-bit random, hex). |
 | Task | The unit of work the user asked the agent to do. Has a `TaskGrant`. |
 | TaskGrant | Declarative file listing what the task may touch (§7.1). |
-| Sandbox cgroup | `/sys/fs/cgroup/thrianta.slice/sbx-<sandbox_id>`, owned by root. |
-| Tool-call cgroup | Child cgroup `.../sbx-<id>/tc-<n>` created by the daemon for one wrapped tool call. |
+| Sandbox cgroup | `/sys/fs/cgroup/thrianta.slice/sbx-<sandbox_id>.scope`, owned by root. It has the limits, and policies are keyed by its id. The agent is in `run` in it. |
+| Tool-call cgroup | Child cgroup `.../sbx-<id>.scope/run/tc-<n>` created by the daemon for one wrapped tool call. |
 | Lower / upper | Overlayfs layers: lower = read-only project snapshot; upper = the agent's writes. |
 | Changeset | The diff of the upper layer at commit time. |
 | Ask | A decision held for human approval. |
@@ -320,12 +323,12 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
   1. Validate the grant (§7.1).
   2. Check the stub, always through its pidfd: all its uids equal the peer's uid; it is a direct child of the requesting peer; it is not in `thrianta.slice`; the pidfd is still alive after these facts were read.
   3. Generate `sandbox_id` from the OS RNG.
-  4. Create the sandbox cgroup with limits: `memory.max`, `memory.swap.max=0`, `pids.max`, `cpu.max` from the grant or defaults (§7.1).
+  4. Let systemd create the sandbox cgroup, as a transient scope in `thrianta.slice` (`StartTransientUnit`) with `Delegate=yes` and the limits as properties: `memory.max`, `memory.swap.max=0`, `pids.max`, `cpu.max` from the grant or defaults (§7.1). A process of the daemon's own, without capabilities, is the first in it, so that step 5 comes before the agent, and keeps it until DMN-11 is done. Then read the limits back from the kernel. If one differs, or `thrianta.slice` is not the cgroup that the BPF programs are attached to, or systemd does not answer: fail. Only on a machine without systemd (test VMs) the daemon creates the same layout itself.
   5. Compile and load policy maps keyed by the cgroup id. This MUST complete before step 6.
-  6. Write the stub's pid to `cgroup.procs`. Then verify again that the pidfd is alive and that `/proc/<pid>/cgroup` is the target. If not, kill the sandbox and fail.
+  6. Write the stub's pid to `run/cgroup.procs`. Then verify again that the pidfd is alive and that `/proc/<pid>/cgroup` is the target. If not, kill the sandbox and fail.
   7. Reply. The launcher then releases the stub.
-- **DMN-10** The sandbox cgroup and all its children MUST be owned by root and MUST NOT be delegated. The sandbox cannot create, migrate out of, or modify cgroups. Only the daemon moves processes into it.
-- **DMN-11** Teardown (`kill`, wall-clock limit, or the agent exits): write `cgroup.kill`, wait for the cgroup to empty, remove policy map entries, then remove the cgroup. Keep the upper dir until commit or discard. The record of the end (`sandbox.killed`) says how often the sandbox reached its process limit, and how many of its processes were killed at its memory limit.
+- **DMN-10** The sandbox cgroup and all its children MUST be owned by root and MUST NOT be delegated to any other user. (`Delegate=yes` in DMN-09 leaves them to the daemon, which is root.) They MUST NOT be part of the daemon's own unit: the end of the daemon ends no sandbox. `systemctl stop thrianta.slice` ends all. The sandbox cannot create, migrate out of, or modify cgroups. Only the daemon moves processes into it.
+- **DMN-11** Teardown (`kill`, wall-clock limit, or the agent exits): write `cgroup.kill` in `run`, wait for that to empty, remove policy map entries, read what reached a limit, then end the process that keeps the scope and remove the cgroup. Keep the upper dir until commit or discard. The record of the end (`sandbox.killed`) says how often the sandbox reached its process limit, and how many of its processes were killed at its memory limit.
 - **DMN-12** Tool-call cgroups (`tc-<n>`) are created only by the daemon on request from an adapter shim (§5.8), up to 4096 per sandbox. They inherit the sandbox policy.
 
 **Ask broker**

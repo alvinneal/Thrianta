@@ -124,7 +124,7 @@ impl Agent {
     }
 
     fn cgroup(&self, file: &str) -> String {
-        let path = format!("/sys/fs/cgroup/thrianta.slice/sbx-{}/{file}", self.id);
+        let path = format!("/sys/fs/cgroup/thrianta.slice/sbx-{}.scope/{file}", self.id);
         fs::read_to_string(path).unwrap()
     }
 
@@ -297,8 +297,10 @@ fn fast(kind: &str, encrypted: bool) {
             let paused = begun.elapsed().as_secs_f64();
             let why = records(EventClass::SandboxFrozen).pop().unwrap();
             let of = |file: &str| {
-                fs::read_to_string(format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}/{file}"))
-                    .unwrap()
+                fs::read_to_string(format!(
+                    "/sys/fs/cgroup/thrianta.slice/sbx-{id}.scope/{file}"
+                ))
+                .unwrap()
             };
             wait_for(|| of("cgroup.events").contains("frozen 1"));
             let took = begun.elapsed().as_secs_f64();
@@ -342,7 +344,7 @@ fn fast(kind: &str, encrypted: bool) {
 
 /// Holds back what this sandbox writes, as a slow disk would.
 fn slow_down(id: &str) {
-    let file = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}/io.max");
+    let file = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}.scope/io.max");
     let mut some = false;
     for disk in fs::read_dir("/sys/block").unwrap() {
         let disk = disk.unwrap().path();

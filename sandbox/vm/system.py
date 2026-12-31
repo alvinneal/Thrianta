@@ -162,15 +162,18 @@ def after():
     check("it is listed", len(sandboxes().split()) > 3, sandboxes())
     made = lambda: [e for e in events() if e["class"] == "file.create" and "made" in json.dumps(e["target"])]
     check("its actions are recorded", wait(made), log())
-    # Q10: does systemd touch cgroups it did not create?
-    slice_ = lambda: {f: root("cat", f"/sys/fs/cgroup/thrianta.slice/{f}")[1] for f in ("cgroup.controllers", "cgroup.subtree_control")}
-    was = slice_()
+    # DMN-09: each sandbox is a scope of systemd, which leaves its limits alone.
+    scope = f"sbx-{sandboxes().split()[0]}.scope"
+    limits = lambda: [root("cat", f"/sys/fs/cgroup/thrianta.slice/{scope}/{f}") for f in ("memory.max", "memory.swap.max", "pids.max", "cpu.max")]
+    was = limits()
+    check("it is a scope with limits", all(code == 0 and "max" not in out.split()[0] for code, out in was)
+        and root("systemctl", "show", "-P", "Delegate", scope)[1] == "yes", was)
     root("systemctl", "daemon-reload"); root("systemctl", "daemon-reexec")
     root("systemctl", "set-property", "--runtime", "user.slice", "CPUWeight=50")
     time.sleep(2)
-    check("systemd leaves the sandbox cgroups alone", slice_() == was and p.poll() is None, [was, slice_()])
+    check("systemd leaves its limits alone", limits() == was and p.poll() is None, [was, limits()])
     root("systemctl", "restart", "thriantad")
-    check("the agent survives a restart of the daemon", wait(ready) and p.poll() is None and len(sandboxes().split()) > 3, log())
+    check("the agent survives a restart of the daemon", wait(ready) and p.poll() is None and len(sandboxes().split()) > 3 and limits() == was, log())
     sbx = sandboxes().split()[0]
     code, out = sh("thrianta-sandbox", "kill", sbx)
     try:
@@ -591,7 +594,7 @@ def limits():
     id = sandboxes().split()[0]
     # The limit for memory can end it as well, before this does: see tests/vm/src/limits.rs.
     def at_limit():
-        code, out = root("cat", f"/sys/fs/cgroup/thrianta.slice/sbx-{id}/pids.events")
+        code, out = root("cat", f"/sys/fs/cgroup/thrianta.slice/sbx-{id}.scope/pids.events")
         return p.poll() is not None or code == 0 and int(out.split()[1]) > 100
     check("it is stopped at its limit", wait(at_limit))
     begun = time.monotonic()

@@ -1813,3 +1813,25 @@ All seven start now, and 529 checks pass. Of the rest, one was a fault of the sa
   a yes is for the reasons that the user saw, and a new engine does not know what the agent has read. So this stays, and the test and the README say it.
 - **Tests only.** Fedora: `findmnt` was asked for the file system of a home that is mounted over another. Ubuntu 24.04: sudo complained that it could not find
   its own machine with the name server of the test, and that was taken for output. Arch: Ctrl-C came before the test's program was ready for it.
+
+## 2026-12-31 Q10 decided: one transient scope per sandbox, made by systemd (DMN-09, DMN-10, DMN-11; decided by Neal, details `decided-alone`)
+Neal asked to try this before the holder service (F). It works, so F is not built.
+
+The daemon calls `StartTransientUnit` on the system bus: `sbx-<id>.scope` in `thrianta.slice`,
+`Delegate=yes`, and the limits as properties. Tried with systemd 255 (Ubuntu 24.04) and 257
+(Debian 13, Rocky 10), each with the real daemon and its real unit (`vm/scopes`). The limits, a
+paused state and the id of the cgroup stay through `daemon-reload`, `daemon-reexec`, properties of
+other units and of the slice, a restart of the daemon, `SIGKILL` for it, a stop of it, and a
+takeover by a version with other kernel programs. No sandbox ends with the daemon. The rights that the unit has are enough, also without polkit.
+
+- **What ends sandboxes:** `systemctl stop thrianta.slice` ends all of them, `systemctl stop sbx-<id>.scope` one. If the slice
+  is made again, our kernel programs are not attached to the new one. The daemon sees that within a second and starts again, and until then refuses new sandboxes.
+- **One more process per sandbox,** `thrianta-sandbox hold`: root, no capabilities, waits for ever. Two reasons.
+  systemd takes only a process that exists for a scope, and the kernel must know the cgroup before the agent is in it. And systemd
+  removes a scope at once when it is empty, before the daemon has read how often a limit was reached, which DMN-11 demands. `pids.max` is one higher for it. If it is killed, only these numbers are lost.
+- **The agent is in `run` in the scope.** So "the agent is gone" and "the scope is empty" are two things.
+- **The daemon reads the limits back** from the kernel, and starts nothing if one differs.
+- **No library for D-Bus.** `zbus` brings an async runtime and many crates into a program that runs as root. Two method calls need about 200 lines without `unsafe`; the bus is trusted, and answers have a limit.
+- **Without systemd** (`/run/systemd/system` is missing: the small test VMs) the daemon makes the same layout itself. With systemd, there is no way back to that: if systemd does not answer, no sandbox starts.
+- The warning in the README stays until the complete systems have passed with this.
+- There is no unit file for the slice: systemd makes one from its name, and `Wants=` in the daemon's unit starts it.
