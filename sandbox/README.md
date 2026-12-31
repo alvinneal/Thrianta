@@ -18,9 +18,6 @@ chosen. A fault in it could give the agent the rights of the daemon. It has no `
 its input has a limit, and an error or 5 seconds without an answer count as a no. A process
 of its own without rights is planned for v0.1.
 
-So far this has only ever run in the test VMs. Do not install it by hand on a machine
-you care about (`docs/DECISIONS.md`, Q10).
-
 ## Check a machine
 
     thrianta-sandbox doctor              # as your normal user; changes no settings

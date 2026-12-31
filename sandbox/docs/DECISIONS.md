@@ -1955,3 +1955,7 @@ CI run 52967277665, step `after`: 15 s after a `kill` that had succeeded, someth
 Also none in 100 rounds with `daemon-reload` and changes of the slice all the time, and in 100 with two other sandboxes that start and end all the time, on 6.12.
 
 **What follows from the code.** `kill` succeeds only when the daemon has taken the sandbox off its list, and it does that only after it has removed the cgroup. The kernel does not remove a cgroup with a process in it. In CI, `kill` had succeeded. So no process of that sandbox can have survived in it, and what was there must have been made again, without a process. Only systemd does that. This is a conclusion, not an observation: **the cause is not proven.** If it happens again, the test shows it. `vm/scopes debian=100` repeats the rounds.
+
+## 2026-12-31 The warning in the README is gone (Q10; decided by Neal)
+"Do not install it" stood there until the complete systems had passed with the scopes. All seven did, on `48c2a66` and `ea3c8c2`, and no process was left after a kill in the loops on Debian 13. "v0 is a preview" and the text
+about the engine that runs as root stay.
