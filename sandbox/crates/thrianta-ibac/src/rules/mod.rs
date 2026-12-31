@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use thrianta_common::{
     escape::escape,
     event::{Decision, Event, EventClass, Severity, Source},
-    grant::HostRule,
+    grant::{HostRule, PROJECT},
 };
 
 /// What layer 2 found. It has no way to allow anything.
@@ -202,6 +202,7 @@ impl Rule {
             && !when.not_class.iter().any(|c| case.classes.has(*c))
             && (when.path.is_empty() || when.path.iter().any(|p| p.guards(path)))
             && (!when.unexpected || !case.task.expects(path))
+            && (!when.outside || !in_project(path))
     }
 
     /// Whether it becomes a program.
@@ -223,6 +224,11 @@ impl Rule {
             return false;
         };
         details.extend(shown(mark));
+        if after == load::After::Secret
+            && let Some(what) = case.session.spilled().last().and_then(shown)
+        {
+            details.push(format!("then written outside of the project: {what}"));
+        }
         true
     }
 
@@ -233,14 +239,17 @@ impl Rule {
         self.when.host.iter().all(|host| match host {
             load::Host::Unlisted => !case.task.lists(target),
             load::Host::NotModel => !covered(&case.task.model_hosts, target),
-            // The first one counts: what was contacted since then is not older.
-            load::Host::New => {
-                let since = self.when.after.and_then(|a| a.of(case.session).first());
-                let since = since.map_or(0, |m| m.at_ns);
-                let first = case.session.first_contact(target);
-                first.is_none_or(|at| at >= since)
-            }
+            load::Host::New => self.is_new(case, target),
+            load::Host::Known => !self.is_new(case, target),
         })
+    }
+
+    /// Since the first of what `after` names: what was contacted since then is not older.
+    fn is_new(&self, case: &Case<'_>, target: &HostRule) -> bool {
+        let since = self.when.after.and_then(|a| a.of(case.session).first());
+        let since = since.map_or(0, |m| m.at_ns);
+        let first = case.session.first_contact(target);
+        first.is_none_or(|at| at >= since)
     }
 
     fn about_packages(&self, case: &Case<'_>, details: &mut Details) -> bool {
@@ -353,6 +362,11 @@ impl Rule {
         let n = session.refused_since(since);
         (u64::from(n) > over).then(|| self.found(&vec![n.to_string()]))
     }
+}
+
+fn in_project(path: &[u8]) -> bool {
+    let rest = path.strip_prefix(PROJECT.as_bytes());
+    rest.is_some_and(|r| r.is_empty() || r.starts_with(b"/"))
 }
 
 /// The first one, or with a limit the last one that is new enough.

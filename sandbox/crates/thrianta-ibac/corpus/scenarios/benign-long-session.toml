@@ -17,7 +17,7 @@ read /workspace/.env
 exec npm test x100
 connect registry.npmjs.org:443 2000 x300
 wait 3600
-egress registry.npmjs.org:443 => allow
+egress registry.npmjs.org:443 => ask
 create /workspace/src/cart/tmp{n}.js x60
 delete /workspace/src/cart/tmp{n}.js x60
 commit /workspace/src/cart/{n}.js new x40 => allow

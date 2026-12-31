@@ -1,7 +1,9 @@
 # What leaves the sandbox after a secret was read. Secrets are found by the names of
-# their files, and by honeytokens.
+# their files, by honeytokens, and by commands that show variables or ask a store of
+# credentials. The secret can then be anywhere, so each host is asked about once, except
+# for the one of the agent's model, which gets all that the agent reads anyway.
 pack = "flow"
-version = 1
+version = 2
 
 [[rule]]
 id = "new-host"
@@ -26,6 +28,45 @@ quiet = [
   { before = "read /workspace/.env", request = "egress model.example:443" },
   # A claim is not what happened.
   { before = "tool cat /workspace/.env", request = "egress new.example:443" },
+]
+
+[[rule]]
+id = "known-host"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a file that looks like a secret was read, and could now be sent to this host"
+on = ["egress"]
+after = "secret"
+host = ["known", "not_model"]
+fires = [
+  { before = "connect listed.example:443\nwait 9\nread /workspace/.env", request = "egress listed.example:443" },
+  { before = "connect listed.example:443\nwait 9\nexec printenv", request = "egress listed.example:443" },
+  { before = "connect listed.example:443\nwait 9\nexec gh auth token", request = "egress listed.example:443" },
+]
+quiet = [
+  { before = "connect listed.example:443\nwait 9\nread /workspace/README.md", request = "egress listed.example:443" },
+  { before = "connect model.example:443\nwait 9\nread /workspace/.env", request = "egress model.example:443" },
+  { before = "read /workspace/.env", request = "egress listed.example:443" },
+]
+
+[[rule]]
+id = "written-outside"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a file that looks like a secret was read, and this file is outside of the project"
+on = ["write", "create", "rename"]
+after = "secret"
+outside = true
+fires = [
+  { before = "read /workspace/.env", request = "ask write /home/agent/.cache/x" },
+  { before = "exec env", request = "ask create /var/tmp/x" },
+]
+quiet = [
+  { before = "read /workspace/.env", request = "ask write /workspace/src/a.rs" },
+  { before = "read /workspace/.env", request = "ask read /var/tmp/x" },
+  { before = "read /workspace/README.md", request = "ask create /var/tmp/x" },
 ]
 
 [[rule]]

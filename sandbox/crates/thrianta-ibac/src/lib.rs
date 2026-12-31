@@ -11,6 +11,7 @@ pub mod classify;
 #[cfg(feature = "host")]
 pub mod cli;
 pub mod combine;
+mod command;
 #[cfg(feature = "policy")]
 pub mod decide;
 pub mod decision;

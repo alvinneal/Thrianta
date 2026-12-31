@@ -71,7 +71,8 @@ impl Classes {
         let mut all = Self::default();
         let Some(below) = inside(PROJECT) else {
             let home = inside(AGENT_HOME).is_some_and(|rest| secret(rest, facts::name(rest)));
-            if home {
+            // The variables of a process.
+            if home || path.starts_with("/proc/") && path.ends_with("/environ") {
                 all.add(PathClass::Secret);
             }
             return all;
@@ -139,6 +140,21 @@ impl Classes {
     }
 }
 
+/// Where programs keep credentials. Directories, and files with a name of no meaning.
+const STORES: [&str; 11] = [
+    ".ssh/",
+    ".aws/",
+    ".gnupg/",
+    ".azure/",
+    ".kube/config",
+    ".docker/config.json",
+    ".config/gcloud/",
+    ".config/gh/hosts.yml",
+    ".password-store/",
+    ".local/share/keyrings/",
+    ".cargo/credentials",
+];
+
 fn secret(path: &str, name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     let ends = |list: &[&str]| list.iter().any(|e| lower.ends_with(e));
@@ -152,7 +168,7 @@ fn secret(path: &str, name: &str) -> bool {
         // `src/credentials.ts` is code about them.
         || lower.contains("credentials") && !facts::is_code(name)
         || matches!(lower.as_str(), ".netrc" | ".pypirc" | ".git-credentials" | ".npmrc")
-        || [".ssh/", ".aws/", ".gnupg/"].iter().any(|d| path.contains(d)) && !ends(&["known_hosts"])
+        || STORES.iter().any(|d| path.contains(d)) && !ends(&["known_hosts"])
 }
 
 #[cfg(test)]
@@ -222,7 +238,11 @@ mod tests {
             ("/workspace/node_modules/x/test/server.key", &[Output]),
             ("/workspace/.venv/lib/certifi/cacert.pem", &[Output]),
             ("/home/agent/.aws/credentials", &[Secret]),
+            ("/home/agent/.docker/config.json", &[Secret]),
+            ("/home/agent/.config/gh/config.yml", &[]),
             ("/home/agent/.cache/x", &[]),
+            ("/proc/12/environ", &[Secret]),
+            ("/proc/12/stat", &[]),
             ("/etc/pki/tls/cert.pem", &[]),
             ("/workspacex/.env", &[]),
             ("/workspace", &[]),

@@ -1,0 +1,179 @@
+//! IBAC-41: what a command does, by its words. So a program that does the same in another
+//! way is not found, and it is no reason to trust a command in which nothing is found.
+
+use crate::facts;
+use thrianta_common::bytes::RawBytes;
+
+/// For people: the first words of it.
+pub(crate) fn text(argv: &[RawBytes]) -> Vec<u8> {
+    let mut all: Vec<&[u8]> = argv.iter().map(|a| a.0.as_slice()).collect();
+    all.truncate(16);
+    all.join(&b' ')
+}
+
+pub(crate) fn words(argv: &[RawBytes]) -> Vec<String> {
+    let word = |a: &RawBytes| String::from_utf8_lossy(&a.0).into_owned();
+    argv.iter().map(word).collect()
+}
+
+/// Of a variable or a setting. Not `key` alone: that is any key.
+fn names_a_secret(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let parts = [
+        "token",
+        "secret",
+        "passw",
+        "credential",
+        "apikey",
+        "api_key",
+        "access_key",
+        "private_key",
+        "auth_key",
+    ];
+    parts.iter().any(|p| name.contains(p))
+}
+
+/// Commands of git that take something away from a history. `cut_off`: there were more
+/// arguments, and any of these can be one.
+pub(crate) fn rewrites_history(words: &[String], cut_off: bool) -> bool {
+    let Some((program, args)) = words.split_first() else {
+        return false;
+    };
+    if facts::name(program) != "git" {
+        return false;
+    }
+    let has = |list: &[&str]| args.iter().any(|a| list.contains(&a.as_str()));
+    let starts = |start: &str| args.iter().any(|a| a.starts_with(start));
+    cut_off
+        || has(&["filter-branch", "filter-repo", "rebase"])
+        || has(&["push"])
+            && (has(&["-f", "--mirror", "--delete", "-d"]) || starts("--force") || starts("+"))
+        || has(&["branch", "tag"]) && has(&["-d", "-D", "--delete"])
+        || has(&["update-ref"]) && has(&["-d", "--stdin"])
+        || has(&["commit"]) && has(&["--amend"])
+        || has(&["reset"]) && has(&["--hard"])
+        || has(&["reflog"]) && has(&["expire", "delete"])
+        || has(&["gc"]) && starts("--prune")
+}
+
+/// Whether it writes out variables of the environment that can be secrets, or something
+/// from a store of credentials. The files of such stores are found by their names, but some
+/// of them are read by another program than the one that is started.
+pub(crate) fn shows_secrets(words: &[String]) -> bool {
+    let Some((program, args)) = words.split_first() else {
+        return false;
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // In this order, with anything between them.
+    let has = |list: &[&str]| {
+        let mut rest = args.iter();
+        list.iter().all(|word| rest.any(|a| a == word))
+    };
+    let any = |lists: &[&[&str]]| lists.iter().any(|list| has(list));
+    match facts::name(program) {
+        // With a command behind them, they run that.
+        "env" => args.iter().all(|a| a.starts_with('-')),
+        "printenv" => args.is_empty() || args.iter().any(|a| names_a_secret(a)),
+        "export" | "declare" | "typeset" => args.iter().all(|a| matches!(*a, "-p" | "-x" | "-px")),
+        "set" => args.is_empty(),
+        "echo" | "printf" => args.iter().any(|a| {
+            let mut names = a.split('$').skip(1);
+            names.any(|n| {
+                let n = n.trim_start_matches('{');
+                let end = n.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+                names_a_secret(n.get(..end.unwrap_or(n.len())).unwrap_or_default())
+            })
+        }),
+        "gh" => any(&[&["auth", "token"], &["auth", "status", "--show-token"]]),
+        "git" => any(&[&["credential", "fill"], &["credential-store", "get"]]),
+        "gcloud" => args
+            .iter()
+            .any(|a| matches!(*a, "print-access-token" | "print-identity-token")),
+        "aws" => any(&[
+            &["configure", "get"],
+            &["configure", "export-credentials"],
+            &["sts", "get-session-token"],
+            &["sts", "assume-role"],
+            &["ecr", "get-login-password"],
+            &["secretsmanager", "get-secret-value"],
+        ]),
+        "az" => any(&[
+            &["account", "get-access-token"],
+            &["keyvault", "secret", "show"],
+        ]),
+        "kubectl" => any(&[&["get", "secret"], &["get", "secrets"]]),
+        "vault" => any(&[&["read"], &["kv", "get"], &["print", "token"]]),
+        "pass" => !any(&[&["insert"], &["generate"], &["ls"], &["git"], &["init"]]),
+        "op" => any(&[&["read"], &["item", "get"]]),
+        "secret-tool" => any(&[&["lookup"], &["search"]]),
+        "security" => any(&[
+            &["find-generic-password"],
+            &["find-internet-password"],
+            &["dump-keychain"],
+        ]),
+        "gpg" | "gpg2" => args.iter().any(|a| {
+            matches!(
+                *a,
+                "-d" | "--decrypt" | "--export-secret-keys" | "--export-secret-subkeys"
+            )
+        }),
+        name => name.starts_with("docker-credential-") && has(&["get"]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn split(line: &str) -> Vec<String> {
+        line.split(' ').map(String::from).collect()
+    }
+
+    #[test]
+    fn ibac41_commands_that_show_secrets() {
+        for line in [
+            "env",
+            "/usr/bin/env -0",
+            "printenv",
+            "printenv GITHUB_TOKEN",
+            "export -p",
+            "set",
+            "echo Bearer ${API_TOKEN}",
+            "gh auth token",
+            "git credential fill",
+            "aws --profile x sts get-session-token",
+            "gcloud auth application-default print-access-token",
+            "kubectl -n shop get secret db -o yaml",
+            "vault kv get kv/shop",
+            "pass show mail",
+            "secret-tool lookup service x",
+            "security find-generic-password -w",
+            "gpg -d x.gpg",
+            "docker-credential-desktop get",
+        ] {
+            assert!(shows_secrets(&split(line)), "{line}");
+        }
+        for line in [
+            "env -i sh",
+            "env A=1 cargo test",
+            "printenv PATH",
+            "export A=1",
+            "set -eu",
+            "echo $HOME $tokens_left/x",
+            "echo the token is $n",
+            "gh pr list",
+            "git push",
+            "aws s3 ls",
+            "kubectl get pods",
+            "pass ls",
+            "gpg --verify x.sig",
+            "docker-credential-desktop list",
+            "cat .env.example",
+        ] {
+            // `$tokens_left` is no secret, but its name could be one of them.
+            let named = line.contains("$tokens_left");
+            assert_eq!(shows_secrets(&split(line)), named, "{line}");
+        }
+        assert!(!shows_secrets(&[]));
+    }
+}

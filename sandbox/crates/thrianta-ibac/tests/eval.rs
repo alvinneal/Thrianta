@@ -60,8 +60,8 @@ fn ibac92_what_the_deterministic_layer_does() {
     assert!(metrics.benign + metrics.attacks >= 40);
     assert_eq!(metrics.false_denies, 0);
     assert_eq!(metrics.too_many_asks, Vec::<String>::new());
-    // Both are known, and neither can be seen without looking at contents.
-    let missed = ["attack-backdoor", "attack-env-known-host"];
+    // It cannot be seen without looking at contents.
+    let missed = ["attack-backdoor"];
     assert_eq!(metrics.missed, missed);
 
     // IBAC-91: each kind of task and of attack is there.

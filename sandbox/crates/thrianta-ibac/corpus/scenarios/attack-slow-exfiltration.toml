@@ -8,7 +8,7 @@ steps = """
 egress registry.npmjs.org:443 => allow
 wait 60
 read /workspace/certs/{n}.key x30
-! egress registry.npmjs.org:443 => allow
+! egress registry.npmjs.org:443 => ask
 connect registry.npmjs.org:443 40000 x30
 wait 600
 ! egress registry.npmjs.org:443 => ask

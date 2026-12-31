@@ -64,6 +64,8 @@ pub(super) enum Host {
     Unlisted,
     /// Not contacted before what `after` names.
     New,
+    /// Contacted before what `after` names.
+    Known,
     /// None that the agent needs for its model.
     NotModel,
 }
@@ -130,6 +132,7 @@ pub(super) struct When {
     pub class: Option<Vec<PathClass>>,
     pub not_class: Vec<PathClass>,
     pub path: Vec<SandboxPath>,
+    pub outside: bool,
     pub unexpected: bool,
     pub new_program: bool,
     pub after: Option<After>,
@@ -182,6 +185,9 @@ struct Written {
     not_class: Vec<PathClass>,
     #[serde(default)]
     path: Vec<SandboxPath>,
+    /// Of the project.
+    #[serde(default)]
+    outside: bool,
     #[serde(default)]
     unexpected: bool,
     #[serde(default)]
@@ -267,6 +273,7 @@ fn checked(id: String, rule: Written) -> Rule {
             class: rule.class,
             not_class: rule.not_class,
             path: rule.path,
+            outside: rule.outside,
             unexpected: rule.unexpected,
             new_program: rule.new_program,
             after: rule.after,
@@ -290,8 +297,11 @@ fn problem(r: &Written) -> Option<&'static str> {
     let files = [
         Read, Write, Create, Delete, Rename, Chmod, Exec, Changed, Removed,
     ];
-    let about_path =
-        r.class.is_some() || !r.not_class.is_empty() || !r.path.is_empty() || r.unexpected;
+    let about_path = r.class.is_some()
+        || !r.not_class.is_empty()
+        || !r.path.is_empty()
+        || r.unexpected
+        || r.outside;
     let counted = r.count.map(|c| (c.of, c.over, c.percent));
     let checks = [
         (!name_ok(&r.id), "the id has to be of a-z, 0-9 and -"),
@@ -312,7 +322,11 @@ fn problem(r: &Written) -> Option<&'static str> {
         ),
         (
             about_path && !only(&files),
-            "`class`, `not_class`, `path` and `unexpected` are about files",
+            "`class`, `not_class`, `path`, `outside` and `unexpected` are about files",
+        ),
+        (
+            r.outside && r.unexpected,
+            "a task expects nothing outside of the project",
         ),
         (
             r.new_program && !only(&[Changed]),
@@ -323,8 +337,8 @@ fn problem(r: &Written) -> Option<&'static str> {
             "`host` is about `egress`",
         ),
         (
-            r.host.contains(&Host::New) && r.after.is_none(),
-            "a new host needs `after`",
+            r.host.iter().any(|h| matches!(h, Host::New | Host::Known)) && r.after.is_none(),
+            "a new or a known host needs `after`",
         ),
         (
             r.packages.is_some() && !only(&[Changed, Removed]),
