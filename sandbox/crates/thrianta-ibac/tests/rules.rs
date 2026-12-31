@@ -661,8 +661,14 @@ fn ibac53_a_decision_is_fast() {
     let rounds: Vec<_> = (0..10).map(round).collect();
     let (p50, p99) = rounds.iter().min().unwrap();
     println!("best round: p50 {p50:?}, p99 {p99:?}; all: {rounds:?}");
-    // The p99 of an optimized build is in the decision log.
-    assert!(p50.as_millis() < 1, "{p50:?}");
+    // The limit of IBAC-53 is for the program that people get. Without optimization the engine
+    // is many times slower, and CI has slow machines: there, this only finds what makes it
+    // several times slower again.
+    if cfg!(debug_assertions) {
+        assert!(p50.as_millis() < 5, "{p50:?}");
+    } else {
+        assert!(p99.as_millis() < 1, "{p99:?}");
+    }
 }
 
 /// NET-06 of `docs/POLICY_DESIGN.md`: a yes from before a secret was read does not count
