@@ -24,6 +24,15 @@ you run that command yourself, and restart.
 You have to log in again afterwards, as you are now in the group `thrianta`. For somebody else:
 `sudo sh install.sh --user NAME`.
 
+## Before the first run
+
+**No git over ssh; use HTTPS remotes.** An agent has no network but HTTP and HTTPS through the proxy, and does not
+see your ssh keys. `git fetch` from `git@github.com:…` or `ssh://…` fails in a sandbox. To change a remote:
+
+    git remote set-url origin https://github.com/OWNER/REPO.git
+
+You can also leave the remote as it is, and fetch and push yourself, outside of the sandbox.
+
 ## What is checked
 
 `install.sh` has the public key in it. It needs `minisign`, and does not go on without it. Before it

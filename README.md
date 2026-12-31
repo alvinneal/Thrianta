@@ -8,7 +8,7 @@ Local-first security control plane for AI agents.
 - **No secret values, ever.** Credentials appear as name, location and `value_present`. Arguments, URLs and command lines are redacted before they are stored.
 - **Honest.** Every fact says how it is known (seen directly, stated in a config, or deduced by a rule), and every blind spot is listed by `thrianta coverage` with a reason.
 
-How discovery works, step by step: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**. The data formats: **[docs/SCHEMA.md](docs/SCHEMA.md)**.
+How discovery works, step by step: **[docs/DISCOVERY.md](docs/DISCOVERY.md)**. The data formats: **[docs/SCHEMA.md](docs/SCHEMA.md)**.
 
 ## Quick start
 
@@ -87,7 +87,7 @@ STATUS: running = in the process list now; installed / configured = on this mach
 Details and evidence for one entry: thrianta inventory show <ID or name>
 ```
 
-`mybot` is a custom Python script with no registry entry: Thrianta identified it as an agent because it started an MCP server. GitHub Copilot Chat is marked running because its helper process (`copilot-runtime`) runs inside VS Code. See [How an agent is recognized](docs/ARCHITECTURE.md#how-an-agent-is-recognized).
+`mybot` is a custom Python script with no registry entry: Thrianta identified it as an agent because it started an MCP server. GitHub Copilot Chat is marked running because its helper process (`copilot-runtime`) runs inside VS Code. See [How an agent is recognized](docs/DISCOVERY.md#how-an-agent-is-recognized).
 
 ## Reading the output
 
@@ -158,7 +158,7 @@ Four direct dependencies, each justified in [docs/decisions.md](docs/decisions.m
 - **MCP servers:** configured (stdio and HTTP), running (matched to processes and ports), and unconfigured ones seen running; unpinned `npx`/`uvx`/`pipx run`/`docker run` launchers are flagged.
 - **Anything else:** register it with `thrianta inventory add`.
 
-The limits are listed in [ARCHITECTURE.md § Known limits](docs/ARCHITECTURE.md#known-limits) and reported by `thrianta coverage`.
+The limits are listed in [DISCOVERY.md § Known limits](docs/DISCOVERY.md#known-limits) and reported by `thrianta coverage`.
 
 ## Development
 
