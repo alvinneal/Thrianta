@@ -18,7 +18,7 @@ use thrianta_commit::{
     diff::Trees,
     hooks::{self, Host},
     moves,
-    project::{self, Now, Since},
+    project::{self, Now, Since, notes},
     set::{self, Choice, Item, Limits, Problem, Set, To},
     text,
 };
@@ -370,6 +370,9 @@ impl Review {
         };
         tell(&mut client, self.id, yes, hash)?;
         let file = |e| RunError::File(self.id.to_string(), e);
+        // An attempt before this one may have left files in the project.
+        let earlier = self.kept.begun().map_err(file)?.map(|b| b.old);
+        let earlier = earlier.unwrap_or_default();
         let begun = Begun {
             version: 1,
             only: self.choice.only.iter().map(|p| tree_bytes(p)).collect(),
@@ -379,9 +382,17 @@ impl Review {
             approved,
             all: self.all,
             changes: self.set.items.iter().map(Item::hash).collect(),
+            old: earlier.iter().copied().chain(notes(&self.now)).collect(),
         };
         self.kept.begin(&begun).map_err(file)?;
-        let result = apply::apply(self.id, &self.top, &self.kept.upper, &self.set, &self.now);
+        let result = apply::apply(
+            self.id,
+            &self.top,
+            &self.kept.upper,
+            &self.set,
+            &self.now,
+            &earlier,
+        );
         let outcome = match &result {
             Ok(applied) => Outcome::Applied {
                 changed: count(applied.changed),
@@ -421,6 +432,8 @@ pub struct Interrupted {
     pub project: RawBytes,
     /// How many changes the user had said yes to, or why they are still not all there.
     pub result: Result<usize, String>,
+    /// [`Applied::kept`]
+    pub kept: Vec<PathBuf>,
 }
 
 /// CMT-09: whoever comes next completes a commit that was killed. The user has said yes to
@@ -440,6 +453,7 @@ pub fn finish_interrupted(only: Option<&Path>) -> Result<Vec<Interrupted>, RunEr
                     id,
                     project: kept.meta.project,
                     result: Err("another command is applying it right now".into()),
+                    kept: Vec::new(),
                 });
             }
             continue;
@@ -451,6 +465,7 @@ pub fn finish_interrupted(only: Option<&Path>) -> Result<Vec<Interrupted>, RunEr
                     id,
                     project: RawBytes::default(),
                     result: Err(e.to_string()),
+                    kept: Vec::new(),
                 });
                 continue;
             }
@@ -463,13 +478,17 @@ pub fn finish_interrupted(only: Option<&Path>) -> Result<Vec<Interrupted>, RunEr
         match kept.begun() {
             Ok(None) => {}
             begun => {
-                let finished = begun
-                    .map_err(|e| e.to_string())
-                    .and_then(|b| b.map_or(Ok(0), |b| finish_one(&home, &base, ended, kept, &b)));
+                let mut old = Vec::new();
+                let finished = begun.map_err(|e| e.to_string()).and_then(|b| {
+                    b.map_or(Ok(0), |b| {
+                        finish_one(&home, &base, ended, kept, &b, &mut old)
+                    })
+                });
                 all.push(Interrupted {
                     id,
                     project,
                     result: finished,
+                    kept: old,
                 });
             }
         }
@@ -483,6 +502,7 @@ fn finish_one(
     ended: Ended,
     kept: Kept,
     begun: &Begun,
+    old: &mut Vec<PathBuf>,
 ) -> Result<usize, String> {
     let text = |e: &dyn std::fmt::Display| e.to_string();
     let id = kept.meta.sandbox_id;
@@ -523,10 +543,16 @@ fn finish_one(
     let now =
         project::compare(&top, trees, kept.since(), &kept.moved(), &set).map_err(|p| list(&p))?;
     let _signals = Signals::take(&[SIGHUP, SIGINT, SIGQUIT, SIGTERM]).map_err(|e| text(&e))?;
-    apply::apply(id, &top, &kept.upper, &set, &now).map_err(|f| {
+    // This attempt can be killed as well.
+    let mut again = begun.clone();
+    again.old.extend(notes(&now));
+    kept.begin(&again).map_err(|e| text(&e))?;
+    let done = apply::apply(id, &top, &kept.upper, &set, &now, &begun.old).map_err(|f| {
+        *old = f.kept;
         let path = escape(f.path.as_os_str().as_bytes(), 200);
         format!("{path}: {}", f.why)
     })?;
+    *old = done.kept;
     let changed = begun.changes.len();
     let outcome = Outcome::Applied {
         changed: u32::try_from(changed).unwrap_or(u32::MAX),

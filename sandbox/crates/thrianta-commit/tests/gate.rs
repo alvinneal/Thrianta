@@ -7,7 +7,7 @@ use rustix::{
     process::{Pid, Signal, kill_process},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     os::{
         fd::OwnedFd,
@@ -21,7 +21,7 @@ use thrianta_commit::{
     apply::{Applied, Failed, apply},
     diff::Trees,
     moves::moved,
-    project::{Now, Since, compare},
+    project::{Note, Now, Since, compare, notes},
     set::{Choice, Limits, Problem, Set, To, collect},
 };
 use thrianta_common::id::SandboxId;
@@ -142,7 +142,18 @@ impl Case {
     }
 
     fn apply(&self, set: &Set, now: &[Now]) -> Result<Applied, Failed> {
-        apply(id(), &self.open("project"), &self.open("upper"), set, now)
+        let earlier = HashSet::new();
+        self.apply_after(set, now, &earlier)
+    }
+
+    fn apply_after(
+        &self,
+        set: &Set,
+        now: &[Now],
+        earlier: &HashSet<Note>,
+    ) -> Result<Applied, Failed> {
+        let (project, upper) = (self.open("project"), self.open("upper"));
+        apply(id(), &project, &upper, set, now, earlier)
     }
 
     fn commit(&self) -> Applied {
@@ -750,6 +761,7 @@ fn cmt09_killed_at_any_moment() {
         for i in 0..40 {
             c.add(&format!("src/f{i}"), "new");
         }
+        let earlier = notes(&c.compare(&c.set()).unwrap()).collect();
         let old = c.tree();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "killed_commit", "--nocapture"])
@@ -775,7 +787,10 @@ fn cmt09_killed_at_any_moment() {
             assert!(known || path.contains(".thrianta-"), "{path}: {what}");
         }
         in_between += u32::from(tree != old && tree != wanted);
-        c.commit();
+        let set = c.set();
+        let now = c.compare(&set).unwrap();
+        let done = c.apply_after(&set, &now, &earlier).unwrap();
+        assert!(done.kept.is_empty(), "{:?}", done.kept);
         assert_eq!(c.tree(), wanted, "after {n}");
     }
     println!("{in_between} of 40 were killed in between");

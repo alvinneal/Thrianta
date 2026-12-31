@@ -35,6 +35,32 @@ impl Mark {
             modified: (s.st_mtime as i64, s.st_mtime_nsec as i64),
         }
     }
+
+    /// To be written down, and compared after a restart of the machine. The number of the
+    /// file system is not in it, as it can be another one then.
+    #[must_use]
+    pub fn note(&self) -> Note {
+        let (seconds, nanoseconds) = self.modified;
+        Note(
+            self.file.1,
+            self.is.mode,
+            self.is.size,
+            seconds,
+            nanoseconds,
+        )
+    }
+}
+
+/// [`Mark::note`]. Files only: directories change with what is in them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Note(u64, u32, u64, i64, i64);
+
+/// Those of all files that were compared, and that the commit may remove.
+pub fn notes(now: &[Now]) -> impl Iterator<Item = Note> + '_ {
+    now.iter().filter_map(|n| match n {
+        Now::Same(Some(mark)) if mark.is.kind != FileType::Directory => Some(mark.note()),
+        _ => None,
+    })
 }
 
 /// What is in one place of the project now.
@@ -198,7 +224,7 @@ fn place(
 }
 
 /// Whether the change is made already.
-fn wanted(dir: &OwnedFd, name: &std::ffi::OsStr, is: Is, to: &To) -> io::Result<bool> {
+pub(crate) fn wanted(dir: &OwnedFd, name: &std::ffi::OsStr, is: Is, to: &To) -> io::Result<bool> {
     Ok(match to {
         // Its mode is not worth a conflict.
         To::Directory { .. } => is.kind == FileType::Directory,

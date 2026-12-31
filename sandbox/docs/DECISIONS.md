@@ -1990,3 +1990,24 @@ half a line. The test after a real sandbox (`aud03_to_05_the_log_is_signed`) and
   kernel stays as it was.
 - **`ed25519-dalek` is pinned to 3.0.0 exactly.** An update is a decision, not something that `cargo update` does.
 - `aud03_the_clock_can_go_back_while_the_daemon_is_down` stays as the regression test for the clock.
+
+## 2026-12-31 A commit never deletes what the user saved meanwhile (CMT-08, CMT-09)
+Found while comparing the gate with that of pull request 2 (anorak1709), whose undo looks before it deletes. Ours
+did not, and two cases lost data:
+
+- **Undoing a failed commit** deleted a new file, or the new version of one, also if the user had saved over it.
+- **The next command after a kill** deleted all files with our temporary names. If the commit was killed between
+  the exchange and the look at the old file, one of them could be what the user had just saved.
+
+Now:
+
+- While undoing, each file is moved away first and compared after that. What is not ours goes back to its place, is
+  named, and what was there before stays beside it under its temporary name.
+- `commit.json` holds inode, mode, size and time of every file that the commit may remove (without the number
+  of the file system, which can change with a restart). After a kill only those are deleted, and new files whose
+  content is the beginning of what was to be written. Everything else stays, and the user is told its name.
+- The old file is looked at once more right before it is deleted. An editor may have had it open.
+- A `commit.json` from before this change has no such list. Then old files stay as well, which is harmless.
+
+Regression tests: `cmt09_undoing_keeps_what_the_user_saved_meanwhile`,
+`cmt09_recovery_keeps_what_the_user_saved_before_the_kill`, `cmt08_a_change_after_the_last_look_is_kept`.

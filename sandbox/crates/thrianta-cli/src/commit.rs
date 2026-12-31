@@ -166,6 +166,7 @@ pub fn finish_interrupted() {
                 escape_str(&why)
             ),
         }
+        say_kept(&half.kept);
     }
 }
 
@@ -189,9 +190,23 @@ fn apply(review: Review) -> Result<ExitCode, String> {
                     name(path)
                 );
             }
+            say_kept(&done.kept);
             Ok(ExitCode::SUCCESS)
         }
-        Err(failed) => Err(describe_failure(&failed)),
+        Err(failed) => {
+            say_kept(&failed.kept);
+            Err(describe_failure(&failed))
+        }
+    }
+}
+
+fn say_kept(kept: &[PathBuf]) {
+    for path in kept {
+        eprintln!(
+            "thrianta-sandbox: a file was saved while the changes were applied. That version is \
+             kept in the project as {}",
+            name(path)
+        );
     }
 }
 

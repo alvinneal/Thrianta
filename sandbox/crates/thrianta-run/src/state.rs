@@ -7,7 +7,7 @@ use rustix::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     fs::{self, DirBuilder, File},
     io::{self, Read as _, Write as _},
     os::{
@@ -22,7 +22,7 @@ use std::{
 };
 use thrianta_commit::{
     diff::Trees,
-    project::Since,
+    project::{Note, Since},
     tree::{self, Skipped},
 };
 use thrianta_common::{
@@ -101,6 +101,10 @@ pub struct Begun {
     pub all: bool,
     /// Of each change. With a live project, those that are applied are none any more.
     pub changes: Vec<[u8; 32]>,
+    /// Of the files that this commit removes, so that nothing else goes that looks like it.
+    /// Also those of earlier attempts.
+    #[serde(default)]
+    pub old: HashSet<Note>,
 }
 
 /// The directory of all sandboxes of this user, created if it is missing.
