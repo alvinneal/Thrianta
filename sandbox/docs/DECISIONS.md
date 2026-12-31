@@ -1804,3 +1804,12 @@ two can be used.
 
 Both change the path of the sandbox cgroups (§5 of the spec, DMN-07). Until this is decided, the
 layout is as before, and the README goes on saying not to install it.
+
+## 2026-12-31 The complete systems: what was wrong after the start, second part (DST-01, LCH-05, DMN-21; `decided-alone`)
+All seven start now, and 529 checks pass. Of the rest, one was a fault of the sandbox:
+- **openSUSE: an agent had no certificates, so it could not check any TLS connection.** They are in `/var/lib/ca-certificates`, where
+  `/etc/ssl/certs` leads to, and OpenSSL there reads that place itself. It is shown now, read-only. It holds public certificates only. Nothing else of `/var` is shown, and a test checks that.
+- **After a restart of the daemon, a host with a yes for the task is a question again.** The test expected the old behaviour. Since IR-11,
+  a yes is for the reasons that the user saw, and a new engine does not know what the agent has read. So this stays, and the test and the README say it.
+- **Tests only.** Fedora: `findmnt` was asked for the file system of a home that is mounted over another. Ubuntu 24.04: sudo complained that it could not find
+  its own machine with the name server of the test, and that was taken for output. Arch: Ctrl-C came before the test's program was ready for it.

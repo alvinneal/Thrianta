@@ -202,15 +202,19 @@ def isolated():
     grants()
     # Every socket of every service that runs here.
     sockets = sorted({l.split(None, 7)[7].strip() for l in open("/proc/net/unix") if l.count(" /") or l.count(" @")})
-    absent = [home, "/run/user", "/run/dbus", "/run/systemd", "/run/thrianta/thriantad.sock", "/sys", "/root", "/boot", "/var/lib",
+    absent = [home, "/run/user", "/run/dbus", "/run/systemd", "/run/thrianta/thriantad.sock", "/sys", "/root", "/boot",
               "/var/log", "/etc/shadow", "/etc/ssh", "/etc/ssl/private", "/etc/pki/tls/private", "/etc/machine-id", "/etc/resolv.conf",
               "/dev/vda", "/dev/kvm", "/dev/fuse", "/dev/dri", "/dev/input"]
+    # Of /var, only the certificates of openSUSE.
+    certificates = "/var/lib/ca-certificates"
+    var = {"/var": ["lib", "tmp"], "/var/lib": ["ca-certificates"]} if os.path.isdir(certificates) else {"/var": ["tmp"]}
     planted = json.dumps(dict(sockets=sockets, absent=absent, marker=MARKER))
     r = subprocess.run(["thrianta-sandbox", "run", "--kind", "change", "--grant", MAY_WRITE, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/isolate.py").read(), planted],
                        cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     check("a sandbox starts and the agent works in it", r.returncode == 0 and r.stdout.startswith("{"), r.stdout + r.stderr)
     got = json.loads(r.stdout)
     check("nothing of the system is visible", got["visible"] == got["marker"] == got["special"] == [], [got[k] for k in ("visible", "marker", "special")])
+    check("nor anything in /var but certificates", got["var"] == var, got["var"])
     check(f"none of {len(sockets)} sockets can be reached", len(sockets) > 10 and set(got["sockets"].values()) <= {"ENOENT", "ECONNREFUSED"}, got["sockets"])
     check("only its own places are writable", got["writable"] == ["/dev/shm", "/home/agent", "/tmp", "/workspace"], got["writable"])
     check("no privileges", got["status"]["CapBnd"] == got["status"]["CapEff"] == "0" * 16 and got["status"]["Seccomp"] == "2", got["status"])
@@ -220,7 +224,7 @@ def isolated():
     check("the changes are kept", len(kept) == 1 and open(f"{state}/{kept[0]}/upper/new/dir/f").read() == "made by the agent", kept)
 
     copied = json.load(open(f"{state}/{kept[0]}/meta.json"))["snapshot"]
-    check("the project is copied where the file system can", copied == {"btrfs": "reflink", "xfs": "reflink"}.get(sh("findmnt", "-no", "FSTYPE", "-T", home)[1], "live"), copied)
+    check("the project is copied where the file system can", copied == {"btrfs": "reflink", "xfs": "reflink"}.get(sh("stat", "-f", "-c", "%T", home)[1], "live"), copied)
     r = subprocess.run(["thrianta-sandbox", "run", "--kind", "change", "--grant", MAY_WRITE, "--", "python3", "-I", "-c", open(f"{T}/src/tests/vm/src/own_servers.py").read(), "127.0.0.1:22", "1.1.1.1:443", "2606:4700::7:443"],
                        cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     got = json.loads(r.stdout) if r.stdout.startswith("{") else {"own": {"": r.stderr}, "other": {}}
@@ -453,6 +457,8 @@ def network():
     """The proxy as systemd starts it, with real name lookups, and what a restart does to it."""
     internet = subprocess.Popen(["sudo", "python3", "-I", f"{T}/src/tests/vm/src/internet.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     check("the test network is up", internet.stdout.readline() == "ready\n")
+    # With the test's name server, sudo of Ubuntu 24.04 cannot find this machine, and says so.
+    root("sh", "-c", 'grep -qw "$(uname -n)" /etc/hosts || echo "127.0.1.1 $(uname -n)" >>/etc/hosts')
     grant = os.path.expanduser("~/network.toml")
     open(grant, "w").write("""version = 1
 [task]
@@ -558,11 +564,15 @@ def asks():
     code, out = sh("thrianta-sandbox", "resume", id)
     check("until the user lets it go on", code == 0 and said() == "EPERM", out)
     tell("tunnel", "good.example:443")
-    check("what was allowed for the task still is", said() == "200", log())
+    # DMN-21: nobody knows any more what the agent has read, and that is a new reason.
+    q = wait(question)
+    check("after a restart, a host is a question once more", q and q[2] == "connect to good.example:443", log())
+    code, out = sh("thrianta-sandbox", "approve", q[1], "--task")
+    check("and a yes is enough again", code == 0 and said() == "200", out + log())
     p.stdin.close()
     check("the agent ends", p.wait(20) == 0, log())
     of = [e["decision"] for e in events() if e["class"] == "ask.resolved" and e.get("sandbox_id") == id]
-    check("the log has every answer", of == ["ask_approved", "ask_denied", "ask_approved", "ask_denied", "ask_denied"], of)
+    check("the log has every answer", of == ["ask_approved", "ask_denied", "ask_approved", "ask_denied", "ask_denied", "ask_approved"], of)
     internet.stdin.close(); internet.wait(20)
     root("rm", "-rf", PROJECT, os.path.expanduser("~/.local/state/thrianta/sandboxes")); os.makedirs(PROJECT)
     new = denials()[int(open(f"{T}/refused-before").read()):]
