@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use thrianta_common::{
     escape::escape,
     event::{Decision, Event, EventClass, Severity, Source},
-    grant::{HostRule, PROJECT},
+    grant::HostRule,
 };
 
 /// What layer 2 found. It has no way to allow anything.
@@ -235,7 +235,6 @@ impl Rule {
             && (when.path.is_empty() || when.path.iter().any(|p| p.guards(path)))
             && (!when.unexpected || !case.task.expects(path))
             && (!when.declared || case.task.declared)
-            && (!when.outside || !in_project(path))
     }
 
     /// Whether it becomes a program.
@@ -458,11 +457,6 @@ impl Rule {
         let n = session.refused_since(since);
         (u64::from(n) > over).then(|| self.found(&vec![n.to_string()]))
     }
-}
-
-fn in_project(path: &[u8]) -> bool {
-    let rest = path.strip_prefix(PROJECT.as_bytes());
-    rest.is_some_and(|r| r.is_empty() || r.starts_with(b"/"))
 }
 
 /// Hosts that take packages, files or texts from anybody, and that no package is installed

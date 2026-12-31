@@ -310,3 +310,11 @@ Status: open. Decided by Neal on 31 Dec 2026. Until then every `npm install` cou
 `Npmrc::of(&tree)` does the same with what `facts::scan` has read.
 
 **The daemon** gets it with the grant and puts it into `Context::npmrc` before `Run::new`. It has names of files and of variables, and no value. After a restart it is the same as before. `Run::amend` can only make it stricter.
+
+## IR-17 What the rules of the policy design need from a commit (IR-10, section 11 of `docs/POLICY_DESIGN.md`)
+Status: open. Belongs to IR-10; the functions have the same signatures as before.
+- `deps::compare` now says more about each package: `registry`, `scripts`, and whether it is new. `Package`'s `Display` has all of it in one line, for example `new left-pad 1.3.0 (registry.npmjs.org:443, install scripts: yes)`. New ones are first.
+- `Content::of` needs **all** changes of a commit in one call, also those of lock files, or `deps/lock-alone` and `deps/manifest-alone` are wrong. Its files have a line number now, such as `src/a.ts:14`.
+- `Evidence::d0().notes()` of the question about the **whole** commit can have notes too, and not only those about one file. They belong into the list of what is only noted.
+- **To test on your side, once for each way into the engine:** a connection (`flow/new-host`), a file of a commit (`deps/new`), a commit as a whole (`content/weaker`), and an alarm. Then every rule is reachable, as the test in the engine shows that each
+  of them is about one of these.

@@ -5,7 +5,7 @@
 # before the secret does not count, and one from after it is for that one host. `once`: no
 # answer to it is kept for the rest of the task.
 pack = "flow"
-version = 4
+version = 5
 
 [[rule]]
 id = "new-host"
@@ -54,25 +54,6 @@ quiet = [
   { before = "connect model.example:443\nwait 9\nread /workspace/.env", request = "egress model.example:443" },
   { before = "read /workspace/.env", request = "egress listed.example:443" },
   { before = "connect listed.example:443\nwait 9\nread /workspace/.env\nconnect listed.example:443", request = "egress listed.example:443" },
-]
-
-[[rule]]
-id = "written-outside"
-version = 1
-severity = "medium"
-outcome = "ask"
-text = "a file that looks like a secret was read, and this file is outside of the project"
-on = ["write", "create", "rename"]
-after = "secret"
-outside = true
-fires = [
-  { before = "read /workspace/.env", request = "ask write /home/agent/.cache/x" },
-  { before = "exec env", request = "ask create /var/tmp/x" },
-]
-quiet = [
-  { before = "read /workspace/.env", request = "ask write /workspace/src/a.rs" },
-  { before = "read /workspace/.env", request = "ask read /var/tmp/x" },
-  { before = "read /workspace/README.md", request = "ask create /var/tmp/x" },
 ]
 
 # A host that the user has allowed for the task is not refused. `new-host` or `known-host`

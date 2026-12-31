@@ -165,7 +165,6 @@ pub(super) struct When {
     pub class: Option<Vec<PathClass>>,
     pub not_class: Vec<PathClass>,
     pub path: Vec<SandboxPath>,
-    pub outside: bool,
     pub unexpected: bool,
     pub declared: bool,
     pub new_program: bool,
@@ -223,9 +222,6 @@ struct Written {
     not_class: Vec<PathClass>,
     #[serde(default)]
     path: Vec<SandboxPath>,
-    /// Of the project.
-    #[serde(default)]
-    outside: bool,
     #[serde(default)]
     unexpected: bool,
     /// The user has named the kind of task, or what may change.
@@ -327,7 +323,6 @@ fn checked(id: String, rule: Written) -> Rule {
             class: rule.class,
             not_class: rule.not_class,
             path: rule.path,
-            outside: rule.outside,
             unexpected: rule.unexpected,
             declared: rule.declared,
             new_program: rule.new_program,
@@ -355,11 +350,8 @@ fn problem(r: &Written) -> Option<&'static str> {
     let files = [
         Read, Write, Create, Delete, Rename, Chmod, Exec, Changed, Removed,
     ];
-    let about_path = r.class.is_some()
-        || !r.not_class.is_empty()
-        || !r.path.is_empty()
-        || r.unexpected
-        || r.outside;
+    let about_path =
+        r.class.is_some() || !r.not_class.is_empty() || !r.path.is_empty() || r.unexpected;
     let counted = r.count.map(|c| (c.of, c.over, c.percent));
     let checks = [
         (!name_ok(&r.id), "the id has to be of a-z, 0-9 and -"),
@@ -380,11 +372,7 @@ fn problem(r: &Written) -> Option<&'static str> {
         ),
         (
             about_path && !only(&files),
-            "`class`, `not_class`, `path`, `outside` and `unexpected` are about files",
-        ),
-        (
-            r.outside && r.unexpected,
-            "a task expects nothing outside of the project",
+            "`class`, `not_class`, `path` and `unexpected` are about files",
         ),
         (
             r.declared && !only(&[Changed, Removed]),

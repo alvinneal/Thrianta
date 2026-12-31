@@ -709,3 +709,12 @@ Decided by Neal; the exception is next to INV-3 in the specification.
 - **Limit:** the files are read once, at the start. If the user puts a token into the file while the sandbox runs, this is not noticed. A file that the agent writes is its own and holds nothing that was not read before.
 - **Questions per task:** no change to speak of (own 0.86 to 0.85, dev 2.19 to 2.17, sessions 1.08, JS 0.61, Python 0.29). In the dev corpus one harmless step less is stopped, and nothing got worse. All 103 JS projects have a
   `.npmrc`, but these tasks have no connections, so how many questions it saves there is only seen with a real `npm install`.
+
+## 2026-12-31 POLICY_DESIGN group 6: rules that could never fire (section 1, no. 7, IBAC-51)
+From the plan that Neal approved.
+- **Removed: `flow/written-outside` and `persistence/home`.** The daemon asks about a file only where the grant says `ask`; all others the kernel decides alone. The grants that we ship have no such place outside of the project.
+  What a sandbox writes there is not on the user's machine. That something was written elsewhere after a secret is still named with the questions about hosts.
+- With the first one, the condition `outside` is gone from the language of the rules.
+- **A test looks at each rule**: one of its examples has to be about a connection, a commit or an alarm. This is the engine's side. That each kind of question gets there from the daemon is for the tests of the sandbox session (IR-17).
+- `docs/POLICY_DESIGN.md` is in the repository now, with Neal's three corrections: INT-09 shows file, line and kind and never the value, the preset `review` has no registries, and a new rule needs at least one attack test.
+- **Speed** with all groups: p50 58 µs and p99 68 µs for a decision with a full session, in a build that is only slightly optimized. The limit of IBAC-53 is 1 ms.
