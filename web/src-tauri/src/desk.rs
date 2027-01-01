@@ -129,10 +129,28 @@ pub struct Desk {
     pub view: View,
     answers: Vec<Sender<Answer>>, // one for each question, in the same order
     asked: u64,
-    allowed: HashSet<String>, // the keys, until the app ends
+    allowed: HashSet<String>,   // the keys, until the app ends
+    in_window: HashSet<String>, // questions that the person went to the main window for
 }
 
 impl Desk {
+    /// The main window was opened. What waits now is there, so the island can go.
+    /// Says whether something waits.
+    pub fn opened(&mut self) -> bool {
+        self.in_window = self.view.questions.iter().map(|q| q.id.clone()).collect();
+        !self.in_window.is_empty()
+    }
+
+    /// The main window is gone. What nobody answered there needs the island again.
+    pub fn closed(&mut self) {
+        self.in_window.clear();
+    }
+
+    /// Whether a question is only in the island.
+    pub fn needs_island(&self) -> bool {
+        (self.view.questions.iter()).any(|q| !self.in_window.contains(&q.id))
+    }
+
     /// Gives the id. The answer comes through the receiver, and an error there
     /// means that nobody can be asked here.
     pub fn ask(&mut self, mut q: Question, now: u64) -> (String, Receiver<Answer>) {
@@ -280,6 +298,22 @@ mod tests {
             round("", Answer::Task) && round("", Answer::Task),
             "without a key"
         );
+    }
+
+    #[test]
+    fn the_island_goes_when_the_window_opens() {
+        let mut d = Desk::default();
+        assert!(!d.opened() && !d.needs_island());
+        let (a, _for_a) = d.ask(q("a"), 0);
+        assert!(d.needs_island());
+        assert!(d.opened() && !d.needs_island());
+        d.closed();
+        assert!(d.needs_island(), "it was closed without an answer");
+        d.opened();
+        let (b, _for_b) = d.ask(q("b"), 0);
+        assert!(d.needs_island(), "a new one comes up");
+        assert!(d.answer(&a, Answer::Deny, 1) && d.needs_island());
+        assert!(d.answer(&b, Answer::Deny, 1) && !d.needs_island());
     }
 
     #[test]

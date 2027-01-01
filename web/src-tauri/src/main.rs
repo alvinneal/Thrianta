@@ -209,6 +209,9 @@ fn place(
 }
 
 fn show_main(handle: &AppHandle, screen: Option<Screen>) {
+    // The island goes now. So the window has to show what was asked there.
+    let waits = lock(&handle.state::<App>().desk).opened();
+    let screen = screen.or(waits.then_some(Screen::Question));
     // With a window, it is an app like others on a Mac. Without, only in the menu bar.
     #[cfg(target_os = "macos")]
     let _ = handle.set_activation_policy(tauri::ActivationPolicy::Regular);
@@ -261,6 +264,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             if let Some(window) = handle.get_webview_window(MAIN) {
                 let _ = window.hide();
             }
+            lock(&handle.state::<App>().desk).closed();
             #[cfg(target_os = "macos")]
             let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
         }
@@ -311,13 +315,19 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(TICK));
-            let asks = handle.state::<App>().change(|d| {
+            // Asked before the lock: the main thread answers this, and may wait for the lock.
+            let away = main.is_minimized().unwrap_or(false);
+            let (waits, asks) = handle.state::<App>().change(|d| {
                 let new = d.tick(now());
-                (!d.view.questions.is_empty(), new)
+                if away {
+                    d.closed();
+                }
+                ((!d.view.questions.is_empty(), d.needs_island()), new)
             });
-            // Only there with a question. It goes when it has shrunk.
+            // Only there with a question. It goes when it has shrunk, or at once when the
+            // main window has the question.
             empty = if asks { 0 } else { empty + TICK };
-            if asks != shown && (asks || empty >= SHRINKS) {
+            if asks != shown && (asks || waits || empty >= SHRINKS) {
                 shown = asks;
                 let _ = if asks { island.show() } else { island.hide() };
             }

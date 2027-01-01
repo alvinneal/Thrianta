@@ -179,7 +179,8 @@ go build ./cmd/thrianta-guard
 ```
 
 Then replace the command in the agent's settings, with the full path of
-`thrianta-guard`:
+`thrianta-guard`. In the package for the Mac, that is
+`/Applications/Thrianta.app/Contents/MacOS/thrianta-guard`:
 
 ```json
 {"command": "/path/to/thrianta-guard", "args": ["run", "pdf", "--", "npx", "-y", "@modelcontextprotocol/server-pdf", "--stdio"]}

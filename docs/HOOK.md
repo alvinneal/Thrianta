@@ -26,9 +26,9 @@ It needs Claude Code 2.1.332 or later. To remove it, take the lines out again. I
 With `thrianta hook --app --settings`, the desktop app asks you instead of the terminal, in
 the island or its window. The app is in `web/src-tauri`, and this is new and only for Claude Code.
 
-On a Mac, `npm run package` in `web` makes a disk image with the app, `thrianta` and
-`thrianta-textcheck` in it. Drag the app to Applications, and make `thrianta` a link to the one
-inside, so that a new version of the app replaces all three:
+On a Mac, `npm run package` in `web` makes a disk image with the app, `thrianta`,
+`thrianta-textcheck` and [`thrianta-guard`](SUPPLY_CHAIN.md) in it. Drag the app to Applications, and make `thrianta` a link to the one
+inside, so that a new version of the app replaces all of them:
 
     mkdir -p ~/.local/bin
     ln -sf /Applications/Thrianta.app/Contents/MacOS/thrianta ~/.local/bin/thrianta
@@ -43,6 +43,8 @@ the app, take the hook out of the settings, or Claude Code blocks what the hook 
 - **Allow for this task** is about the same command, address or file, for the same reasons,
   until the session or the app ends. Anything else gives a new question.
 - **Deny** refuses the action. So does no answer in two minutes.
+- When you open the app, the island closes and the question is in the window. It comes back
+  with a new question, or if you close or minimize the window without an answer.
 - **Home** lists the questions of the last 24 hours that nobody answered. They stay denied, so tell
   the agent to try again if you want one of them.
 - If the app does not run, or you quit it while it asks, the question is in the terminal.
