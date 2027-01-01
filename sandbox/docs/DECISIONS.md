@@ -2131,3 +2131,16 @@ Decided by Neal in the policy design; this is how.
 - **The README is short.** What it had about using the sandbox is in `GUIDE.md`, and about building it in `DEVELOPING.md`.
 - **The clean machine is a step of `tests/install/vm` on Ubuntu,** in CI: BPF LSM turned on as `install.sh check` says, installed from a signed release, then the real Claude Code where its own installer puts it, `diff`, `commit`, `discard`. The model is a fake one (`vm/fake_api.py`), so there is no key. The real key for releases is checked before the tag.
 - Found with it on the first try, in the small VM of `vm/agent --fake`: Claude Code 2.1.358 runs `env` when it prepares its first shell. Item 20 of the checklist.
+
+## 2027-01-01 A real `npm install` as a test (LCH-04, PRX-01, PRX-03, CMT-10)
+- **The registry is in the VM**, under the name and port of the real one, with TLS and two packages made by the test. One has an
+  install script that also tries what it may not do. Nothing comes from the internet. The key is made in the VM.
+- `decided-alone`: `openssl` in the Fedora image, for that certificate. It is not part of what is shipped. Images without npm
+  say so and do not run this test.
+- **Found with it, and left as it is:** a program that reads any `*.pem` has read a secret for the rules, also if it is a public
+  certificate. npm with `cafile=ca.pem` in the project is then refused at every host that the grant does not name, without a
+  question (`flow/unlisted-host`). With the registry in `net.allow_hosts` it is a question.
+
+## 2027-01-01 `doctor` and BPF LSM (DOC-03)
+- It prints the way of Fedora and Red Hat, Debian and Ubuntu, openSUSE by its boot loader, and Arch with all three that are
+  usual there, as only root can see which it is. Any other system gets the option alone. It still changes nothing.

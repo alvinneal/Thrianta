@@ -104,10 +104,20 @@ pub struct Internet(Child, BufReader<ChildStdout>);
 
 impl Internet {
     pub fn start() -> Self {
+        Self::started(&[])
+    }
+
+    /// Leaves port 443 of registry.npmjs.org to registry.py.
+    pub fn with_registry() -> Self {
+        Self::started(&["registry"])
+    }
+
+    fn started(args: &[&str]) -> Self {
         let script = "/run/t/internet.py";
         fs::write(script, INTERNET).unwrap();
         let mut c = Command::new("python3")
             .args(["-I", script])
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
