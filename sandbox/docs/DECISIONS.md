@@ -2185,3 +2185,11 @@ Answers "Open for Neal" above. **Decided by the owner:** the conservative defaul
   (`nproc`, `os.availableParallelism()`); those that count lines in these two files get 0.
 - Files that say what the cgroup allows, as lxcfs makes them, would be right, but they need a whole `/proc` with the rest hidden file by file. That is
   not for v0.
+
+## 2027-01-01 CI on c54eb00: two causes, neither in the product (AUD-04, IBAC-51, TST-05; `decided-alone`)
+- **"The network survives when the daemon is restarted" failed on all seven systems.** After a restart there is an `audit.gap`, and since IR-13 the engine
+  decides about hosts of the grant too. So `flow/new-host-after-gap` asks before the next connection, as written here on 31 December. The test
+  expected an answer without one. No run since then had come this far, as an earlier stage had failed first. The rule stays, and the test answers the
+  question like a user.
+- **The image with Red Hat's kernel could not be built,** as Rocky Linux' list of mirrors was empty. Then the packages come from the server that is in
+  Rocky's own configuration. Signatures are checked in both cases.
