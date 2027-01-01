@@ -12,15 +12,21 @@ import (
 type Get struct {
 	Type  string   // "npm" or "pypi"
 	Specs []string // as the command names them: "left-pad@1.3.0", "requests==2.1"
-	Dir   string   // the npm project in this folder says which ones
+	// The project in this folder says which ones: one of these lock files, there or
+	// in a folder above, or else the file with the names.
+	Dir   string
+	Locks []string
+	Names string
 	Files []string // lists of requirements for pip
 }
 
 // Options with a value, which is no name of a package.
 var (
 	npmValues = set("--prefix -C --dir --cwd --workspace --filter -F --registry --tag --omit --include --cache --userconfig --loglevel --package --call --install-strategy --save-prefix")
-	pyValues  = set("-r --requirement --requirements --with-requirements -c --constraint --constraints -e --editable --with-editable -i --index-url --extra-index-url --index --default-index -f --find-links -t --target --prefix --root --python -p --python-version --platform --python-platform --with --from --spec --group --extra --optional -G --only-binary --no-binary --proxy --timeout --retries --cache-dir --log --src --directory --project --package --suffix --pip-args")
-	npmGets   = set("install i in ins inst isntall add ci clean-install install-test it")
+	pyValues  = set("-r --requirement --requirements --with-requirements -c --constraint --constraints -e --editable --with-editable -i -P -C --index-url --extra-index-url --index --default-index -f --find-links -t --target --prefix --root --python -p --python-version --platform --python-platform --with --from --spec --group --extra --optional -G --only-binary --no-binary --proxy --timeout --retries --cache-dir --log --src --directory --project --package --suffix --pip-args")
+	lockFiles = map[string][]string{"npm": {"npm-shrinkwrap.json", "package-lock.json"}, "yarn": {"yarn.lock"}, "pnpm": {"pnpm-lock.yaml"}, "bun": {"bun.lock"},
+		"uv": {"uv.lock"}, "poetry": {"poetry.lock"}}
+	npmGets = set("install i in ins inst isntall add ci clean-install install-test it")
 )
 
 // gets notes the packages that a command downloads. Only npm and PyPI, because
@@ -83,7 +89,7 @@ func (w *planned) getsNpm(n string, args []string) {
 			dir = w.abs(v[0])
 		}
 	}
-	dir = project(dir)
+	dir = project(dir, "package.json")
 	started := func(l []string) []string {
 		if given := append(opt["-p"], opt["--package"]...); len(given) > 0 {
 			return given
@@ -114,7 +120,7 @@ func (w *planned) getsNpm(n string, args []string) {
 	switch {
 	case npmGets[sub]:
 		if g.Specs = plain; len(plain) == 0 {
-			g.Dir = dir
+			g.Dir, g.Locks, g.Names = dir, lockFiles[n], "package.json"
 		}
 	case sub == "exec" || sub == "x" || sub == "dlx":
 		if sub != "exec" || n == "npm" { // those of pnpm and yarn only start what is there
@@ -141,10 +147,10 @@ func creator(name string) string {
 	return name + "/create"
 }
 
-// project is the folder of the package.json that npm would use, or "".
-func project(dir string) string {
+// project is the folder of the file that describes the project, or "".
+func project(dir, file string) string {
 	for filepath.IsAbs(filepath.FromSlash(dir)) {
-		if st, err := os.Stat(dir + "/package.json"); err == nil && st.Mode().IsRegular() {
+		if st, err := os.Stat(dir + "/" + file); err == nil && st.Mode().IsRegular() {
 			return dir
 		}
 		up := path.Dir(dir)
@@ -180,7 +186,14 @@ func (w *planned) getsPython(n string, args []string) {
 		}
 	case "pipx inject":
 		g.Specs = plain[min(1, len(plain)):]
-	case "uv run":
+	case "uv run", "uv sync", "poetry install", "poetry sync":
+		dir := w.cwd
+		for _, o := range []string{"--project", "--directory", "-P", "-C"} {
+			if v := opt[o]; len(v) > 0 {
+				dir = w.abs(v[0])
+			}
+		}
+		g.Dir, g.Locks, g.Names = project(dir, "pyproject.toml"), lockFiles[n], "pyproject.toml"
 	case "uv pip sync":
 		for _, f := range plain {
 			g.Files = append(g.Files, w.abs(f))
@@ -195,6 +208,9 @@ func (w *planned) getsPython(n string, args []string) {
 }
 
 func (w *planned) get(g Get) {
+	if g.Dir == "" {
+		g.Locks, g.Names = nil, ""
+	}
 	if len(g.Specs)+len(g.Files) > 0 || g.Dir != "" {
 		w.new.Gets = append(w.new.Gets, g)
 	}

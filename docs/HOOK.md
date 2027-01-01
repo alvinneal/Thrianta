@@ -249,14 +249,16 @@ computer, so nobody learns what you install. It knows `npm`, `npx`, `pnpm`, `yar
 - **The list of known malware** comes from [OSV](https://osv.dev). Get it, and bring it up to
   date, with `thrianta-guard update`. Without one only the names are compared, and the hook
   says so once in a session, also if the list is older than a week.
-- **What the project names** is looked up as well: `package-lock.json` with all its packages,
-  else `package.json`, and the files of `pip install -r`. Only for malware, not for look-alikes.
+- **What the project names** is looked up as well: the lock file with all its packages
+  (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `uv.lock` or `poetry.lock`,
+  also one in a folder above, up to the top of the repository), else `package.json` or
+  `pyproject.toml`, and the files of `pip install -r`. Only for malware, not for look-alikes.
 - **Well-known packages** of which a version was malware for some hours, such as `chalk`, give a
   question only if the command or the lock file names that version: then it is refused.
 - **It takes about a second**, and only for these commands.
 
 Not covered: what a package named in the command brings along, malware that is not on the
-list yet, the lock files of yarn, pnpm, bun, uv and poetry, a project that the same command
+list yet, the binary `bun.lockb` of older versions of Bun, a project that the same command
 only downloads (`git clone … && cd … && npm install`), and other kinds of packages, such as
 those of Homebrew, Cargo and Go.
 

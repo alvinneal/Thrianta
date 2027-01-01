@@ -1,13 +1,13 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -113,24 +113,36 @@ func (a *App) getsPackages(gets []watch.Get, known map[string]bool) (l []watch.W
 // listedPackages returns the packages that the files of a project name.
 func listedPackages(g watch.Get) (map[string][]string, error) {
 	out := map[string][]string{}
-	if g.Dir != "" {
-		// The lock file has all packages with their exact versions.
-		for _, name := range []string{"package-lock.json", "npm-shrinkwrap.json", "package.json"} {
-			b, err := readPackageList(path.Join(g.Dir, name))
+	// A lock file has all packages with their exact versions. In a workspace, it
+	// is in a folder above.
+	look := g.Locks
+	for dir := g.Dir; filepath.IsAbs(filepath.FromSlash(dir)) && len(look) > 0; dir = path.Dir(dir) {
+		for _, name := range look {
+			b, err := readPackageList(path.Join(dir, name))
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
 			var specs []string
 			if err == nil {
-				specs, err = npmListed(b, name == "package.json")
+				specs, err = packageLists[name](b)
 			}
 			if err != nil {
 				return out, fmt.Errorf("%s cannot be read (%w)", name, err)
 			}
-			if len(specs) > 0 {
-				out[name] = specs
-				break
-			}
+			out[name], look = specs, nil
+			break
+		}
+		if _, err := os.Stat(path.Join(dir, ".git")); err == nil || dir == path.Dir(dir) {
+			break
+		}
+	}
+	if g.Dir != "" && len(out) == 0 {
+		b, err := readPackageList(path.Join(g.Dir, g.Names))
+		if err == nil {
+			out[g.Names], err = packageLists[g.Names](b)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return out, fmt.Errorf("%s cannot be read (%w)", g.Names, err)
 		}
 	}
 	seen := map[string]bool{}
@@ -164,42 +176,6 @@ func listedPackages(g watch.Get) (map[string][]string, error) {
 		}
 	}
 	return out, nil
-}
-
-func npmListed(b []byte, direct bool) (specs []string, err error) {
-	var v struct {
-		Packages map[string]struct {
-			Name    string `json:"name"`
-			Version string `json:"version"`
-			Link    bool   `json:"link"`
-		} `json:"packages"`
-		Normal map[string]any `json:"dependencies"`
-		Dev    map[string]any `json:"devDependencies"`
-		Maybe  map[string]any `json:"optionalDependencies"`
-	}
-	if err := json.Unmarshal(b, &v); err != nil {
-		return nil, errors.New("it is no valid JSON")
-	}
-	for dir, p := range v.Packages {
-		i := strings.LastIndex(dir, "node_modules/")
-		if i < 0 || p.Link {
-			continue
-		}
-		if p.Name == "" {
-			p.Name = dir[i+len("node_modules/"):]
-		}
-		specs = append(specs, p.Name+"@"+p.Version)
-	}
-	if direct {
-		for _, l := range []map[string]any{v.Normal, v.Dev, v.Maybe} {
-			for name, version := range l {
-				if s, ok := version.(string); ok {
-					specs = append(specs, name+"@"+s)
-				}
-			}
-		}
-	}
-	return specs, nil
 }
 
 func readPackageList(file string) ([]byte, error) {
