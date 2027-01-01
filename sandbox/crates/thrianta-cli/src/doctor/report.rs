@@ -271,9 +271,29 @@ fn bpf_lsm_fix(f: &Facts) -> String {
     let distro = f.distro.as_deref().unwrap_or("");
     let is = |names: &[&str]| distro.split(' ').any(|d| names.contains(&d));
     let how = if is(&["fedora", "rhel"]) {
-        format!("  sudo grubby --update-kernel=ALL --args=\"{new}\"")
+        format!("  sudo grubby --update-kernel=ALL --args='{new}'")
     } else if is(&["ubuntu", "debian"]) {
-        format!("  Add {new} to GRUB_CMDLINE_LINUX in /etc/default/grub, then: sudo update-grub")
+        format!(
+            "  echo 'GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX {new}\"' | sudo tee /etc/default/grub.d/99-bpf-lsm.cfg\n  \
+             sudo update-grub"
+        )
+    } else if is(&["suse", "opensuse"]) {
+        match f.loader.as_deref() {
+            Some("systemd-boot" | "grub2-bls") => format!(
+                "  Add {new} to the line in /etc/kernel/cmdline, then: sudo sdbootutil update-all-entries"
+            ),
+            _ => format!(
+                "  sudo update-bootloader --add-option '{new}'\n  sudo update-bootloader --config"
+            ),
+        }
+    } else if is(&["arch"]) {
+        // Which of them it is, only root can see for sure.
+        format!(
+            "  With GRUB: add {new} to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then:\n    \
+             sudo grub-mkconfig -o /boot/grub/grub.cfg\n  \
+             With systemd-boot: add it to the \"options\" line of each file in /boot/loader/entries\n  \
+             With a unified kernel image: add it to /etc/kernel/cmdline, then: sudo mkinitcpio -P"
+        )
     } else {
         format!("  Add {new} to the kernel command line in your boot loader.")
     };
@@ -625,17 +645,41 @@ mod tests {
         assert!(fix.contains("now:    lsm=lockdown,yama,landlock\n"));
         assert!(fix.contains("change: lsm=lockdown,yama,landlock,bpf\n"));
         assert!(fix.contains("grubby"));
-        let ubuntu = Facts {
-            distro: Some("ubuntu debian".into()),
-            ..f.clone()
-        };
-        assert!(
-            check(&evaluate(&ubuntu), "bpf_lsm")
-                .fix
-                .clone()
-                .unwrap()
-                .contains("update-grub")
-        );
+        let option = "lsm=lockdown,yama,landlock,bpf";
+        for (distro, loader, command) in [
+            ("ubuntu debian", None, "update-grub"),
+            ("rocky rhel centos fedora", None, "grubby"),
+            (
+                "opensuse-tumbleweed opensuse suse",
+                Some("grub2-bls"),
+                "sdbootutil",
+            ),
+            (
+                "opensuse-tumbleweed opensuse suse",
+                Some("systemd-boot"),
+                "sdbootutil",
+            ),
+            (
+                "opensuse-leap suse opensuse",
+                Some("grub2-efi"),
+                "--add-option",
+            ),
+            ("opensuse-leap suse opensuse", None, "--add-option"),
+            ("arch", None, "grub-mkconfig"),
+            ("arch", None, "mkinitcpio"),
+            ("void", None, "your boot loader"),
+        ] {
+            let other = Facts {
+                distro: Some(distro.into()),
+                loader: loader.map(Into::into),
+                ..f.clone()
+            };
+            let fix = check(&evaluate(&other), "bpf_lsm").fix.clone().unwrap();
+            let (_, how) = fix.split_once("change:").unwrap();
+            assert!(how.contains(command), "{distro}: {how}");
+            // In the list above, and in what there is to do.
+            assert_eq!(how.matches(option).count(), 2, "{distro}: {how}");
+        }
         // No boot option helps a kernel built without it.
         let unbuilt = Facts {
             config_bpf_lsm: Some(false),

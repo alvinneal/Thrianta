@@ -22,6 +22,8 @@ pub struct Facts {
     pub lsm: Option<String>,
     /// `CONFIG_BPF_LSM` from the kernel's config file.
     pub config_bpf_lsm: Option<bool>,
+    /// openSUSE only: `LOADER_TYPE`, which says how the kernel gets its options.
+    pub loader: Option<String>,
     /// `CONFIG_SECURITY_PATH`: the kernel calls the `path_*` hooks.
     pub security_path: Option<bool>,
     pub cgroup2: bool,
@@ -56,6 +58,7 @@ pub fn gather(project: &Path) -> Facts {
         btf: Path::new("/sys/kernel/btf/vmlinux").is_file(),
         lsm: read("/sys/kernel/security/lsm"),
         config_bpf_lsm: config.as_deref().map(|c| has_line(c, "CONFIG_BPF_LSM=y")),
+        loader: read("/etc/sysconfig/bootloader").and_then(|s| field(&s, "LOADER_TYPE")),
         security_path: config
             .as_deref()
             .map(|c| has_line(c, "CONFIG_SECURITY_PATH=y"))
@@ -118,13 +121,16 @@ fn read(path: &str) -> Option<String> {
     Some(s.trim().to_owned())
 }
 
+/// From a file of lines such as `KEY="value"`.
+fn field(text: &str, key: &str) -> Option<String> {
+    let line = text
+        .lines()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))?;
+    Some(line.trim_matches('"').to_owned())
+}
+
 fn distro(os_release: &str) -> Option<String> {
-    let field = |key: &str| {
-        let line = os_release
-            .lines()
-            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))?;
-        Some(line.trim_matches('"').to_owned())
-    };
+    let field = |key| field(os_release, key);
     // ID_LIKE lets derivatives get their parent's instructions.
     Some(
         format!("{} {}", field("ID")?, field("ID_LIKE").unwrap_or_default())
@@ -141,6 +147,13 @@ mod tests {
         assert_eq!(f("0 T a\n0 T security_path_mknod\n"), Some(true));
         assert_eq!(f("0 T bpf_lsm_x\n0 T security_path_mknod2\n"), Some(false));
         assert_eq!(f(""), None, "unreadable is not a no");
+    }
+
+    #[test]
+    fn doc03_the_loader_of_opensuse() {
+        let text = "# LOADER_TYPE=x\nLOADER_TYPE=\"grub2-bls\"\n";
+        assert_eq!(super::field(text, "LOADER_TYPE").unwrap(), "grub2-bls");
+        assert_eq!(super::field("LOADER=1", "LOADER_TYPE"), None);
     }
 
     #[test]
