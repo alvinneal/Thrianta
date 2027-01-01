@@ -534,8 +534,18 @@ fn stricter() {
     }
     refused("1000", "--deny", "/workspace/one-more", "denied");
     expect(now);
+    let freeze = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}.scope/cgroup.freeze");
+    let frozen = || fs::read_to_string(&freeze).unwrap().trim() == "1";
     for (n, build) in [CLI, &other, &other, CLI].into_iter().enumerate() {
         d.crash();
+        // DMN-03: if a question was open just then, the agent stays paused until its user
+        // says so, and would never answer here.
+        while frozen() {
+            d = Daemon::start();
+            let o = cli("1000", &["resume", &id]).output().unwrap();
+            assert!(o.status.success(), "{}", text(&o));
+            d.crash();
+        }
         expect(now);
         d = Daemon::start_build(build).unwrap();
         expect(now);
