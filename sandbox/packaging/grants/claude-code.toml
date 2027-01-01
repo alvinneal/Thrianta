@@ -24,7 +24,7 @@ read_only = [
 # Any program may run, also what the agent builds or downloads, and all are recorded.
 # With mode = "allowlist", only those in `allow`. Keep allow_workspace = true with it,
 # unless you know that the task needs no native tools from node_modules or a virtual
-# environment. The README explains both.
+# environment. sandbox/docs/GUIDE.md in the repository explains both.
 mode = "observe"
 
 [net]

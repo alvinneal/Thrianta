@@ -26,11 +26,12 @@ Added by Neal on 31 December, for the release itself, in this order:
 
 | | Item | State |
 |---|---|---|
-| 15 | A pass over the help texts of all commands | open |
-| 16 | A short README (`sandbox/README.md` has 389 lines) | open |
-| 17 | A clean machine: a fresh Ubuntu VM, installed from a draft release, with Claude Code | open. A draft can only be checked by `install.sh` with a key: a throwaway one, or after 18 |
+| 15 | A pass over the help texts of all commands | done: one page with all commands, and `COMMAND --help` for each |
+| 16 | A short README | done; the details are in [GUIDE.md](GUIDE.md) and [DEVELOPING.md](DEVELOPING.md) |
+| 17 | A clean machine: a fresh Ubuntu VM, installed from a draft release, with Claude Code | the test is written (`tests/install/vm`, with a throwaway key) and waits for 20. Nobody without an account can download a draft, so the VM gets the same files from a server of its own |
 | 18 | The real signing key ([The key](RELEASING.md#the-key)) | open, just before the tag |
 | 19 | The tag | open, after everything above |
+| 20 | **Claude Code runs `env` for its first shell command, which counts as reading a secret (IBAC-41).** After that, every host outside of the grant is refused, and those in it are asked about each time | open, needs a decision by Neal; blocks v0 |
 
 ## For v0.1
 

@@ -11,6 +11,11 @@ RUN mkdir -p /minisign/fedora && cd /minisign/fedora && dnf -y download --arch x
 COPY --from=ubuntu /minisign /minisign/ubuntu
 # A download that breaks off once does not end the job. The checksum decides what is taken.
 RUN printf 'retry = 6\nretry-all-errors\nretry-delay = 10\nconnect-timeout = 20\n' >/root/.curlrc
+# The program that Anthropic's own installer fetches, with the checksum from its manifest. The fake
+# API of vm/fake_api.py answers it, so there is no key here, and there must never be one.
+RUN mkdir /claude && cd /claude \
+  && curl -fsSLo 2.1.358 https://downloads.claude.ai/claude-code-releases/2.1.358/linux-x64/claude \
+  && echo "b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5  2.1.358" | sha256sum -c && chmod 755 2.1.358
 ARG FEDORA_URL FEDORA_SHA256 UBUNTU_URL UBUNTU_SHA256
 RUN mkdir /images && cd /images && curl -fsSLo fedora "$FEDORA_URL" && echo "$FEDORA_SHA256  fedora" | sha256sum -c
 RUN cd /images && curl -fsSLo ubuntu "$UBUNTU_URL" && echo "$UBUNTU_SHA256  ubuntu" | sha256sum -c

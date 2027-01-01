@@ -2125,3 +2125,9 @@ Decided by Neal in the policy design; this is how.
 - `decided-alone`: a link in the place of a file about packages is a question, as nobody knows what it will lead to.
 - `decided-alone`: what the rules only note is a list called "Also". It does not repeat what is outside of the scope.
 - `thrianta-run` depends on `thrianta-ibac`, without its default features. It was in the program already.
+
+## 2027-01-01 Help texts, README, and a clean machine (V0_CHECKLIST 15 to 17) `decided-alone`
+- **`--help` is one page,** and `COMMAND --help` has the details, as `help COMMAND` does. Wrong usage shows only how that command is called, no more 150 lines. `--help` counts only right after the command: what follows `--` is the agent's.
+- **The README is short.** What it had about using the sandbox is in `GUIDE.md`, and about building it in `DEVELOPING.md`.
+- **The clean machine is a step of `tests/install/vm` on Ubuntu,** in CI: BPF LSM turned on as `install.sh check` says, installed from a signed release, then the real Claude Code where its own installer puts it, `diff`, `commit`, `discard`. The model is a fake one (`vm/fake_api.py`), so there is no key. The real key for releases is checked before the tag.
+- Found with it on the first try, in the small VM of `vm/agent --fake`: Claude Code 2.1.358 runs `env` when it prepares its first shell. Item 20 of the checklist.

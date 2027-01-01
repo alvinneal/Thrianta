@@ -5,7 +5,7 @@
 #   vm/agent --fake [claude|codex]   with a fake API inside the VM: no key, no cost
 #   vm/agent --local [claude|codex]  with a model in Ollama on this machine: no key, no cost.
 #                        Uses the model "thrianta-test", or $THR_MODEL. It needs
-#                        a context of 32k; see README.md.
+#                        a context of 32k; see docs/DEVELOPING.md.
 #   vm/agent [claude|codex]          with the real API of Anthropic or OpenAI, and the
 #                        grant from packaging/grants; asks for a key. A run costs a
 #                        few cents; use a key with a low limit.
