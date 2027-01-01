@@ -192,7 +192,7 @@ fn killed() {
     // ext4 has no copy of the project to compare with, btrfs has one.
     for home in ["ext4", "ext4", "ext4", "btrfs", "btrfs"] {
         if !Path::new(&format!("/run/t/{home}/home")).exists() {
-            println!("no {home} here");
+            crate::skip_part(&format!("no {home}"));
             continue;
         }
         plant();
@@ -422,7 +422,7 @@ fn a_conflict() {
     for home in ["ext4", "btrfs"] {
         let has = Path::new(&format!("/run/t/{home}/home")).exists();
         if !has {
-            println!("no {home} here");
+            crate::skip_part(&format!("no {home}"));
             continue;
         }
         plant();
