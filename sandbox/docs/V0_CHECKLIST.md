@@ -17,7 +17,7 @@ itself are in [RELEASING.md](RELEASING.md).
 | 10 | Debian: "no cgroup is left" failed once after a kill (DMN-11) | not seen again in 120 rounds on Debian's kernel, and no process was left in any; cause not proven, the test records it now | none planned |
 | 11 | Ubuntu 24.04: once no output for 600 s in CI | cause not known | none planned |
 | 12 | Complete systems green with the scopes; then the warning in the README goes (Q10) | green on all seven at 20e41af | the text in the README |
-| 13 | Full run on Fedora, then the last CI run | open | about 30 min here, about 90 min in CI |
+| 13 | Full run on Fedora, then the last CI run | Fedora: 134 of 134 at 78f6dc1; CI waits for a push | about 90 min in CI |
 | 14 | Smaller ones: tests for programs that make root, secret stores and own files; `doctor` says how to turn on BPF LSM on each system | done; the commands of `doctor` were not run on each system | none |
 
 ## For v0.1
