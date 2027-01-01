@@ -168,7 +168,7 @@ Five direct dependencies, each justified in [docs/decisions.md](docs/decisions.m
 
 ## What it recognizes
 
-- **Agents with a registry entry**, whose config files, MCP servers, hooks and credentials are parsed: Claude Code, Claude Desktop, Codex CLI, GitHub Copilot CLI, Cursor, Gemini CLI, OpenCode, VS Code, plus Ollama and the GitHub CLI as integrations.
+- **Agents with a registry entry**, whose config files, MCP servers, hooks and credentials are parsed: Claude Code, Claude Desktop, Codex CLI, GitHub Copilot CLI, Cursor, Gemini CLI, Antigravity CLI, OpenCode, VS Code, plus Ollama and the GitHub CLI as integrations.
 - **AI extensions inside editors** (VS Code, Cursor, VSCodium): GitHub Copilot, Claude Code, Codex, Gemini Code Assist, Cline, Roo Code, Continue and others, or any extension that adds a chat participant or model provider. An extension is marked running when its helper process runs inside the editor. Locations come from `registry/*.yaml` and are marked `verified` only when checked against vendor documentation.
 - **Agents known by program name:** aider, goose, amp, crush, qwen, cline, auggie, droid, jules, kiro-cli, kimi, openhands, plandex, codebuff, Open Interpreter, llm, aichat, sgpt, mods.
 - **Any other running agent, by behaviour:** a process that starts MCP servers, runs an agent framework (Claude Agent SDK, LangGraph, LangChain, CrewAI, AutoGen, OpenAI Agents SDK, smolagents, Pydantic AI, LlamaIndex, Mastra, Semantic Kernel, Strands, Google ADK, Letta, Agno, mcp-agent, fast-agent), or talks to a local model runtime.

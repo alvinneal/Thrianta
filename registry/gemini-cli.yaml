@@ -7,7 +7,7 @@ extension_ids: [google.geminicodeassist]
 supports_hooks: "true"
 hook_mechanism: 'settings.json "hooks" (BeforeTool, AfterTool, BeforeAgent, SessionStart, ...) at system, user and project level'
 verified: true
-source: "geminicli.com/docs/reference/configuration and /docs/hooks (checked 2026-12-19). Note: the docs state Gemini CLI was replaced by Antigravity CLI on 2026-06-18; Antigravity CLI is not in the registry yet."
+source: "geminicli.com/docs/reference/configuration and /docs/hooks (checked 2026-12-19). Note: the docs state Gemini CLI was replaced by Antigravity CLI on 2026-06-18 (antigravity-cli.yaml)."
 env_credentials: [GEMINI_API_KEY, GOOGLE_API_KEY]
 configs:
   - role: mcp

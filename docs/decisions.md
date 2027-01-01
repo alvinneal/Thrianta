@@ -42,7 +42,7 @@ Per-OS layout logic (config dirs, data dirs, PATH separator, PATHEXT, extension 
 ## 2026-12-19 Registry verification results
 Checked against vendor docs on 2026-12-19. Each file's `source` field records what was confirmed and where.
 - **Cursor:** cursor.com doc pages redirect to docs.grok.com. We did not follow a redirect to a different product domain, so every Cursor path is `verified: false` and `supports_hooks: unknown`.
-- **Gemini CLI:** the docs carry a banner saying Gemini CLI was replaced by Antigravity CLI on 2026-06-18. The Gemini entry stays because installed copies still exist. Antigravity CLI is not in the registry yet.
+- **Gemini CLI:** the docs carry a banner saying Gemini CLI was replaced by Antigravity CLI on 2026-06-18. The Gemini entry stays because installed copies still exist. Antigravity CLI is in the registry since 2027-01-02.
 - **VS Code:** only workspace `.vscode/mcp.json` (the deprecated Local harness) is confirmed. The user-level `mcp.json` path is not stated on the pages, so it is marked unverified.
 - **OpenCode:** the docs describe the V2 schema (`mcp.servers.<name>`). The parser also accepts V1 (`mcp.<name>`). Only the Linux `~/.config/opencode` path is confirmed.
 - **Claude Code `.credentials.json`:** observed on this Fedora host, not in the docs pages checked, so `verified: false`.

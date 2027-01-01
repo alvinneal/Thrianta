@@ -64,7 +64,7 @@ func (a *App) cmdHook(args []string) error {
 			b = geminiInput(b)
 		} else {
 			var judged bool
-			if b, judged = antigravityInput(b); !judged {
+			if b, judged = a.antigravityInput(b); !judged {
 				return nil
 			}
 		}

@@ -238,6 +238,6 @@ Honest coverage means stating these; each also appears in `thrianta coverage`.
 - **macOS sockets:** macOS shows a process's connections only to its own user and to root, so servers run by other users are not seen; the number of such processes is reported.
 - **macOS applications:** they are recognized by bundle identifier or folder name; see [MACOS.md](MACOS.md#known-limits).
 - **Other users' processes:** without privileges, their executable paths and command lines are unreadable; this is counted and reported.
-- **Not parsed yet:** OS keychains, Claude Code plugins, Claude Desktop extensions, Gemini CLI extensions, and the tools each MCP server exposes (which would require starting the server).
+- **Not parsed yet:** OS keychains, Claude Code plugins, Claude Desktop extensions, Gemini CLI extensions, Antigravity plugins, and the tools each MCP server exposes (which would require starting the server).
 - **Registry accuracy:** locations marked `verified: false` (Cursor, some VS Code and OpenCode paths) are checked but may be incomplete.
 - **Windows:** ownership checks for probed binaries are not implemented (probing stays opt-in and allowlisted).

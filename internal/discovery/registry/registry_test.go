@@ -10,7 +10,7 @@ func TestEmbeddedRegistryValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"claude-code", "claude-desktop", "codex", "opencode", "gemini-cli", "cursor", "vscode", "ollama", "copilot-cli"}
+	want := []string{"claude-code", "claude-desktop", "codex", "opencode", "gemini-cli", "antigravity-cli", "cursor", "vscode", "ollama", "copilot-cli"}
 	for _, id := range want {
 		if _, ok := r.ByID(id); !ok {
 			t.Errorf("missing seed entry %s", id)

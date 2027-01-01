@@ -93,6 +93,8 @@ func TestHookAntigravity(t *testing.T) {
 	refuses("invoke_subagent", object{"Prompt": "x"}, "")
 	refuses("new_tool", object{"a": "b"}, "first time")
 	refuses("call_mcp_tool", object{"ServerName": "my-srv", "ToolName": "echo", "Arguments": object{"text": "x"}}, `which connects to "https://one.example/mcp"`)
+	refuses("mcp_my-srv_echo", object{"text": "x"}, `"my-srv" for the first time, which connects to`)
+	refuses("mcp_other_echo", object{"text": "x"}, "first time")
 	refuses("read_resource", object{"ServerName": "my-srv", "Uri": "x"}, `"my-srv"`)
 
 	// A text with orders in it: the note comes before what the action returned.

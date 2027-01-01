@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"context"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -120,6 +121,40 @@ func TestIdentify(t *testing.T) {
 	in = identInput(t, map[string][]byte{"/home/u/.local/bin/goose": []byte("\x7fELF"), "/home/u/.config/goose/config.yaml": []byte("x: 1\n")})
 	if v := identify(in, "goose", "/home/u/.local/bin/goose", ""); v.state != identConfirmed {
 		t.Errorf("goose with config dir: %d %s", v.state, v.why)
+	}
+}
+
+// Antigravity CLI keeps its files in the folder of Gemini CLI, and both take the
+// same key. Neither makes the other one appear.
+func TestSharedGeminiFolder(t *testing.T) {
+	for _, c := range []struct {
+		files       map[string][]byte
+		name, other string
+	}{
+		{map[string][]byte{
+			"/home/u/.local/bin/agy":                        []byte("\x7fELF"),
+			"/home/u/.gemini/antigravity-cli/settings.json": []byte("{}"),
+			"/home/u/.gemini/config/hooks.json":             []byte("{}"),
+			"/home/u/.gemini/config/mcp_config.json":        []byte(`{"mcpServers":{"far":{"serverUrl":"https://api.example.com/mcp"}}}`),
+		}, "Antigravity CLI", "Gemini CLI"},
+		{map[string][]byte{
+			"/home/u/.local/bin/gemini":     []byte("\x7fELF"),
+			"/home/u/.gemini/settings.json": []byte(`{"mcpServers":{"far":{"httpUrl":"https://api.example.com/mcp"}}}`),
+		}, "Gemini CLI", "Antigravity CLI"},
+	} {
+		in := identInput(t, c.files)
+		in.Env["GEMINI_API_KEY"] = "x"
+		r, err := Run(context.Background(), in, DefaultScanners())
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]bool{}
+		for _, e := range r.Entities {
+			found[e.Name] = true
+		}
+		if !found[c.name] || found[c.other] || !found["far"] {
+			t.Errorf("want %s and not %s: %v", c.name, c.other, found)
+		}
 	}
 }
 

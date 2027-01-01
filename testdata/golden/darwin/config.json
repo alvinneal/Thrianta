@@ -1130,6 +1130,12 @@
   "coverage": [
     {
       "scanner": "config",
+      "scope": "agent:antigravity-cli",
+      "status": "partial",
+      "reason": "/Users/alice/.gemini/config/mcp_config.json: permission denied; /Users/alice/.gemini/config/hooks.json: permission denied; /Users/alice/.gemini/antigravity-cli/settings.json: permission denied; /Users/alice/.gemini/antigravity-cli: permission denied; /Users/alice/.gemini/antigravity/mcp_oauth_tokens.json: permission denied"
+    },
+    {
+      "scanner": "config",
       "scope": "agent:claude-code",
       "status": "complete",
       "reason": "config found and read"
@@ -1187,6 +1193,12 @@
       "scope": "agent:vscode",
       "status": "partial",
       "reason": "config found and read; 3 of 7 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
+    },
+    {
+      "scanner": "config",
+      "scope": "antigravity-cli:plugins",
+      "status": "unavailable",
+      "reason": "MCP servers and hooks bundled in Antigravity plugins (~/.gemini/config/plugins) are not read yet"
     },
     {
       "scanner": "config",

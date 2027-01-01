@@ -40,7 +40,7 @@ var antigravityOwn = []string{"ask_question", "define_subagent", "finish", "gene
 // antigravityInput writes what Antigravity sends as Claude Code would. What it
 // cannot read stays as it is, which gives a refusal. It reports false if there is
 // nothing to judge.
-func antigravityInput(b []byte) ([]byte, bool) {
+func (a *App) antigravityInput(b []byte) ([]byte, bool) {
 	var c struct {
 		Event  string `json:"hookEventName"`
 		Talk   string `json:"conversationId"`
@@ -73,6 +73,9 @@ func antigravityInput(b []byte) ([]byte, bool) {
 		m["hook_event_name"], m["prompt"] = "UserPromptSubmit", c.Said
 	case "PreToolUse", "PostToolUse":
 		m["tool_name"], m["tool_input"] = antigravityTool(c.Call.Name, c.Call.Args)
+		if s, ok := strings.CutPrefix(c.Call.Name, "mcp_"); ok {
+			m["tool_name"] = a.eagerTool(s, c.Cwd)
+		}
 		m["tool_use_id"] = c.Call.ID
 		if c.Event == "PostToolUse" {
 			m["tool_response"] = c.Result
@@ -88,6 +91,25 @@ func antigravityInput(b []byte) ([]byte, bool) {
 		return nil, true
 	}
 	return out, true
+}
+
+// eagerTool is for a connected tool that the settings offer to the model directly.
+// Its name is that of the server and that of the tool, with "_" between them. If
+// more than one server fits, it counts as unknown.
+func (a *App) eagerTool(name, cwd string) string {
+	found := map[string]bool{}
+	all, _ := a.serverSettings(cwd)
+	for _, s := range all {
+		if tool, ok := strings.CutPrefix(name, s.name+"_"); ok {
+			found["mcp__"+s.name+"__"+tool] = true
+		}
+	}
+	if len(found) == 1 {
+		for tool := range found {
+			return tool
+		}
+	}
+	return "mcp__" + notInName.ReplaceAllString("mcp_"+name, "_")
 }
 
 func antigravityTool(name string, in map[string]any) (string, map[string]any) {
