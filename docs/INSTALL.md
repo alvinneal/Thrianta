@@ -64,8 +64,8 @@ new terminal.
 ## 2. Get the model of the text check
 
 Agents read web pages and files that can contain orders for them. A small model on your computer looks for those.
-It is about 300 MB. Do this before step 3: without it, the hook still asks about risky actions, but
-`thrianta check` reports that the hook does not work as it should.
+It is about 300 MB. Do this before step 3: without it, the hook still asks about risky actions, but says each time
+that it could not check what the agent reads.
 
 On a Mac with Apple silicon:
 

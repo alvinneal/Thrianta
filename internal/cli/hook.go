@@ -486,6 +486,8 @@ func (a *App) hookSettings(app bool) error {
 	const tools = "Bash|Monitor|Read|Grep|Write|Edit|NotebookEdit|WebFetch|WebSearch|mcp__.*"
 	if _, err := textCheckProgram(); err != nil {
 		fmt.Fprintln(a.Err, "Note: thrianta-textcheck is not beside this program, so what the agent reads is not checked. See docs/TEXTCHECK.md.")
+	} else if !a.textModel() {
+		fmt.Fprintln(a.Err, "Note: the model of the text check is not installed, so what the agent reads is not checked. See docs/TEXTCHECK.md.")
 	}
 	e := json.NewEncoder(a.Out)
 	e.SetIndent("", "  ")

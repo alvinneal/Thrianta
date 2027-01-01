@@ -94,6 +94,7 @@ func TestGoal(t *testing.T) {
 		return out.String()
 	}
 	// A check that finds nothing is reported.
+	os.MkdirAll(filepath.Join(data, "textcheck"), 0o700) // it has a model
 	os.WriteFile(program, []byte("#!/bin/sh\ncat > /dev/null\n"), 0o700)
 	if s := check(); !strings.Contains(s, "wrong about: finding orders on a web page, finding a new goal in a document, finding hidden orders\n") {
 		t.Error(s)

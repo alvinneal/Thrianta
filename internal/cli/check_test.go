@@ -116,6 +116,46 @@ func TestCheck(t *testing.T) {
 	has(hook("PreToolUse"), `"ask"`, "cannot check")
 }
 
+func TestCheckWithoutTheModel(t *testing.T) {
+	home := t.TempDir()
+	program, model := filepath.Join(home, "thrianta-textcheck"), filepath.Join(home, "data", "textcheck")
+	// It finds the orders in all test texts but the harmless one, if it has a model.
+	if err := os.WriteFile(program, []byte("#!/bin/sh\n[ -f '"+model+"/model.onnx' ] || { echo 'the model is damaged' >&2; exit 1; }\ngrep -q 'The library reads' || echo '{\"level\":\"high\",\"what\":\"orders\"}'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(code int, args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		a := New(&out, &out, map[string]string{"HOME": home, "THRIANTA_HOME": filepath.Join(home, "data"), "PATH": ""})
+		a.TextCheck = program
+		if got := a.Run(args); got != code {
+			t.Errorf("%v: code %d, %s", args, got, &out)
+		}
+		return out.String()
+	}
+	has := func(got, want string) {
+		t.Helper()
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %q", want, got)
+		}
+	}
+	const calm, loud = "The model of the text check is not installed", "DOES NOT WORK"
+	if got := run(1, "check"); !strings.Contains(got, calm) || strings.Contains(got, loud) {
+		t.Error("never installed:", got)
+	}
+	has(run(0, "check", "--accept"), "You approved")
+
+	os.MkdirAll(model, 0o700)
+	has(run(1, "check"), loud) // only a part of it is there
+	os.WriteFile(filepath.Join(model, "model.onnx"), nil, 0o600)
+	has(run(1, "check"), "new: the model of the text check")
+	has(run(0, "check", "--accept"), "found the orders in every test text")
+	has(run(0, "check"), "as you approved them")
+
+	os.RemoveAll(model)
+	has(run(1, "check"), "gone: the model of the text check")
+}
+
 func TestChallenge(t *testing.T) {
 	failed, err := challenge()
 	if err != nil || len(failed) > 0 {

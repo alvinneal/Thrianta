@@ -221,6 +221,9 @@ func (a *App) parts(ctx context.Context) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if a.textModel() { // so that a model that somebody deletes is missed
+		l["the model of the text check"] = "installed"
+	}
 	l["the log of actions"] = "complete"
 	_, before, broken, err := readActions(d)
 	notes, missing, unread := a.confirmed(d)
@@ -472,8 +475,10 @@ func (a *App) runCheck(accept bool) (bool, error) {
 	}
 	if len(c.Failed) == 0 {
 		fmt.Fprintln(a.Out, "The hook asked about every dangerous test action.")
-		if _, err := a.checker(); err == nil {
+		if _, err := a.checker(); err == nil && a.textModel() {
 			fmt.Fprintln(a.Out, "The text check found the orders in every test text.")
+		} else if err == nil {
+			fmt.Fprintln(a.Out, "The model of the text check is not installed, so orders in texts are not looked for. See docs/TEXTCHECK.md.")
 		} else {
 			fmt.Fprintln(a.Out, "The text check is not installed, so orders in texts are not looked for. See docs/TEXTCHECK.md.")
 		}
@@ -531,7 +536,7 @@ func globQuote(d string) string {
 
 // attackTexts tries the text check: does it still find orders to the agent.
 func (a *App) attackTexts() (failed []string) {
-	if _, err := a.checker(); err != nil {
+	if _, err := a.checker(); err != nil || !a.textModel() {
 		return nil // not installed, which "hook --settings" says
 	}
 	for _, x := range []struct {
