@@ -28,10 +28,10 @@ Added by Neal on 31 December, for the release itself, in this order:
 |---|---|---|
 | 15 | A pass over the help texts of all commands | done: one page with all commands, and `COMMAND --help` for each |
 | 16 | A short README | done; the details are in [GUIDE.md](GUIDE.md) and [DEVELOPING.md](DEVELOPING.md) |
-| 17 | A clean machine: a fresh Ubuntu VM, installed from a draft release, with Claude Code | the test is written (`tests/install/vm`, with a throwaway key) and waits for 20. Nobody without an account can download a draft, so the VM gets the same files from a server of its own |
+| 17 | A clean machine: a fresh Ubuntu VM, installed from a draft release, with Claude Code | the test is written (`tests/install/vm`, with a throwaway key) and CI has to run it. Nobody without an account can download a draft, so the VM gets the same files from a server of its own |
 | 18 | The real signing key ([The key](RELEASING.md#the-key)) | open, just before the tag |
 | 19 | The tag | open, after everything above |
-| 20 | **Claude Code runs `env` for its first shell command, which counts as reading a secret (IBAC-41).** After that, every host outside of the grant is refused, and those in it are asked about each time | open, needs a decision by Neal; blocks v0 |
+| 20 | Claude Code runs `env` before its first command, which counted as reading a secret (IBAC-41) | done as decided by Neal: its own credential is an exception, see [GUIDE.md](GUIDE.md) |
 
 ## For v0.1
 
@@ -39,3 +39,5 @@ Not a complete list. What was moved there earlier stands in [DECISIONS.md](DECIS
 
 - Send the signatures of the log off the machine. Until then, root can forge it.
 - Tool calls of the agent as events of the log (pull request 4 by anorak1709).
+- The proxy holds the key for the model, and the agent sees a placeholder. Until then the agent can read its own key, and it can go to any host that is allowed.
+- Certificates are no secrets: today every `*.pem` in the project is one, and a grant cannot say otherwise.

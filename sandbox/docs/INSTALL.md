@@ -27,7 +27,7 @@ You have to log in again afterwards, as you are now in the group `thrianta`. For
 ## Before the first run
 
 **Thrianta does not need git.** It reads and applies changes by itself, also those in `.git`, and never runs git.
-An agent that uses git needs it on your system, as it sees the programs that you have.
+Most agents use it, though, and see only the programs that you have. `install.sh` and `doctor` warn if it is missing.
 
 **No git over ssh; use HTTPS remotes.** An agent has no network but HTTP and HTTPS through the proxy, and does not
 see your ssh keys. `git fetch` from `git@github.com:…` or `ssh://…` fails in a sandbox. To change a remote:

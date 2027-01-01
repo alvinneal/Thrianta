@@ -110,6 +110,7 @@ pub fn evaluate(f: &Facts) -> Report {
     project(f, &mut c);
     program(f, &mut c);
     crash_handler(f, &mut c);
+    git(f, &mut c);
 
     let tier = if c.failed(Needed::Always) {
         Tier::Unsupported
@@ -458,6 +459,27 @@ fn program(f: &Facts, c: &mut Checks) {
     );
 }
 
+/// Nothing here needs it, but agents do.
+fn git(f: &Facts, c: &mut Checks) {
+    let (status, detail) = if f.git {
+        (Status::Ok, "installed")
+    } else {
+        (
+            Status::Warn,
+            "not in /usr/bin or /usr/local/bin, so an agent has none",
+        )
+    };
+    let fix =
+        "Thrianta does not need git, but most agents use it. Install it with your package manager.";
+    c.add(
+        "git",
+        Needed::Informational,
+        status,
+        detail,
+        Some(fix.into()),
+    );
+}
+
 /// DOC-07: a crash in the sandbox must not reach a service of the host.
 fn crash_handler(f: &Facts, c: &mut Checks) {
     let bpf = f
@@ -557,6 +579,7 @@ mod tests {
             exe: Some("/usr/bin/thrianta-sandbox".into()),
             exe_problems: Some(vec![]),
             crashes_stay_inside: Some(true),
+            git: true,
             ..Facts::default()
         }
     }
@@ -731,6 +754,17 @@ mod tests {
             check(&evaluate(&Facts::default()), "program_file").status,
             Status::Unknown
         );
+    }
+
+    #[test]
+    fn doc01_git_is_missing() {
+        let r = evaluate(&Facts {
+            git: false,
+            ..good()
+        });
+        assert_eq!(check(&r, "git").status, Status::Warn);
+        assert_eq!(r.tier, Tier::Full, "only a warning");
+        assert_eq!(check(&evaluate(&good()), "git").status, Status::Ok);
     }
 
     #[test]

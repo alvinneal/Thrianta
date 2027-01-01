@@ -124,6 +124,9 @@ fi
 
 # --- the machine
 system; expect "check" 0 "It can run the sandbox" sh $I check
+ok "a missing git is only a warning" grep -q "warn  git is not installed" out
+ok "  with the command" grep -qE "(dnf|apt) install git$" out
+echo x >fs/usr/bin/git; chmod 755 fs/usr/bin/git; expect "git" 0 "ok    git" sh $I check
 chmod 644 $I; expect "check without root" 0 "It can run the sandbox" as_tester "$T/$I check"
 expect "installation without root" 1 "this needs root" as_tester "$T/$I"
 echo 6.0.19 >release; expect "an old kernel" 1 "Linux 6.1 or later is needed" sh $I check

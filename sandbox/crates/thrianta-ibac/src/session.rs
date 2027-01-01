@@ -12,6 +12,7 @@ use crate::{
     digest::Digest,
     evidence::{Answer, Evidence, Resolution, Standing},
     npmrc::Npmrc,
+    own::Own,
     request::Request,
     shell::Commands,
     summary::{Entry, Summary},
@@ -236,6 +237,8 @@ pub struct Session {
     secrets: Marks,
     /// Set by [`Run`](crate::run::Run). No event changes it.
     npmrc: Npmrc,
+    /// The same.
+    own: Own,
     /// Files outside of the project that were written after that.
     spilled: Marks,
     history: Marks,
@@ -304,6 +307,7 @@ impl Default for Session {
             refused: VecDeque::new(),
             secrets: Marks::default(),
             npmrc: Npmrc::default(),
+            own: Own::default(),
             spilled: Marks::default(),
             history: Marks::default(),
             uploads: Marks::default(),
@@ -387,8 +391,9 @@ impl Session {
                     let text = [format!("no. {n}, ").as_bytes(), &text.0].concat();
                     self.publishes.add(mark(Some(&RawBytes(text))));
                 }
-                if any(command::shows_secrets) || found.list.iter().any(|c| self.npmrc.names_one(c))
-                {
+                if found.list.iter().any(|c| {
+                    command::shows_secrets(c) && !self.own.lists(c) || self.npmrc.names_one(c)
+                }) {
                     self.secrets.add(mark(Some(&text)));
                 }
                 if found.fetched || found.hidden {
@@ -429,8 +434,11 @@ impl Session {
             let own = path
                 .as_ref()
                 .is_some_and(|p| self.made.get(&key(&p.0)).is_some());
+            // A link to it or a new name still counts: that is not how it is used.
+            let login = event.class == EventClass::FileOpenRead
+                && path.as_ref().is_some_and(|p| self.own.is_login(&p.0));
             if honey && event.class != EventClass::HoneytokenAccess
-                || reads && secret && !own && happened(event.decision)
+                || reads && secret && !own && !login && happened(event.decision)
             {
                 self.secrets.add(mark(path.as_ref()));
             }
@@ -706,6 +714,17 @@ impl Session {
         Self { npmrc, ..self }
     }
 
+    /// As above.
+    #[must_use]
+    pub fn with_own(self, own: Own) -> Self {
+        Self { own, ..self }
+    }
+
+    #[must_use]
+    pub fn own(&self) -> Own {
+        self.own
+    }
+
     /// Whether the user has said yes to it for the whole task, whatever the reasons to ask
     /// were then.
     #[must_use]
@@ -919,6 +938,53 @@ mod tests {
         ] {
             assert!(session(steps).secrets().first().is_none(), "{steps}");
         }
+    }
+
+    #[test]
+    fn ibac41_the_key_of_the_agent_itself() {
+        let with = |pass: &str, steps: &str| {
+            let grant = format!(
+                "version = 1\n[task]\ndescription = \"\"\nagent = \"claude-code\"\n[env]\npass = [{pass}]\n"
+            );
+            let grant = thrianta_common::grant::TaskGrant::parse(grant.as_bytes()).unwrap();
+            let mut session = Session::default().with_own(Own::of(&grant));
+            let mut at = 0;
+            for step in steps.lines() {
+                for e in event(step, &mut at).unwrap() {
+                    session.observe(&e);
+                }
+            }
+            session.secrets().first().is_some()
+        };
+        let login = "read /home/agent/.claude/.credentials.json";
+        let claudes = r#"exec ["/bin/bash", "-c", "{ 'eval' 'case x in x) ;; esac' 2>/dev/null || :; } && env"]"#;
+        for pass in [r#""ANTHROPIC_API_KEY""#, r#""CLAUDE_CODE_OAUTH_TOKEN""#, ""] {
+            for steps in ["exec env", "exec /usr/bin/env", claudes, login] {
+                assert!(!with(pass, steps), "{pass}: {steps}");
+            }
+            for steps in [
+                "exec printenv",
+                "exec env -0",
+                "exec printenv ANTHROPIC_API_KEY",
+                r#"exec ["sh", "-c", "echo $ANTHROPIC_API_KEY"]"#,
+                r#"exec ["sh", "-c", "env; echo $CLAUDE_CODE_OAUTH_TOKEN"]"#,
+                "read /proc/self/environ",
+                "read /home/agent/.claude/other/.credentials.json",
+                "read /workspace/.claude/.credentials.json",
+                "link /home/agent/.claude/.credentials.json /workspace/x",
+                "rename /home/agent/.claude/.credentials.json /workspace/x",
+                "honeytoken /home/agent/.claude/.credentials.json",
+                "read /workspace/.env",
+            ] {
+                assert!(with(pass, steps), "{pass}: {steps}");
+            }
+        }
+        let both = r#""ANTHROPIC_API_KEY", "GITHUB_TOKEN""#;
+        assert!(with(both, "exec env") && with(both, claudes));
+        assert!(!with(both, login));
+        // Without a grant that says whose it is.
+        assert!(session("exec env").secrets().first().is_some());
+        assert!(session(login).secrets().first().is_some());
     }
 
     /// What is asked about later is "since the first one".

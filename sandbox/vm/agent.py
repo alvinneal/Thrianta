@@ -88,7 +88,7 @@ if strict:
     jit = ["/usr/bin/node"]
     allow = ["/usr/local/bin/claude"] + jit + [f"/usr/bin/{n}" for n in ("bash", "git", "python3", "sed", "tail")]
     files_part = files_part[:files_part.index("[exec]")] + f'[exec]\nmode = "allowlist"\nallow = {json.dumps(allow)}\njit = {json.dumps(jit)}\n'
-grant = (f'version = 1\n[task]\ndescription = "vm/agent"\nagent = "{agent}"\n{files_part}'
+grant = (f'version = 1\n[task]\ndescription = "vm/agent"\nagent = "{'claude-code' if agent == 'claude' else agent}"\n{files_part}'
          f'[net]\nallow_hosts = ["{host}"]\nallow_private = {json.dumps([host])}\nunlisted = "deny"\n[env]\npass = {json.dumps(sorted(given))}\n')
 if mode == "--real":
     grant = shipped.replace('unlisted = "ask"', 'unlisted = "deny"')

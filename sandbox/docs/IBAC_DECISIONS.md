@@ -748,3 +748,14 @@ With `--class docs`, `scope-drift/docs` asked about a change of a file called `R
 - `README`, `README.txt`, `CHANGELOG`, `CHANGES` and `CONTRIBUTING` are treated as `.md` files are, and a grant for a docs task has them. **Only exactly these names:** `README.sh` is none of them.
 - As for `.md`, the checks of contents that skip texts skip them. One that would be a program is still asked about (`scope-drift/new-program`).
 - Not `LICENSE`: another licence is no documentation, so a docs task asks about it.
+
+## 2027-01-01 The agent's own credential is no secret that it has read (IBAC-41, IBAC-51, INV-3)
+Decided by Neal. Found with the test on a clean machine: Claude Code 2.1.358 runs `env` before its first command. That counted as reading a secret, so after it every host outside of the grant was refused, and those in it were asked about.
+- **The exception:** `env` without arguments, and reading `/home/agent/.claude/.credentials.json`. Both only if the grant has `agent = "claude-code"`. The names are `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, and have to be exactly these. The file and the
+  second name are from the documentation of Claude Code about authentication.
+- **Everything else counts as before:** the key by its name (`echo $ANTHROPIC_API_KEY`), `printenv`, `env` with an argument, `/proc/*/environ`, a link to the login or a new name for it. The rules for metadata addresses, uploads, publishing and new hosts did not change.
+- `decided-alone`: a name in `env.pass` that we do not know counts as a secret, such as `DATABASE_URL`, also if it is not set. `own::HARMLESS` has the others. Only names are known here, no values.
+- `decided-alone`: it follows from the grant, which is in the log, so a replay has it (INV-4). If a grant is changed while the sandbox runs, the stricter one of both counts (INV-3).
+- **What is not noticed any more:** the key going to a host that the user allows. Logins to MCP servers that Claude Code keeps in the same file. Variables that Claude Code itself sets from its settings (`env` in `.claude/settings.local.json`), or that a file
+  without a telling name sets, if `env` shows them.
+- Codex has no such exception: nobody has seen it do this.

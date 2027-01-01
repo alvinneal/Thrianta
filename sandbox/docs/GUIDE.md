@@ -235,8 +235,27 @@ yes. The agent does not get the text, so tell it yourself. `thrianta-sandbox run
 other options, such as `--host`, `--forbid network` and `--yes` for scripts.
 
 After the agent has read something that looks like a secret, each host is asked about again,
-also one that the grant names. Such a yes is for one connection. An `.npmrc` in the project
+also one that the grant names. Such a yes is for one connection. Hosts that the grant does not
+name are refused from then on. An `.npmrc` in the project
 counts as a secret only if it has a credential in it, or names a variable that has one.
+
+**Claude Code's own credential is an exception.** It lists its variables (`env`) before its first
+command, and reads its login when it starts. Neither counts as reading a secret if the grant has
+`agent = "claude-code"`:
+
+- `env` without arguments, if `env.pass` has no other secret than `ANTHROPIC_API_KEY` or
+  `CLAUDE_CODE_OAUTH_TOKEN` (a subscription, from `claude setup-token`). With any name that Thrianta does not know,
+  such as `GITHUB_TOKEN` or `DATABASE_URL`, `env` counts, also if it is not set on your machine. Claude Code then
+  causes this at its first command, so pass such a variable only if you accept the questions.
+- Reading `~/.claude/.credentials.json`, if you show that file with `extra_ro_binds`. Logins to MCP servers can be in
+  there as well, and are not noticed either. The token is the better way.
+
+`echo $ANTHROPIC_API_KEY`, `printenv` and the like still count.
+
+**Any `*.pem` in the project counts as a secret, also a public certificate,** and a grant cannot say
+otherwise yet. With `cafile=ca.pem` in `.npmrc`, `npm` reads it, and is then refused at every host that the grant
+does not name. Name the registry in `net.allow_hosts`, and you are asked instead. If the
+certificate is installed on your system, outside of the project, it does not count: `cafile=/etc/ssl/certs/…`.
 
 Claude Code needs no `--grant` if it is in `/usr` or where its own installer puts it. The
 sandbox then sees that one version, and nothing else of your home. To change its rules:
@@ -338,4 +357,5 @@ The first three will always be true. Later phases improve the others.
   until the pause comes on top. An agent that tries hard can also hide
   some of what it uses from the count, but not from the check that 5 % of the
   disk stay free.
-- **Reading its own API key**, if you pass one in with `env.pass`.
+- **Theft of its own API key**, if you pass one in with `env.pass`. Listing all variables is not even noticed for
+  Claude Code, and the key can then go to any host that you allow.

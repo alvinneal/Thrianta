@@ -29,6 +29,7 @@ pub mod files;
 pub mod intent;
 pub mod judge;
 pub mod npmrc;
+pub mod own;
 pub mod profile;
 #[cfg(feature = "policy")]
 pub mod replay;
