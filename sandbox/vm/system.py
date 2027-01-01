@@ -649,7 +649,7 @@ for id in sys.stdin:
     s.sendall(json.dumps(dict(type="tool_call_start", tool_call_id=id.strip(), tool="Bash", args_summary="ls")).encode() + b"\\n")
     print(s.recv(10), flush=True)
 """
-    q = subprocess.Popen(["thrianta-sandbox", "run", "--grant", grant, "--", "python3", "-I", "-c", say], cwd=PROJECT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    q = subprocess.Popen(["thrianta-sandbox", "run", "--kind", "change", "--grant", grant, "--", "python3", "-I", "-c", say], cwd=PROJECT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     for id in ("before", "after"):
         q.stdin.write(id + "\n"); q.stdin.flush()
         line = q.stdout.readline()
