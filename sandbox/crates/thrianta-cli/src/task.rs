@@ -6,10 +6,11 @@ use crate::{kind, preset};
 use serde::de::DeserializeOwned;
 use std::{
     ffi::OsStr,
+    fs,
     io::{IsTerminal as _, Write as _, stderr, stdin},
     path::{Path, PathBuf},
     thread,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use thrianta_common::{
     escape::escape_str,
@@ -135,6 +136,17 @@ fn ready(grant: String, declared: &Declared) -> Result<Ready, String> {
     Ok(Ready { grant, declared })
 }
 
+/// A thread that was joined can still count for a moment, and the start forks only with one
+/// thread. If there is another after a second, the fork refuses.
+fn wait_until_alone() {
+    for _ in 0..1000 {
+        if fs::read_dir("/proc/self/task").map_or(0, Iterator::count) <= 1 {
+            return;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// `default`: the grant that counts without a task.
 pub fn settle(
     default: String,
@@ -144,11 +156,13 @@ pub fn settle(
 ) -> Result<Ready, String> {
     if options.text.is_some() {
         let thread = thread::Builder::new().stack_size(STACK);
-        return thread::scope(|s| {
+        let ready = thread::scope(|s| {
             let work = || of_task(&default, said, options, project);
             let thread = thread.spawn_scoped(s, work).map_err(text)?;
             thread.join().map_err(|_| "it failed unexpectedly")?
         });
+        wait_until_alone();
+        return ready;
     }
     let grant = kind::settle(default, said)?;
     let parsed = parse(&grant)?;

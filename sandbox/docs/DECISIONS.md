@@ -2246,3 +2246,8 @@ Replaces "The question `history/rewritten` stays as it is" above. Every commit a
 ## 2027-01-01 The first release is 0.0.0
 Decided by Neal. The tag is `sandbox-v0.0.0`; 0.1 is the name of the release with the local judge. It contains `thrianta-sandbox` only: the daemon, the
 proxy and the engine are parts of this one program. The discovery tool `thrianta` (Go) is built from source, as the README says.
+
+## 2027-01-01 `run --task` waits until its helper thread is gone (LCH-01, IBAC-10; `decided-alone`)
+CI on aa6f763: "cannot fork: this process has 2 threads". The task is worked out in a thread with a larger stack, and the kernel can count a thread for a moment after
+it was joined: 160 of 20000 times in a test, and 0 with the wait. So some starts with `--task` failed, without an agent having run. The start waits for it, at most a
+second. The check before the fork did not change.
