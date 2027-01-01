@@ -60,6 +60,36 @@ jobs:
           git add -A ../internal/cli/dashboard # puts line endings right
           git diff --cached --stat --exit-code
 
+  # The desktop app, and its package with all programs in it. Node and Rust are
+  # those of the runner.
+  app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: stable
+          check-latest: true
+      - name: Types and pages
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts
+          npm run app:build
+      - name: Format, lint and test
+        working-directory: web/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Package
+        run: |
+          sh web/src-tauri/package.sh --bundles app
+          app=web/src-tauri/target/release/bundle/macos/Thrianta.app
+          codesign --verify --deep --strict "$app"
+          for p in thrianta thrianta-app thrianta-guard thrianta-textcheck; do test -x "$app/Contents/MacOS/$p"; done
+
   lint:
     runs-on: ubuntu-latest
     steps:
