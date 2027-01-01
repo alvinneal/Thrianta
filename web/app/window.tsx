@@ -26,14 +26,16 @@ const screens: [name: string, icon: LucideIcon, pages: Record<string, string>][]
 ];
 
 export function Window({ backend }: { backend: Backend }) {
-  const { questions, ready, log } = useView(), waits: Record<string, number> = { Question: questions.length, Review: ready.length, Evidence: Number(log?.state === "changed") }, { data, problem, message } = useData(), address = useAddress(), { go } = address;
+  const { questions, ready, runs, log } = useView(), waits: Record<string, number> = { Question: questions.length, Review: ready.length, Evidence: Number(log?.state === "changed") }, { data, problem, message } = useData(), address = useAddress(), { go } = address;
   const [name, , pages] = screens.find(([, , p]) => address.page in p) ?? screens[0], page = address.page in pages ? address.page : "home";
+  // Only the sandbox fills these two. Without it, or before it has something, they are not in the way.
+  const empty: Record<string, boolean> = { Live: !runs.length, Review: !ready.length };
   const off = problem && (message ?? "Thrianta does not answer.");
   return (
     <div className="grid h-full grid-cols-[6rem_minmax(0,1fr)]">
       <nav aria-label="Screens" className="flex flex-col items-center gap-3 overflow-y-auto border-r border-line bg-panel-2 py-4">
         <Rabbit className="mb-1 size-7 shrink-0" />
-        {screens.map(([s, Icon, p]) => (
+        {screens.filter(([s]) => s === name || !empty[s]).map(([s, Icon, p]) => (
           <button key={s} type="button" onClick={() => go(Object.keys(p)[0])} aria-current={s === name ? "page" : undefined} className={"relative grid w-20 justify-items-center gap-1 rounded-xl text-xs font-medium hover:text-text " + (s === name ? "text-text" : "text-soft")}>
             <span className={"grid size-9 place-items-center rounded-full " + (s === name ? "bg-text text-panel" : "bg-raised")}><Icon className="size-[18px]" aria-hidden /></span>{s}
             {waits[s] > 0 && <span className="absolute -top-1 right-3 min-w-5 rounded-full bg-accent text-center font-bold text-page">{waits[s]}</span>}
