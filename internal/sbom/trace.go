@@ -75,6 +75,10 @@ func planned(typ string, specs []string) []*Package {
 	return out
 }
 
+// Wanted describes packages that a command would download. Those that are not
+// given by name have none.
+func Wanted(typ string, specs []string) []*Package { return planned(typ, specs) }
+
 // npm takes "user/repository" to be on GitHub.
 var githubRE = regexp.MustCompile(`^(github:)?[A-Za-z0-9_-]+/[A-Za-z0-9._-]+(#[^\s]*)?$`)
 

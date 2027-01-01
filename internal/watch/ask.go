@@ -669,6 +669,7 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 		}
 	}
 	w.installsNew(p, n, plain)
+	w.gets(p)
 	if installers[n] {
 		for _, f := range plain {
 			w.runs(p, f)

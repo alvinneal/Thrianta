@@ -114,6 +114,18 @@ func lookalike(typ, name string) string {
 	return ""
 }
 
+// Lookalike returns the well-known package that this one could be taken for.
+func Lookalike(p *Package) string { return lookalike(p.Type, p.Name) }
+
+// WellKnown reports whether the name is one that is much used.
+func WellKnown(p *Package) bool {
+	name := p.Name
+	if p.Type == "pypi" {
+		name = normPy(name)
+	}
+	return knownNames[p.Type] != nil && knownNames[p.Type]().known[name]
+}
+
 // oneEdit reports whether a becomes b by adding, removing or changing one
 // character, or by swapping two neighbours.
 func oneEdit(a, b string) bool {

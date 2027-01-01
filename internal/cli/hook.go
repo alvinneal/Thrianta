@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -424,6 +425,19 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	}
 	if w := a.changedAgent(); w != nil {
 		l = append(l, *w)
+	}
+	if len(learned.Gets) > 0 {
+		w, malware, checked, e := a.getsPackages(learned.Gets, s.memory.Known)
+		if malware != "" {
+			a.refuse = true
+			because(&log, "known-malware", "gets known malware: "+malware)
+			return event, "Thrianta refused this action, because it gets known malware: " + malware + ". Do not try another way or another version. Tell the user about it, and where the name came from.", nil, log
+		}
+		if e != nil {
+			w = append(w, watch.Warning{Level: watch.Medium, Rule: "packages-unchecked", What: "gets packages that could not be checked for known malware", Why: oneLine(e.Error(), 200)})
+		}
+		l = append(l, w...)
+		maps.Copy(learned.Known, checked)
 	}
 	risky := len(l) > 0 || right == rightAsk
 	noServers := noName

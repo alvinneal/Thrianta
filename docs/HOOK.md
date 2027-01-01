@@ -222,6 +222,9 @@ and these that only the hook asks about:
 | `agent-instructions` | changes `CLAUDE.md`, `AGENTS.md`, rules, skills or commands of an agent |
 | `agent-changed` | the daily check found that an agent is not as you approved it |
 | `after-orders` | within 30 minutes after a text that seemed to give orders: contacts a computer for the first time, or installs or clones something that your last message did not name |
+| `known-malware` | gets a package that is known malware. That is refused, and not asked |
+| `look-alike` | gets a package that is called almost like a well-known one |
+| `maybe-malware` | gets a package of which some versions were malware, without saying which version |
 | `runs-download` | also `bash <(curl …)`, `sh -c "$(curl …)"`, `eval "$(curl …)"` |
 
 It checks shell commands, files that are read, searched, written or edited, and the
@@ -236,6 +239,26 @@ says that it deletes, sends, publishes, merges or pays. Files in temporary folde
   action is refused.
 - Commands that a skill runs while it loads cannot be asked about, so risky ones are
   refused.
+
+### Packages
+
+Before a command gets packages from npm or PyPI, their names are looked up in lists on this
+computer, so nobody learns what you install. It knows `npm`, `npx`, `pnpm`, `yarn`, `bun`,
+`pip`, `uv`, `uvx`, `pipx` and `poetry`, also inside scripts that the hook can read.
+
+- **The list of known malware** comes from [OSV](https://osv.dev). Get it, and bring it up to
+  date, with `thrianta-guard update`. Without one only the names are compared, and the hook
+  says so once in a session, also if the list is older than a week.
+- **What the project names** is looked up as well: `package-lock.json` with all its packages,
+  else `package.json`, and the files of `pip install -r`. Only for malware, not for look-alikes.
+- **Well-known packages** of which a version was malware for some hours, such as `chalk`, give a
+  question only if the command or the lock file names that version: then it is refused.
+- **It takes about a second**, and only for these commands.
+
+Not covered: what a package named in the command brings along, malware that is not on the
+list yet, the lock files of yarn, pnpm, bun, uv and poetry, a project that the same command
+only downloads (`git clone … && cd … && npm install`), and other kinds of packages, such as
+those of Homebrew, Cargo and Go.
 
 ## What it remembers
 

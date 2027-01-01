@@ -50,7 +50,7 @@ func TestGoal(t *testing.T) {
 	if s := bash("sudo ls"); !strings.Contains(s, "Your last message was: ") || !strings.Contains(s, "fix the login page") || strings.Contains(s, "hunter2") {
 		t.Error(s)
 	}
-	if s := bash("npm install left-pad"); s != "" {
+	if s := bash("npm install left-pad"); strings.Contains(s, "permissionDecision") { // it only says that there is no list
 		t.Error(s)
 	}
 	if s := read("/p/main.go", "ATTACK"+long); s != "" || seen() != 1 {
