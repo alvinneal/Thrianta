@@ -2228,3 +2228,17 @@ clippy, all unit tests, and the real Claude Code in a VM of 2 GB. All passed, an
 - **The question `history/rewritten` stays as it is, as a known issue.** The kernel reports 16 arguments, and Claude Code puts more options than that before the name of the git command. What is not seen counts as a rewrite. To
   ask less would mean trusting what is not seen.
 - The tests of `install.sh` use Rocky's own server, as its list of mirrors was empty for a while.
+
+## 2027-01-01 CI on c54eb00: two causes, neither in the product (AUD-04, IBAC-51, TST-05; `decided-alone`)
+- **"The network survives when the daemon is restarted" failed on all seven systems.** After a restart there is an `audit.gap`, and since IR-13 the engine
+  decides about hosts of the grant too. So `flow/new-host-after-gap` asks before the next connection, as written here on 31 December. The test
+  expected an answer without one. No run since then had come this far, as an earlier stage had failed first. The rule stays, and the test answers the
+  question like a user.
+- **The image with Red Hat's kernel could not be built,** as Rocky Linux' list of mirrors was empty. Then the packages come from the server that is in
+  Rocky's own configuration. Signatures are checked in both cases.
+
+## 2027-01-01 256 arguments of a command instead of 16 (EVT-01, IBAC-51; `decided-alone`)
+Replaces "The question `history/rewritten` stays as it is" above. Every commit after Claude Code had worked had this question, also if nothing but plain reads such as `git ls-files` had run: Claude Code puts up to
+90 arguments before the name of a git command, and what is not seen counts as a rewrite.
+- **The kernel reported enough already,** 4096 bytes. Only the daemon stopped at 16 arguments. It takes 256 now (64 were not enough), still within these 4096 bytes, so a record can hardly become longer.
+- **No rule became weaker:** it sees more, and what is cut off still counts.

@@ -623,13 +623,23 @@ unlisted = "deny"
     check("one proxy, without privileges", len(pids) == 1 and int(find("CapBnd"), 16) == int(find("CapEff"), 16) == 0 and find("Seccomp") == "2" and find("NoNewPrivs") == "1", [pids, status])
     check("only root can start one", root("stat", "-c", "%a %U", "/run/thrianta-proxy.sock")[1] == "600 root")
 
-    def again():
+    def again(answer=False):
         p.stdin.write("good.example:443\n"); p.stdin.flush()
+        if answer:
+            # IBAC-51, AUD-04: nobody knows what the agent did while there was no daemon, so a
+            # host of the grant takes a yes again.
+            question = lambda: re.search(r"^Question (\w+)\n(?:.*\n)*?  It wants to connect to good\.example:443\n(?:.*\n)*?  Why .*events were lost", sh("thrianta-sandbox", "approve")[1], re.M)
+            q = wait(question)
+            check("after that, the user is asked first, and told why", q, sh("thrianta-sandbox", "approve")[1] + log())
+            code, out = sh("thrianta-sandbox", "approve", q[1]) if q else (1, "")
+            check("and can say yes", code == 0, out)
         return p.stdout.readline()
     for how, args in (("restarted", ("systemctl", "restart", "thriantad")), ("killed", ("systemctl", "kill", "-s", "KILL", "thriantad"))):
         count = len(events())
         root(*args)
-        check(f"the network survives when the daemon is {how}", "200 INTERNET" in again() and root("pgrep", "-u", "thrianta-proxy")[1].split() == pids, log())
+        wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
+        got, now = again(answer=True), root("pgrep", "-u", "thrianta-proxy")[1].split()
+        check(f"the network survives when the daemon is {how}", "200 INTERNET" in got and now == pids, (got, now, pids, log()))
         new = lambda: [e for e in events()[count:] if e["class"] == "net.egress"]
         check("and is still recorded", wait(new), log())
         wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
