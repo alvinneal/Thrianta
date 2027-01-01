@@ -325,7 +325,7 @@ fn refused(refusal: &Refusal) -> String {
     }
 }
 
-fn reason(r: &Reviewed) -> String {
+pub fn reason(r: &Reviewed) -> String {
     let rules: Vec<_> = r.rules.iter().map(|r| escape_str(r)).collect();
     let gap = if r.explanation.is_empty() { "" } else { ": " };
     format!("[{}]{gap}{}", rules.join(", "), escape_str(&r.explanation))
@@ -445,8 +445,10 @@ fn text(
     if !set.left_out.is_empty() {
         out.push_str(&left_out(set, id));
     }
-    packages(&mut out, set, facts);
-    notes(&mut out, set, facts, whole);
+    let [new, other] = packages(set, facts);
+    list_up(&mut out, "New packages", &new);
+    list_up(&mut out, "Other changes of packages", &other);
+    list_up(&mut out, "Also", &notes(set, facts, whole));
     if !whole.noted.outside.is_empty() {
         out.push('\n');
         for line in whole.noted.outside.lines() {
@@ -458,7 +460,7 @@ fn text(
 }
 
 /// IR-10: new packages, and then other versions and the rest, each with its file.
-fn packages(out: &mut String, set: &Set, facts: &[Facts]) {
+pub fn packages(set: &Set, facts: &[Facts]) -> [Vec<String>; 2] {
     let (mut new, mut other) = (Vec::new(), Vec::new());
     for (item, f) in set.items.iter().zip(facts) {
         let of = match &f.packages {
@@ -471,12 +473,11 @@ fn packages(out: &mut String, set: &Set, facts: &[Facts]) {
             if n < of { &mut new } else { &mut other }.push(line);
         }
     }
-    listed(out, "New packages", &new);
-    listed(out, "Other changes of packages", &other);
+    [new, other]
 }
 
 /// What rules want to have said, and is no question.
-fn notes(out: &mut String, set: &Set, facts: &[Facts], whole: &Reviewed) {
+pub fn notes(set: &Set, facts: &[Facts], whole: &Reviewed) -> Vec<String> {
     let each = set.items.iter().zip(facts);
     let each = each.flat_map(|(item, f)| {
         let of = |n: &String| format!("{}: {}", name(&item.path), escape_str(n));
@@ -486,10 +487,10 @@ fn notes(out: &mut String, set: &Set, facts: &[Facts], whole: &Reviewed) {
         notes.map(of).collect::<Vec<_>>()
     });
     let whole = whole.noted.notes.iter().map(|n| escape_str(n));
-    listed(out, "Also", &each.chain(whole).collect::<Vec<_>>());
+    each.chain(whole).collect()
 }
 
-fn listed(out: &mut String, title: &str, all: &[String]) {
+fn list_up(out: &mut String, title: &str, all: &[String]) {
     if all.is_empty() {
         return;
     }

@@ -71,6 +71,7 @@ fn system_calls() {
         "EAFNOSUPPORT AF_VSOCK",
         "EAFNOSUPPORT AF_ALG",
         "EAFNOSUPPORT netlink audit",
+        #[cfg(target_arch = "x86_64")]
         "SIGSYS i386 getpid",
     ] {
         let without = free.get(name).unwrap_or_else(|| panic!("no {name}"));

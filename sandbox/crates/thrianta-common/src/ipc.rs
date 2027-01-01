@@ -158,6 +158,11 @@ pub enum Request {
         sandbox_id: SandboxId,
         classes: Vec<EventClass>,
     },
+    /// AUD-05: whether anybody changed the audit log. For somebody outside of the machine, who
+    /// remembers a record of an earlier answer.
+    VerifyLog {
+        seen: Option<u64>,
+    },
     Health {},
 }
 
@@ -381,6 +386,20 @@ pub enum Response {
     Event {
         event: Box<Event>,
     },
+    /// To `VerifyLog`. Nothing of what the log says.
+    Log {
+        /// So many records are as they were written, from the first one on.
+        good: u64,
+        /// The hash of the last of them.
+        hash: String,
+        /// What is wrong after them, or that the log was changed earlier and is a new one (AUD-07).
+        broken: Option<String>,
+        /// The key that signs, and the last record that it vouches for.
+        key: String,
+        signed: u64,
+        /// The hash of the record that was asked about.
+        seen: Option<String>,
+    },
     Healthy {
         version: String,
         /// AUD-07: what everybody who uses this machine should know now.
@@ -487,6 +506,7 @@ mod tests {
         let path = SandboxPath::try_from("/workspace/a/".to_owned()).unwrap();
         for m in [
             Request::Health {},
+            Request::VerifyLog { seen: Some(7) },
             Request::CreateSandbox {
                 grant: "version = 1".into(),
                 isolated: true,

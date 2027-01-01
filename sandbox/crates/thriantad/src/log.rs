@@ -10,7 +10,7 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use thrianta_audit::{AuditError, Signer, Writer};
+use thrianta_audit::{AuditError, Signer, Writer, verify_each};
 use thrianta_common::{
     bytes::RawBytes,
     escape::escape_str,
@@ -19,10 +19,11 @@ use thrianta_common::{
         Source, Target,
     },
     id::{SandboxId, TaskId},
+    ipc::Response,
 };
 use thrianta_engine::Engine;
 
-use crate::renew::renew;
+use crate::renew::{renew, warning};
 
 /// A subscriber further behind than this is cut off (SEC-19).
 const SUBSCRIBER_QUEUE: usize = 4096;
@@ -244,6 +245,49 @@ impl Log {
             eprintln!("thriantad: the audit log is signed up to record {seq}, {hash}");
             inner.noted = (Instant::now(), seq);
         }
+    }
+
+    /// AUD-05, for `VerifyLog`. The daemon knows how its log has to end, so here it shows
+    /// if the end is missing. `None`: it could not be read, or somebody else is asking.
+    pub fn verify(&self, seen: Option<u64>) -> Option<Response> {
+        // It reads everything, so once at a time (SEC-19).
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.try_lock().ok()?;
+        self.flush();
+        let (dir, key, end) = lock(&self.0).writer.known();
+        let (mut good, mut hash, mut seen_hash, mut ends) = (0, String::new(), None, false);
+        let found = verify_each(&dir, &key, &mut |head| {
+            good = head.seq;
+            hash.clone_from(&head.line_hash);
+            ends |= *head == end;
+            if Some(head.seq) == seen {
+                seen_hash = Some(head.line_hash.clone());
+            }
+        });
+        let found = match found {
+            Ok(_) if !ends => Err(AuditError::End(end.seq)),
+            other => other,
+        };
+        let (signed, broken) = match found {
+            // AUD-07: the new log is good, but it is not the one from before.
+            Ok(v) => (v.signed.seq, warning(dir.parent().unwrap_or(&dir))),
+            Err(AuditError::Io(e)) => {
+                eprintln!("thriantad: the audit log cannot be checked: {e}");
+                return None;
+            }
+            Err(e) => {
+                eprintln!("thriantad: THE AUDIT LOG WAS CHANGED OR IS DAMAGED: {e}");
+                (0, Some(e.to_string()))
+            }
+        };
+        Some(Response::Log {
+            good,
+            hash,
+            broken,
+            key: key.to_string(),
+            signed,
+            seen: seen_hash,
+        })
     }
 
     /// `None` when there are too many. The channel closes when the sandbox

@@ -44,6 +44,8 @@ fn leave(what: &str, grant: &str) -> Option<String> {
 fn leave_with(what: &str, grant: &str, options: &[&str]) -> Option<String> {
     let path = format!("{HOME}/commits.toml");
     fs::write(&path, grant).unwrap();
+    // What changed so shortly before the start counts as changed.
+    std::thread::sleep(std::time::Duration::from_millis(100));
     let agent = ["--", "python3", "-I", "-c", AGENT, what];
     let all = [&["run", "--grant", &path], options, &agent].concat();
     let o = command(&all).stdin(Stdio::null()).output().unwrap();
@@ -213,6 +215,7 @@ fn killed() {
             fs::write(format!("{project}/d{}/f{i}", i % 20), "old\n").unwrap();
         }
         run("chown", &["-R", "1000:1000", &project]);
+        std::thread::sleep(std::time::Duration::from_millis(100));
         let grant = format!("{HOME}/commits.toml");
         fs::write(&grant, format!("{GRANT}[commit]\nmax_files = 5000\n")).unwrap();
         let agent = [
@@ -650,6 +653,8 @@ fn the_grant() {
         plant();
         fs::write(&same, GRANT).unwrap();
         run("chown", &["1000:1000", &same]);
+        // As in `leave_with`.
+        std::thread::sleep(std::time::Duration::from_millis(100));
         let o = command(&[
             "run", "--grant", &grant, "--", "python3", "-I", "-c", script,
         ])

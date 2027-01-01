@@ -5,9 +5,11 @@
 
 mod asks;
 mod audit;
+mod channel;
 mod commit;
 mod doctor;
 mod kind;
+mod live;
 mod preset;
 mod sandbox;
 mod task;
@@ -150,6 +152,8 @@ fn main() -> ExitCode {
         [thrianta_run::gauge::ROLE, ..] => {
             return thrianta_run::gauge::main(args.get(1..).unwrap_or_default());
         }
+        // Internal: started in the VM on a Mac, for the app there.
+        ["channel"] => channel::run(),
         // Internal: `doctor` runs itself again to test in a throwaway process.
         ["__probe-userns"] => return doctor::userns::child(),
         ["__probe-caps", mask, tracepoints] => return doctor::bpf::child(mask, tracepoints),

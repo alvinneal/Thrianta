@@ -383,6 +383,10 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
             version: env!("CARGO_PKG_VERSION").into(),
             warning: crate::renew::warning(std::path::Path::new(crate::STATE)),
         },
+        Request::VerifyLog { seen } => shared
+            .log
+            .verify(*seen)
+            .unwrap_or_else(|| error(PeerError::Denied)),
         Request::ListSandboxes {} => Response::Sandboxes {
             sandboxes: shared
                 .sandboxes

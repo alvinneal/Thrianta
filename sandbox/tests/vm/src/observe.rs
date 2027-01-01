@@ -405,6 +405,7 @@ fn rules_alone() {
 /// Ends the process with 0 if all worked, with the error of the last one, or with 200
 /// if another one failed. `mov r12, rdi; mov r13, rsi`, and then for each:
 /// `mov rax, [r12]; mov rdi, [r12+8]; ...; syscall`.
+#[cfg(target_arch = "x86_64")]
 const CALLS: &[u8] = b"\
     \x49\x89\xfc\x49\x89\xf5\x49\x8b\x04\x24\x49\x8b\
     \x7c\x24\x08\x49\x8b\x74\x24\x10\x49\x8b\x54\x24\
@@ -414,6 +415,19 @@ const CALLS: &[u8] = b"\
     \x72\x09\x49\xff\xcd\x75\xc3\x31\xff\xeb\x0e\x48\
     \x89\xc7\x49\x83\xfd\x01\x74\x05\xbf\xc8\x00\x00\
     \x00\xb8\xe7\x00\x00\x00\x0f\x05\
+    ";
+
+/// The same: `ldr x8, [x19]; ldp x0, x1, [x19, #8]; ...; svc #0`.
+#[cfg(target_arch = "aarch64")]
+const CALLS: &[u8] = b"\
+    \xf3\x03\x00\xaa\xf4\x03\x01\xaa\x68\x02\x40\xf9\
+    \x60\x86\x40\xa9\x62\x8e\x41\xa9\x64\x96\x42\xa9\
+    \x01\x00\x00\xd4\x73\xe2\x00\x91\xe9\x03\x00\xcb\
+    \x2a\x05\x00\xd1\x5f\xfd\x3f\xf1\xa3\x00\x00\x54\
+    \x94\x06\x00\xd1\xb4\xfe\xff\xb5\x00\x00\x80\xd2\
+    \x05\x00\x00\x14\xe0\x03\x09\xaa\x9f\x06\x00\xf1\
+    \x40\x00\x00\x54\x00\x19\x80\xd2\xc8\x0b\x80\xd2\
+    \x01\x00\x00\xd4\
     ";
 
 /// Changes `mm->exe_file` to /usr/bin/env, and then makes code in memory. The kernel
@@ -426,14 +440,15 @@ libc.mmap.restype = ctypes.c_void_p
 at = libc.mmap(None, 4096, 5, 2, os.open("/run/t/calls", os.O_RDONLY), 0)
 assert at not in (None, 2**64 - 1)
 exe = os.path.realpath("/proc/self/exe")
+MUNMAP, PRCTL, MMAP = (11, 157, 9) if os.uname().machine == "x86_64" else (215, 167, 222)
 calls = []
 for line in open("/proc/self/maps"):
     if line.rstrip().endswith(" " + exe):
         first, last = (int(n, 16) for n in line.split()[0].split("-"))
-        calls.append((11, first, last - first, 0, 0, 0, 0))  # munmap
+        calls.append((MUNMAP, first, last - first, 0, 0, 0, 0))
 assert calls
-calls.append((157, 35, 13, os.open("/usr/bin/env", os.O_RDONLY), 0, 0, 0))  # PR_SET_MM_EXE_FILE
-calls.append((9, 0, 4096, 7, 0x22, 2**64 - 1, 0))  # mmap
+calls.append((PRCTL, 35, 13, os.open("/usr/bin/env", os.O_RDONLY), 0, 0, 0))  # PR_SET_MM_EXE_FILE
+calls.append((MMAP, 0, 4096, 7, 0x22, 2**64 - 1, 0))
 flat = [n for call in calls for n in call]
 table = (ctypes.c_uint64 * len(flat))(*flat)
 if not (child := os.fork()):
@@ -446,6 +461,7 @@ if status != int(sys.argv[1]) << 8:
 const ALONE: &str = r#"
 import ctypes, errno, json, os, socket, struct, sys
 libc = ctypes.CDLL(None, use_errno=True)
+BPF, PERF, PIVOT = (321, 298, 155) if os.uname().machine == "x86_64" else (280, 241, 41)
 r = {}
 def call(what, f):
     ctypes.set_errno(0)
@@ -459,9 +475,9 @@ call("bind mount", lambda: libc.mount(b"/tmp", b"/run/t/ext4/alone-mnt", None, 4
 tree = libc.syscall(428, -100, b"/tmp", 1)  # open_tree, a copy
 assert tree >= 0
 call("move_mount", lambda: libc.syscall(429, tree, b"", -100, b"/run/t/ext4/alone-mnt", 4))
-call("pivot_root", lambda: libc.syscall(155, b"/run/t", b"/run/t/ext4/alone-mnt"))
-call("bpf", lambda: libc.syscall(321, 0, struct.pack("<IIIII", 1, 4, 4, 1, 0) + bytes(100), 120))
-call("perf_event_open", lambda: libc.syscall(298, struct.pack("<IIQ", 1, 128, 0) + bytes(112), 0, -1, -1, 0))
+call("pivot_root", lambda: libc.syscall(PIVOT, b"/run/t", b"/run/t/ext4/alone-mnt"))
+call("bpf", lambda: libc.syscall(BPF, 0, struct.pack("<IIIII", 1, 4, 4, 1, 0) + bytes(100), 120))
+call("perf_event_open", lambda: libc.syscall(PERF, struct.pack("<IIQ", 1, 128, 0) + bytes(112), 0, -1, -1, 0))
 call("ptrace", lambda: libc.ptrace(0x4206, 1, 0, 0))
 call("memory of process 1", lambda: os.close(os.open("/proc/1/mem", os.O_RDONLY)))
 call("socket", lambda: socket.socket(socket.AF_UNIX).connect("/run/t/alone.sock"))
@@ -520,7 +536,8 @@ u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.sendto(b"x", ("127.0.0.1
 libc.ptrace(16, 1, 0, 0)
 buf = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE)
 p = ctypes.addressof(ctypes.c_char.from_buffer(buf)); libc.mprotect(ctypes.c_void_p(p), 4096, 7)
-libc.syscall(321, 0, 0, 0); libc.syscall(298, (ctypes.c_uint32 * 32)(1, 128), 0, -1, -1, 0)
+BPF, PERF = (321, 298) if os.uname().machine == "x86_64" else (280, 241)
+libc.syscall(BPF, 0, 0, 0); libc.syscall(PERF, (ctypes.c_uint32 * 32)(1, 128), 0, -1, -1, 0)
 libc.mount(b"t", b"mnt", b"tmpfs", 0, None)
 libc.umount(b"mnt")
 if os.fork() == 0: os._exit(3)

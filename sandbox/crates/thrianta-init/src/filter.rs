@@ -21,6 +21,12 @@ const X32: u32 = 0x4000_0000;
 const RLIMIT_CORE: u32 = 4;
 /// Not in the libc crate yet. The same number on every architecture.
 const SYS_OPEN_TREE_ATTR: c_long = 467;
+/// The libc crate lacks it for musl on aarch64.
+const SYS_KEXEC_FILE_LOAD: c_long = if cfg!(target_arch = "x86_64") {
+    320
+} else {
+    294
+};
 
 // Offsets in `struct seccomp_data`.
 const NR: u32 = 0;
@@ -51,7 +57,7 @@ use Rule::{
 const ALWAYS: &[(c_long, Rule)] = &[
     // The kernel itself.
     (libc::SYS_kexec_load, Deny(EPERM)),
-    (libc::SYS_kexec_file_load, Deny(EPERM)),
+    (SYS_KEXEC_FILE_LOAD, Deny(EPERM)),
     (libc::SYS_init_module, Deny(EPERM)),
     (libc::SYS_finit_module, Deny(EPERM)),
     (libc::SYS_delete_module, Deny(EPERM)),

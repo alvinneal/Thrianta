@@ -5,8 +5,9 @@
 use crate::request::Runs;
 
 /// Each applies in every directory, not only at the top, and to everything
-/// below it. The first that matches gives the name.
-const PATHS: [&str; 72] = [
+/// below it. The first that matches gives the name. Upper and lower case are the same: on a
+/// Mac, and in some directories on Linux, `.VSCODE` is `.vscode`.
+const PATHS: [&str; 71] = [
     ".git/hooks",
     ".git/config",
     ".git",
@@ -24,9 +25,7 @@ const PATHS: [&str; 72] = [
     // `initializeCommand` in it runs on the host, and not in the container.
     ".devcontainer",
     ".devcontainer.json",
-    // `make` takes any of the three.
     "GNUmakefile",
-    "makefile",
     "Makefile",
     "setup.py",
     // A project can be a home directory, or be copied to one.
@@ -114,7 +113,7 @@ const FAMILIES: [(&str, &[&str], &[&str]); 3] = [
 ];
 
 fn family(name: &[u8]) -> Option<&'static str> {
-    let name = name.strip_prefix(b".").unwrap_or(name);
+    let name = name.strip_prefix(b".").unwrap_or(name).to_ascii_lowercase();
     let one = |(_, stems, ends): &&(&str, &[&str], &[&str])| {
         stems.iter().any(|s| {
             name.strip_prefix(s.as_bytes())
@@ -138,7 +137,10 @@ pub fn kind<'a>(path: &[u8], directory: bool, extra: &'a [String], runs: Runs) -
     // `whole`: the path has all of the entry. Otherwise it ends before that.
     let starts = |at: &[&[u8]], entry: &str, whole: bool| {
         let mut names = entry.split('/');
-        let same = at.iter().zip(&mut names).all(|(a, b)| *a == b.as_bytes());
+        let same = at
+            .iter()
+            .zip(&mut names)
+            .all(|(a, b)| a.eq_ignore_ascii_case(b.as_bytes()));
         same && !at.is_empty() && names.next().is_none() == whole
     };
     let find = |whole| {
@@ -218,6 +220,11 @@ mod tests {
             ("packages/a/package.json", "package.json"),
             ("deploy/run.sh", "deploy/run.sh"),
             ("infra/x", "infra"),
+            (".VSCode/Tasks.json", ".vscode/tasks.json"),
+            ("claude.md", "CLAUDE.md"),
+            (".GIT/hooks/x", ".git/hooks"),
+            ("makefile", "Makefile"),
+            ("Lefthook.YML", "lefthook.yml"),
             // Symlinks and files in the place of a directory.
             (".vscode", ".vscode/tasks.json"),
             ("a/.github", ".github/workflows"),

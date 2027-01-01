@@ -1,4 +1,4 @@
-//! How many events per second the audit log can take (AUD-06).
+//! How many events per second the audit log can take (AUD-06), and how fast it is checked.
 //!   cargo run --release --example throughput -p thrianta-audit
 
 use std::time::Instant;
@@ -23,8 +23,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         f64::from(N) / start.elapsed().as_secs_f64()
     );
     drop(w);
+    let start = Instant::now();
     let found = verify(&dir, &Signer::new(&[1; 32]).public())?;
     assert!(found.last > u64::from(N));
+    println!(
+        "checked: {:.0} events/s",
+        f64::from(N) / start.elapsed().as_secs_f64()
+    );
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

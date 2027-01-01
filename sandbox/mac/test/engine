@@ -1,0 +1,68 @@
+#!/bin/sh
+# First process of the test VM, instead of `init`: starts the real daemon there, and an
+# attacker in a sandbox over the project that the Mac shares.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export HOME=/run/home
+mount -t proc p /proc 2>/dev/null; mount -t sysfs s /sys; mount -t devtmpfs d /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm; mount -t devpts d /dev/pts; mount -t tmpfs s /dev/shm
+mount -t securityfs s /sys/kernel/security; mount -t cgroup2 c /sys/fs/cgroup; mount -t bpf b /sys/fs/bpf
+mount -t tmpfs t /run; mount -t tmpfs t /var/lib; mount -t tmpfs t /mnt; mount -t tmpfs t /tmp; chmod 1777 /tmp
+mkdir -p /mnt/project /run/t /run/home /sys/fs/cgroup/thrianta.slice; chown 1000:1000 /run/home
+mount -t virtiofs -o ro,nosuid,nodev project /mnt/project
+S=/usr/bin/thrianta-sandbox
+ok() { echo "ok $*"; }; bad() { echo "FAIL $*"; }
+yes() { n=$1; shift; if "$@" >/run/o 2>&1; then ok "$n"; else bad "$n: $(tail -c 700 /run/o)"; fi; }
+user() { setpriv --reuid 1000 --regid 1000 --clear-groups "$@"; }
+
+yes "doctor, as the user: this VM can do everything" user $S doctor --project /mnt/project
+yes "the kernel takes our programs" $S doctor --probe-bpf
+cp $S /run/t/thrianta-sandbox; /usr/bin/thrianta-vm-tests __proxy-host >/run/proxy.log 2>&1 &
+setpriv --regid 1000 --clear-groups --inh-caps=-all --bounding-set=-all,+bpf,+perfmon,+net_admin --no-new-privs \
+  $S daemon >/run/d.out 2>/run/d.log &
+i=0; until grep -q ready /run/d.out || [ $i -ge 100 ]; do sleep 0.1; i=$((i+1)); done
+yes "the daemon starts with three capabilities" grep -q ready /run/d.out || cat /run/d.log
+cat > /run/grant.toml <<X
+version = 1
+[task]
+description = ""
+agent = "test"
+[fs]
+write = ["/workspace/"]
+deny = ["/workspace/private"]
+read_only = ["/workspace/kept"]
+X
+chmod 644 /run/grant.toml
+cat > /run/attack <<'X'
+t() { n=$1; shift; if ( "$@" ) >/dev/null 2>&1; then echo "GOT $n"; else echo "ok refused: $n"; fi; }
+w() { echo x > "$1"; }
+cd /workspace && grep -q hello file && echo "ok the project is there"
+echo changed > file && echo "ok it can change its copy"
+./tool && echo "ok a program from the project runs"
+t "a file the grant denies" cat private
+t "changing a read-only file" w kept
+t "deleting it" rm -f kept
+t "the user's home" ls /run/home
+t "the daemon's socket" ls /run/thrianta/thriantad.sock
+t "the Mac's share itself" ls /mnt/project
+t "mounting something" mount -t tmpfs x /tmp
+t "a namespace of its own" unshare -Ur true
+t "the other processes" grep -qx perl /proc/[0-9]*/comm
+t "a server outside of the sandbox" bash -c 'exec 3<>/dev/tcp/127.0.0.1/80'
+echo "END"
+X
+chmod 644 /run/attack
+# Without the sandbox, so that a refusal in it means something. On a copy.
+cp -r /mnt/project /run/copy 2>/dev/null; chown -R 1000:1000 /run/copy; perl -MIO::Socket::INET -e '
+  $s = IO::Socket::INET->new(LocalAddr=>"127.0.0.1:80", Listen=>9) or die $!; print "up\n"; sleep 60' >/run/web 2>&1 &
+sleep 0.3; ip link set lo up 2>/dev/null
+user bash -c "$(sed 's|cd /workspace|cd /run/copy|' /run/attack)" >/run/c 2>&1
+echo "without the sandbox: $(grep -c ^GOT /run/c) of these attacks work, these do not: $(grep '^ok refused' /run/c | cut -c13- | tr '\n' ',')"
+cd /run/home; user $S run --kind change --grant /run/grant.toml --project /mnt/project -- /bin/bash -c "$(cat /run/attack)" >/run/a 2>&1 </dev/null
+echo "sandbox exit $?"; sed 's/^GOT/FAIL not refused:/' /run/a | cut -c1-300
+yes "the attacker got to the end" grep -q ^END /run/a
+yes "the project is unchanged" grep -q hello /mnt/project/file
+id=$(ls /var/lib/thrianta/audit 2>/dev/null | head -1); sleep 2; echo "log: $id $(wc -l </var/lib/thrianta/audit/$id) records"
+yes "the refusals are in the signed log" sh -c 'grep -q "\"deny\"" /var/lib/thrianta/audit/*.jsonl'
+yes "and it is complete" $S audit verify
+tail -5 /run/d.log
+cat /run/proxy.log /run/t/*.log 2>/dev/null | tail -5
+echo DONE; sync; echo o > /proc/sysrq-trigger; sleep 5

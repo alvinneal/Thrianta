@@ -1,0 +1,22 @@
+#!/bin/sh
+# First process of the test VM, instead of `init`: the kernel tests of ../../tests/vm.
+# On the kernel's command line: thrianta.vmtest=1 thrianta.part=1/2
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root RUST_BACKTRACE=1
+mount -t proc p /proc 2>/dev/null; mount -t sysfs s /sys; mount -t devtmpfs d /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm; mount -t devpts -o gid=5,mode=620,ptmxmode=666 d /dev/pts; mount -t tmpfs s /dev/shm
+ln -sfn /proc/self/fd /dev/fd; ln -sfn /proc/self/fd/0 /dev/stdin; ln -sfn /proc/self/fd/1 /dev/stdout; ln -sfn /proc/self/fd/2 /dev/stderr
+mount -t securityfs s /sys/kernel/security; mount -t cgroup2 c /sys/fs/cgroup; mount -t bpf b /sys/fs/bpf
+mount -t tracefs t /sys/kernel/tracing 2>/dev/null; mount -t debugfs d /sys/kernel/debug 2>/dev/null
+mount -t tmpfs -o mode=755 t /run; mount -t tmpfs t /tmp; chmod 1777 /tmp; mount -t tmpfs t /root; mount -t tmpfs t /mnt
+mkdir -p /run/lock /run/user; ip link set lo up
+# Or every new network gets the tunnels that are built into this kernel (e01).
+echo 1 >/proc/sys/net/core/fb_tunnels_only_for_init_net; hostname thrianta-vmtest
+# This kernel has no modules. modprobe has to know that these are built in.
+m=/usr/lib/modules/$(uname -r); mkdir -p /usr/lib/modules 2>/dev/null; mount -t tmpfs t /usr/lib/modules; mkdir "$m"
+for x in $(cut -f2 /proc/filesystems) loop; do echo "kernel/$x/$x.ko"; done >"$m/modules.builtin"
+: >"$m/modules.order"; depmod
+part=$(sed 's/.*thrianta.part=\([^ ]*\).*/\1/' /proc/cmdline)
+# No terminal: a question must fail, and not wait for somebody.
+setsid -w /usr/bin/thrianta-vm-tests /usr/bin/thrianta-sandbox "$part" </dev/null 2>&1
+echo "suite exit $?"
+sync; echo o > /proc/sysrq-trigger; sleep 5

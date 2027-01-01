@@ -223,9 +223,11 @@ fn without_a_gap() {
         before = now;
         agent.goes_on();
     }
-    agent.end("eight upgrades");
-    // BPF-03, POL-07: it is recorded as before, with the rule.
+    // BPF-03, POL-07: it is recorded as before, with the rule. A fast machine has used up
+    // what is kept for one second (SEC-19), so this may only be true in the next one.
     let log = fs::read_dir(AUDIT).unwrap().next().unwrap().unwrap().path();
+    wait_for(|| fs::read_to_string(&log).unwrap().contains("/README"));
+    agent.end("eight upgrades");
     let log = fs::read_to_string(log).unwrap();
     println!(
         "MEASURED records after the last upgrade: {} MB",

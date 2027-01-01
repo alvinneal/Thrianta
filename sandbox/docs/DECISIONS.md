@@ -2116,6 +2116,16 @@ Decided by Neal in the policy design; this is how.
 - It prints the way of Fedora and Red Hat, Debian and Ubuntu, openSUSE by its boot loader, and Arch with all three that are
   usual there, as only root can see which it is. Any other system gets the option alone. It still changes nothing.
 
+## 2027-01-01 The daemon checks its own log when asked (`VerifyLog`, AUD-05)
+For the app on a Mac, whose line into the VM does not run as root. To be confirmed by Neal, as it is a new request (IPC-03).
+- **The daemon is a better place than a second program:** it has the key in memory, so a key file that was replaced does not matter,
+  and it knows its last record, so a missing end shows. `audit verify` still cannot tell that.
+- The answer has numbers, hashes and the public key, and what is wrong, but nothing of what the log says. Every user may ask, though
+  only one at a time, as it reads all of it (SEC-19).
+- `seen` is a record that the asker remembers. If its hash is another one now, the log was written anew.
+- **Together with AUD-07:** when the daemon has set a changed log aside, the new one is good. `broken` still says what happened, for as
+  long as `warning` of `Healthy` does. Otherwise an app that starts after that would call it good.
+
 ## 2027-01-01 Tool calls in the log, on the commit gate for v0 (ADP-01, ADP-02, ADP-05)
 From pull request 4, which was made on another commit gate.
 - **The engine gets them now.** It had a place for them already (`Session::observe`), and nobody sent any. It keeps the last 64 as

@@ -63,6 +63,8 @@ pub enum AuditError {
     Empty,
     #[error("the log has no signatures")]
     Unsigned,
+    #[error("records at the end are missing or others: number {0} is not the one that was written")]
+    End(u64),
 }
 
 /// `hash` covers the record serialized with an empty `hash`; `prev_hash` is
@@ -246,6 +248,16 @@ pub struct Verified {
 /// AUD-05: checks the chain and the signatures of a log, or of one file of it.
 /// Nothing in the log tells that records at its very end are missing.
 pub fn verify(path: &Path, key: &PublicKey) -> Result<Verified, AuditError> {
+    verify_each(path, key, &mut |_| ())
+}
+
+/// The same, and `good` gets each record that is as it was written, until the first that is
+/// not. So who remembers one can tell whether it is still there.
+pub fn verify_each(
+    path: &Path,
+    key: &PublicKey,
+    good: &mut dyn FnMut(&Head),
+) -> Result<Verified, AuditError> {
     let (files, mut tail) = if fs::metadata(path)?.is_dir() {
         (files(path)?, Head::genesis().into())
     } else {
@@ -256,7 +268,7 @@ pub fn verify(path: &Path, key: &PublicKey) -> Result<Verified, AuditError> {
     };
     let mut unfinished = false;
     for (i, path) in files.iter().enumerate() {
-        (tail, unfinished) = verify_file(path, tail, key)?;
+        (tail, unfinished) = verify_file(path, tail, key, good)?;
         if unfinished && i.saturating_add(1) < files.len() {
             return Err(AuditError::Broken {
                 file: path.display().to_string(),
@@ -282,7 +294,12 @@ fn before(rec: Record) -> Tail {
 }
 
 /// Returns the new tail, and whether the file ends with half a line.
-fn verify_file(path: &Path, mut tail: Tail, key: &PublicKey) -> Result<(Tail, bool), AuditError> {
+fn verify_file(
+    path: &Path,
+    mut tail: Tail,
+    key: &PublicKey,
+    good: &mut dyn FnMut(&Head),
+) -> Result<(Tail, bool), AuditError> {
     let mut reader = BufReader::new(File::open(path)?);
     let (mut line, mut number) = (Vec::new(), 0u64);
     loop {
@@ -307,6 +324,7 @@ fn verify_file(path: &Path, mut tail: Tail, key: &PublicKey) -> Result<(Tail, bo
             return Err(broken("the line is too long"));
         };
         tail = check_line(body, &tail, number == 1, key).map_err(broken)?;
+        good(&tail.head);
     }
 }
 
@@ -383,7 +401,7 @@ impl Writer {
             // The first line states what it follows; `verify` checks that
             // link against the older files.
             tail = match first_line(&last)? {
-                Some(rec) => match verify_file(&last, before(rec), &signer.public()) {
+                Some(rec) => match verify_file(&last, before(rec), &signer.public(), &mut |_| ()) {
                     Ok((tail, _)) => tail,
                     Err(e) if is_signed(dir)? => return Err(e),
                     Err(_) => return Err(AuditError::Unsigned),
@@ -485,6 +503,16 @@ impl Writer {
         self.tail.unsigned = 0;
         self.signed_at = Instant::now();
         Ok(())
+    }
+
+    /// What is needed to check this log: where it is, who signs it, and how it ends.
+    #[must_use]
+    pub fn known(&self) -> (PathBuf, PublicKey, Head) {
+        (
+            self.dir.clone(),
+            self.signer.public(),
+            self.tail.head.clone(),
+        )
     }
 
     /// The last record with a signature, for a note outside of the log.
@@ -1094,6 +1122,32 @@ mod tests {
         // `prev_hash` of the checkpoint, so it can be looked up.
         let text = fs::read_to_string(d.file()).unwrap();
         assert!(text.contains(&format!("{{\"prev_hash\":\"{}\"", head.line_hash)));
+    }
+
+    #[test]
+    fn aud05_the_end_is_missing() {
+        let d = Dir::new("end");
+        let (mut w, _) = open(&d, DAY).unwrap();
+        for _ in 0..5 {
+            w.append(event(), DAY).unwrap();
+        }
+        w.flush().unwrap();
+        let (dir, key, head) = w.known();
+        let find = || {
+            let (mut last, mut found) = (0, false);
+            let r = verify_each(&dir, &key, &mut |h| {
+                last = h.seq;
+                found |= *h == head;
+            });
+            (r.is_ok(), last, found)
+        };
+        assert_eq!(find(), (true, 6, true));
+        let text = fs::read_to_string(d.file()).unwrap();
+        let lines: Vec<_> = text.split_inclusive('\n').collect();
+        fs::write(d.file(), lines[..4].concat()).unwrap();
+        assert_eq!(find(), (true, 4, false), "only who remembers can tell");
+        fs::write(d.file(), text.replacen("\"seq\":3", "\"seq\":9", 1)).unwrap();
+        assert_eq!(find(), (false, 2, false));
     }
 
     #[test]

@@ -240,9 +240,14 @@ fn jit() {
         let paths = names.iter().map(|n| format!("\"/home/agent/.tools/{n}\""));
         paths.collect::<Vec<_>>().join(", ")
     };
+    let loader = if cfg!(target_arch = "x86_64") {
+        "/lib64/ld-linux-x86-64.so.2"
+    } else {
+        "/lib/ld-linux-aarch64.so.1"
+    };
     let grant = format!(
         "[fs]\nwrite = [\"/workspace/\"]\nextra_ro_binds = [\"~/.tools\"]\n[exec]\nmode = \"allowlist\"\n\
-         allow = [\"/usr/bin/python3\", \"/lib64/ld-linux-x86-64.so.2\", {}]\n\
+         allow = [\"/usr/bin/python3\", \"{loader}\", {}]\n\
          jit = [\"/usr/bin/python3\", {}]\n",
         own(&["plain", "broken", "script"]),
         own(&["broken", "script"]),

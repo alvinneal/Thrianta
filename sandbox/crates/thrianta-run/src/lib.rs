@@ -18,7 +18,10 @@ mod state;
 mod view;
 
 pub use client::{Client, SOCKET, Tightener};
-pub use commit::{Facts, Interrupted, Refusal, Review, discard, finish_interrupted, lines, review};
+pub use commit::{
+    Facts, Interrupted, Refusal, Review, content, discard, finish_interrupted, handed_over, lines,
+    review,
+};
 pub use state::{Meta, Snapshot};
 pub use thrianta_commit::{
     apply::{Applied, Failed},

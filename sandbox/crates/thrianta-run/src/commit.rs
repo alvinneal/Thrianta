@@ -386,6 +386,25 @@ impl Review {
         )
     }
 
+    /// The yes is in the log before it has any effect, whatever happens next.
+    fn approve(&self, client: &mut Client) -> Result<u32, RunError> {
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let approved = count(self.facts.iter().filter(|f| f.needs_answer()).count());
+        let yes = Outcome::Approved {
+            changed: count(self.set.items.len()),
+            approved,
+        };
+        tell(client, self.id, yes, Some(self.set.hash))?;
+        Ok(approved)
+    }
+
+    /// The user said yes to exactly this, and somebody else applies it: on a Mac, this
+    /// program only sees the project, and cannot change it. [`handed_over`] follows. The
+    /// answer is how many of the changes needed a yes.
+    pub fn hand_over(&self) -> Result<u32, RunError> {
+        self.approve(&mut Client::connect()?)
+    }
+
     /// The user said yes to exactly this. Afterwards nothing is left of the sandbox, unless
     /// only a part of its changes was meant.
     pub fn apply(self) -> Result<Result<Applied, Failed>, RunError> {
@@ -401,14 +420,8 @@ impl Review {
             remembered.map_err(|e| RunError::File(id.to_string(), e))?;
         }
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-        let approved = count(self.facts.iter().filter(|f| f.needs_answer()).count());
         let hash = Some(self.set.hash);
-        // The yes is in the log before it has any effect, whatever happens next.
-        let yes = Outcome::Approved {
-            changed: count(self.set.items.len()),
-            approved,
-        };
-        tell(&mut client, self.id, yes, hash)?;
+        let approved = self.approve(&mut client)?;
         let file = |e| RunError::File(self.id.to_string(), e);
         // An attempt before this one may have left files in the project.
         let earlier = self.kept.begun().map_err(file)?.map(|b| b.old);
@@ -627,6 +640,25 @@ pub fn lines(id: SandboxId, path: &Path, max: usize) -> Result<(String, usize), 
     let kept = Kept::open(&base(&home()?)?, id).map_err(file)?;
     let both = content::peek(kept.trees(), path).map_err(file)?;
     Ok(show(&both, max))
+}
+
+/// The new content of a file, as it is now. `None`: too large, or there is none.
+pub fn content(id: SandboxId, path: &Path) -> Result<Option<Vec<u8>>, RunError> {
+    let file = |e| RunError::File(id.to_string(), e);
+    let kept = Kept::open(&base(&home()?)?, id).map_err(file)?;
+    Ok(content::peek(kept.trees(), path).map_err(file)?.after)
+}
+
+/// What became of changes that somebody else applied ([`Review::hand_over`]). If all of them
+/// are in the project, nothing is left of the sandbox.
+pub fn handed_over(id: SandboxId, outcome: Outcome, hash: set::Hash) -> Result<(), RunError> {
+    let file = |e| RunError::File(id.to_string(), e);
+    let ended = Ended::of(&base(&home()?)?, id).map_err(file)?;
+    tell(&mut Client::connect()?, id, outcome, Some(hash))?;
+    if matches!(outcome, Outcome::Applied { all: true, .. }) {
+        ended.remove().map_err(file)?;
+    }
+    Ok(())
 }
 
 /// CMT-11: removes what a sandbox left, with all changes.

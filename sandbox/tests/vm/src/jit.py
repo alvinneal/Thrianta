@@ -3,7 +3,7 @@ jit.py plant DIRECTORY   makes the programs, outside of the sandbox
 jit.py ROLE              what a program of that role can do, in the sandbox, as JSON"""
 import errno, json, mmap, os, shutil, subprocess, sys, threading
 
-LOADER = "/lib64/ld-linux-x86-64.so.2"
+LOADER = "/lib64/ld-linux-x86-64.so.2" if os.uname().machine == "x86_64" else "/lib/ld-linux-aarch64.so.1"
 # In the grant: JIT, BROKEN and SCRIPT are in `jit`. PLAIN and LOADER are only listed.
 JIT, TOOLS = "/usr/bin/python3", "/home/agent/.tools/"
 PLAIN, UNLISTED, BROKEN, SCRIPT = (TOOLS + name for name in ("plain", "unlisted", "broken", "script"))

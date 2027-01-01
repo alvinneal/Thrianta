@@ -1,0 +1,40 @@
+#!/bin/sh
+# First process of the test VM, instead of `init`: the daemon, and the line to the Mac.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export HOME=/run/home
+mount -t proc p /proc 2>/dev/null; mount -t sysfs s /sys; mount -t devtmpfs d /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm; mount -t devpts d /dev/pts; mount -t tmpfs s /dev/shm
+mount -t securityfs s /sys/kernel/security; mount -t cgroup2 c /sys/fs/cgroup; mount -t bpf b /sys/fs/bpf
+mount -t tmpfs t /run; mount -t tmpfs t /var/lib; mount -t tmpfs t /mnt; mount -t tmpfs t /tmp; chmod 1777 /tmp
+mkdir -p /mnt/project /run/home /run/t /sys/fs/cgroup/thrianta.slice; chown 1000:1000 /run/home
+mount -t virtiofs -o ro,nosuid,nodev project /mnt/project
+S=/usr/bin/thrianta-sandbox
+cat > /run/grant.toml <<X
+version = 1
+[task]
+description = ""
+agent = "test"
+[fs]
+write = ["/workspace/"]
+ask = ["/workspace/kept"]
+X
+chmod 644 /run/grant.toml
+setpriv --regid 1000 --clear-groups --inh-caps=-all --bounding-set=-all,+bpf,+perfmon,+net_admin --no-new-privs \
+  $S daemon >/run/d.out 2>/run/d.log &
+i=0; until grep -q ready /run/d.out || [ $i -ge 100 ]; do sleep 0.1; i=$((i+1)); done
+grep -q ready /run/d.out || cat /run/d.log
+cp $S /run/t/thrianta-sandbox; /usr/bin/thrianta-vm-tests __proxy-host >/run/proxy.log 2>&1 &
+for p in /sys/class/virtio-ports/*; do [ "$(cat $p/name 2>/dev/null)" = thrianta ] && line=/dev/${p##*/}; done
+echo "the line is $line, $(stat -c '%U %a' $line)"
+user() { setpriv --reuid 1000 --regid 1000 --clear-groups --no-new-privs "$@"; }
+user sh -c "exec 3<>$line" 2>/dev/null && echo "FAIL the user can open the line" || echo "ok only root can open the line"
+# An attacker who is root in the VM, for the tests: an agent gives the sign with the name of a file.
+(while sleep 0.2; do
+  log=$(ls /var/lib/thrianta/audit/*.jsonl | tail -1)
+  [ -n "$(find /run/home -name cut-the-log)" ] && { sed -i '$d' $log; break; }
+  [ -n "$(find /run/home -name change-the-log)" ] && { sed -i '3s/"uid":1000/"uid":1001/;3s/"severity":"info"/"severity":"low"/' $log; break; }
+done) 2>/dev/null &
+exec 4<>$line
+# What the shell opened stays open, though the user could not open it.
+cd /run/home; user $S channel <&4 >&4 4>&-
+echo "the line ended with $?"
+sync; echo o > /proc/sysrq-trigger; sleep 5
