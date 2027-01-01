@@ -22,7 +22,7 @@ use thrianta_common::{
     event::{self, EventClass, Flags, Severity, Target},
     grant::{HostPattern, HostRule},
     id::{AskId, SandboxId, TaskId},
-    ipc::{Ask, MAX_BODY, Paused, PeerError, Response, Scope},
+    ipc::{Ask, MAX_BODY, Noted, Paused, PeerError, Response, Scope},
     kernel::KernelEvent,
     request::{Address, FileAction, SlowPathRequest, describe},
 };
@@ -42,8 +42,11 @@ pub const UNUSED: Duration = Duration::from_secs(10 * 60);
 const USED: Duration = Duration::from_secs(10);
 /// Answers for the whole task, of each kind (SEC-19).
 const MAX_REMEMBERED: usize = 64;
-/// Hosts of one sandbox that are thought about at the same time.
-const MAX_THINKING: usize = 10;
+/// Hosts of one sandbox that are thought about at the same time. As many as the proxy has
+/// connections (PRX-05), so that none of the grant is refused for this.
+const MAX_THINKING: usize = 64;
+/// How long others wait for the one connection that a yes was for (IR-15).
+const FIRST: Duration = Duration::from_secs(10);
 /// Connections that wait for the same answer. The proxy has at most 64 at all.
 const MAX_HELD: usize = 64;
 /// How long the monitor may take to come to a moment that has passed.
@@ -79,11 +82,20 @@ struct Allowed {
     uid: u32,
 }
 
+/// IR-15: other connections to a host that one connection was just allowed to. They are
+/// thought about when that one is in the log, as the engine asks again until then.
+struct Next {
+    host: HostRule,
+    held: Vec<(u64, Address)>,
+    until: Instant,
+}
+
 #[derive(Default)]
 pub struct Asks {
     open: Vec<Open>,
     /// Hosts that may become a question, and the numbers of the proxy that wait for that.
-    thinking: Vec<(HostRule, Vec<u64>)>,
+    thinking: Vec<(HostRule, Address, Vec<u64>)>,
+    next: Vec<Next>,
     /// When the last questions came.
     recent: VecDeque<Instant>,
     /// DMN-15: refused without a question until then.
@@ -154,6 +166,24 @@ impl Asks {
         });
     }
 
+    /// Everybody but the first who waits for this question waits for that connection.
+    fn only_first(&mut self, id: AskId, host: HostRule) {
+        let Some(open) = self.open.iter_mut().find(|o| o.id == id) else {
+            return;
+        };
+        let address = match open.requests.first() {
+            Some(SlowPathRequest::Egress { address, .. }) => *address,
+            _ => Address::Unknown,
+        };
+        let rest = open.held.split_off(open.held.len().min(1));
+        let now = Instant::now();
+        self.next.push(Next {
+            host,
+            held: rest.into_iter().map(|n| (n, address)).collect(),
+            until: now.checked_add(FIRST).unwrap_or(now),
+        });
+    }
+
     fn refuse(&mut self, about: About) {
         if self.refused.len() >= MAX_REMEMBERED {
             self.refused.remove(0);
@@ -162,9 +192,10 @@ impl Asks {
     }
 
     /// The proxy's numbers that wait for this host, which is not thought about any more.
-    fn thought(&mut self, host: &HostRule) -> Vec<u64> {
-        let at = self.thinking.iter().position(|(h, _)| h == host);
-        at.map(|at| self.thinking.remove(at).1).unwrap_or_default()
+    fn thought(&mut self, host: &HostRule, address: Address) -> Vec<u64> {
+        let same = |(h, a, _): &(HostRule, Address, _)| h == host && *a == address;
+        let at = self.thinking.iter().position(same);
+        at.map(|at| self.thinking.remove(at).2).unwrap_or_default()
     }
 }
 
@@ -258,12 +289,25 @@ pub fn refused(
     }
 }
 
-/// PRX-03: the proxy asks about a host that is in no list. It gets its answer later, under
-/// the same number. Does not wait for anything.
+/// PRX-03: the proxy asks about a host that is in no list, whose address is `Unknown`. Or,
+/// before it connects, about one of the grant (IR-13). It gets its answer later, under the
+/// same number. Does not wait for anything.
 ///
 /// The proxy talks to the agent, so what it says is checked again here.
-pub fn host(shared: &Arc<Shared>, s: &Arc<Sandbox>, number: u64, target: HostRule) {
-    if !matches!(target.host, HostPattern::Exact(_)) {
+pub fn host(
+    shared: &Arc<Shared>,
+    s: &Arc<Sandbox>,
+    number: u64,
+    target: HostRule,
+    address: Address,
+) {
+    let unlisted = address == Address::Unknown;
+    let known = match target.host {
+        HostPattern::Exact(_) => true,
+        HostPattern::Ip(_) => !unlisted,
+        HostPattern::Suffix(_) => false,
+    };
+    if !known {
         return answer(s, &[number], false);
     }
     let mut asks = lock(&s.asks);
@@ -272,24 +316,48 @@ pub fn host(shared: &Arc<Shared>, s: &Arc<Sandbox>, number: u64, target: HostRul
     if let Some(open) = open {
         return hold(s, &mut open.held, number);
     }
-    let refused = asks.is_refused(&about, Instant::now());
+    // What the grant allows is only a question if the engine has a reason.
+    let refused = asks.ended || unlisted && asks.is_refused(&about, Instant::now());
     let About::Host(target) = about else {
         return;
     };
-    if let Some((_, held)) = asks.thinking.iter_mut().find(|(h, _)| *h == target) {
+    if let Some(next) = asks.next.iter_mut().find(|n| n.host == target) {
+        if next.held.len() >= MAX_HELD {
+            return answer(s, &[number], false);
+        }
+        return next.held.push((number, address));
+    }
+    let same = asks.thinking.iter_mut();
+    let mut same = same.filter(|(h, a, _)| *h == target && *a == address);
+    if let Some((.., held)) = same.next() {
         return hold(s, held, number);
     }
     if refused || asks.thinking.len() >= MAX_THINKING {
         return answer(s, &[number], false);
     }
-    asks.thinking.push((target.clone(), vec![number]));
+    asks.thinking.push((target.clone(), address, vec![number]));
     let (daemon, sandbox, host) = (shared.clone(), s.clone(), target.clone());
     let spawned = thread::Builder::new()
         .name("ask".into())
-        .spawn(move || think(&daemon, &sandbox, host));
+        .spawn(move || think(&daemon, &sandbox, host, address));
     if let Err(e) = spawned {
         eprintln!("thriantad: cannot start a thread: {e}");
-        answer(s, &asks.thought(&target), false);
+        answer(s, &asks.thought(&target, address), false);
+    }
+}
+
+/// PRX-06: a connection to this host is in the log.
+pub fn connected(shared: &Arc<Shared>, s: &Arc<Sandbox>, to: &HostRule) {
+    go_on(shared, s, |n| n.host == *to);
+}
+
+/// Those that waited for another connection are questions of their own.
+fn go_on(shared: &Arc<Shared>, s: &Arc<Sandbox>, which: impl Fn(&Next) -> bool) {
+    let next: Vec<_> = lock(&s.asks).next.extract_if(.., |n| which(n)).collect();
+    for Next { host: to, held, .. } in next {
+        for (number, address) in held {
+            host(shared, s, number, to.clone(), address);
+        }
     }
 }
 
@@ -302,16 +370,16 @@ fn hold(s: &Sandbox, held: &mut Vec<u64>, number: u64) {
 }
 
 /// Finds out whether a host is a question for the user.
-fn think(shared: &Shared, s: &Sandbox, host: HostRule) {
+fn think(shared: &Shared, s: &Sandbox, host: HostRule, address: Address) {
     let requests = vec![SlowPathRequest::Egress {
         target: host.clone(),
-        address: Address::Unknown,
+        address,
     }];
     // What the agent has read matters, so it must be known first.
     let in_time = shared.monitor_reaches(thrianta_sys::monotonic_ns(), MAX_BEHIND);
     let decision = in_time.then(|| decide(shared, s, &requests));
     let mut asks = lock(&s.asks);
-    let held = asks.thought(&host);
+    let held = asks.thought(&host, address);
     let Some(decision) = decision else {
         let id = s.meta.sandbox_id;
         eprintln!("thriantad: sandbox {id}: too many events to decide about a host");
@@ -324,6 +392,8 @@ fn think(shared: &Shared, s: &Sandbox, host: HostRule) {
     if decision.verdict == Verdict::Ask {
         said = if asks.is_refused(&about, now) {
             Some(NOBODY)
+        } else if decision.once {
+            None
         } else {
             asks.is_allowed(&host, &decision.rules, now)
         };
@@ -448,6 +518,8 @@ fn decide(shared: &Shared, s: &Sandbox, requests: &[SlowPathRequest]) -> Decisio
         explanation: String::new(),
         record: None,
         numbers: Vec::new(),
+        once: false,
+        noted: Noted::default(),
     };
     let Some((policy, generation)) = lock(&s.rules).as_ref().map(Rules::policy) else {
         return all;
@@ -459,8 +531,10 @@ fn decide(shared: &Shared, s: &Sandbox, requests: &[SlowPathRequest]) -> Decisio
             all.verdict = one.verdict;
             all.rules.clear();
             all.explanation.clear();
+            all.once = false;
         }
         if one.verdict == all.verdict {
+            all.once |= one.once;
             for rule in one.rules {
                 if !all.rules.contains(&rule) {
                     all.rules.push(rule);
@@ -550,6 +624,7 @@ pub fn list(sandboxes: &[Arc<Sandbox>]) -> Vec<Ask> {
                 rules: decision.rules.clone(),
                 explanation: decision.explanation.clone(),
                 seconds_left: u32::try_from(left).unwrap_or(u32::MAX),
+                once: decision.once,
             };
             all.push((open.since, ask));
         }
@@ -587,11 +662,20 @@ pub fn resolve(
         };
         let about = open.about.clone();
         let task = scope == Scope::Task;
+        if approve && task && decision.once {
+            return error(PeerError::Denied);
+        }
         let done = match (approve, about) {
             (false, about) => {
                 if task {
                     asks.refuse(about);
                 }
+                Ok(())
+            }
+            // IR-15: for the connection that waited first, and no other. An earlier yes for the
+            // task stays what it was.
+            (true, About::Host(host)) if decision.once => {
+                asks.only_first(id, host);
                 Ok(())
             }
             (true, About::Files(files)) => rules::approve(shared, s, id, &files, task),
@@ -635,7 +719,9 @@ pub fn resolve(
 }
 
 /// Called every second: who does not answer says no.
-pub fn watch(shared: &Shared, s: &Sandbox) {
+pub fn watch(shared: &Arc<Shared>, s: &Arc<Sandbox>) {
+    let now = Instant::now();
+    go_on(shared, s, |n| n.until <= now);
     let timeout = Duration::from_secs(s.meta.ask_timeout_s.into());
     let mut asks = lock(&s.asks);
     let late = asks.open.iter().filter(|o| o.since.elapsed() >= timeout);
@@ -648,6 +734,7 @@ pub fn watch(shared: &Shared, s: &Sandbox) {
 pub fn end(shared: &Shared, s: &Sandbox) {
     let mut asks = lock(&s.asks);
     asks.ended = true;
+    asks.next.clear();
     for open in std::mem::take(&mut asks.open) {
         close(shared, s, &open, NOBODY, "the sandbox has ended");
     }

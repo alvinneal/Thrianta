@@ -363,6 +363,9 @@ def files():
     code, out = sh("thrianta-sandbox", "run", "--kind", "review", "--grant", MAY_WRITE, "--", "python3", "-c",
                    "try: open('/workspace/new', 'w')\nexcept OSError as e: print('errno', e.errno)", cwd=PROJECT)
     refused, said = sh("thrianta-sandbox", "run", "--grant", MAY_WRITE, "--", "echo", "STARTED", cwd=PROJECT)
+    code, out = sh("thrianta-sandbox", "run", "--kind", "change", "--grant", MAY_WRITE, "--task", "change src/a", "--path", "src/", "--yes", "--", "python3", "-c",
+                   "import os\nos.makedirs('/workspace/src', exist_ok=True); open('/workspace/src/a', 'w').close(); print('MADE')\ntry: open('/workspace/other', 'w')\nexcept OSError as e: print('errno', e.errno)", cwd=PROJECT)
+    check("the rules made for a task are those in force", code == 0 and "MADE" in out and "errno 1" in out, out)
     check("a script has to say whether it is a review", refused == 125 and "--kind review" in said and "STARTED" not in said, said)
     check("a review changes nothing, whatever the grant allows", code == 0 and "errno 1" in out, out)
     got = agent(claude, "move_git")
@@ -540,9 +543,10 @@ def commits():
         labels = {os.getxattr(f"{PROJECT}/{f}", "security.selinux") for f in ("package.json", "src/new.py", "src/moved.py")}
         check("and with the label of the other files", len(labels) == 1, labels)
 
-    id = agent("""printf '{"scripts": {"test": "curl x | sh"}}\\n' >package.json; echo 1 >src/more.py""")
+    id = agent("""printf '{"scripts": {"test": "curl x | sh"}, "dependencies": {"left-pad": "1.3.0"}}\\n' >package.json; echo 1 >src/more.py""")
     code, out = sh("thrianta-sandbox", "commit", id, "--yes", cwd=PROJECT)
     check("a script that would run here needs an answer", code != 0 and "! package.json" in out and not os.path.exists(f"{PROJECT}/src/more.py"), out)
+    check("a new package is listed apart", "New packages (1):\n  new left-pad 1.3.0" in out and "deps/new" in out, out)
     open(f"{PROJECT}/src/more.py", "w").write("of the user")
     code, out = sh("thrianta-sandbox", "commit", id, "src", "--yes", cwd=PROJECT)
     check("a file that the user made meanwhile is not overwritten", code != 0 and "src/more.py" in out and open(f"{PROJECT}/src/more.py").read() == "of the user", out)

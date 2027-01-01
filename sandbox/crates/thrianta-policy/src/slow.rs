@@ -5,7 +5,7 @@
 //! grant decides, and so do the rules that were added while the sandbox runs.
 
 use crate::{Engine, Policy, Request, Verdict};
-use thrianta_common::{event::IbacRecord, id::SandboxId, request::SlowPathRequest};
+use thrianta_common::{event::IbacRecord, id::SandboxId, ipc::Noted, request::SlowPathRequest};
 
 impl<'a> Request<'a> {
     /// The question for the grant. `None` if a grant says nothing about it.
@@ -34,6 +34,7 @@ impl<'a> Request<'a> {
                 size,
                 mode,
                 before: _,
+                packages: _,
                 runs,
             } => Request::Commit {
                 path: &path.0,
@@ -76,6 +77,10 @@ pub struct Decision {
     pub record: Option<IbacRecord>,
     /// What the decider calls this decision. The user's answer names it (IR-11).
     pub numbers: Vec<u64>,
+    /// IR-15: a yes is about this one time, and "for the task" is no answer.
+    pub once: bool,
+    /// About a commit.
+    pub noted: Noted,
 }
 
 pub trait SlowPathDecider: Send + Sync {
@@ -99,6 +104,8 @@ impl SlowPathDecider for CedarOnly {
                 explanation: String::new(),
                 record: None,
                 numbers: Vec::new(),
+                once: false,
+                noted: Noted::default(),
             };
         };
         let ruling = context.engine.decide(context.policy, &request);
@@ -108,6 +115,8 @@ impl SlowPathDecider for CedarOnly {
             explanation: String::new(),
             record: None,
             numbers: Vec::new(),
+            once: false,
+            noted: Noted::default(),
         }
     }
 }
@@ -128,6 +137,7 @@ pub fn decide(
         return Decision {
             record: decision.record,
             numbers: decision.numbers,
+            noted: decision.noted,
             ..floor
         };
     }
@@ -154,6 +164,8 @@ mod tests {
                 explanation: "because".into(),
                 record: IbacRecord::new(1.into()),
                 numbers: vec![7],
+                once: false,
+                noted: Noted::default(),
             }
         }
     }
@@ -197,10 +209,12 @@ mod tests {
             mode: 0o644,
             before: None,
             runs: Runs::ByPath,
+            packages: None,
         };
         let whole = SlowPathRequest::Whole {
             changed: 3,
             deleted: 1,
+            diff: None,
         };
         for (request, grant) in [
             (write("/workspace/src/a"), Allow),

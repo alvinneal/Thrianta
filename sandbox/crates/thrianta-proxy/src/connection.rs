@@ -18,6 +18,7 @@ use thrianta_common::{
     event::Traffic,
     grant::{HostPattern, HostRule},
     proxy::{Egress, Setup},
+    request::{Address, can_be_asked, is_metadata, is_metadata_address},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _},
@@ -129,16 +130,31 @@ impl Proxy {
             ip,
             rule,
         };
+        let metadata = |ip| {
+            let text = format!(
+                "{target} is a service that gives out credentials of this machine. No grant can \
+                 allow it (net.metadata)"
+            );
+            refusal(FORBIDDEN, text, ip, "net.metadata")
+        };
+        if is_metadata(&target.host) {
+            return Err(metadata(None));
+        }
         let rule = covers(&self.setup.allow_hosts).and_then(|n| self.setup.allow_hosts.get(n));
-        let rule = match (rule, self.setup.ask_s, &target.host) {
+        let listed = rule.is_some();
+        let wait = Duration::from_secs(self.setup.ask_s.into());
+        let rule = match (rule, self.setup.ask_unlisted, &target.host) {
             (Some(rule), ..) => rule.to_string(),
+            (None, true, _) if !can_be_asked(target.port) => {
+                let text = format!(
+                    "{target} is not in net.allow_hosts of this task's grant. Only ports 80 and \
+                     443 of other hosts can be asked for"
+                );
+                return Err(refusal(FORBIDDEN, text, None, "net.ports"));
+            }
             // An address has to be listed.
-            (None, Some(wait), HostPattern::Exact(_)) => {
-                if !self
-                    .daemon
-                    .ask(target, Duration::from_secs(wait.into()))
-                    .await
-                {
+            (None, true, HostPattern::Exact(_)) => {
+                if !self.daemon.ask(target, Address::Unknown, wait).await {
                     let text = format!(
                         "{target} is not in net.allow_hosts of this task's grant, and the user \
                          did not allow it"
@@ -158,6 +174,10 @@ impl Proxy {
             refusal(FAILED, text, None, "")
         })?;
         let first = found.first().map(SocketAddr::ip);
+        // NET-03: one is enough, as nobody has such a name by accident.
+        if let Some(bad) = found.iter().find(|a| is_metadata_address(a.ip())) {
+            return Err(metadata(Some(bad.ip())));
+        }
         let usable: Vec<SocketAddr> = found
             .into_iter()
             .filter(|a| {
@@ -171,6 +191,23 @@ impl Proxy {
                  this task's grant"
             );
             return Err(refusal(FORBIDDEN, text, first, "net.allow_private"));
+        }
+        // IR-13: what the agent did before can be a reason against a host of the grant. Nothing
+        // has reached it yet.
+        if listed {
+            let all = usable.iter().all(|a| address::is_public(a.ip()));
+            let which = if all {
+                Address::Public
+            } else {
+                Address::Private
+            };
+            if !self.daemon.ask(target, which, wait).await {
+                let text = format!(
+                    "{target} is in this task's grant, but after what happened before, it takes \
+                     the user's yes, and there was none"
+                );
+                return Err(refusal(FORBIDDEN, text, first, "engine"));
+            }
         }
         let mut why = String::new();
         for address in &usable {

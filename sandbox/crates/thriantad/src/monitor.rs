@@ -346,9 +346,13 @@ impl Monitor<'_> {
         }
         if self.unusable > 0 {
             let what = format!("{} kernel records could not be used", self.unusable);
-            self.shared
-                .log
-                .daemon(None, EventClass::AuditGap, Severity::Medium, &what);
+            // Nobody knows whose they were, so it counts for each (IR-18). The engine takes
+            // nothing without the name of a sandbox.
+            for of in std::iter::once(None).chain(live.iter().map(|s| Some(s.ids()))) {
+                self.shared
+                    .log
+                    .daemon(of, EventClass::AuditGap, Severity::Medium, &what);
+            }
             self.unusable = 0;
         }
     }

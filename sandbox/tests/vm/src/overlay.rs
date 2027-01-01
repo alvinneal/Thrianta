@@ -53,9 +53,9 @@ fn all_of(top: &Path) -> All {
 }
 
 fn random_work_in_a_real_overlay() {
-    let base = Path::new("/run/t/overlay");
+    // Not a tmpfs: on Linux 6.1 it has no attributes of users, which this overlay needs.
+    let base = Path::new("/run/t/ext4/overlay");
     fs::create_dir_all(base).unwrap();
-    mount("tmpfs", base, "tmpfs", MountFlags::empty(), None).unwrap();
     // The generator of Numerical Recipes: the same numbers each time.
     let mut seed: u32 = 1;
     let mut random = move |n: u32| {
@@ -137,7 +137,7 @@ fn random_work_in_a_real_overlay() {
             .is_err()
     );
     drop((upper, lower));
-    unmount(base, UnmountFlags::empty()).unwrap();
+    fs::remove_dir_all(base).unwrap();
 }
 
 const LIMITS: Limits = Limits {

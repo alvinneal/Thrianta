@@ -2,7 +2,10 @@
 
 use crate::{Address, Engine, FileAction, Policy, PolicyError, Request, Ruling, Verdict};
 use std::{collections::BTreeSet, net::IpAddr};
-use thrianta_common::grant::{HostPattern, HostRule, Net, SandboxPath, TaskGrant, Unlisted};
+use thrianta_common::{
+    grant::{HostPattern, HostRule, Net, SandboxPath, TaskGrant, Unlisted},
+    request::{can_be_asked, is_metadata},
+};
 
 use FileAction::{Chmod, Create, Delete, Read, Rename, Write};
 
@@ -51,9 +54,16 @@ pub fn proxy(net: &Net, target: &HostRule, address: Address) -> Verdict {
     let covers = |rules: &[HostRule]| rules.iter().any(|r| r.covers(target));
     let listed = covers(&net.allow_hosts);
     let is_name = matches!(target.host, HostPattern::Exact(_));
-    if listed && (address == Address::Public || covers(&net.allow_private)) {
+    if is_metadata(&target.host) {
+        Verdict::Deny
+    } else if listed && (address == Address::Public || covers(&net.allow_private)) {
         Verdict::Allow
-    } else if !listed && is_name && address == Address::Unknown && net.unlisted == Unlisted::Ask {
+    } else if !listed
+        && is_name
+        && address == Address::Unknown
+        && net.unlisted == Unlisted::Ask
+        && can_be_asked(target.port)
+    {
         Verdict::Ask
     } else {
         Verdict::Deny
@@ -121,8 +131,23 @@ pub fn agree(engine: &Engine, policy: &Policy, grant: &TaskGrant) -> Result<(), 
         compare(&request, kernel(&request), &engine.decide(policy, &request))?;
     }
     let net = &grant.net;
-    for rule in net.allow_hosts.iter().chain(&net.allow_private) {
-        for target in targets(rule) {
+    let fixed = [
+        "other.example:443",
+        "other.example:8443",
+        "metadata.google.internal:80",
+        "169.254.169.254:80",
+    ];
+    let fixed: Vec<HostRule> = fixed
+        .into_iter()
+        .filter_map(|h| h.to_owned().try_into().ok())
+        .collect();
+    for rule in net
+        .allow_hosts
+        .iter()
+        .chain(&net.allow_private)
+        .chain(&fixed)
+    {
+        for target in targets(rule).into_iter().chain([rule.clone()]) {
             for address in [Address::Unknown, Address::Public, Address::Private] {
                 let request = Request::Proxy {
                     target: &target,

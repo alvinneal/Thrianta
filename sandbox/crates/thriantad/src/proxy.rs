@@ -71,7 +71,8 @@ pub fn start(
         sandbox_id: sandbox.meta.sandbox_id,
         allow_hosts: net.allow_hosts.clone(),
         allow_private: net.allow_private.clone(),
-        ask_s: (net.unlisted == Unlisted::Ask).then_some(sandbox.meta.ask_timeout_s),
+        ask_unlisted: net.unlisted == Unlisted::Ask,
+        ask_s: sandbox.meta.ask_timeout_s,
     })?;
     if setup.len() > MAX_SETUP {
         return Err(Errno::MSGSIZE.into());
@@ -144,8 +145,12 @@ fn reports(shared: &Arc<Shared>, sandbox: &Arc<Sandbox>, link: &Link) -> String 
         };
         let report = match decode(packet) {
             Some(FromProxy::Egress(report)) => report,
-            Some(FromProxy::Ask { id, target }) => {
-                asks::host(shared, sandbox, id, target);
+            Some(FromProxy::Ask {
+                id,
+                target,
+                address,
+            }) => {
+                asks::host(shared, sandbox, id, target, address);
                 continue;
             }
             Some(FromProxy::Ready {}) | None => {
@@ -153,8 +158,12 @@ fn reports(shared: &Arc<Shared>, sandbox: &Arc<Sandbox>, link: &Link) -> String 
             }
         };
         let (id, ended) = (report.id, report.ended.is_some());
+        let to = report.target.clone().filter(|_| !ended);
         shared.log.record(event(sandbox, report));
         shared.log.flush();
+        if let Some(to) = to {
+            asks::connected(shared, sandbox, &to);
+        }
         if ended {
             continue;
         }

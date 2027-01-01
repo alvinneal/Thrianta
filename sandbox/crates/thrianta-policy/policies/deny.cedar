@@ -33,3 +33,8 @@ when {
 @id("above a rule")
 permit (principal, action == Action::"file_rename", resource)
 when { resource.above_refusal };
+
+// NET-03: whatever the grant says.
+@id("net.metadata")
+permit (principal, action == Action::"net_connect", resource is Host)
+when { resource.ip_class == "metadata" };

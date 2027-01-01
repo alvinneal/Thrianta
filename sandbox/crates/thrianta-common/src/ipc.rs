@@ -200,6 +200,28 @@ pub struct Reviewed {
     pub rules: Vec<String>,
     /// For the user. Can be empty, and can quote the agent: whoever shows it escapes it.
     pub explanation: String,
+    #[serde(default, skip_serializing_if = "Noted::is_empty")]
+    pub noted: Noted,
+}
+
+/// IR-10: what the user should know about a commit besides the reasons for a question.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Noted {
+    /// Of rules that only want to have something said.
+    pub notes: Vec<String>,
+    /// The changes outside of the task's scope, each with its rule, in lines. Empty if there
+    /// are none.
+    pub outside: String,
+    /// A person has to see it before anything is applied, whatever the verdict is.
+    pub look: bool,
+}
+
+impl Noted {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +251,8 @@ pub struct Ask {
     pub explanation: String,
     /// After that, it is a no.
     pub seconds_left: u32,
+    /// IR-15: a yes is for this one time. The daemon takes none for the task.
+    pub once: bool,
 }
 
 /// The disk space that a sandbox takes, and what is left.

@@ -12,6 +12,7 @@ use thrianta_common::{
     event::Traffic,
     grant::HostRule,
     proxy::{Egress, FromProxy, MAX_REPORT, ToProxy, decode},
+    request::Address,
 };
 use thrianta_sys::net;
 use tokio::{io::Interest, net::UnixStream, sync::oneshot, time::timeout};
@@ -70,11 +71,15 @@ impl Daemon {
         }
     }
 
-    /// PRX-03: whether the user says yes to this host. Anything else is a no, also if the
-    /// daemon is restarted meanwhile.
-    pub async fn ask(&self, target: &HostRule, wait: Duration) -> bool {
+    /// PRX-03, IR-13: whether the daemon, or the user, says yes to this host. Anything else
+    /// is a no, also if the daemon is restarted meanwhile.
+    pub async fn ask(&self, target: &HostRule, address: Address, wait: Duration) -> bool {
         let target = target.clone();
-        let message = |id| FromProxy::Ask { id, target };
+        let message = |id| FromProxy::Ask {
+            id,
+            target,
+            address,
+        };
         let answer = self.request(wait.saturating_add(ANSWER), message).await;
         matches!(answer, Ok(ToProxy::Answer { allowed: true, .. }))
     }

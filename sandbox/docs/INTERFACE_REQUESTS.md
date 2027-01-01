@@ -123,7 +123,7 @@ Status: open. The process exists since I3. Needed for I4.
   enforcing; and after the package is removed there is no user, socket or file.
 
 ## IR-8 `policy` and `run --task` in `thrianta-sandbox` (IBAC-10, IBAC-36)
-Status: open. `policy synth` works today as a library function. `run --task` can wait until I4.
+Status: `run --task` is done on 1 Jan 2027 (`crates/thrianta-cli/src/task.rs`). `policy …` is for v0.1.
 - **`policy …`:** `["policy", ..] => thrianta_ibac::cli::main(rest, &thrianta_judge::start, &mut stdout, &mut stderr)`. It returns an
   `ExitCode`, escapes everything that comes from the project, and prints its own usage. Until then:
   `cargo run -p thrianta-judge --example policy -- synth …`.
@@ -172,8 +172,7 @@ that starts with `**/` counts everywhere. Or add the common manifests and lock f
 the built-in list, which I would prefer: the next agent obeys them without a word.
 
 ## IR-10 What a question about a commit has to carry (CMT-01, CMT-07, IBAC-51)
-Status: open. Needed for I4, and best known before IR-3 is built. The type is `Request` in
-`thrianta-ibac/src/request.rs`. It has changed since IR-3 was written.
+Status: done on 1 Jan 2027. The launcher compares (`crates/thrianta-run/src/looked.rs`), and `Commit.packages` and `Whole.diff` carry the result.
 
 For each change (`Request::Commit`), besides path, kind, size and mode:
 - **`before: Option<u32>`**: the mode that the file has in the project, `None` if there is none. For "a new
@@ -268,7 +267,8 @@ I move the reading into `thrianta-ibac`.
 same and have other contents. So `approve` should offer only "once" there.
 
 ## IR-13 Rules about hosts that the grant has (IBAC-50, IBAC-51, PRX-03, PRX-06)
-Status: open, approved by Neal on 31 Dec 2026. The sandbox session builds it after the commit gate, as a commit of its own.
+Status: done on 1 Jan 2027, in another way than proposed: the proxy asks with the same message as for unlisted hosts (`FromProxy::Ask`,
+now with the kind of address), before it connects. `Recorded` comes after the connection is made, and would have been too late.
 Needed for I4. §13 of the specification says it now.
 
 **What.** Since d41b455, the proxy asks the daemon about hosts that are in no list. What the grant has, it allows by itself. So
@@ -292,7 +292,7 @@ sent to npm" is recognized by what came before: a secret was read (`flow/known-h
 (`net.egress`). Nothing more is needed from the daemon for that: `proc.exec` has the arguments already.
 
 ## IR-15 A yes that is good for one connection (SEC-15, IBAC-41, NET-06 to NET-08)
-Status: open. Decided by Neal on 31 Dec 2026. `IR-14` stays free for the store of diffs (v0.1).
+Status: done on 1 Jan 2027. The other connections that wait for the same host are decided about when the first is in the log. `IR-14` stays free for the store of diffs (v0.1).
 
 **What.** `Evidence::once: bool` is new. If it is true, the question offers "once" and "no", and not "for the task". The engine keeps no such yes, whatever scope the answer has.
 
@@ -303,7 +303,7 @@ Status: open. Decided by Neal on 31 Dec 2026. `IR-14` stays free for the store o
 - After such a yes, report the connection (`net.egress` without `ended`) as for every other one. The engine asks about the host until it has seen that.
 
 ## IR-16 Which `.npmrc` holds nothing (NET-06, INV-3)
-Status: open. Decided by Neal on 31 Dec 2026. Until then every `npm install` counts as reading a secret, and the next connection asks.
+Status: done on 1 Jan 2027. It is `Declared::npmrc`, which the daemon keeps with the grant, so a restart changes nothing.
 
 **The launcher**, as the user, before the agent starts: for the `.npmrc` at the top of the project, and for those in other directories if it walks the project anyway,
 `npmrc.add("web/.npmrc", &bytes)`, starting with `Npmrc::default()`. Read as CMT-01 does, without following links, and no more than `npmrc::MAX_BYTES + 1`. What cannot be read is left out, and so stays secret. With `run --task`,
@@ -312,7 +312,7 @@ Status: open. Decided by Neal on 31 Dec 2026. Until then every `npm install` cou
 **The daemon** gets it with the grant and puts it into `Context::npmrc` before `Run::new`. It has names of files and of variables, and no value. After a restart it is the same as before. `Run::amend` can only make it stricter.
 
 ## IR-17 What the rules of the policy design need from a commit (IR-10, section 11 of `docs/POLICY_DESIGN.md`)
-Status: open. Belongs to IR-10; the functions have the same signatures as before.
+Status: done on 1 Jan 2027, with tests through the daemon: `flow/new-host`, `deps/new`, `content/weaker`, an alarm, and a change outside of the task.
 - `deps::compare` now says more about each package: `registry`, `scripts`, and whether it is new. `Package`'s `Display` has all of it in one line, for example `new left-pad 1.3.0 (registry.npmjs.org:443, install scripts: yes)`. New ones are first.
 - `Content::of` needs **all** changes of a commit in one call, also those of lock files, or `deps/lock-alone` and `deps/manifest-alone` are wrong. Its files have a line number now, such as `src/a.ts:14`.
 - `Evidence::d0().notes()` of the question about the **whole** commit can have notes too, and not only those about one file. They belong into the list of what is only noted.
@@ -320,7 +320,7 @@ Status: open. Belongs to IR-10; the functions have the same signatures as before
   of them is about one of these.
 
 ## IR-18 Records that could not be used are a gap for every sandbox (AUD-04, IBAC-51)
-Status: open. Found on 1 Jan 2027 while merging the signed log.
+Status: done in bd9c9e5, as proposed. Found on 1 Jan 2027 while merging the signed log.
 
 **What.** `report_losses` in `monitor.rs` reports "kernel records could not be used" with the ids zero. `LocalEngine::observe` passes an event to the engine of its sandbox, and there is none for zero. So no engine
 learns of it, and `flow/new-host-after-gap` does not ask.

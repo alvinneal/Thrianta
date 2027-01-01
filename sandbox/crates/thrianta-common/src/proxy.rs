@@ -1,7 +1,7 @@
 //! What the daemon and a proxy say to each other (DMN-17, PRX-06). There is
 //! one proxy process per sandbox. Each message is one packet.
 
-use crate::{event::Traffic, grant::HostRule, id::SandboxId};
+use crate::{event::Traffic, grant::HostRule, id::SandboxId, request::Address};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::net::IpAddr;
 
@@ -21,9 +21,10 @@ pub struct Setup {
     pub sandbox_id: SandboxId,
     pub allow_hosts: Vec<HostRule>,
     pub allow_private: Vec<HostRule>,
-    /// Whether the daemon wants to be asked about other hosts, and for how many seconds
-    /// an answer can take. `None`: they are refused.
-    pub ask_s: Option<u32>,
+    /// Whether the daemon wants to be asked about other hosts. If not, they are refused.
+    pub ask_unlisted: bool,
+    /// For how many seconds an answer can take.
+    pub ask_s: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,10 +34,13 @@ pub enum FromProxy {
     Ready {},
     Egress(Egress),
     /// PRX-03: may the agent connect to a host that is in no list? The name was not looked
-    /// up. Answered with [`ToProxy::Answer`] of the same number, or never, which is a no.
+    /// up, so the address is `Unknown`. IR-13: or to one of the grant, with the kind of
+    /// address that was found? Answered with [`ToProxy::Answer`] of the same number, or
+    /// never, which is a no.
     Ask {
         id: u64,
         target: HostRule,
+        address: Address,
     },
 }
 
@@ -94,7 +98,11 @@ mod tests {
             }),
         };
         let target = HostRule::try_from("example.org:1".to_owned()).unwrap();
-        let ask = FromProxy::Ask { id: 2, target };
+        let ask = FromProxy::Ask {
+            id: 2,
+            target,
+            address: Address::Public,
+        };
         for m in [FromProxy::Ready {}, FromProxy::Egress(e), ask] {
             let packet = serde_json::to_vec(&m).unwrap();
             assert_eq!(decode::<FromProxy>(&packet).unwrap(), m);

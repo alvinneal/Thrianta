@@ -4,7 +4,7 @@
 use crate::{
     daemon::{Daemon, audit, cli, finish, path_of, replay, sandboxes, wait_for},
     files,
-    isolate::{HOME, command, forget_states, stdout},
+    isolate::{HOME, PROJECT, command, forget_states, stdout},
     network::Internet,
     text,
 };
@@ -43,6 +43,9 @@ pub const TESTS: &[(&str, fn())] = &[
     ("prx03_hosts_are_asked_about", hosts),
     ("dmn03_questions_and_a_restart", restart),
     ("ir11_the_engine_decides_too", engine),
+    ("ir13_hosts_of_the_grant", hosts_of_the_grant),
+    ("ir16_npmrc", npmrc),
+    ("ir8_rules_for_a_task", for_a_task),
 ];
 
 fn asks_of(c: &mut Client) -> Option<Vec<Ask>> {
@@ -113,6 +116,11 @@ struct Agent {
 impl Agent {
     /// `more` follows the table [fs].
     fn start(more: &str) -> Self {
+        Self::start_with(more, None, &[])
+    }
+
+    /// With this in the project's `.npmrc`, and more options of `run`.
+    fn start_with(more: &str, npmrc: Option<&str>, options: &[&str]) -> Self {
         files::project(&[
             b"src/a",
             b"ask/a",
@@ -122,9 +130,14 @@ impl Agent {
             b"one",
             b".env",
         ]);
+        if let Some(text) = npmrc {
+            fs::write(format!("{PROJECT}/.npmrc"), text).unwrap();
+        }
         let grant = format!("{HOME}/asks.toml");
         fs::write(&grant, format!("{}{FS}{more}", files::TASK)).unwrap();
-        let mut launcher = command(&["run", "--grant", &grant, "--", "python3", "-I", "-c", AGENT])
+        let mut launcher = command(&["run", "--grant", &grant])
+            .args(options)
+            .args(["--", "python3", "-I", "-c", AGENT])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -678,7 +691,15 @@ fn hosts() {
     let tunnel = |to: &str| json!(["tunnel", to]);
     assert_eq!(a.does(tunnel("good.example:443")), "200");
     // An address says nothing to a user, and has to be listed.
-    for to in ["1.1.1.1:443", "[2606:4700::7]:443", "169.254.169.254:80"] {
+    for to in [
+        "1.1.1.1:443",
+        "[2606:4700::7]:443",
+        "169.254.169.254:80",
+        // NET-03, NET-09
+        "metadata.google.internal:80",
+        "six.example:22",
+        "six.example:8443",
+    ] {
         assert_eq!(a.does(tunnel(to)), "403", "{to}");
     }
     let ask = a.asks(tunnel("SIX.example:443"));
@@ -828,5 +849,94 @@ fn engine() {
     a.end();
     drop(internet);
     assert_eq!(replay(), 7);
+    finish(d);
+}
+
+/// What the grant allows is still a question if something happened before it, and nothing
+/// reaches the host until there is a yes.
+fn hosts_of_the_grant() {
+    let d = Daemon::start();
+    let internet = Internet::start();
+    let hosts =
+        "[net]\nallow_hosts = [\"good.example:443\", \"six.example:443\", \"good.example:80\"]\n";
+    let mut a = Agent::start(hosts);
+    let good = || json!(["tunnel", "good.example:443"]);
+    assert_eq!(a.does(good()), "200");
+    assert_eq!(a.does(json!(["read", ".env"])), "of the user");
+    let ask = a.asks(good());
+    assert_eq!(ask.rules, ["flow/known-host"]);
+    assert_eq!(a.after(&ask, NO), "403");
+    // A no is not remembered as if the host were allowed.
+    let ask = a.asks(good());
+    // IR-15
+    assert!(ask.once);
+    let (taken, why) = answers(TASK, &ask);
+    assert!(!taken && why.contains("one time only"), "{why}");
+    assert_eq!(a.after(&ask, YES), "200");
+    assert_eq!(a.does(good()), "200");
+    let ask = a.asks(json!(["tunnel", "six.example:443"]));
+    assert_eq!(ask.rules, ["flow/new-host"]);
+    assert_eq!(a.after(&ask, NEVER), "403");
+    assert_eq!(a.does(json!(["tunnel", "six.example:443"])), "403");
+    // Both connections wait for the same answer.
+    let ask = a.asks(json!(["both", "good.example:80"]));
+    assert_eq!(a.after(&ask, NO), "403 403");
+    // IR-15: the yes is for one of them. The other waits until that one is in the log, and is
+    // to a known host then.
+    let ask = a.asks(json!(["both", "good.example:80"]));
+    assert_eq!(a.after(&ask, YES), "200 200");
+    a.end();
+    let events = audit();
+    let refused = |e: &&Event| e.class == C::NetEgress && e.rule_id.as_deref() == Some("engine");
+    let refused: Vec<_> = events.iter().filter(refused).collect();
+    assert_eq!(refused.len(), 5);
+    assert!(refused.iter().all(|e| e.decision == Decision::Deny));
+    drop(internet);
+    finish(d);
+}
+
+/// IR-16: the settings of npm are no secret, but its credentials are.
+fn npmrc() {
+    let d = Daemon::start();
+    let internet = Internet::start();
+    let hosts = "[net]\nallow_hosts = [\"good.example:443\"]\n";
+    let good = || json!(["tunnel", "good.example:443"]);
+    let settings = "save-exact=true\n";
+    let mut a = Agent::start_with(hosts, Some(settings), &[]);
+    assert_eq!(a.does(json!(["read", ".npmrc"])), settings);
+    assert_eq!(a.does(good()), "200");
+    assert_eq!(a.does(json!(["read", ".env"])), "of the user");
+    let ask = a.asks(good());
+    assert_eq!(a.after(&ask, NO), "403");
+    a.end();
+    let token = "//registry.example/:_authToken=${NPM_TOKEN}\n";
+    let mut a = Agent::start_with(hosts, Some(token), &[]);
+    assert_eq!(a.does(json!(["read", ".npmrc"])), token);
+    let ask = a.asks(good());
+    assert_eq!(ask.rules, ["flow/new-host"]);
+    assert_eq!(a.after(&ask, NO), "403");
+    a.end();
+    drop(internet);
+    finish(d);
+}
+
+/// IR-8: the rules that are made for a task are those in force.
+fn for_a_task() {
+    let d = Daemon::start();
+    let task = ["--task", "fix the bug in src/a", "--path", "src/", "--yes"];
+    let mut a = Agent::start_with("", None, &task);
+    assert_eq!(a.does(json!(["write", "src/a"])), "ok");
+    // The grant alone would ask about these two.
+    assert_eq!(a.does(json!(["write", "one"])), "EPERM");
+    assert_eq!(a.does(json!(["write", "ask/a"])), "EPERM");
+    let said = a.end();
+    println!("{said}");
+    assert!(said.contains("src/"), "{said}");
+    // Nobody at a terminal, and no --yes: it does not start.
+    let mut late = command(&["run", "--task", "fix it", "--kind", "change", "--", "true"]);
+    let o = late.output().unwrap();
+    assert_eq!(o.status.code(), Some(125));
+    assert!(text(&o).contains("--yes"), "{}", text(&o));
+    assert!(sandboxes().is_empty());
     finish(d);
 }

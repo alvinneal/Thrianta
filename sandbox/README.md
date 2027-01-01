@@ -73,7 +73,8 @@ Tools from your home directory are shown, read-only, only if a grant names them:
     extra_ro_binds = ["~/.nvm"]
     [net]
     allow_hosts = ["api.anthropic.com:443", "registry.npmjs.org:443", "*.example.org:443"]
-    unlisted = "ask"                            # any other host; "deny" refuses it without asking
+    unlisted = "ask"                            # any other host; "deny" refuses it without asking.
+                                                # Only for ports 80 and 443. Others have to be listed.
 
 The sandbox has no network of its own, only a proxy on 127.0.0.1:3128, which
 common tools find through `HTTPS_PROXY`. It connects to the listed hosts and to those you
@@ -156,6 +157,8 @@ Nobody there to answer, as in a script? Set `unlisted = "deny"` and a short `ask
   yes to. Until then no agent starts in that project.
 - Values that look like passwords, tokens or private keys are shown as `***`, on both sides of a change. This finds
   known forms and names; a secret in an unusual place is shown.
+- New packages are listed apart, and need your yes. So does what makes the project less secure, such as a
+  check that is turned off, and with `run --task` whatever is outside of the task.
 - `commit ID PATH` applies a part, and the rest stays for later. If the agent made commits, `files` applies
   the files without its `.git`.
 - **You are asked about** git hooks and settings, CI, build files, manifests and lock files of
@@ -237,6 +240,19 @@ starts. In a review the project cannot be changed, whatever the grant says. Test
 what `cargo`, `npm`, `go`, `pytest` and others build or cache goes to `/tmp` in the sandbox. A tool
 that insists on writing into the project needs an option, as with `jest --coverageDirectory`.
 
+Say what is to be done, and the rules are made for it:
+
+    thrianta-sandbox run --task "fix the login page" --path src/login/ -- claude --dangerously-skip-permissions
+
+They come from the grant, and never allow more than it but for package registries that your
+ceiling (`~/.config/thrianta/ceiling.toml`) has. You see them, and nothing starts before your
+yes. The agent does not get the text, so tell it yourself. `thrianta-sandbox --help` has the
+other options, such as `--host`, `--forbid network` and `--yes` for scripts.
+
+After the agent has read something that looks like a secret, each host is asked about again,
+also one that the grant names. Such a yes is for one connection. An `.npmrc` in the project
+counts as a secret only if it has a credential in it, or names a variable that has one.
+
     thrianta-sandbox run --grant ~/.config/thrianta/codex.toml -- codex --dangerously-bypass-approvals-and-sandbox \
       -c 'model_provider="openai-key"' \
       -c 'model_providers.openai-key={name="openai-key",base_url="https://api.openai.com/v1",env_key="OPENAI_API_KEY",wire_api="responses"}'
@@ -303,8 +319,8 @@ Debian and Arch systems. The agent cannot
 - change the project itself, or in its copy what the grant does not allow, also not
   through links, moved directories, or mounts and overlays of its own;
 - reach a service of the machine: Docker, D-Bus, ssh and GPG agents, the display;
-- reach a host that the grant does not name, your local network, the metadata
-  service of a cloud, or a server on this machine, directly or through a name;
+- reach a host that the grant does not name, your local network, or a server on this machine, directly or through a name;
+- reach the metadata service of a cloud, even if the grant names it;
 - look up names, or connect to anything without a record in the log;
 - see or signal other programs, or trace the first process of the sandbox;
 - type into your terminal, or read or fill your clipboard. Of the questions that

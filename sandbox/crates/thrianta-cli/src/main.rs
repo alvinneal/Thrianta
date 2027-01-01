@@ -10,6 +10,7 @@ mod doctor;
 mod kind;
 mod preset;
 mod sandbox;
+mod task;
 
 use std::{
     ffi::OsString,
@@ -23,7 +24,8 @@ const USAGE: &str = "\
 Usage: thrianta-sandbox doctor [--json] [--project DIR]
        thrianta-sandbox doctor --probe-bpf [--json]
        thrianta-sandbox doctor --unload
-       thrianta-sandbox run [--grant FILE] [--kind KIND] [--project DIR] -- COMMAND [ARG...]
+       thrianta-sandbox run [--grant FILE] [--kind KIND] [--project DIR] [--task TEXT
+                        [TASK OPTIONS]] -- COMMAND [ARG...]
        thrianta-sandbox grant
        thrianta-sandbox approve [ID [--task] | --wait]
        thrianta-sandbox deny ID [--task]
@@ -60,6 +62,20 @@ Usage: thrianta-sandbox doctor [--json] [--project DIR]
                 grant allows. What tests and builds write goes to /tmp in the
                 sandbox. `change`: as the grant says. Without this option, `run`
                 asks once. In a script it does not start.
+  --task        What the agent is to do, in your words. The rules are made for it,
+                from the grant, and never allow more than it but for package
+                registries. They are shown, and you say yes or no. The agent
+                does not get the text: tell it yourself.
+  --task-file   The same, from a file outside of the project.
+                With one of these two:
+    --path PATH     The agent changes only this. Can be repeated.
+    --host H:PORT   It needs this host. Can be repeated. Your ceiling limits it:
+                    ~/.config/thrianta/ceiling.toml
+    --forbid WHAT   network, dependency_changes, deletes, ci_changes or
+                    git_history_rewrite. Can be repeated.
+    --class CLASS   Instead of --kind and of a guess: review, docs, test, fix,
+                    refactor, feature, deps or general.
+    --yes           Start without the question.
   --project     Project directory (default: current directory).
   --no-isolate  No sandbox: everything the agent does is recorded, and nothing
                 is blocked.

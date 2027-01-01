@@ -22,6 +22,7 @@ thrianta-audit.workspace = true
 thrianta-bpf.workspace = true
 thrianta-common.workspace = true
 thrianta-engine.workspace = true
+thrianta-ibac = { workspace = true, features = ["host"] }
 thrianta-init.workspace = true
 thrianta-proxy.workspace = true
 thrianta-run.workspace = true

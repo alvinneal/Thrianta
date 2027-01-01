@@ -15,6 +15,7 @@ use std::{
 };
 use thrianta_common::{
     grant::{ExecMode, HostPattern, HostRule, SandboxPath, TaskGrant, Unlisted},
+    request::is_metadata,
     sensitive,
 };
 
@@ -368,6 +369,7 @@ fn resource(policy: &Policy, request: &Request<'_>) -> Result<Entity> {
         }
         Request::Proxy { target, address } => {
             let class = match (address, &target.host) {
+                (_, h) if is_metadata(h) => "metadata",
                 (Address::Public, _) => "public",
                 (Address::Unknown, HostPattern::Exact(_)) => "unknown",
                 // Whoever names an address has nothing to look up, and has to list it.

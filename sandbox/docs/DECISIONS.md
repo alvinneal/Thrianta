@@ -2090,3 +2090,38 @@ Asked for by Neal. Until now, the daemon went on writing into a file that was go
 - **Open:** a log that was changed while the daemon was stopped still keeps it from starting, and `audit archive`
   does not take a log with signatures. It has to be moved by hand.
 - After that, `policy replay` cannot make decisions again that rest on records in the old log.
+
+## 2027-01-01 The engine decides about hosts of the grant too (IR-13, PRX-03, PRX-06, POL-11)
+- **Asked before the connection is made,** with the message that exists for other hosts, not with a field in `Recorded`. That
+  comes when the server is connected already.
+- **Each new connection is asked about.** Those to the same host at the same time share one answer. At most 64 hosts are thought
+  about at once, as many as the proxy has connections.
+- **`decided-alone`: too many events to decide in time is a no** for listed hosts as well, as for the others.
+
+## 2027-01-01 Metadata services and other ports (NET-03, NET-09, PRX-03, PRX-04)
+Decided by Neal in the policy design; this is how.
+- In three places: the proxy refuses at once, the policy of the daemon says no, and its second form checks that (POL-05).
+- **A grant that names a metadata service is still read,** and the entry does nothing. Refusing the grant would keep a daemon
+  from starting after an upgrade if a sandbox with such a grant runs.
+- `decided-alone`: also the addresses for the credentials of containers on AWS, and those of Azure, Alibaba and Oracle.
+
+## 2027-01-01 `run --task`, answers for one time, and `.npmrc` (IR-8, IR-15, IR-16, LCH-19, DMN-13, NET-06)
+- **The client makes the grant from the task,** as the user. The daemon checks it like any other, so an error in it gives an
+  agent no more than a grant that the user writes.
+- `decided-alone`: **the yes for one time goes to the connection that waited first.** The others wait up to 10 s for it to be
+  in the log. Otherwise each of ten connections of `npm` would be a question, and eleven are too many (DMN-15).
+- `decided-alone`: `deny --task` is still taken for such a question, as it only makes things stricter. The prompt offers yes and
+  no.
+- `decided-alone`: **without `--task`, only the `.npmrc` at the top is read,** so that a start does not walk through the project.
+  Others count as secrets then.
+- `thrianta-ibac` is a direct dependency of the command line now. It was in the program already.
+
+## 2027-01-01 What a commit's contents say (IR-10, IR-17, CMT-07, CMT-10, SEC-08, SEC-12)
+- **The launcher compares, the daemon decides.** The daemon runs as root and does not read what an agent wrote. The launcher is
+  the user's, and so is the project: whoever controls it could write there without a commit. A result that does not fit its
+  type is a refusal, and a missing one about packages is a question.
+- **At most 16 MiB of all contents are kept at the same time.** The rules look at 8 MiB. What comes after that is reported as
+  not looked at, which is a question (`content/hidden`), and not left out.
+- `decided-alone`: a link in the place of a file about packages is a question, as nobody knows what it will lead to.
+- `decided-alone`: what the rules only note is a list called "Also". It does not repeat what is outside of the scope.
+- `thrianta-run` depends on `thrianta-ibac`, without its default features. It was in the program already.
