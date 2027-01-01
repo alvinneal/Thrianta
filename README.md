@@ -134,7 +134,7 @@ Results are grouped, and each group says what it holds:
 | `changes [--since <scan-id>] [--all]` | Differences between scans. `--all` includes process start/stop. |
 | `coverage [--all] [--scan <scan-id>]` | What the scan could not see, most serious first. `--all` also lists the checks that were complete. |
 | `watch [FILE]` | Warn about risky actions in the event log of the [sandbox](sandbox/README.md). Only advises, blocks nothing. See [docs/WATCH.md](docs/WATCH.md). |
-| `hook` | For Claude Code, Copilot CLI, Codex CLI and Gemini CLI: pause and ask you before a risky action, and warn if a web page gives orders to the agent. `hook --settings` prints how to set it up. See [docs/HOOK.md](docs/HOOK.md). |
+| `hook` | For Claude Code, Copilot CLI, Codex CLI, Gemini CLI and Antigravity CLI: pause and ask you before a risky action, and warn if a web page gives orders to the agent. `hook --settings` prints how to set it up. See [docs/HOOK.md](docs/HOOK.md). |
 | `check` | Are the agents still as you approved them, and does the hook still ask? `--accept` approves them. |
 | `pause`, `resume` | Something looks suspicious: stop all agents that use the hook at once, or let them go on. |
 | `tools [allow\|ask\|block\|reset NAME...]` | What each tool of a connected server may do without a question. See [docs/HOOK.md](docs/HOOK.md#connected-servers-mcp). |

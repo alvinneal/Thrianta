@@ -65,7 +65,7 @@ func (a *App) home() string {
 // serverSettings reads the settings again each time: a project can change them.
 func (a *App) serverSettings(cwd string) ([]serverSetting, error) {
 	project := a.Env["CLAUDE_PROJECT_DIR"] // the agent can be in another folder by now
-	if project == "" || a.agent == agentCodex {
+	if project == "" || a.agent == agentCodex || a.agent == agentAntigravity {
 		project = cwd
 	}
 	var all []serverSetting
@@ -100,6 +100,9 @@ func (a *App) serverSettings(cwd string) ([]serverSetting, error) {
 	}
 	if a.agent == agentGemini {
 		file, shared = filepath.Join(a.geminiHome(), "settings.json"), []string{".gemini/settings.json"}
+	}
+	if a.agent == agentAntigravity {
+		file, shared = filepath.Join(a.antigravityHome(), "mcp_config.json"), []string{".agents/mcp_config.json"}
 	}
 	user, err := readSettings(file)
 	if err != nil {
@@ -225,8 +228,10 @@ func readSettings(f string) (map[string]json.RawMessage, error) {
 // starts says what a server is, without secrets.
 func starts(x map[string]any) string {
 	u, _ := x["url"].(string)
-	if s, _ := x["httpUrl"].(string); s != "" { // of Gemini CLI
-		u = s
+	for _, k := range []string{"httpUrl", "serverUrl"} { // of Gemini CLI and Antigravity
+		if s, _ := x[k].(string); s != "" {
+			u = s
+		}
 	}
 	if u != "" {
 		u, _ = redact.URL(u)

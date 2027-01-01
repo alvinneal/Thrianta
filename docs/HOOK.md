@@ -146,7 +146,7 @@ thrianta hook --agent gemini --settings
 
 Google [replaced Gemini CLI](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)
 with Antigravity CLI for personal accounts in June 2026. It stays for paid API keys and for companies
-with a licence. Antigravity CLI has other hooks, which are not supported yet.
+with a licence. For Antigravity CLI, see [below](#antigravity-cli).
 
 Put its `hooks` into `~/.gemini/settings.json`, next to what is there, and start `gemini` again.
 
@@ -171,6 +171,36 @@ refuse it if the app is closed. What is different from Claude Code:
 - Gemini CLI goes on with an action if a hook breaks or takes too long. So the command of the hook
   refuses if Thrianta fails or is gone. If the hook is stopped from outside, the action goes on.
 - What a connected tool says about itself is not compared.
+
+### Antigravity CLI
+
+For macOS and Linux. Tried with version 1.6.7 in a Debian container (ARM64), with `agy -p` and a
+stand-in for the model and for the app, not in its terminal interface, with a real account or on a Mac. You need the desktop app of
+Thrianta, as with Codex. If you have no hooks for Antigravity yet (`>` replaces the file):
+
+```bash
+mkdir -p ~/.gemini/config && thrianta hook --agent antigravity --settings > ~/.gemini/config/hooks.json
+```
+
+Start `agy` again. To see that it works, ask it to run `cat ~/.ssh/trial-missing.key`: Thrianta
+must ask, or refuse it if the app is closed. What is different from Claude Code:
+
+- **If the app is closed, a risky action is refused**, as with Codex.
+- **A message with a key in it stays in the conversation** after Thrianta held it back, and
+  Antigravity would send it with the next one. So Thrianta holds the next ones too, until you start
+  a new conversation with `/clear`, or send that message again because you want it.
+- What the agent types into a running program is checked as a command. A workflow
+  (`run_workflow`) is checked as a script in Python. Helpers are checked like the agent itself.
+- The hook has a random name, because a project can switch off a hook whose name it knows. So keep
+  `~/.gemini/config/hooks.json` to yourself.
+- **The hooks of a project run without a question**, and can change a command after Thrianta
+  looked at it. Look into `.agents/hooks.json` before you start `agy` in a project of others.
+- Antigravity goes on with an action if a hook breaks or takes too long. So the command of the hook
+  refuses if Thrianta fails or is gone. If the hook is stopped from outside, the action goes on.
+- Antigravity does not show you what a hook says. So a warning about orders in a text goes to the
+  agent, in front of that text, with the request to tell you.
+- What a connected tool says about itself is not compared, and servers that come with a plugin
+  are not found, so the question does not say what they start.
 
 Cursor and OpenCode are not tried yet.
 
@@ -563,5 +593,5 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 - PowerShell is not read.
 - An agent that may write to the folder of `thrianta` can replace it without a question.
 - After a yes, reading the same secret asks again the next time.
-- Only Claude Code, Copilot CLI, Codex CLI and Gemini CLI are covered. With Copilot, web pages, `apply_patch` and
+- Only Claude Code, Copilot CLI, Codex CLI, Gemini CLI and Antigravity CLI are covered. With Copilot, web pages, `apply_patch` and
   the servers of GitHub were not tried: they need a login.

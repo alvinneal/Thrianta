@@ -158,6 +158,9 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 		if filepath.Base(filepath.Dir(f)) == ".gemini" {
 			agent, has = "Gemini CLI", "“hooksConfig” with “enabled” set to false"
 		}
+		if filepath.Base(f) == "hooks.json" {
+			agent, has = "Antigravity CLI", "our hook with “enabled” set to false"
+		}
 		add(problem{Label: "Changed agent", Urgent: true, Title: "Thrianta is switched off for " + agent, Part: f,
 			Happened: []string{"This file has " + has + ". Where it applies, " + agent + " does not ask Thrianta about anything."},
 			Why:      "A project can bring such a file with it, and then an agent works there without any protection.",

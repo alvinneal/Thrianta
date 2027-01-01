@@ -23,7 +23,9 @@ import (
 const agentGemini = "gemini"
 
 // cannotAsk is about agents that go on with the action if a hook wants to ask.
-func (a *App) cannotAsk() bool { return a.agent == agentCodex || a.agent == agentGemini }
+func (a *App) cannotAsk() bool {
+	return a.agent == agentCodex || a.agent == agentGemini || a.agent == agentAntigravity
+}
 
 func (a *App) geminiHome() string {
 	h := a.Env["GEMINI_CLI_HOME"]

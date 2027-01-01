@@ -66,8 +66,10 @@ func refusal(why string, log *contracts.Event) string {
 
 // shellCommand starts the hook from a shell.
 func shellCommand(exe, agent string) string {
-	return `'` + strings.ReplaceAll(exe, `'`, `'\''`) + `' hook --agent ` + agent
+	return shellQuote(exe) + ` hook --agent ` + agent
 }
+
+func shellQuote(s string) string { return `'` + strings.ReplaceAll(s, `'`, `'\''`) + `'` }
 
 // orStop refuses the action if Thrianta is gone or breaks. Codex and Gemini CLI go
 // on with it after any other status, and after this one if there is no text.

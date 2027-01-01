@@ -60,6 +60,8 @@ func (a *App) agentName() string {
 		return "codex-cli"
 	case agentGemini:
 		return "gemini-cli"
+	case agentAntigravity:
+		return "antigravity-cli"
 	}
 	return "claude-code"
 }

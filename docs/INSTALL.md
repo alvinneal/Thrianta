@@ -125,7 +125,7 @@ Choose **Deny**.
 
 What it asks about, and what the answers mean: [HOOK.md](HOOK.md). It works with GitHub Copilot CLI too, without the
 app: [HOOK.md](HOOK.md#github-copilot-cli). For Codex CLI, with the app: [HOOK.md](HOOK.md#codex-cli). For Gemini CLI, also with the app:
-[HOOK.md](HOOK.md#gemini-cli).
+[HOOK.md](HOOK.md#gemini-cli). For Antigravity CLI: [HOOK.md](HOOK.md#antigravity-cli).
 
 ## 4. Say what is normal
 

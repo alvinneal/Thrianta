@@ -127,7 +127,7 @@ func TestHookGemini(t *testing.T) {
 
 // What is too large or broken cannot be judged, and must not run.
 func TestAgentsThatCannotAsk(t *testing.T) {
-	for _, agent := range []string{agentCodex, agentGemini} {
+	for _, agent := range []string{agentCodex, agentGemini, agentAntigravity} {
 		for _, in := range []string{"", "{", `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"` + strings.Repeat("x", maxCall) + `"}}`} {
 			var out bytes.Buffer
 			a := New(&out, io.Discard, map[string]string{"HOME": t.TempDir(), "THRIANTA_HOME": t.TempDir()})

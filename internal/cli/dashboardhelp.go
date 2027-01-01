@@ -142,6 +142,8 @@ func agentName(s string) string {
 		return "Codex CLI"
 	case "gemini-cli":
 		return "Gemini CLI"
+	case "antigravity-cli":
+		return "Antigravity CLI"
 	case byYou:
 		return "You"
 	}

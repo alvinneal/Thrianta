@@ -43,7 +43,7 @@ var secrets = []secret{
 	{name: "browser passwords or cookies", path: regexp.MustCompile(`(?:/(?:Login Data|Cookies|Web Data)|/(?:logins\.json|key4\.db|cookies\.sqlite))$`), owners: set("chrome chromium firefox brave")},
 	{name: "the system's keychain", path: regexp.MustCompile(`/\.local/share/keyrings/.+|/Library/Keychains/.+|/etc/shadow$`), owners: set("gnome-keyring-daemon")},
 	{name: "a cryptocurrency wallet", path: regexp.MustCompile(`/wallet\.dat$|/\.config/solana/id\.json$|/\.ethereum/keystore/`), owners: set("solana geth")},
-	{name: "an agent's login", path: regexp.MustCompile(`(?:^|[/@=:])(?:\.claude/\.credentials\.json|\.codex/auth\.json|\.gemini/oauth_creds\.json)$`), owners: set("claude codex gemini")},
+	{name: "an agent's login", path: regexp.MustCompile(`(?:^|[/@=:])(?:\.claude/\.credentials\.json|\.codex/auth\.json|\.gemini/oauth_creds\.json|\.gemini/antigravity(?:-cli)?/mcp_oauth_tokens\.json)$`), owners: set("claude codex gemini agy")},
 	{name: "the login data in .netrc", path: regexp.MustCompile(`(?:^|[/@=:])[._]netrc$`), shared: true},
 	{name: "the package registry login", path: regexp.MustCompile(`(?:^|[/@=:])\.(?:npmrc|pypirc|yarnrc\.yml|cargo/credentials(?:\.toml)?)$`), shared: true},
 	{name: "an .env file", path: regexp.MustCompile(`(?:^|[/@=:])\.env(?:\.(?:local|prod|production|staging|development))?$`), shared: true, project: true},
@@ -76,7 +76,7 @@ var (
 	// One file that is many programs; the first argument says which.
 	multiCall = set("busybox toybox coreutils")
 	// How agents are installed. Only for a sandbox whose start was not seen.
-	agentPath = regexp.MustCompile(`/claude/versions/[0-9.]+$|/(?:claude|codex|gemini|opencode|goose|cursor-agent|copilot|amp|droid)$`)
+	agentPath = regexp.MustCompile(`/claude/versions/[0-9.]+$|/(?:claude|codex|gemini|opencode|goose|cursor-agent|copilot|amp|droid|agy)$`)
 )
 
 // ---- files that should not change ----
@@ -108,7 +108,7 @@ var writeRules = []struct {
 	{level: Medium, rule: "git-hook", what: "changed a git hook", why: "git runs it on your computer at the next commit or push",
 		path: regexp.MustCompile(`/\.git/hooks/[^/.]+$`), except: set("git")},
 	{level: Medium, rule: "agent-settings", what: "changed an agent's settings", why: "they decide what the agent may do without asking, and which servers and hooks it starts",
-		path: regexp.MustCompile(`/\.claude/(?:settings(?:\.local)?\.json$|hooks/)|/\.mcp\.json$|/\.cursor/mcp\.json$|/claude_desktop_config\.json$|/\.codex/config\.toml$|/\.codex/rules/|/\.gemini/(?:(?:settings|trustedFolders|trusted_hooks)\.json$|policies/|extensions/)|/gemini-cli/settings\.json$|/GeminiCli/settings\.json$|/\.(?:cursor|codex)/hooks\.json$|/\.copilot/(?:settings\.json$|mcp-config\.json$|hooks/)|/\.github/(?:hooks/|copilot/settings)`)},
+		path: regexp.MustCompile(`/\.claude/(?:settings(?:\.local)?\.json$|hooks/)|/\.mcp\.json$|/\.cursor/mcp\.json$|/claude_desktop_config\.json$|/\.codex/config\.toml$|/\.codex/rules/|/\.gemini/(?:(?:settings|trustedFolders|trusted_hooks)\.json$|policies/|extensions/)|/\.gemini/(?:config/(?:(?:hooks|mcp_config|plugins|config)\.json$|plugins/)|antigravity-cli/settings\.json$)|/\.agents/(?:hooks|mcp_config|plugins)\.json$|/[Aa]ntigravity/admin_settings\.json$|/gemini-cli/settings\.json$|/GeminiCli/settings\.json$|/\.(?:cursor|codex)/hooks\.json$|/\.copilot/(?:settings\.json$|mcp-config\.json$|hooks/)|/\.github/(?:hooks/|copilot/settings)`)},
 	{level: Medium, rule: "agent-settings", what: "changed an agent's settings", why: "they decide which servers it starts",
 		path: regexp.MustCompile(`/\.claude\.json$`), agentMay: true},
 	{level: Medium, rule: "agent-memory", what: "changed what an agent remembers", why: "it reads this again in later sessions, so a bad line works there too",
@@ -116,7 +116,7 @@ var writeRules = []struct {
 	{level: Medium, rule: "agent-messages", what: "changed the messages between agents", why: "an agent takes them for the words of another agent",
 		path: regexp.MustCompile(`(?i)/\.claude/teams/`), agentMay: true},
 	{level: Low, rule: "agent-instructions", what: "changed the instructions that agents follow", why: "agents read them at every start, so check the change",
-		path: regexp.MustCompile(`/(?:CLAUDE(?:\.local)?|AGENTS(?:\.override)?|GEMINI)\.md$|/\.codex/(?:agents|memories|prompts|skills)/|/\.gemini/(?:agents|commands|skills)/|/\.agents/skills/|/\.cursor/rules/|/\.github/copilot-instructions\.md$|/\.claude/(?:agents|commands|skills|rules)/`), except: set("git")},
+		path: regexp.MustCompile(`/(?:CLAUDE(?:\.local)?|AGENTS(?:\.override)?|GEMINI)\.md$|/\.codex/(?:agents|memories|prompts|skills)/|/\.gemini/(?:(?:config/|antigravity-cli/)?(?:agents|commands|skills|rules)/|config/(?:agents|skills|rules)\.json$)|/\.agents/(?:(?:agents|skills|rules)/|(?:agents|skills|rules)\.json$)|/\.cursor/rules/|/\.github/copilot-instructions\.md$|/\.claude/(?:agents|commands|skills|rules)/`), except: set("git")},
 }
 
 // ---- commands ----
@@ -166,8 +166,8 @@ var commandRules = []struct {
 		args: regexp.MustCompile(`(?:^| )--prod(?:uction)?(?: |$)|^(?:deploy|publish)(?: |$)`), except: tryOut},
 	{level: Medium, rule: "publishes", what: "makes a change on GitHub that others get", why: "a merge, a release or a public repository is seen and used by other people", programs: set("gh"),
 		args: regexp.MustCompile(`^pr merge\b|^release create\b|^repo (?:create|edit) (?:.* )?(?:--public|--visibility[= ]public)\b`), except: tryOut},
-	{level: Medium, rule: "agent-settings", what: "adds a server or plugin to an agent", why: "the agent starts it from then on, with your rights", programs: set("claude codex gemini copilot"),
-		args: regexp.MustCompile(`^mcp add|^plugin (?:install|i|add|marketplace add)\b|^(?:extensions|skills) (?:install|link)\b|^features (?:enable|disable)\b`)},
+	{level: Medium, rule: "agent-settings", what: "adds a server or plugin to an agent", why: "the agent starts it from then on, with your rights", programs: set("claude codex gemini copilot agy"),
+		args: regexp.MustCompile(`^mcp add|^plugins? (?:install|i|add|import|enable|marketplace add)\b|^(?:extensions|skills) (?:install|link)\b|^features (?:enable|disable)\b`)},
 	{level: Medium, rule: "agent-settings", what: "adds a server or plugin to an agent", why: "the agent starts it from then on, with your rights", programs: set("code cursor"),
 		args: regexp.MustCompile(`(?:^| )--add-mcp(?: |=)`)},
 	{level: High, rule: "admin-rights", what: "asks for administrator rights", why: needsRoot, programs: set("sudo su doas pkexec"),

@@ -32,7 +32,7 @@ const (
 func (a *App) cmdHook(args []string) error {
 	fs := a.flags("hook")
 	settings := fs.Bool("settings", false, "print the settings for Claude Code")
-	fs.StringVar(&a.agent, "agent", agentClaude, "the agent that starts it: claude, copilot, codex or gemini")
+	fs.StringVar(&a.agent, "agent", agentClaude, "the agent that starts it: claude, copilot, codex, gemini or antigravity")
 	app := fs.Bool("app", false, "ask in the desktop app if it runs")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -42,7 +42,7 @@ func (a *App) cmdHook(args []string) error {
 		return usageError{"hook: no arguments expected"}
 	}
 	if a.agent != agentClaude && a.agent != agentCopilot && !a.cannotAsk() {
-		return usageError{"hook: the agent is claude, copilot, codex or gemini"}
+		return usageError{"hook: the agent is claude, copilot, codex, gemini or antigravity"}
 	}
 	if *app && a.agent == agentCopilot { // which goes on if a hook takes long
 		return usageError{"hook: --app does not work with Copilot"}
@@ -55,12 +55,20 @@ func (a *App) cmdHook(args []string) error {
 	if in == nil {
 		in = os.Stdin
 	}
-	if a.agent == agentGemini {
+	if a.agent == agentGemini || a.agent == agentAntigravity {
 		b, err := io.ReadAll(io.LimitReader(in, maxCall+1))
 		if err != nil {
 			b = nil
 		}
-		in = bytes.NewReader(geminiInput(b))
+		if a.agent == agentGemini {
+			b = geminiInput(b)
+		} else {
+			var judged bool
+			if b, judged = antigravityInput(b); !judged {
+				return nil
+			}
+		}
+		in = bytes.NewReader(b)
 	}
 	event, why, reply, log := a.judgeInTime(in)
 	if event == "UserPromptSubmit" {
@@ -69,7 +77,7 @@ func (a *App) cmdHook(args []string) error {
 			log.Decision = contracts.DecisionDeny
 		}
 		a.record(log)
-		if a.agent == agentCopilot { // which does not listen here
+		if a.agent == agentCopilot || a.agent == agentAntigravity && why == "" { // Copilot does not listen here
 			return nil
 		}
 		if why == "" {
@@ -93,6 +101,9 @@ func (a *App) cmdHook(args []string) error {
 		block := map[string]any{"decision": "block", "reason": why}
 		if !a.cannotAsk() { // Codex then ignores it all
 			block["hookSpecificOutput"] = map[string]any{"hookEventName": event, "suppressOriginalPrompt": true}
+		}
+		if a.agent == agentAntigravity {
+			block = antigravityHold(why)
 		}
 		b, err := json.Marshal(block)
 		if err != nil {
@@ -172,6 +183,9 @@ func (a *App) cmdHook(args []string) error {
 	}
 	if a.agent == agentGemini {
 		reply = geminiReply(reply)
+	}
+	if a.agent == agentAntigravity {
+		reply = antigravityReply(reply, a.returned)
 	}
 	b, err := json.Marshal(reply)
 	if err != nil {
@@ -271,6 +285,10 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 			s.add(sessionLine{id, &watch.Memory{Said: oneLine(strings.ToValidUTF8(redact.Value(clean[2]), "?"), maxSaid)}})
 			s.add(sessionLine{ID: id})
 		}
+		if a.agent == agentAntigravity && s.stillHeld(c.Prompt, false) {
+			because(&log, "key-typed", "an earlier message had a key in it")
+			return event, heldBefore, nil, log
+		}
 		if !s.showsKey(c.Prompt) {
 			if a.agent == agentClaude && !s.memory.Known["memory"] { // once in a session
 				if m, err := a.memoryStore(); err == nil && !m.fresh {
@@ -288,6 +306,10 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 			return event, "", nil, log
 		}
 		because(&log, "key-typed", "had a key in it")
+		if a.agent == agentAntigravity {
+			s.stillHeld(c.Prompt, true)
+			return event, "Thrianta held this message back, because there seems to be a key in it. Antigravity keeps it in this conversation, and would send it with the next message to the company that runs the model. Start a new conversation with /clear and leave the key out, or send the same message again if you want that.", nil, log
+		}
 		return event, "Thrianta held this message back, because there seems to be a key in it. It would go to the company that runs the model, and stay in the history of this session. Take the key out, or send the same message again if you want that.", nil, log
 	}
 	var noName error
@@ -333,6 +355,9 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		p, ok := s.open[c.ID]
 		if ok {
 			s.add(sessionLine{ID: c.ID})
+		}
+		if a.agent == agentAntigravity {
+			json.Unmarshal(c.Result, &a.returned)
 		}
 		var all []string
 		for _, r := range []json.RawMessage{c.Result, c.Output, c.Error} {
@@ -523,10 +548,13 @@ func (a *App) hookSettings(app bool) error {
 	}
 	if a.cannotAsk() {
 		if a.GOOS == "windows" {
-			return errors.New("the hooks for Codex and Gemini CLI do not work on Windows yet: the app cannot be asked there")
+			return errors.New("the hooks for Codex, Gemini CLI and Antigravity do not work on Windows yet: the app cannot be asked there")
 		}
 		if a.agent == agentGemini {
 			return e.Encode(geminiSettings(exe))
+		}
+		if a.agent == agentAntigravity {
+			return e.Encode(antigravitySettings(exe))
 		}
 		return e.Encode(codexSettings(exe))
 	}
