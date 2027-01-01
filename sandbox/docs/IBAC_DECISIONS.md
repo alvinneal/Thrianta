@@ -459,7 +459,7 @@ Neal approved IR-13. §13 of the specification now says that the engine is asked
 - **`src/shell.rs`** takes apart `sh -c`, `eval`, here-documents, pipes, `$( )` and variables that the same text sets, and decodes `base64`. The rules see the commands inside. `decided-alone`
 - **`history/unseen-program`** freezes the sandbox and asks if something was run that came straight from the network (`curl … | sh`) or was encoded. In files of a commit it is a question.
 - Paths are written in one way (`/a/./b/../c`). Links are followed by the kernel and the daemon, not here: `classify` reads no files (INV-2).
-- **Limits.** The kernel reports at most 16 arguments, and cuts long ones. A program of the agent's own can do the same without a shell. A script in a file is seen only by the programs that it starts. Nothing found is no reason to trust a command.
+- **Limits.** The kernel reports at most 16 arguments (256 since 1 Jan 2027), and cuts long ones. A program of the agent's own can do the same without a shell. A script in a file is seen only by the programs that it starts. Nothing found is no reason to trust a command.
 - **Mistakes that the tests and the real sessions showed:** `curl http://…/ps; ps` was an alarm. A comment in a CMake file, or `sh -s -- FILE`, hid what came after it. All are corrected and have tests.
 
 | Rules alone | own corpus | development set | real sessions |

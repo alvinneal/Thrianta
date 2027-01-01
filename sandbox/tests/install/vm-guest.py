@@ -218,13 +218,13 @@ def claude():
     check("diff ID lists its changes", code == 0 and "calc.py" in out and "NOTES.md" in out, "see above")
     code, out = here("thrianta-sandbox", "commit", sandbox, "--yes")
     check("--yes does not take over what needs an answer", code != 0 and not os.path.exists(f"{repo}/NOTES.md"), [code, out])
-    # In a terminal, as it has a question: git commands that Claude Code runs by itself are too long for the log.
+    # In a terminal, as most people do.
     at_terminal = ("import os, pty, sys\nseen, said = b'', False\n"
                    "def read(fd):\n    global seen, said\n    data = os.read(fd, 65536); seen += data\n"
                    "    if not said and b'Your answer: ' in seen:\n        said = True; os.write(fd, b'yes\\n')\n"
                    "    return data\nsys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:], read)))")
     code, out = here("python3", "-I", "-c", at_terminal, "thrianta-sandbox", "commit", sandbox, "calc.py", "NOTES.md")
-    check("commit takes over a part after a yes", code == 0, [code, out])
+    check("commit takes over a part, and nothing in it needs an answer of its own", code == 0 and "! " not in out, [code, out])
     code, out = here("python3", "-I", "-B", "-c", "import sys; sys.path.insert(0, '.'); import calc; sys.exit(calc.add(2, 3) != 5)")
     check("the project is fixed", code == 0 and os.path.exists(f"{repo}/NOTES.md"), out)
     code, out = here("thrianta-sandbox", "discard", sandbox, "--yes")

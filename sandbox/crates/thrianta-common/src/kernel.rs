@@ -23,8 +23,9 @@ const MISC: usize = 136;
 /// The operation whose second "path" is the attribute's name.
 const SET_XATTR: u8 = 20;
 const FORK: u8 = 21;
-/// Spec §6.
-const MAX_ARGS: usize = 16;
+/// Spec §6. Claude Code puts about 90 before the name of a git command, and the rules take what
+/// they cannot see for the worst.
+const MAX_ARGS: usize = 256;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("malformed kernel record")]
@@ -442,11 +443,11 @@ mod tests {
         );
         assert!(!e.flags.contains(Flags::TRUNCATED_ARGV));
 
-        let many = b"x\0".repeat(17);
-        r[FILE..FILE + 4].copy_from_slice(&34u32.to_ne_bytes());
-        r[FILE + 4..FILE + 38].copy_from_slice(&many);
+        let many = b"x\0".repeat(257);
+        r[FILE..FILE + 4].copy_from_slice(&514u32.to_ne_bytes());
+        r[FILE + 4..FILE + 518].copy_from_slice(&many);
         let e = event(&r);
-        assert!(e.argv.len() == 16 && e.flags.contains(Flags::TRUNCATED_ARGV));
+        assert!(e.argv.len() == 256 && e.flags.contains(Flags::TRUNCATED_ARGV));
     }
 
     #[test]
