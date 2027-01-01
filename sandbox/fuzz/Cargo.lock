@@ -1353,7 +1353,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-common"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "base64",
  "serde",
@@ -1376,7 +1376,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-policy"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "cedar-policy",
  "thiserror",
@@ -1385,7 +1385,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-proxy"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "httparse",
  "rustix",
@@ -1398,7 +1398,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-sys"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "libc",
  "rustix",

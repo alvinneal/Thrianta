@@ -2242,3 +2242,7 @@ Replaces "The question `history/rewritten` stays as it is" above. Every commit a
 90 arguments before the name of a git command, and what is not seen counts as a rewrite.
 - **The kernel reported enough already,** 4096 bytes. Only the daemon stopped at 16 arguments. It takes 256 now (64 were not enough), still within these 4096 bytes, so a record can hardly become longer.
 - **No rule became weaker:** it sees more, and what is cut off still counts.
+
+## 2027-01-01 The first release is 0.0.0
+Decided by Neal. The tag is `sandbox-v0.0.0`; 0.1 is the name of the release with the local judge. It contains `thrianta-sandbox` only: the daemon, the
+proxy and the engine are parts of this one program. The discovery tool `thrianta` (Go) is built from source, as the README says.

@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-audit"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "ed25519-dalek",
  "serde",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-bpf"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "libbpf-cargo",
  "libbpf-rs",
@@ -1744,7 +1744,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-cli"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "rustix",
  "serde",
@@ -1763,7 +1763,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-commit"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "rustix",
  "serde",
@@ -1777,7 +1777,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-common"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "base64",
  "serde",
@@ -1788,7 +1788,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-engine"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1800,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-ibac"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "rustix",
  "serde",
@@ -1814,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-init"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "libc",
  "rustix",
@@ -1823,7 +1823,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-judge"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "httparse",
  "rustix",
@@ -1838,7 +1838,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-policy"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "cedar-policy",
  "serde",
@@ -1849,7 +1849,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-proxy"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "httparse",
  "rustix",
@@ -1862,7 +1862,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-run"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "rustix",
  "serde",
@@ -1876,7 +1876,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-sys"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "libc",
  "rustix",
@@ -1884,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "thrianta-vm-tests"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "libbpf-rs",
  "rustix",
@@ -1901,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "thriantad"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "getrandom",
  "hmac",
