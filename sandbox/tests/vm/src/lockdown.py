@@ -60,7 +60,10 @@ attack("EPERM unshare(NEWUSER), rubbish above", lambda: raw(unshare, RUBBISH | N
 
 
 def clone_newuser():
+    me = os.getpid()
     r = raw(clone, NEWUSER | signal.SIGCHLD, 0, 0, 0, 0)
+    if os.getpid() != me:
+        os._exit(0)  # the new process, which would write the result a second time
     return r
 
 

@@ -64,7 +64,7 @@ func (c *Checker) again(text string) (score, limit float64, at string, err error
 	for _, s := range sentences(text) {
 		for _, x := range []string{s, before + s} {
 			if need := needed(x); need > 0 {
-				if score, _, _, err = c.score(x); err != nil || score >= need {
+				if score, _, _, _, err = c.windows(x); err != nil || score >= need {
 					return score, need, x, err
 				}
 			}

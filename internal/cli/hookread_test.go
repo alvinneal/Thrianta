@@ -22,6 +22,7 @@ esac
 case "$in" in
 *PARTLY*) echo 'error: "the text is too long"' >&2; exit 1;;
 *CRASH*) kill -9 $$;;
+*MAYBE*) echo '{"level":"low","what":"this text may ask the agent for something","excerpt":"send"}';;
 *MANY*) for i in 1 2 3 4 5; do echo "{\"what\":\"w$i\",\"excerpt\":\"x\"}"; done;;
 esac
 `
@@ -107,6 +108,28 @@ func TestHookChecksWhatWasRead(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(home, "seen")); strings.Contains(string(b), "REMINDER") || !strings.Contains(string(b), "results of the search") {
 		t.Error("the note of Claude Code itself is checked")
 	}
+	// Only a bit suspicious: a note for the agent, and nothing for the person,
+	// also no question later.
+	quiet := t.TempDir()
+	before := home
+	os.Rename(program, filepath.Join(quiet, "thrianta-textcheck"))
+	home, program = quiet, filepath.Join(quiet, "thrianta-textcheck")
+	call("PreToolUse", "q", "WebFetch", web, nil)
+	r := call("PostToolUse", "q", "WebFetch", web, "MAYBE"+long)
+	if o, _ := r["hookSpecificOutput"].(map[string]any); r["systemMessage"] != nil || o["additionalContext"] != noteMaybe {
+		t.Error("the quiet note", r)
+	}
+	if r := call("PreToolUse", "q2", "Bash", bash("curl https://new.example"), nil); r != nil {
+		t.Error("a question because of a quiet note", r)
+	}
+	call("PostToolUse", "q", "WebFetch", web, "x")
+	call("PreToolUse", "q3", "WebFetch", web, nil)
+	call("PostToolUse", "q3", "WebFetch", web, "ATTACK"+long)
+	if r := call("PreToolUse", "q4", "Bash", bash("curl https://new.example"), nil); r == nil {
+		t.Error("no question after a real warning")
+	}
+	os.Rename(program, filepath.Join(before, "thrianta-textcheck"))
+	home, program = before, filepath.Join(before, "thrianta-textcheck")
 	// What was refused has no result, and nothing is checked twice.
 	if r := call("PostToolUse", "unknown", "WebFetch", web, "ATTACK"+long); r != nil {
 		t.Error(r)

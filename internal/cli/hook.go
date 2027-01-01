@@ -106,7 +106,7 @@ func (a *App) cmdHook(args []string) error {
 		}
 		reply["hookSpecificOutput"] = h
 	}
-	if note := strings.TrimSpace(a.news + "\n" + a.record(log)); note != "" {
+	if note := strings.TrimSpace(a.news + "\n" + a.record(log) + "\n" + tellSandbox(log)); note != "" {
 		if reply == nil {
 			reply = map[string]any{}
 		}
@@ -311,14 +311,17 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 				s.add(sessionLine{ID: c.ID})
 			}
 		}
-		if unread && after == nil { // also a PDF file without a finding: it can have pictures
+		if unread && after["systemMessage"] == nil { // also a PDF file without a finding: it can have pictures
 			return event, "", map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": event, "additionalContext": noteUnread}}, log
+		}
+		if after["systemMessage"] == nil { // nothing, or only a note for the agent
+			return event, "", after, log
 		}
 		if after["hookSpecificOutput"] != nil {
 			because(&log, "gives-orders", "a text from outside seems to give orders to the agent")
 			s.add(sessionLine{c.ID, &watch.Memory{Warned: time.Now().Unix()}})
 			s.add(sessionLine{ID: c.ID})
-		} else if after != nil {
+		} else {
 			because(&log, "not-checked", "a text from outside could not be checked completely")
 		}
 		return event, "", after, log
