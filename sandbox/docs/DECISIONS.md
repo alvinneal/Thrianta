@@ -2133,3 +2133,9 @@ From pull request 4, which was made on another commit gate.
 - systemd keeps the listener while the daemon restarts, as `intent-<sandbox_id>`. Without it (a daemon started by
   hand) the log says that tool calls are not recorded any more.
 - Not built: cgroups for tool calls, the shim, and matching kernel events to calls (ADP-03, ADP-04).
+
+## 2027-01-01 A sandbox that the daemon was killed over keeps its rules (CMT-07, CMT-11)
+- The daemon lets go of a sandbox in steps, and keeps its rules at the end of them. Killed in between, it found a sandbox at the next
+  start that nobody observes, ended it, and forgot the rules. Then its changes could not be applied, and `discard` left no record.
+- Now they are kept there too, as for a sandbox that ended while the daemon was down.
+- Found by `cmt11_discard_and_the_log`, which failed once in 14 runs. `cmt07_the_rules_after_a_crash_at_the_end` does it every time.

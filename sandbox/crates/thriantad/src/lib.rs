@@ -397,6 +397,15 @@ fn reconcile(
             other => {
                 cg.kill_and_wait()?;
                 cg.remove()?;
+                // CMT-07: also if the daemon was killed while it ended this one. Otherwise its
+                // changes could not be applied, and would be discarded without a record.
+                if let Some(Saved {
+                    meta,
+                    rules: Some(rules),
+                }) = &other
+                {
+                    shared.sandboxes.retire(meta, rules)?;
+                }
                 let ids = other.map(|s| (id, s.meta.task_id));
                 let what = format!("sandbox {id} was not fully set up or not observed");
                 shared
