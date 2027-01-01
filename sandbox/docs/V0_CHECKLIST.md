@@ -30,7 +30,7 @@ Added by Neal on 31 December, for the release itself, in this order:
 | 15 | A pass over the help texts of all commands | done: one page with all commands, and `COMMAND --help` for each |
 | 16 | A short README | done; the details are in [GUIDE.md](GUIDE.md) and [DEVELOPING.md](DEVELOPING.md) |
 | 17 | A clean machine: a fresh Ubuntu VM, installed from a draft release, with Claude Code | the test is written (`tests/install/vm`, with a throwaway key) and CI has to run it. Nobody without an account can download a draft, so the VM gets the same files from a server of its own |
-| 18 | The real signing key ([The key](RELEASING.md#the-key)) | open, just before the tag |
+| 18 | The real signing key ([The key](RELEASING.md#the-key)) | done on 1 January |
 | 19 | The tag | open, after everything above |
 | 20 | Claude Code runs `env` before its first command, which counted as reading a secret (IBAC-41) | done as decided by Neal: its own credential is an exception, see [GUIDE.md](GUIDE.md) |
 

@@ -2263,3 +2263,5 @@ Decided by Neal.
 - **256 arguments of a command stay** (EVT-01). 19 of 27 git commands of Claude Code were longer than 64.
 - **A release is made from `main` only.** The build for a tag fails if its commit is not on `main`.
 - **Discovery ships in v0.0.1.** README, GUIDE and the release notes say so.
+- **The key of the releases** was made by Neal, and checked with the minisign of Ubuntu 24.04 and 26.04 and of Debian. CI checks it on all of Tier 1.
+- **Claude Code on a clean machine: on Fedora too,** and not only on Ubuntu. Its API is the fake one on both, so CI needs no key.

@@ -13,9 +13,9 @@ or the workflow cannot make a release that `install.sh` accepts.
 
 Then, just before the tag. Until then, all tests use keys that they make and throw away:
 
-- [ ] Create the real key, with a password, and back it up: [The key](#the-key).
-- [ ] Verify its signature with the minisign of Ubuntu LTS and Debian, in containers: [The key](#the-key).
-- [ ] Commit `packaging/minisign.pub` and `packaging/minisign.pub.minisig`, and wait for CI.
+- [x] Create the real key, with a password, and back it up: [The key](#the-key).
+- [x] Verify its signature with the minisign of Ubuntu LTS and Debian, in containers: [The key](#the-key).
+- [x] Commit `packaging/minisign.pub` and `packaging/minisign.pub.minisig`, and wait for CI.
 
 ## Merging into `main`
 
