@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests install.sh on a complete system in a VM: what it says when BPF LSM is off, the
-# commands that turn it on, installation, a task, update, removal. On Ubuntu also as the README
+# commands that turn it on, installation, a task, update, removal. Also as the README
 # says it, with the real Claude Code and a fake API.
 #   tests/install/vm images                 downloads the systems. Needs network
 #   tests/install/vm fedora|ubuntu WEB OLD NEW

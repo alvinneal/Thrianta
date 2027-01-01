@@ -3,9 +3,8 @@
 # the steps of vm-guest.py in it over ssh, as an ordinary user with sudo.
 set -eu
 os=$1 old=$2 new=$3
-# Claude Code needs some. Its project is a repository, and the image of Fedora has no git.
-memory=1536 claude='' steps="install task update"
-[ "$os" != ubuntu ] || { memory=2304 claude=claude steps="install task claude update"; }
+# Claude Code needs some.
+memory=2304
 d=$(mktemp -d); cd "$d"
 qemu-img create -q -f qcow2 -b "/images/$os" -F qcow2 disk 12G
 ssh-keygen -q -t ed25519 -N '' -f key
@@ -54,15 +53,14 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -addext su
   -keyout server.pem -out server.crt 2>/dev/null
 wait_for true
 mkdir more; cp server.pem server.crt more/
-# shellcheck disable=SC2086
-tar -C / -cf - test web fake_api.py $claude "minisign/$os" -C "$d" more |
+tar -C / -cf - test web fake_api.py claude "minisign/$os" -C "$d" more |
   in_vm "python3 -Ic 'import sys, tarfile; tarfile.open(fileobj=sys.stdin.buffer, mode=\"r|\").extractall(\"t\", filter=\"data\")'"
 
 step prepare "$old" "$new"
 step turn-off "$old" "$new"; restart
 step turn-on "$old" "$new"; restart
 # Each is a new login, as the group needs one.
-for s in $steps uninstall purge; do step "$s" "$old" "$new"; done
+for s in install task claude update uninstall purge; do step "$s" "$old" "$new"; done
 echo INSTALL-TESTS-PASSED
 in_vm sudo poweroff || true
 wait
