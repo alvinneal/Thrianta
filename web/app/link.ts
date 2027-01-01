@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 export type Answer = "deny" | "once" | "task";
 export type Question = {
   id: string; agent: string; project: string; title: string; what: string; kind: "file" | "host" | "program";
-  why: string; rule: string; model: string; once: string; task: string;
+  why: string; rule: string; model: string; once: string; task: string; // without a task, a yes is for one time only
   before: { what: string; about: string }[];
   ends: number; // when it is denied, in milliseconds since 1970
 };
@@ -13,7 +13,7 @@ export type Task = { text: string; agent: string; project: string; status: "runn
 // Changes of a sandbox that has ended, and what they are, once somebody looks.
 export type Ready = { id: string; project: string };
 export type Change = { path: string; what: "added" | "changed" | "deleted"; note: string; why: string[]; before: string | null; after: string | null };
-export type Review = { number: number; refused: string; about: [string, string][]; whole: string; left_out: [string, number][]; changes: Change[] };
+export type Review = { number: number; refused: string; about: [string, string][]; whole: string; outside: string; new_packages: string[]; other_packages: string[]; notes: string[]; left_out: [string, number][]; changes: Change[] };
 // An agent in a sandbox. It stays for a while after it has ended (0: it runs).
 export type Run = { id: string; agent: string; project: string; since: number; ended: number; paused: string };
 // Only a call and its end are what the agent says. All others are seen from outside.

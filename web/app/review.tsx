@@ -97,11 +97,13 @@ function Changes({ id, backend, done }: { id: string; backend: Backend; done: (w
       {error && <Problem>{error}</Problem>}
       <div className="surface mb-5 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-3xl px-6 py-4">
         <p className="min-w-0 flex-1"><strong className="font-semibold">{count(changes.length, "change")}</strong>
-          <span className="block text-sm text-soft">{sure ? "This cannot be undone." : left ? `Open the ${left === 1 ? "one" : left} marked in red first. Then you can apply.` : flagged.length ? "You have looked at everything that is marked." : "Nothing in it is unusual."}</span></p>
+          <span className="block text-sm text-soft">{sure ? "This cannot be undone." : left ? `Open the ${left === 1 ? "one" : left} marked in red first. Then you can apply.` : flagged.length ? "You have looked at everything that is marked." : review.outside || review.whole ? "Read what is marked in red first." : "Nothing in it is unusual."}</span></p>
         <div className="flex gap-2">{discard}
           {!sure && <button type="button" disabled={!can} onClick={() => act(backend.apply(id, review.number).then((n) => `${count(n, "change")} ${n === 1 ? "is" : "are"} in your project now.`))} className="h-9 rounded-full bg-text px-4 text-sm font-medium whitespace-nowrap text-panel hover:opacity-85 disabled:opacity-40">Apply {changes.length === 1 ? "it" : `all ${changes.length}`}</button>}</div>
       </div>
       {review.whole && <Problem>{visible(review.whole)}</Problem>}
+      {review.outside && <div role="alert" className="mb-5 rounded-2xl bg-failed-wash px-5 py-3 text-failed-text"><strong className="font-semibold">Some changes have nothing to do with the task</strong><pre className="mt-1 max-h-60 overflow-auto font-mono text-sm break-words whitespace-pre-wrap">{visible(review.outside)}</pre></div>}
+      {[["New packages", review.new_packages], ["Other changes of packages", review.other_packages], ["Also worth knowing", review.notes]].map(([title, all]) => all.length > 0 && <section key={title as string} className="surface mb-5 rounded-2xl px-5 py-3"><h2 className="font-medium">{title}</h2><ul className="max-h-60 overflow-auto text-sm text-soft">{(all as string[]).map((l, i) => <li key={i} className="break-words">{visible(l)}</li>)}</ul></section>)}
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,8fr)]">
         <Panel flush title="Files" about={flagged.length ? "The marked ones can do more than others." : undefined}>
           <ul className="max-h-[60dvh] overflow-auto">{changes.map((c) => { const Icon = c.note === "folder" ? Folder : icons[c.what]; return (

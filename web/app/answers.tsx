@@ -21,10 +21,10 @@ export function Answers({ q, backend, look, brief }: { q: Question; backend: Bac
   );
   return (
     <div className="mt-3.5">
-      <div className="grid grid-cols-[1fr_1fr_1.35fr] gap-2">
+      <div className={"grid gap-2 " + (q.task || look ? "grid-cols-[1fr_1fr_1.35fr]" : "grid-cols-2")}>
         {button("deny", "Deny", "Nothing is allowed")}
         {look ? <button type="button" onClick={look} className="col-span-2 h-9 rounded-full border border-transparent bg-raised text-sm font-medium hover:border-line">See all of it</button>
-          : <>{button("once", "Allow once", q.once)}{button("task", "Allow for this task", q.task)}</>}
+          : <>{button("once", "Allow once", q.once)}{q.task && button("task", "Allow for this task", q.task)}</>}
       </div>
       <div aria-hidden className="mt-3.5 h-[3px] overflow-clip rounded-full bg-raised"><div className="h-full origin-left bg-asked" style={{ transform: `scaleX(${Math.min(1, left / waitFor)})` }} /></div>
       {!brief && <p className="mt-1.5 text-sm text-soft">Denied in {clock(left)} if you do not answer</p>}

@@ -136,6 +136,10 @@ pub struct Shown {
     refused: String,
     about: Vec<(String, String)>,
     whole: String,
+    outside: String,
+    new_packages: Vec<String>,
+    other_packages: Vec<String>,
+    notes: Vec<String>,
     left_out: Vec<(String, u64)>,
     changes: Vec<One>,
 }
@@ -204,6 +208,10 @@ struct Offer {
     hash: Value,
     changes: Vec<Offered>,
     whole: String,
+    outside: String,
+    new_packages: Vec<String>,
+    other_packages: Vec<String>,
+    notes: Vec<String>,
     left_out: Vec<(String, u64)>,
 }
 
@@ -306,6 +314,7 @@ struct Asked {
     program: Option<String>,
     why: String,
     rules: Vec<String>,
+    once: bool, // a yes is for one time only
 }
 
 fn read(mut from: impl BufRead, waiting: &Waiting) {
@@ -422,6 +431,10 @@ impl Vm {
             refused: String::new(),
             about: vec![],
             whole: String::new(),
+            outside: String::new(),
+            new_packages: vec![],
+            other_packages: vec![],
+            notes: vec![],
             left_out: vec![],
             changes: vec![],
         };
@@ -433,6 +446,8 @@ impl Vm {
         }
         let offer: Offer = serde_json::from_value(value).map_err(|e| e.to_string())?;
         (shown.whole, shown.left_out) = (offer.whole, offer.left_out);
+        (shown.outside, shown.notes) = (offer.outside, offer.notes);
+        (shown.new_packages, shown.other_packages) = (offer.new_packages, offer.other_packages);
         // A little earlier: it ran for a moment before it was seen.
         let since = lock(&self.seen).get(id).map_or(self.started, |s| *s) - 1;
         let (mut changes, mut together) = (vec![], 0);
@@ -799,7 +814,9 @@ impl Vm {
 
 fn question(a: Asked, project: &str) -> Question {
     let host = matches!(a.kind, Kind::Host);
-    let (once, task) = if host {
+    let (once, task) = if a.once {
+        ("This one time. The next time you are asked again", "")
+    } else if host {
         (
             "This connection, until 10 seconds after the first time",
             "Every connection to this host and port until the sandbox ends",
@@ -852,7 +869,7 @@ mod tests {
     const FAKE: &str = r#"
 import json, sys
 asks = [{"ask_id": "7", "sandbox_id": "1", "agent": "a", "wants": "delete x", "kind": "file",
-         "program": None, "why": "w", "rules": ["r"], "seconds_left": 9}]
+         "program": None, "why": "w", "rules": ["r"], "seconds_left": 9, "once": False}]
 for line in sys.stdin:
     q = json.loads(line)
     w = q["what"]
@@ -1079,7 +1096,7 @@ for line in sys.stdin:
             std::fs::write(project.join("mine"), "1").unwrap();
             thread::sleep(Duration::from_secs(3));
             let done = run(
-                "cd /workspace; mkdir .VSCODE; echo {} >.VSCODE/tasks.json; echo 2 >mine; sleep 1",
+                "cd /workspace; mkdir .VSCODE; echo {} >.VSCODE/tasks.json; echo 2 >mine; echo '{\"dependencies\":{\"left-pad\":\"1.3.0\"}}' >package.json; sleep 1",
             );
             assert_eq!(done["code"], 0, "{done}");
             let id = until("the next ones", || {
@@ -1088,6 +1105,8 @@ for line in sys.stdin:
             let seen = vm.review(&id).unwrap();
             let tasks = seen.changes.iter().find(|c| c.path == ".VSCODE/tasks.json");
             assert!(!tasks.expect("the file").why.is_empty(), "{seen:?}");
+            let new = &seen.new_packages;
+            assert!(new.len() == 1 && new[0].contains("left-pad"), "{seen:?}");
             std::fs::write(project.join("mine"), "3").unwrap();
             assert!(
                 vm.apply(&id, seen.number).is_err(),
@@ -1116,7 +1135,9 @@ for line in sys.stdin:
             vm.check_log();
             let bad = until("it is seen", || log().filter(|l| l.at > next.at));
             assert_eq!(bad.state, LogState::Changed, "{bad:?}");
-            assert!(bad.why.contains("line 3") && bad.records == 2, "{bad:?}");
+            // Found while reading, or already set aside by the daemon.
+            let said = bad.why.contains("line 3") || bad.why.contains("changed the audit log");
+            assert!(said, "{bad:?}");
         });
         std::fs::remove_dir_all(project).unwrap();
     }

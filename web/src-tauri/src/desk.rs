@@ -157,7 +157,10 @@ impl Desk {
             .view
             .questions
             .first()
-            .is_some_and(|q| q.id == id && now < q.ends)
+            // Without words for it, a yes for the task was not offered.
+            .is_some_and(|q| {
+                q.id == id && now < q.ends && (how != Answer::Task || !q.task.is_empty())
+            })
         {
             return false;
         }
@@ -216,11 +219,21 @@ mod tests {
             rule: s(),
             model: s(),
             once: s(),
-            task: s(),
+            task: "t".into(),
             before: vec![],
             ends: 0,
             key: key.into(),
         }
+    }
+
+    #[test]
+    fn once_only_is_once_only() {
+        let mut d = Desk::default();
+        let mut only = q("");
+        only.task.clear();
+        let (id, answer) = d.ask(only, 1);
+        assert!(!d.answer(&id, Answer::Task, 2) && answer.try_recv().is_err());
+        assert!(d.answer(&id, Answer::Once, 2) && answer.try_recv() == Ok(Answer::Once));
     }
 
     #[test]
