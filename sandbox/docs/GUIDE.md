@@ -65,6 +65,13 @@ The sandbox has no network of its own, only a proxy on 127.0.0.1:3128, which
 common tools find through `HTTPS_PROXY`. It connects to the listed hosts and to those you
 say yes to, unless a name leads to a private address or to this machine; for that, a host
 must be in `allow_private` as well. Every attempt is in the log, also the refused ones.
+
+A refused connection says why, to the agent and in its terminal:
+
+    blocked by Thrianta: HOST (RULE): REASON. Run: sudo thrianta-sandbox policy explain N
+
+The command shows what the agent did before that led to it. The same host and rule are printed once a minute at most.
+
 Servers that the agent starts, such as a test server on `localhost:3000`, work as
 usual, and only this sandbox can reach them.
 
@@ -252,10 +259,8 @@ command, and reads its login when it starts. Neither counts as reading a secret 
 
 `echo $ANTHROPIC_API_KEY`, `printenv` and the like still count.
 
-**Any `*.pem` in the project counts as a secret, also a public certificate,** and a grant cannot say
-otherwise yet. With `cafile=ca.pem` in `.npmrc`, `npm` reads it, and is then refused at every host that the grant
-does not name. Name the registry in `net.allow_hosts`, and you are asked instead. If the
-certificate is installed on your system, outside of the project, it does not count: `cafile=/etc/ssl/certs/…`.
+**Every `*.pem` in the project counts as a secret,** also a public certificate: see
+[what does not work yet](#what-does-not-work-yet).
 
 Claude Code needs no `--grant` if it is in `/usr` or where its own installer puts it. The
 sandbox then sees that one version, and nothing else of your home. To change its rules:
@@ -359,3 +364,14 @@ The first three will always be true. Later phases improve the others.
   disk stay free.
 - **Theft of its own API key**, if you pass one in with `env.pass`. Listing all variables is not even noticed for
   Claude Code, and the key can then go to any host that you allow.
+
+## What does not work yet
+
+- **Every `*.pem` in the project counts as a secret,** also a public certificate, and a grant cannot say
+  otherwise. With `cafile=ca.pem` in `.npmrc`, `npm` reads it, and is then refused at every host that the
+  grant does not name. Name the host in `net.allow_hosts`, and you are asked instead. Or give the certificate
+  another name, such as `ca.crt`, or install it on your system, outside of the project.
+- **npm 9 with an old lock file.** npm 9, which Ubuntu and Debian ship, fails with "Exit handler never called"
+  if `package-lock.json` has `lockfileVersion: 1` (npm 6 and older wrote it). It counts the processors in
+  `/proc/stat`, which the sandbox does not show. Use npm 10 or newer, or renew the lock file outside of
+  the sandbox: `npm install --package-lock-only --lockfile-version=3`.

@@ -35,6 +35,9 @@ for i in "$@"; do
     grep -q "^VM-TESTS-PASSED $part" "$logs/$i-${part%/*}" || { echo "===== $i $part FAILED"; bad=1; }
   done
 done
+# Not a failure, but nobody should take it for a pass.
+skipped=$(grep -H "^SKIP" "$logs"/* | tr -d '\r' | sed "s|^$logs/||; s|-[0-9]*:SKIP|:|" | sort)
+[ -z "$skipped" ] || { echo "===== Skipped, as the image lacks something:"; echo "$skipped"; }
 rm -rf "$logs"
 [ "$(ended_at_limit)" = "$ended" ] || echo "===== The kernel ended programs at the limit of $room_mb MB (vm/limits). That is no failure of a test."
 exit $bad

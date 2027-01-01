@@ -290,7 +290,8 @@ fn the_view() {
         json!({"HOME": "/home/agent", "USER": "agent", "LOGNAME": "agent",
                "PATH": "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin",
                "HTTP_PROXY": PROXY, "HTTPS_PROXY": PROXY, "NO_PROXY": LOCAL,
-               "http_proxy": PROXY, "https_proxy": PROXY, "no_proxy": LOCAL})
+               "http_proxy": PROXY, "https_proxy": PROXY, "no_proxy": LOCAL,
+               "npm_config_foreground_scripts": "true"})
     );
     let open: Vec<_> = r["fds"].as_object().unwrap().keys().collect();
     assert_eq!(open, ["0", "1", "2"], "{}", r["fds"]);

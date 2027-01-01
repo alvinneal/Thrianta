@@ -30,12 +30,13 @@ When it has ended
 
 The log
   audit       check that nobody has changed it
+  policy      explain why a connection was refused
 
 More about one of them: thrianta-sandbox COMMAND --help
 ";
 
 /// Each begins with how it is called.
-const EACH: [(&str, &str); 14] = [
+const EACH: [(&str, &str); 15] = [
     (
         "doctor",
         "\
@@ -235,6 +236,19 @@ verify   checks that nobody has changed, removed or added something in the log, 
 
 archive  sets a log aside that has no signatures, from a version before there were any, and starts a
          new one that says so. Only while the daemon does not run.
+",
+    ),
+    (
+        "policy",
+        "\
+Usage: sudo thrianta-sandbox policy explain N
+
+Says why a connection of an agent was refused: the host, the rule, and what the agent did before
+that led to it. N is the number in the line that `run` prints:
+
+  blocked by Thrianta: HOST (RULE): REASON. Run: sudo thrianta-sandbox policy explain N
+
+It needs root, as it reads the log. It changes nothing.
 ",
     ),
 ];

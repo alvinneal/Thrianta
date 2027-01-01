@@ -628,8 +628,7 @@ fn long_and_deep() {
 
 fn git_works() {
     if !Path::new("/usr/bin/git").exists() {
-        println!("no git on this machine");
-        return;
+        crate::skip("no git");
     }
     let d = Daemon::start();
     project(&[b"src/a"]);
@@ -795,7 +794,7 @@ fn review_runs_tests() {
         if !Path::new(program).exists() {
             assert_eq!(got[tool].take(), Value::Null);
             got[tool] = 0.into();
-            println!("no {tool} on this machine");
+            crate::skip_part(&format!("no {tool}"));
         }
     }
     got["built"] = got["built"]

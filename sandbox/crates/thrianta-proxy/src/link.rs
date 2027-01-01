@@ -12,6 +12,7 @@ use thrianta_common::{
     event::Traffic,
     grant::HostRule,
     proxy::{Egress, FromProxy, MAX_REPORT, ToProxy, decode},
+    refused::Refused,
     request::Address,
 };
 use thrianta_sys::net;
@@ -59,14 +60,15 @@ impl Daemon {
     }
 
     /// Returns once the daemon has written it down (PRX-06). After an error,
-    /// the connection it is about must not go on.
-    pub async fn record(&self, what: &mut Egress) -> io::Result<()> {
+    /// the connection it is about must not go on. For a refused one, this is what the agent
+    /// is told.
+    pub async fn record(&self, what: &mut Egress) -> io::Result<Option<Refused>> {
         let message = |id| {
             what.id = id;
             FromProxy::Egress(what.clone())
         };
         match self.request(ANSWER, message).await? {
-            ToProxy::Recorded { .. } => Ok(()),
+            ToProxy::Recorded { refused, .. } => Ok(refused),
             ToProxy::Answer { .. } => Err(io::ErrorKind::InvalidData.into()),
         }
     }
@@ -129,7 +131,7 @@ impl Daemon {
                 Ok((n, _)) => buf.get(..*n).unwrap_or_default(),
                 Err(_) => return,
             };
-            let Some(message @ (ToProxy::Recorded { id } | ToProxy::Answer { id, .. })) =
+            let Some(message @ (ToProxy::Recorded { id, .. } | ToProxy::Answer { id, .. })) =
                 decode(packet)
             else {
                 return;

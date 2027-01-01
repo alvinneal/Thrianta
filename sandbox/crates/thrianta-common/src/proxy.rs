@@ -1,7 +1,7 @@
 //! What the daemon and a proxy say to each other (DMN-17, PRX-06). There is
 //! one proxy process per sandbox. Each message is one packet.
 
-use crate::{event::Traffic, grant::HostRule, id::SandboxId, request::Address};
+use crate::{event::Traffic, grant::HostRule, id::SandboxId, refused::Refused, request::Address};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::net::IpAddr;
 
@@ -61,12 +61,15 @@ pub struct Egress {
 }
 
 /// What the daemon sends after the [`Setup`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 pub enum ToProxy {
     /// It has written it down.
     Recorded {
         id: u64,
+        /// PRX-07: what to tell the agent, if the connection was refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refused: Option<Refused>,
     },
     Answer {
         id: u64,

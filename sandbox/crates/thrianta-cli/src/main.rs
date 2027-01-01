@@ -7,6 +7,7 @@ mod asks;
 mod audit;
 mod commit;
 mod doctor;
+mod explain;
 mod help;
 mod kind;
 mod preset;
@@ -103,6 +104,7 @@ fn main() -> ExitCode {
             None => return usage(&words),
         },
         ["audit", "archive"] => audit::archive(),
+        ["policy", "explain", number] => explain::explain(number),
         _ => return usage(&words),
     };
     result.unwrap_or_else(|e| {

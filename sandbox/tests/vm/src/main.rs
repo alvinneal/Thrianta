@@ -25,6 +25,7 @@ use std::{
     io::Write as _,
     path::Path,
     process::{Command, ExitCode, Output},
+    sync::Mutex,
 };
 
 const MARKER: &str = "thrianta.vmtest=1";
@@ -107,7 +108,7 @@ fn main() -> ExitCode {
     let part = arg
         .split_once('/')
         .and_then(|(n, of)| Some((n.parse::<usize>().ok()?, of.parse::<usize>().ok()?)));
-    let (mut ran, mut failed) = (0, 0);
+    let (mut ran, mut failed, mut skipped) = (0, 0, 0);
     // NAME*50 runs it that often: for those that fail now and then.
     let (arg, times) = arg.split_once('*').unwrap_or((&arg, "1"));
     let times = times.parse().expect("a number after *");
@@ -122,19 +123,35 @@ fn main() -> ExitCode {
         }
         if name.contains("btrfs") && !has_btrfs() {
             println!("SKIP {name}: this kernel has no btrfs");
+            skipped += 1;
             continue;
         }
         let start = std::time::Instant::now();
-        let ok = std::panic::catch_unwind(test).is_ok();
+        let result = std::panic::catch_unwind(test);
+        let missing = std::mem::take(&mut *MISSING.lock().unwrap());
+        if let Err(e) = &result
+            && let Some(Skipped(why)) = e.downcast_ref()
+        {
+            println!("SKIP {name}: {why}");
+            skipped += 1;
+            continue;
+        }
+        let ok = result.is_ok();
         if !ok {
             daemon::evidence(start.elapsed());
         }
         let time = start.elapsed().as_secs_f32();
         println!("{} {name} ({time:.1} s)", if ok { "PASS" } else { "FAIL" });
+        if !missing.is_empty() {
+            println!("SKIP a part of {name}: {}", missing.join(", "));
+        }
         ran += 1;
         failed += u32::from(!ok);
     }
-    println!("{ran} of {} tests, {failed} failed", tests.len());
+    println!(
+        "{ran} of {} tests, {failed} failed, {skipped} skipped",
+        tests.len()
+    );
     if ran == 0 && part.is_none() {
         println!("no test has {arg} in its name, or none of them can run here");
         return ExitCode::FAILURE;
@@ -147,6 +164,23 @@ fn main() -> ExitCode {
         println!("VM-TESTS-PASSED {arg}");
     }
     ExitCode::SUCCESS
+}
+
+struct Skipped(String);
+/// What the test that runs now had to leave out.
+static MISSING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Ends a test that cannot run on this machine. It does not count as passed.
+fn skip(why: &str) -> ! {
+    std::panic::resume_unwind(Box::new(Skipped(why.into())))
+}
+
+/// A test goes on, but this part of it cannot run on this machine.
+fn skip_part(why: &str) {
+    let mut missing = MISSING.lock().unwrap();
+    if !missing.iter().any(|m| m == why) {
+        missing.push(why.into());
+    }
 }
 
 const CLI: &str = "/run/t/thrianta-sandbox";

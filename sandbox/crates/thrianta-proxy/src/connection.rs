@@ -54,7 +54,7 @@ struct Refusal {
     rule: &'static str,
 }
 
-const FORBIDDEN: &str = "403 Forbidden";
+const FORBIDDEN: &str = "403 Blocked by Thrianta";
 const FAILED: &str = "502 Bad Gateway";
 
 impl Proxy {
@@ -73,8 +73,10 @@ impl Proxy {
         let (request, rest) = match timeout(HEAD, read_request(client)).await {
             Ok(Ok(Some(r))) => r,
             Ok(Err(bad)) => {
-                if self.daemon.record(&mut egress).await.is_ok() {
-                    refuse(client, "400 Bad Request", bad.0).await;
+                if let Ok(refused) = self.daemon.record(&mut egress).await {
+                    let line = refused.map(|r| r.line() + "\n").unwrap_or_default();
+                    let text = format!("Thrianta: {}\n{line}", bad.0);
+                    answer(client, "400 Bad Request", &text).await;
                 }
                 return;
             }
@@ -96,10 +98,10 @@ impl Proxy {
             }
         }
         // PRX-06: before anything of the agent's gets out.
-        if self.daemon.record(&mut egress).await.is_err() {
+        let Ok(refused) = self.daemon.record(&mut egress).await else {
             let text = "it could not be recorded; the Thrianta daemon does not answer";
             return refuse(client, "503 Service Unavailable", text).await;
-        }
+        };
         let meter = Meter::new();
         match connected {
             Ok((mut server, ..)) => {
@@ -114,7 +116,16 @@ impl Proxy {
                     self.relay(client, &mut server, &first, &meter).await;
                 }
             }
-            Err(r) => refuse(client, r.status, &r.text).await,
+            Err(r) => match refused {
+                // PRX-07: many programs show the first line of the answer, and nothing else.
+                Some(why) => {
+                    let rule = why.rule.chars();
+                    let rule: String = rule.filter(char::is_ascii_graphic).take(64).collect();
+                    let status = format!("{FORBIDDEN} ({rule})");
+                    answer(client, &status, &format!("{}\n", why.line())).await;
+                }
+                None => refuse(client, r.status, &r.text).await,
+            },
         }
         if egress.allowed {
             self.daemon.ended(egress, meter.traffic()).await;
@@ -282,9 +293,12 @@ async fn resolve(target: &HostRule) -> io::Result<Vec<SocketAddr>> {
     Ok(found.collect())
 }
 
-/// Answers instead of the server, and closes the connection.
 async fn refuse(client: &mut TcpStream, status: &str, text: &str) {
-    let text = format!("Blocked by Thrianta: {text}\n");
+    answer(client, status, &format!("Thrianta: {text}\n")).await;
+}
+
+/// Answers instead of the server, and closes the connection.
+async fn answer(client: &mut TcpStream, status: &str, text: &str) {
     let answer = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
         text.len()
