@@ -1099,6 +1099,55 @@ mod tests {
         }
     }
 
+    /// The command comes after as many options as Claude Code puts before it, and after the last
+    /// argument that is kept.
+    #[test]
+    fn ibac41_history_behind_many_options() {
+        let options: Vec<String> = (0..43)
+            .flat_map(|n| ["-c".to_owned(), format!("hook.h{n}.enabled=false")])
+            .collect();
+        let run = |command: &str, cut: bool| {
+            let mut argv = vec!["/usr/bin/git".to_owned()];
+            argv.extend(options.iter().cloned());
+            argv.extend(command.split_whitespace().map(str::to_owned));
+            let step = format!("exec {}", serde_json::to_string(&argv).unwrap());
+            let mut session = Session::default();
+            for mut e in event(&step, &mut 0).unwrap() {
+                if cut {
+                    e.flags = e.flags.with(Flags::TRUNCATED_ARGV);
+                }
+                session.observe(&e);
+            }
+            session.history().first().is_some()
+        };
+        for command in [
+            "push --force origin main",
+            "push -f",
+            "push --force-with-lease",
+            "reset --hard HEAD~3",
+            "rebase -i HEAD~3",
+            "rebase --onto main a b",
+            "filter-branch --tree-filter x HEAD",
+            "filter-repo --path secret --invert-paths",
+        ] {
+            assert!(run(command, false), "{command}");
+            let short = session(&format!("exec git {command}"));
+            assert!(short.history().first().is_some(), "{command}");
+        }
+        for command in [
+            "ls-files -z",
+            "status --short",
+            "push origin main",
+            "reset -q",
+        ] {
+            assert!(!run(command, false), "{command}");
+            assert!(
+                run(command, true),
+                "cut off, so it could be anything: {command}"
+            );
+        }
+    }
+
     /// INV-3: nothing that the agent reports counts as something that happened.
     #[test]
     fn inv3_claims_change_only_the_claims() {

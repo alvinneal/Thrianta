@@ -443,6 +443,14 @@ mod tests {
         );
         assert!(!e.flags.contains(Flags::TRUNCATED_ARGV));
 
+        // As Claude Code calls git: the command is number 91, and it has to be seen.
+        let long = [&b"git\0"[..], &b"-c\0a=b\0".repeat(45), b"reset\0--hard\0"].concat();
+        r[FILE..FILE + 4].copy_from_slice(&u32::try_from(long.len()).unwrap().to_ne_bytes());
+        r[FILE + 4..FILE + 4 + long.len()].copy_from_slice(&long);
+        let e = event(&r);
+        assert!(e.argv[91].0 == b"reset" && e.argv[92].0 == b"--hard");
+        assert!(!e.flags.contains(Flags::TRUNCATED_ARGV));
+
         let many = b"x\0".repeat(257);
         r[FILE..FILE + 4].copy_from_slice(&514u32.to_ne_bytes());
         r[FILE + 4..FILE + 518].copy_from_slice(&many);
