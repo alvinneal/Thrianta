@@ -11,10 +11,10 @@ gives no pass mark and certifies nobody.
 
 ## How it was counted
 
-The best case was counted: Linux, with all three parts, although they are not joined yet.
+The best case was counted: Linux, with all three parts, although the sandbox is not joined with the others yet.
 
 - **Hook**: `thrianta hook`, `watch` and `thrianta-textcheck` (this branch)
-- **Guard**: `agentsbom` and `agentguard` (the other repository, see `MERGE_PLAN.md`)
+- **Guard**: `thrianta sbom` and `thrianta-guard` (see `SUPPLY_CHAIN.md`)
 - **Sandbox**: `origin/sandbox` at `c04e7f9`, and three draft pull requests on top of
   it: the commit gate (#2), the signed log (#3) and the tool calls (#4, tested at `09255e5`).
   So far they have only run in test VMs
@@ -197,7 +197,7 @@ S below falls away.
 | Signed log that has the tool calls, too: **done**, to be reviewed and merged | ASI10 | Alvin |
 | The agent never gets the real key: the only "no" of ASI02 | ASI02, for API keys | both |
 | Rights for each tool, in the kernel | nothing more for the count; ASI02, 1 | Alvin, needs a design |
-| Merge the guard and the sandbox | what is marked S or rests on the guard, such as ASI04 and 05 | both |
+| Join the sandbox with the rest | what is marked S or rests on the guard, such as ASI04 and 05 | both |
 
 The first four are described in [SANDBOX_NEEDS.md](SANDBOX_NEEDS.md).
 

@@ -53,8 +53,8 @@ func walk(t *testing.T, fn func(rel string, data []byte)) {
 			}
 			return nil
 		}
-		if rel == "thrianta" || rel == "thrianta.exe" || strings.HasSuffix(rel, ".test") {
-			return nil // gitignored build output
+		if rel == ".git" || rel == "thrianta" || rel == "thrianta.exe" || strings.HasSuffix(rel, ".test") {
+			return nil // a file in a second working copy, or gitignored build output
 		}
 		info, err := d.Info()
 		if err != nil || !info.Mode().IsRegular() || info.Size() > 4<<20 {

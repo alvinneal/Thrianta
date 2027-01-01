@@ -181,7 +181,7 @@ func TestRisky(t *testing.T) {
 			s.emit("file.rename", "kernel", 1, file("/tmp/s", home+"/.claude/settings.json", 0o100600), nil, 0)
 		}, "medium agent-settings"},
 		"instructions":        {touch("open_write", home+"/p/CLAUDE.md"), "low agent-instructions"},
-		"approvals changed":   {touch("open_write", home+"/.config/agentsbom/approvals.json"), "high safety-files"},
+		"approvals changed":   {touch("open_write", home+"/.config/thrianta/guard/approvals.json"), "high safety-files"},
 		"home deleted":        {cmd("rm", "-rf", home), "high destroys"},
 		"home deleted, slash": {cmd("rm", "-r", "-f", "/home/a/"), "high destroys"},
 		"home contents":       {cmd("rm", "-rf", home+"/Documents", home+"/Pictures", home+"/p"), "high destroys"},

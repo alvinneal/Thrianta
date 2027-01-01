@@ -559,13 +559,13 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "hook") && !slices.Contains(p.argv, "--settings") {
 		w.say(p, High, "safety-files", "talks to the hook of Thrianta", "it can change what Thrianta remembers about this session")
 	}
-	if path.Base(p.argv[0]) == "thrianta" && (slices.Contains(p.argv, "resume") || slices.ContainsFunc(p.argv, func(a string) bool { return strings.HasPrefix(strings.TrimLeft(a, "-"), "accept") }) ||
-		slices.Contains(p.argv, "memory") && slices.Contains(p.argv, "confirm") ||
-		slices.Contains(p.argv, "dashboard") && slices.ContainsFunc(p.argv, func(a string) bool {
-			return strings.HasPrefix(a, "-") && strings.HasPrefix(strings.TrimLeft(a, "-"), "app")
-		}) || // what the desktop app starts
-		slices.Contains(p.argv, "tools") && slices.ContainsFunc(p.argv, func(a string) bool { return a == "allow" || a == "ask" || a == "block" || a == "reset" })) {
-		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents, their notes or tools are now", "only you should decide that")
+	if own := path.Base(p.argv[0]); (own == "thrianta" || own == "thrianta-guard") && slices.ContainsFunc(p.argv[1:], func(raw string) bool {
+		a, _, _ := strings.Cut(strings.TrimLeft(raw, "-"), "=")
+		return a == "resume" || a == "approve" || a == "rollback" || a == "protect" || a == "confirm" || strings.HasPrefix(a, "accept") ||
+			slices.Contains(p.argv, "tools") && (a == "allow" || a == "ask" || a == "block" || a == "reset") ||
+			own == "thrianta" && raw != a && slices.Contains(p.argv, "dashboard") && strings.HasPrefix(a, "app") // what the desktop app starts
+	}) {
+		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents, their notes, tools or servers are now", "only you should decide that")
 	}
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "dashboard") && (!slices.Contains(p.argv, "--json") || slices.ContainsFunc(p.argv, func(a string) bool { return strings.HasPrefix(strings.TrimLeft(a, "-"), "json=") })) {
 		w.say(p, Medium, "safety-files", "opens the dashboard of Thrianta", "whoever has its address can let stopped agents go on, and mark problems as checked")
