@@ -2116,6 +2116,84 @@ Decided by Neal in the policy design; this is how.
 - It prints the way of Fedora and Red Hat, Debian and Ubuntu, openSUSE by its boot loader, and Arch with all three that are
   usual there, as only root can see which it is. Any other system gets the option alone. It still changes nothing.
 
+## 2027-01-01 A refused connection explains itself (PRX-07, IBAC-81, SEC-14, SEC-19)
+Asked for by Neal for v0: a 403 without a reason is not acceptable.
+- **The number is that of the record in the audit log,** not of a decision of the engine. Those count from 1 in each sandbox, and
+  there is none for what the grant alone refuses. `policy explain N` finds the engine's decision from the record.
+- **`sudo`, as the log is for root only.** The line says so. Letting users read parts of it through the daemon would be a new
+  way into it.
+- **The daemon gives the reason.** The launcher fetches it with the message `TakeRefused`, about twice a second and once after the end, as
+  many programs end right after a refusal. Only the user of the sandbox gets an answer (DMN-08).
+- **The record names the rule that led to the no,** for example `flow/unlisted-host`, where it said `engine` or `net.unlisted` before.
+- `decided-alone`: the rule is in the first line of the answer too. npm and others show that line and not the body.
+- `decided-alone`: the agent reads the same reason as the user. It is about what the agent did itself, and holds no content.
+- `policy explain` is in v0 with this. The other commands of `policy` stay in v0.1.
+
+## 2027-01-01 Tests that cannot run are skipped, not passed (TST-04)
+Asked for by Neal. `SKIP name: why`, and `SKIP a part of name` if only a part could not run. They are counted, and `vm/test`
+lists them at the end. The Ubuntu image has npm now, so the npm test runs there.
+
+## 2027-01-01 npm 9 failed in the sandbox on Ubuntu (LCH-05, LCH-06)
+Found as soon as the npm test ran there. npm 9.2, which Ubuntu 26.04 has, runs as many install scripts at once as `os.cpus()` lists.
+With `subset=pid` there is no `/proc/stat`, so that is 0: npm started none, and ended with "Exit handler never called". npm 10.9 in the
+Fedora image asks in another way and works.
+- `decided-alone`: the launcher sets `npm_config_foreground_scripts=true`. npm then runs one script at a time and shows what it
+  prints. `/proc` stays as it is. The price: packages with slow install scripts are built one after the other.
+- **Not fixed by this:** npm 9 with a `package-lock.json` of version 1, which npm 6 and older wrote. npm takes the same number there, and has no
+  setting for it. A newer npm works, or a new lock file made outside of the sandbox.
+
+## 2027-01-01 Open for Neal
+1. **Should `/proc/stat` and `/proc/cpuinfo` be there?** Programs that count CPUs with them get 0 (npm 9 with an old lock file, and
+   others that use `os.cpus().length`). It takes a whole `/proc` in which everything else is hidden one by one, so a new
+   file of a later kernel would show. That weakens LCH-05. Leaning towards no for v0.
+
+## 2027-01-01 `policy explain` without root (PRX-07, DMN-08, SEC-19)
+**Decided by the owner:** users get the explanation for their own sandboxes from the daemon, and the log stays for root only. This replaces
+"`sudo`, as the log is for root only" above; the line in the terminal now names the command without `sudo`.
+- `decided-alone`: **from memory, not from the log.** The daemon keeps the last 256 refusals of each user, with the whole reason and why
+  it was a question. So no user can make it read or parse files. After a restart of the daemon, or for older ones, the command says that root finds them
+  in the log.
+- `decided-alone`: a number of another user gives the same answer as one that does not exist.
+- An agent can push out older ones with many refusals. They stay in the log.
+
+## 2027-01-01 Correction (TST-01)
+"Tests that cannot run are skipped" above names TST-04, which does not exist. It is about TST-01.
+
+## 2027-01-01 Why many small files on xfs were noticed late (LCH-18, DMN-18, E59)
+Explains what was "known, not explained" on 31 December. CI failed with it on Red Hat's kernel: the disk was full before the pause, so the agent
+ended first. A trace of the launcher's measuring process showed two causes:
+- **xfs sets space aside for new files and gives most of it back a moment later.** The free space of the test disk went from 264 MB to 14 MB and up again within a
+  second. A measurement that began in such a moment remembered 19 MB as free, so nothing that was written later looked like a
+  disk that fills up, and the next measurement was 36 s away. Now the most that was free since then counts.
+- **The other two signs (`io.stat`, `memory.stat`) were always 0 in the small test VMs.** Without systemd, the daemon makes the cgroup itself, and its umask hid
+  it from the user. It has mode 0755 now, as systemd makes it. E59 checks that the user can read both files, and so does the test on complete systems.
+- Also: an almost full disk is reported at once, not with the next report, and a measurement that is out of date no longer starts the
+  second of patience again. An agent can therefore be paused for a moment near its limit although it is below; it goes on by itself.
+- **Measured** on Red Hat's kernel, xfs with and without LUKS, a disk held at 20 MB/s, `upper_mb = 60`. Before: 10 runs, paused after 7.7 s at most, up to
+  121 MB over the limit, the disk full in 6. Now, with the final build: 12 runs, 3.2 s and 62 MB at most, never full. The count itself still takes long on xfs while files are made.
+- The first version of this kept the alarm on when the count itself was above the limit, and a resume with a higher limit was refused (E36). The signs
+  count only while the last measurement is below the limit; above it, the launcher reports the number at once.
+
+## 2027-01-01 Seen once, not explained: an error message that was cut off (LCH-19)
+`lch19_review_or_change` failed once on Red Hat's kernel: of "thrianta-sandbox: the grant says another `kind` ...", the terminal showed only the first word.
+Not seen again in 40 runs of this test. A pseudo terminal that loses the end of what a program writes was not seen either, in 10,000 runs. The test shows the exit status
+now, which it did not. No retry was added.
+
+## 2027-01-01 `/proc/stat` and `/proc/cpuinfo`: v0 default, revisit in v0.1 (LCH-05)
+Answers "Open for Neal" above. **Decided by the owner:** the conservative default. The files of the host are not shown.
+- `subset=pid` stays, so there is nothing of the host's processors in the sandbox. Programs that ask the kernel get what the sandbox may use
+  (`nproc`, `os.availableParallelism()`); those that count lines in these two files get 0.
+- Files that say what the cgroup allows, as lxcfs makes them, would be right, but they need a whole `/proc` with the rest hidden file by file. That is
+  not for v0.
+
+## 2027-01-01 CI on c54eb00: two causes, neither in the product (AUD-04, IBAC-51, TST-05; `decided-alone`)
+- **"The network survives when the daemon is restarted" failed on all seven systems.** After a restart there is an `audit.gap`, and since IR-13 the engine
+  decides about hosts of the grant too. So `flow/new-host-after-gap` asks before the next connection, as written here on 31 December. The test
+  expected an answer without one. No run since then had come this far, as an earlier stage had failed first. The rule stays, and the test answers the
+  question like a user.
+- **The image with Red Hat's kernel could not be built,** as Rocky Linux' list of mirrors was empty. Then the packages come from the server that is in
+  Rocky's own configuration. Signatures are checked in both cases.
+
 ## 2027-01-01 Tool calls in the log, on the commit gate for v0 (ADP-01, ADP-02, ADP-05)
 From pull request 4, which was made on another commit gate.
 - **The engine gets them now.** It had a place for them already (`Session::observe`), and nobody sent any. It keeps the last 64 as

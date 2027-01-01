@@ -436,8 +436,14 @@ fn explain(state: &State) {
     }
 }
 
-/// Keeps what the agent changed, or removes the directory if that is nothing.
+/// Keeps what the agent changed, or removes the directory if that is nothing. Before that,
+/// what was refused since the gauge has looked: many programs end right after it (PRX-07).
 fn finish(state: &mut State, id: SandboxId) {
+    if let Ok(mut client) = Client::connect() {
+        for line in gauge::refused(&mut client, id) {
+            eprintln!("thrianta-sandbox: {line}");
+        }
+    }
     if state.changed() {
         state.keep();
         eprintln!(
@@ -756,6 +762,10 @@ fn proxy_variables() -> impl Iterator<Item = (&'static str, OsString)> {
     proxy.into_iter().chain(direct)
 }
 
+/// npm 9, which Debian and Ubuntu have, runs as many install scripts at once as `/proc/stat`
+/// lists CPUs. In the sandbox that is none (LCH-05), and npm fails. With this, it is one.
+const ONE_SCRIPT: (&str, &str) = ("npm_config_foreground_scripts", "true");
+
 /// Variables that pass without being named in the grant.
 const PASS: [&str; 3] = ["LANG", "TERM", "TZ"];
 
@@ -779,6 +789,7 @@ fn environment(
     ]
     .into_iter()
     .chain(proxy_variables())
+    .chain([(ONE_SCRIPT.0, ONE_SCRIPT.1.into())])
     .map(|(n, v): (&str, OsString)| (n.into(), v))
     .collect();
     let passed = all.iter().filter(|(name, _)| {
@@ -931,7 +942,7 @@ mod tests {
             .map(String::from)
             .into_iter()
             .chain(proxy_variables().map(|(n, _)| n.to_owned()))
-            .chain(["TERM".to_owned()])
+            .chain([ONE_SCRIPT.0.to_owned(), "TERM".to_owned()])
             .collect();
         assert_eq!(names(""), own);
         let with = names("[env]\npass = [\"MY_KEY\", \"HOME\"]\n");

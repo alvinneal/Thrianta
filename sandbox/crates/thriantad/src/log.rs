@@ -113,8 +113,8 @@ impl Log {
         Ok(log)
     }
 
-    /// Writes the event and passes it on, to the engine too.
-    pub fn record(&self, event: Event) {
+    /// Writes the event and passes it on, to the engine too. Returns its number.
+    pub fn record(&self, event: Event) -> u64 {
         let mut inner = lock(&self.0);
         let event = inner
             .writer
@@ -127,6 +127,7 @@ impl Log {
                 || !(s.classes.is_empty() || s.classes.contains(&event.class))
                 || s.to.try_send(event.clone()).is_ok()
         });
+        event.seq
     }
 
     /// An event the daemon itself reports. Without a sandbox, the ids are zero.

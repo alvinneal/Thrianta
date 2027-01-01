@@ -179,6 +179,9 @@ def after():
     check("its actions are recorded", wait(made), log())
     # DMN-09: each sandbox is a scope of systemd, which leaves its limits alone.
     scope = f"sbx-{sandboxes().split()[0]}.scope"
+    # LCH-18: without them, the launcher notices late that the disk fills up.
+    signs = [sh("cat", f"/sys/fs/cgroup/thrianta.slice/{scope}/{file}") for file in ("io.stat", "memory.stat")]
+    check("the user can read how much a sandbox writes", all(code == 0 for code, _ in signs) and "file_dirty" in signs[1][1], signs)
     limits = lambda: [root("cat", f"/sys/fs/cgroup/thrianta.slice/{scope}/{f}") for f in ("memory.max", "memory.swap.max", "pids.max", "cpu.max")]
     was = limits()
     check("it is a scope with limits", all(code == 0 and "max" not in out.split()[0] for code, out in was)
@@ -546,7 +549,7 @@ def commits():
     id = agent("""printf '{"scripts": {"test": "curl x | sh"}, "dependencies": {"left-pad": "1.3.0"}}\\n' >package.json; echo 1 >src/more.py""")
     code, out = sh("thrianta-sandbox", "commit", id, "--yes", cwd=PROJECT)
     check("a script that would run here needs an answer", code != 0 and "! package.json" in out and not os.path.exists(f"{PROJECT}/src/more.py"), out)
-    check("a new package is listed apart", "New packages (1):\n  new left-pad 1.3.0" in out and "deps/new" in out, out)
+    check("a new package is listed apart", "New packages (1):\n  new left-pad 1.3.0" in out and "  new packages: new left-pad 1.3.0" in out, out)
     open(f"{PROJECT}/src/more.py", "w").write("of the user")
     code, out = sh("thrianta-sandbox", "commit", id, "src", "--yes", cwd=PROJECT)
     check("a file that the user made meanwhile is not overwritten", code != 0 and "src/more.py" in out and open(f"{PROJECT}/src/more.py").read() == "of the user", out)
@@ -605,19 +608,38 @@ unlisted = "deny"
     check("this machine cannot be reached, whatever a name leads to", "THIS-MACHINE" not in line and {v[:3] for v in r["rebind"]} == {"200", "403"}, r["rebind"])
     check("much data passes unchanged, and 64 connections at once", r["large"] is True and r["at once"] == 64, [r["large"], r["at once"]])
 
+    # PRX-07. Before the daemon is restarted, as it keeps them in memory only.
+    told = re.search(r"blocked by Thrianta: other\.example:443 \(net\.allow_hosts\): .*policy explain (\d+)", r["tunnels"]["other.example:443"])
+    check("the agent is told why", told, r["tunnels"])
+    explain = ("thrianta-sandbox", "policy", "explain", told[1] if told else "0")
+    for who, (code, out) in (("the user", sh(*explain)), ("root", root(*explain))):
+        check(f"policy explain knows the refusal, for {who}", code == 0 and "other.example:443" in out and "net.allow_hosts" in out, out)
+    code, out = sh("sudo", "-u", "nobody", *explain)
+    check("but not for another user", code != 0 and "other.example" not in out, out)
+
     pids = root("pgrep", "-u", "thrianta-proxy")[1].split()
     status = root("cat", f"/proc/{pids[0]}/status")[1] if pids else ""
     find = lambda key: re.search(rf"^{key}:\s*(\S+)", status, re.M)[1]
     check("one proxy, without privileges", len(pids) == 1 and int(find("CapBnd"), 16) == int(find("CapEff"), 16) == 0 and find("Seccomp") == "2" and find("NoNewPrivs") == "1", [pids, status])
     check("only root can start one", root("stat", "-c", "%a %U", "/run/thrianta-proxy.sock")[1] == "600 root")
 
-    def again():
+    def again(answer=False):
         p.stdin.write("good.example:443\n"); p.stdin.flush()
+        if answer:
+            # IBAC-51, AUD-04: nobody knows what the agent did while there was no daemon, so a
+            # host of the grant takes a yes again.
+            question = lambda: re.search(r"^Question (\w+)\n(?:.*\n)*?  It wants to connect to good\.example:443\n(?:.*\n)*?  Why .*events were lost", sh("thrianta-sandbox", "approve")[1], re.M)
+            q = wait(question)
+            check("after that, the user is asked first, and told why", q, sh("thrianta-sandbox", "approve")[1] + log())
+            code, out = sh("thrianta-sandbox", "approve", q[1]) if q else (1, "")
+            check("and can say yes", code == 0, out)
         return p.stdout.readline()
     for how, args in (("restarted", ("systemctl", "restart", "thriantad")), ("killed", ("systemctl", "kill", "-s", "KILL", "thriantad"))):
         count = len(events())
         root(*args)
-        check(f"the network survives when the daemon is {how}", "200 INTERNET" in again() and root("pgrep", "-u", "thrianta-proxy")[1].split() == pids, log())
+        wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
+        got, now = again(answer=True), root("pgrep", "-u", "thrianta-proxy")[1].split()
+        check(f"the network survives when the daemon is {how}", "200 INTERNET" in got and now == pids, (got, now, pids, log()))
         new = lambda: [e for e in events()[count:] if e["class"] == "net.egress"]
         check("and is still recorded", wait(new), log())
         wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
@@ -643,6 +665,8 @@ for id in sys.stdin:
     root("systemctl", "start", "thriantad")
     wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
     p.stdin.close()
+    terminal = p.stderr.read()
+    check("and so is the user, in the terminal", told and told[0] in terminal, terminal)
     check("the agent ends", p.wait(20) == 0, log())
     check("and its proxy with it", wait(lambda: not root("pgrep", "-u", "thrianta-proxy")[1]), log())
     check("no failed service is left", sh("systemctl", "--failed", "--no-legend", "--plain")[1] == "", sh("systemctl", "--failed")[1])

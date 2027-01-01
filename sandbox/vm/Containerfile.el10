@@ -1,8 +1,11 @@
 # The kernel of Rocky Linux 10, on top of the Fedora image. Its number says 6.12, but it
 # has much from later kernels, and is unlike any other that we test. Userspace is Fedora's.
-# dnf checks the signatures.
+# dnf checks the signatures. The list of mirrors is sometimes empty, and then the packages
+# come from the server that the distribution names itself.
 FROM docker.io/rockylinux/rockylinux@sha256:d24beedc58f79b9e0e9289fedaa4fcbcbe692b1438883a86f177fd7c51053ca8 AS el10
-RUN dnf -y --setopt=install_weak_deps=False --setopt=tsflags=noscripts install \
+RUN dnf -q makecache \
+  || sed -i 's/^mirrorlist=/#&/; s/^#baseurl=/baseurl=/' /etc/yum.repos.d/rocky*.repo \
+  && dnf -y --setopt=install_weak_deps=False --setopt=tsflags=noscripts install \
       kernel-core kernel-modules-core kernel-modules kernel-modules-extra
 
 FROM localhost/thrianta-sbx-dev:fedora

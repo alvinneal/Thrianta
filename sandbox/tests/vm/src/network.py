@@ -57,6 +57,7 @@ r["plain"] = ask(b"GET http://good.example/a?b HTTP/1.1\r\nHost: other.example\r
 r["malformed"] = [ask(q).decode(errors="replace").split("\r\n")[0] for q in (
     b"GET / HTTP/1.1\r\nHost: good.example\r\n\r\n", b"\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03\r\n\r\n", b"CONNECT good.example HTTP/1.1\r\n\r\n",
     b"GET http://good.example/ HTTP/1.1\r\nA: " + b"a" * 17000, b"CONNECT [::1%25lo]:443 HTTP/1.1\r\n\r\n", b"CONNECT 127.1:443 HTTP/1.1\r\n\r\n")]
+r["why malformed"] = ask(b"GET / HTTP/1.1\r\nHost: good.example\r\n\r\n").decode()
 r["half a request"] = ask(b"CONNECT good.exam").decode()
 
 # A lot of data, in both directions at once, arrives as it was sent.

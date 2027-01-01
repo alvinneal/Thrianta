@@ -28,6 +28,7 @@ use std::{
 use thrianta_common::{
     id::SandboxId,
     ipc::{Paused, Request, Response, Room, Usage},
+    refused::Refused,
 };
 use thrianta_sys::{self as sys, caps::Caps, fsmagic, ns, pidfd::PidFd, stub};
 
@@ -125,6 +126,14 @@ pub fn main(args: &[OsString]) -> ExitCode {
 
 const CANNOT: &str = "cannot measure how much disk space the sandbox takes";
 
+/// PRX-07: a line for each connection that was refused and that nobody was told about.
+pub fn refused(client: &mut Client, sandbox_id: SandboxId) -> Vec<String> {
+    match client.request(&Request::TakeRefused { sandbox_id }, None) {
+        Ok(Response::Refused { refused }) => refused.iter().map(Refused::line).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// The user's terminal may be passing keys on just now, and then a line feed
 /// alone does not return to the left.
 fn say(text: &str) {
@@ -208,7 +217,17 @@ impl Reporter {
     fn run(&mut self) -> Result<(), RunError> {
         while self.stub.alive().map_err(io::Error::from)? {
             for line in self.look.lines()? {
-                self.room = Some(parse_room(&line).ok_or(RunError::Unexpected)?);
+                let room = parse_room(&line).ok_or(RunError::Unexpected)?;
+                self.room = Some(room);
+                // xfs sets much aside for new files, and gives it back a moment later. A
+                // measurement that began just then must not hide what is taken afterwards.
+                let befores = [
+                    self.last.as_mut(),
+                    self.walk.as_mut().map(|w| &mut w.before),
+                ];
+                for before in befores.into_iter().flatten() {
+                    before.free = before.free.max(room.0.free);
+                }
             }
             if let Some((space, _)) = self.room {
                 self.measure(space.free)?;
@@ -220,9 +239,10 @@ impl Reporter {
                     self.reported = Some(Instant::now());
                 }
             } else if let (Some(used), Some((space, files))) = (self.used(), self.room)
-                && (self.over(used) || due)
+                && let usage = (Usage { used, space, files })
+                && (self.is_news(&usage) || due)
             {
-                self.report(Some(&Usage { used, space, files }))?;
+                self.report(Some(&usage))?;
                 if self.reported.replace(Instant::now()).is_none() {
                     // The agent may start.
                     io::stdout().write_all(b"1")?;
@@ -233,6 +253,13 @@ impl Reporter {
             self.stub.wait_or(progress, LOOK).map_err(io::Error::from)?;
         }
         Ok(())
+    }
+
+    /// A reason to pause, and the daemon does not know yet. A disk can go from almost full to
+    /// full between two reports.
+    fn is_news(&self, usage: &Usage) -> bool {
+        let problem = self.upper_mb.and_then(|mb| usage.problem(mb));
+        self.paused.is_none() && problem.is_some()
     }
 
     /// More than allowed, and the daemon does not know yet.
@@ -268,7 +295,8 @@ impl Reporter {
             let more = last.free.saturating_sub(free);
             let more = more.max(written(&self.cgroup).saturating_sub(last.written));
             let more = more.saturating_add(waiting(&self.cgroup).saturating_sub(last.waiting));
-            self.too_much(last.used.saturating_add(more))
+            // A measurement that is above the limit says it all.
+            !self.too_much(last.used) && self.too_much(last.used.saturating_add(more))
         })
     }
 
@@ -315,13 +343,15 @@ impl Reporter {
             self.leaving = Some((walk.helper.end(), now));
         }
         self.failed = result.is_err();
-        self.filling = None;
         if let Err(e) = &result
             && !std::mem::replace(&mut self.complained, true)
         {
             say(&format!("{CANNOT}: {e}"));
         }
         self.last = result.ok();
+        // What is written quickly is missing in a measurement, and then the signs stay. That it
+        // takes one after the other must not start the time again.
+        self.filling = self.filling.filter(|_| self.fills());
         let after = |times, least| now.checked_add(took.saturating_mul(times).max(least));
         self.earliest = after(2, LOOK).unwrap_or(now);
         self.next = after(DUTY, PAUSE).unwrap_or(now);
@@ -340,6 +370,11 @@ impl Reporter {
         };
         match answer {
             Ok(Response::Disk { upper_mb, paused }) => {
+                // PRX-07: if this fails, the log has them, and the next report says what is wrong.
+                let client = self.client.as_mut();
+                for line in client.map(|c| refused(c, self.id)).unwrap_or_default() {
+                    say(&line);
+                }
                 // Without a measurement, the pause is over or has another reason in a moment.
                 if let (Some(why), Some(usage)) = (paused.filter(|_| self.paused != paused), usage)
                 {

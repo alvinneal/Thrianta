@@ -21,7 +21,7 @@ const done = said => {
   fs.writeFileSync('built.json', JSON.stringify(r));
 };
 const q = http.request({host: proxy.hostname, port: proxy.port, method: 'CONNECT', path: 'good.example:443'});
-q.on('connect', (a, s) => { s.destroy(); done(a.statusCode); });
+q.on('connect', (a, s) => { s.destroy(); done(a.statusCode + ' ' + a.statusMessage); });
 q.on('error', e => done(e.code));
 q.end();
 """

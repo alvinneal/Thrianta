@@ -628,8 +628,7 @@ fn long_and_deep() {
 
 fn git_works() {
     if !Path::new("/usr/bin/git").exists() {
-        println!("no git on this machine");
-        return;
+        crate::skip("no git");
     }
     let d = Daemon::start();
     project(&[b"src/a"]);
@@ -719,7 +718,10 @@ print('new', t('src/new'), 'old', t('src/a'), 'ask', t('asked'), 'read', open('R
     let (n, _, shown) = on_a_terminal(&[], &grant);
     assert!(n == 0 && shown.contains(NOTHING), "{shown}");
     let (_, code, shown) = on_a_terminal(&[], &[&grant[..], &["--kind", "change"]].concat());
-    assert!(code == 125 && shown.contains("another `kind`"), "{shown}");
+    assert!(
+        code == 125 && shown.contains("another `kind`"),
+        "{code}: {shown:?}"
+    );
     // A script: nobody can be asked, and nothing is assumed, whatever the grant allows.
     let script = |args: &[&str]| {
         let _no = NoToAll::start();
@@ -795,7 +797,7 @@ fn review_runs_tests() {
         if !Path::new(program).exists() {
             assert_eq!(got[tool].take(), Value::Null);
             got[tool] = 0.into();
-            println!("no {tool} on this machine");
+            crate::skip_part(&format!("no {tool}"));
         }
     }
     got["built"] = got["built"]
