@@ -8,6 +8,7 @@
 use crate::{
     Shared, disk,
     log::{lock, now_ns},
+    refusals::Why,
     rules::{self, ApprovedHost, Files, Rules},
     sandboxes::Sandbox,
 };
@@ -450,11 +451,11 @@ fn think(shared: &Shared, s: &Sandbox, host: HostRule, address: Address) {
         tell(shared, s.meta.sandbox_id, &numbers, said);
     }
     if !yes {
-        let why = match verdict {
-            Verdict::Ask => asks.no(&About::Host(host.clone())),
-            _ => &explanation,
+        let (why, asked) = match verdict {
+            Verdict::Ask => (asks.no(&About::Host(host.clone())), explanation.as_str()),
+            _ => (explanation.as_str(), ""),
         };
-        because(shared, s, &host, &rules, why);
+        because(shared, s, &host, &rules, why, asked);
     }
     answer(s, &held, yes);
 }
@@ -477,15 +478,26 @@ pub fn tell(shared: &Shared, sandbox_id: SandboxId, numbers: &[u64], answer: Ans
 
 /// PRX-07: why there is no yes to this host, before the proxy hears of it. Its rule is the
 /// first one that led to the question or to the no.
-fn because(shared: &Shared, s: &Sandbox, host: &HostRule, rules: &[String], why: &str) {
+fn because(
+    shared: &Shared,
+    s: &Sandbox,
+    host: &HostRule,
+    rules: &[String],
+    why: &str,
+    asked: &str,
+) {
     let rule = rules.first().map_or(UNLISTED, String::as_str);
-    let why = if why.is_empty() { reason(rule) } else { why };
-    shared.refusals.because(s.meta.sandbox_id, host, rule, why);
+    let why = Why {
+        rule: rule.into(),
+        reason: if why.is_empty() { reason(rule) } else { why }.into(),
+        asked: asked.into(),
+    };
+    shared.refusals.because(s.meta.sandbox_id, host, why);
 }
 
 /// A no that is not about what the host is.
 fn refuse(shared: &Shared, s: &Sandbox, host: &HostRule, numbers: &[u64], why: &str) {
-    because(shared, s, host, &[], why);
+    because(shared, s, host, &[], why, "");
     answer(s, numbers, false);
 }
 
@@ -636,12 +648,14 @@ fn close(shared: &Shared, s: &Sandbox, open: &Open, said: Answer, why: &str) {
         &format!("{}: {word}, {why}: {}", open.id, describe(&open.requests)),
     );
     if let (false, About::Host(host)) = (yes, &open.about) {
-        let rules = open.decision.as_ref().map_or(&[][..], |d| &d.rules);
+        let decision = open.decision.as_ref();
+        let rules = decision.map_or(&[][..], |d| &d.rules);
+        let asked = decision.map_or("", |d| &d.explanation);
         let why = match said {
             Answer::Refused { .. } => "the user said no",
             _ => why,
         };
-        because(shared, s, host, rules, why);
+        because(shared, s, host, rules, why, asked);
     }
     answer(s, &open.held, yes);
 }

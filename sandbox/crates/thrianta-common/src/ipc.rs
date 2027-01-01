@@ -6,7 +6,7 @@ use crate::{
     event::{Event, EventClass},
     grant::SandboxPath,
     id::{AskId, SandboxId},
-    refused::Refused,
+    refused::{Explained, Refused},
     request::{SlowPathRequest, Verdict},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -121,6 +121,11 @@ pub enum Request {
     /// moment after the sandbox has ended.
     TakeRefused {
         sandbox_id: SandboxId,
+    },
+    /// PRX-07: why a connection of one of the caller's own sandboxes was refused, by the number
+    /// of its record. Only what the daemon still remembers; it does not read the log for this.
+    ExplainRefused {
+        number: u64,
     },
     /// Lets a paused sandbox go on, if there is no reason left to pause it.
     ResumeSandbox {
@@ -381,6 +386,9 @@ pub enum Response {
     /// To `TakeRefused`, the oldest first.
     Refused {
         refused: Vec<Refused>,
+    },
+    Explained {
+        explained: Box<Explained>,
     },
     /// Sent repeatedly after `Subscribe`.
     Event {

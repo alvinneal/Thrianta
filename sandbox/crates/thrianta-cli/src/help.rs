@@ -241,14 +241,16 @@ archive  sets a log aside that has no signatures, from a version before there we
     (
         "policy",
         "\
-Usage: sudo thrianta-sandbox policy explain N
+Usage: thrianta-sandbox policy explain N
+       sudo thrianta-sandbox policy explain N
 
-Says why a connection of an agent was refused: the host, the rule, and what the agent did before
-that led to it. N is the number in the line that `run` prints:
+Says why a connection of an agent was refused: the host, the rule and the reason. N is the
+number in the line that `run` prints:
 
-  blocked by Thrianta: HOST (RULE): REASON. Run: sudo thrianta-sandbox policy explain N
+  blocked by Thrianta: HOST (RULE): REASON. Run: thrianta-sandbox policy explain N
 
-It needs root, as it reads the log. It changes nothing.
+It knows the last 256 of your own sandboxes, until the daemon is restarted. With sudo it reads the
+log, which has all of them, and also shows what the agent did before that led to it.
 ",
     ),
 ];

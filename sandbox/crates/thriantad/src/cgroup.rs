@@ -18,7 +18,7 @@ use crate::{
 use std::{
     fs::{self, File},
     io::{self, Read as _, Write as _},
-    os::unix::fs::MetadataExt as _,
+    os::unix::fs::{MetadataExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
     process::{Child, Command, ExitCode, Stdio},
     sync::Mutex,
@@ -136,6 +136,7 @@ impl Slice {
             wait_until_in(holder, &format!("/{SLICE}/{name}"))?;
         } else {
             fs::create_dir(&path)?;
+            readable(&path)?;
             for (file, value) in limits.files() {
                 write(&path.join(file), &value)?;
             }
@@ -434,6 +435,12 @@ fn wait_until_in(pid: u32, cgroup: &str) -> io::Result<()> {
 #[must_use]
 pub fn in_slice(cgroup: &str) -> bool {
     cgroup.split('/').nth(1) == Some(SLICE)
+}
+
+/// As systemd makes them. The launcher reads there how much the sandbox writes (LCH-18), and
+/// our umask would hide it.
+fn readable(dir: &Path) -> io::Result<()> {
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o755))
 }
 
 fn make_dir(path: &Path) -> io::Result<()> {

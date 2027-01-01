@@ -289,6 +289,15 @@ fn fast(kind: &str, encrypted: bool) {
             assert_eq!(line, "ready\n", "{how}");
             let id = sandboxes().remove(0);
             slow_down(&id);
+            // What the launcher looks at between two measurements.
+            for file in ["io.stat", "memory.stat"] {
+                let path = format!("/sys/fs/cgroup/thrianta.slice/sbx-{id}.scope/{file}");
+                let o = crate::user_command(crate::USER, crate::USER, "cat")
+                    .arg(&path)
+                    .output();
+                let o = o.unwrap();
+                assert!(o.status.success(), "the user cannot read it: {}", text(&o));
+            }
             let mut keys = launcher.stdin.take().unwrap();
             keys.write_all(b"\n").unwrap();
             let begun = Instant::now();

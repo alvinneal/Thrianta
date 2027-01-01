@@ -17,9 +17,9 @@ itself are in [RELEASING.md](RELEASING.md).
 | 10 | Debian: "no cgroup is left" failed once after a kill (DMN-11) | not seen again in 120 rounds on Debian's kernel, and no process was left in any; cause not proven, the test records it now | none planned |
 | 11 | Ubuntu 24.04: once no output for 600 s in CI | cause not proven; passed since. A hang now says in which stage, and shows the console | none planned |
 | 12 | Complete systems green with the scopes; then the warning in the README goes (Q10) | done: green on all seven, last at 20e41af; the warning is gone | none |
-| 13 | Full run on Fedora, then the last CI run | Fedora: 134 of 134 with row 14a, on the branch `sandbox`. CI on 84e9000: the VM tests passed on all kernels; two tests were out of date (`deps/new`, a fuzz target), both corrected | about 90 min in CI |
+| 13 | Full run on Fedora, then the last CI run | Fedora: 134 of 134 on c54eb00. CI on 84e9000 and ec03580: two tests were out of date, and E59 failed on xfs with Red Hat's kernel; all corrected | one push, about 90 min in CI |
 | 14 | Smaller ones: tests for programs that make root, secret stores and own files; `doctor` says how to turn on BPF LSM on each system | done; the commands of `doctor` were not run on each system | none |
-| 14a | Refused connections say why, in the answer and in the terminal, with `policy explain N` (PRX-07); tests that cannot run count as skipped | done | none |
+| 14a | Refused connections say why, in the answer and in the terminal, with `policy explain N`, without root for one's own sandboxes (PRX-07); tests that cannot run count as skipped | done | none |
 
 Items 3 to 8 have passed on Fedora, and partly on Linux 6.1. CI has not run them yet.
 
@@ -36,10 +36,4 @@ Added by Neal on 31 December, for the release itself, in this order:
 
 ## For v0.1
 
-Not a complete list. What was moved there earlier stands in [DECISIONS.md](DECISIONS.md).
-
-- Send the signatures of the log off the machine. Until then, root can forge it.
-- Tool calls of the agent as events of the log (pull request 4 by anorak1709).
-- The proxy holds the key for the model, and the agent sees a placeholder. Until then the agent can read its own key, and it can go to any host that is allowed.
-- Show a number of processors that matches the limit of the sandbox, as lxcfs does. Today `/proc/stat` and `/proc/cpuinfo` are not there, and programs that count with them find none.
-- Certificates are no secrets: today every `*.pem` in the project is one, and a grant cannot say otherwise.
+In [V0.1.md](V0.1.md).

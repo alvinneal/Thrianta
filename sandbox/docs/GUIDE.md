@@ -68,9 +68,10 @@ must be in `allow_private` as well. Every attempt is in the log, also the refuse
 
 A refused connection says why, to the agent and in its terminal:
 
-    blocked by Thrianta: HOST (RULE): REASON. Run: sudo thrianta-sandbox policy explain N
+    blocked by Thrianta: HOST (RULE): REASON. Run: thrianta-sandbox policy explain N
 
-The command shows what the agent did before that led to it. The same host and rule are printed once a minute at most.
+The command knows the last 256 refusals of your own sandboxes, until the daemon is restarted. With `sudo` it
+reads the log, which has all of them, and also shows what the agent did before that led to it. The same host and rule are printed once a minute at most.
 
 Servers that the agent starts, such as a test server on `localhost:3000`, work as
 usual, and only this sandbox can reach them.

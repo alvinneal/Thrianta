@@ -90,24 +90,30 @@ fn blocked(said: &str, host: &str, rule: &str) -> (String, String) {
     let all: Vec<_> = said.lines().filter(|l| l.starts_with(&begin)).collect();
     assert_eq!(all.len(), 1, "once, and no more: {begin}: {said}");
     let (line, number) = all[0]
-        .split_once("Run: sudo thrianta-sandbox policy explain ")
+        .split_once("Run: thrianta-sandbox policy explain ")
         .expect(said);
     (line.to_owned(), number.trim().to_owned())
 }
 
-/// The command that it names, as root.
+/// The command that it names: for the user, for another one, and for root, who sees more.
 fn explained(number: &str) -> String {
     let c = |mut c: Command| c.args(["policy", "explain", number]).output().unwrap();
-    let o = c(command(&[]));
+    let o = c(crate::daemon::cli("1001", &[]));
+    assert!(!o.status.success(), "of another user: {}", text(&o));
     assert!(
-        !o.status.success() && text(&o).contains("only for root"),
+        !text(&o).contains("example") && !text(&o).contains("npmjs"),
         "{}",
         text(&o)
     );
-    let o = c(Command::new(crate::CLI));
-    assert!(o.status.success(), "{}", text(&o));
-    println!("{}", stdout(&o));
-    stdout(&o)
+    let mut all = String::new();
+    for who in [command(&[]), Command::new(crate::CLI)] {
+        let o = c(who);
+        assert!(o.status.success(), "{}", text(&o));
+        println!("{}", stdout(&o));
+        all += &stdout(&o);
+        all += "=====";
+    }
+    all
 }
 
 /// Runs npm, and then a program that uses what it installed. Returns what that one and the

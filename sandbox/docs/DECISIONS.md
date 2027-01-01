@@ -2175,3 +2175,50 @@ Fedora image asks in another way and works.
 1. **Should `/proc/stat` and `/proc/cpuinfo` be there?** Programs that count CPUs with them get 0 (npm 9 with an old lock file, and
    others that use `os.cpus().length`). It takes a whole `/proc` in which everything else is hidden one by one, so a new
    file of a later kernel would show. That weakens LCH-05. Leaning towards no for v0.
+
+## 2027-01-01 `policy explain` without root (PRX-07, DMN-08, SEC-19)
+**Decided by the owner:** users get the explanation for their own sandboxes from the daemon, and the log stays for root only. This replaces
+"`sudo`, as the log is for root only" above; the line in the terminal now names the command without `sudo`.
+- `decided-alone`: **from memory, not from the log.** The daemon keeps the last 256 refusals of each user, with the whole reason and why
+  it was a question. So no user can make it read or parse files. After a restart of the daemon, or for older ones, the command says that root finds them
+  in the log.
+- `decided-alone`: a number of another user gives the same answer as one that does not exist.
+- An agent can push out older ones with many refusals. They stay in the log.
+
+## 2027-01-01 Correction (TST-01)
+"Tests that cannot run are skipped" above names TST-04, which does not exist. It is about TST-01.
+
+## 2027-01-01 Why many small files on xfs were noticed late (LCH-18, DMN-18, E59)
+Explains what was "known, not explained" on 31 December. CI failed with it on Red Hat's kernel: the disk was full before the pause, so the agent
+ended first. A trace of the launcher's measuring process showed two causes:
+- **xfs sets space aside for new files and gives most of it back a moment later.** The free space of the test disk went from 264 MB to 14 MB and up again within a
+  second. A measurement that began in such a moment remembered 19 MB as free, so nothing that was written later looked like a
+  disk that fills up, and the next measurement was 36 s away. Now the most that was free since then counts.
+- **The other two signs (`io.stat`, `memory.stat`) were always 0 in the small test VMs.** Without systemd, the daemon makes the cgroup itself, and its umask hid
+  it from the user. It has mode 0755 now, as systemd makes it. E59 checks that the user can read both files, and so does the test on complete systems.
+- Also: an almost full disk is reported at once, not with the next report, and a measurement that is out of date no longer starts the
+  second of patience again. An agent can therefore be paused for a moment near its limit although it is below; it goes on by itself.
+- **Measured** on Red Hat's kernel, xfs with and without LUKS, a disk held at 20 MB/s, `upper_mb = 60`. Before: 10 runs, paused after 7.7 s at most, up to
+  121 MB over the limit, the disk full in 6. Now, with the final build: 12 runs, 3.2 s and 62 MB at most, never full. The count itself still takes long on xfs while files are made.
+- The first version of this kept the alarm on when the count itself was above the limit, and a resume with a higher limit was refused (E36). The signs
+  count only while the last measurement is below the limit; above it, the launcher reports the number at once.
+
+## 2027-01-01 Seen once, not explained: an error message that was cut off (LCH-19)
+`lch19_review_or_change` failed once on Red Hat's kernel: of "thrianta-sandbox: the grant says another `kind` ...", the terminal showed only the first word.
+Not seen again in 40 runs of this test. A pseudo terminal that loses the end of what a program writes was not seen either, in 10,000 runs. The test shows the exit status
+now, which it did not. No retry was added.
+
+## 2027-01-01 `/proc/stat` and `/proc/cpuinfo`: v0 default, revisit in v0.1 (LCH-05)
+Answers "Open for Neal" above. **Decided by the owner:** the conservative default. The files of the host are not shown.
+- `subset=pid` stays, so there is nothing of the host's processors in the sandbox. Programs that ask the kernel get what the sandbox may use
+  (`nproc`, `os.availableParallelism()`); those that count lines in these two files get 0.
+- Files that say what the cgroup allows, as lxcfs makes them, would be right, but they need a whole `/proc` with the rest hidden file by file. That is
+  not for v0.
+
+## 2027-01-01 Less memory for tests on a laptop
+Asked for by Neal. Measured with a limit of 1800 MB for all containers together: a first build of the program in release mode, `vm/build`,
+clippy, all unit tests, and the real Claude Code in a VM of 2 GB. All passed, and the kernel ended nothing.
+- **Tests start with 1800 MB for them, and not only with 2500.** So 4.8 GB have to be free, of which 3 GB stay for the user's programs, as
+  before. Nothing below 1800 was tried. CI has no limit and did not change.
+- **As many compilers as fit,** one for each 1200 MB. With more, they end each other at the limit.
+- **Not with this little:** building the fuzz targets, where one compiler took 2 GB. CI does that. Not measured: the whole suite in the VMs.
