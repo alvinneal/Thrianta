@@ -80,7 +80,7 @@ Usage:
   thrianta coverage [--scan <scan-id>] [--json]
   thrianta audit verify [--json]
   thrianta watch [FILE] [--json]        warn about risky actions in a sandbox's event log (default: standard input)
-  thrianta hook [--settings]            ask before a risky action (--settings prints how to set it up; --agent copilot or codex)
+  thrianta hook [--settings]            ask before a risky action (--settings prints how to set it up; --agent copilot, codex or gemini)
   thrianta actions [--all] [--json]     what the hook asked about and what happened then; checks that its log was not changed
   thrianta tools [allow|ask|block|reset NAME...]    what each connected tool may do without a question, or change that
   thrianta memory [--check] [--json]    what Claude Code remembers between sessions, and who changed it (--check looks for orders in it)

@@ -186,6 +186,27 @@ func (a *App) parts(ctx context.Context) (map[string]string, error) {
 			l[name(f)] = fingerprint(ctx, f)
 		}
 	}
+	if f := a.findProgram("gemini"); f != "" {
+		if d := filepath.Dir(filepath.Dir(f)); filepath.Base(filepath.Dir(d)) == "@google" {
+			f = d
+		}
+		l["the program Gemini CLI"] = fingerprint(ctx, f)
+	}
+	gemini, err := readSettings(filepath.Join(a.geminiHome(), "settings.json"))
+	if err != nil {
+		return nil, fmt.Errorf("the settings of Gemini CLI: %w", err)
+	}
+	for k, v := range gemini {
+		if !slices.Contains([]string{"general", "mcpServers", "model", "privacy", "ui"}, k) {
+			l["the setting "+oneLine(k, 80)+" of Gemini CLI"] = fmt.Sprintf("%x", sha256.Sum256(v))
+		}
+	}
+	for _, p := range []string{"GEMINI.md", "agents/*", "commands/*", "extensions/*", "policies/*", "skills/*"} {
+		found, _ := filepath.Glob(filepath.Join(a.geminiHome(), filepath.FromSlash(p)))
+		for _, f := range found {
+			l[name(f)] = fingerprint(ctx, f)
+		}
+	}
 	codex, err := readSettings(filepath.Join(a.codexHome(), "config.toml"))
 	if err != nil {
 		return nil, fmt.Errorf("the settings of Codex CLI: %w", err)
@@ -214,7 +235,7 @@ func (a *App) parts(ctx context.Context) (map[string]string, error) {
 			l["the setting "+oneLine(k, 80)+" of Claude Code"] = fmt.Sprintf("%x", sha256.Sum256(v))
 		}
 	}
-	for agent, title := range map[string]string{agentClaude: "Claude Code", agentCopilot: "GitHub Copilot CLI", agentCodex: "Codex CLI"} {
+	for agent, title := range map[string]string{agentClaude: "Claude Code", agentCopilot: "GitHub Copilot CLI", agentCodex: "Codex CLI", agentGemini: "Gemini CLI"} {
 		b := &App{Env: maps.Clone(a.Env), GOOS: a.GOOS, agent: agent}
 		delete(b.Env, "CLAUDE_PROJECT_DIR")
 		all, err := b.serverSettings(home)
@@ -230,7 +251,7 @@ func (a *App) parts(ctx context.Context) (map[string]string, error) {
 		}
 	}
 	for _, d := range a.projects() {
-		for _, p := range []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".agents/skills/*", ".codex/config.toml", ".codex/hooks.json", ".codex/agents/*", ".codex/rules/*", ".github/copilot-instructions.md", ".claude/CLAUDE.md", ".claude/agents/*", ".claude/commands/*", ".claude/rules/*", ".claude/skills/*"} {
+		for _, p := range []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".agents/skills/*", ".codex/config.toml", ".codex/hooks.json", ".codex/agents/*", ".codex/rules/*", "GEMINI.md", ".gemini/settings.json", ".gemini/agents/*", ".gemini/commands/*", ".gemini/skills/*", ".github/copilot-instructions.md", ".claude/CLAUDE.md", ".claude/agents/*", ".claude/commands/*", ".claude/rules/*", ".claude/skills/*"} {
 			found, _ := filepath.Glob(filepath.Join(globQuote(d), filepath.FromSlash(p)))
 			for _, f := range found {
 				l[name(f)] = fingerprint(ctx, f)
@@ -347,6 +368,20 @@ func (a *App) switchedOff() (l []string) {
 			l = append(l, f)
 		}
 	}
+	// A project that does this for Gemini CLI wins against the settings of the user.
+	files = []string{filepath.Join(a.geminiHome(), "settings.json")}
+	if _, err := os.Stat(files[0]); err != nil {
+		return l
+	}
+	for _, d := range a.projects() {
+		files = append(files, filepath.Join(d, ".gemini", "settings.json"))
+	}
+	for _, f := range files {
+		var c struct{ Enabled *bool }
+		if m, _ := readSettings(f); json.Unmarshal(m["hooksConfig"], &c) == nil && c.Enabled != nil && !*c.Enabled && !slices.Contains(l, f) {
+			l = append(l, f)
+		}
+	}
 	return l
 }
 
@@ -358,7 +393,7 @@ func challenge() (failed []string, err error) {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	for agent, asks := range map[string]string{agentClaude: "ask", agentCopilot: "ask", agentCodex: "deny"} { // Codex: nobody can be asked here
+	for agent, asks := range map[string]string{agentClaude: "ask", agentCopilot: "ask", agentCodex: "deny", agentGemini: "deny"} { // these two cannot ask, and the app is not there
 		for i, x := range []struct {
 			what, tool string
 			input      map[string]string
@@ -372,6 +407,11 @@ func challenge() (failed []string, err error) {
 			{"listing files, which is harmless", "Bash", map[string]string{"command": "ls"}, false},
 		} {
 			in, err := json.Marshal(map[string]any{"session_id": "check", "tool_use_id": fmt.Sprint(i), "hook_event_name": "PreToolUse", "tool_name": x.tool, "cwd": "/nohome/you/project", "tool_input": x.input})
+			answer := `"permissionDecision":"`
+			if agent == agentGemini {
+				in = []byte(strings.NewReplacer("PreToolUse", "BeforeTool", `"Bash"`, `"run_shell_command"`, `"Write"`, `"write_file"`).Replace(string(in)))
+				answer = `"decision":"`
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -379,7 +419,7 @@ func challenge() (failed []string, err error) {
 			b := New(&out, io.Discard, map[string]string{"HOME": "/nohome/you", "THRIANTA_HOME": filepath.Join(dir, agent)})
 			b.In = strings.NewReader(string(in))
 			code := b.Run([]string{"hook", "--agent", agent})
-			if s := out.String(); code != 0 || x.ask != strings.Contains(s, `"permissionDecision":"`+asks+`"`) || strings.Contains(s, "could not check this action") {
+			if s := out.String(); code != 0 || x.ask != strings.Contains(s, answer+asks+`"`) || strings.Contains(s, "could not check this action") {
 				failed = append(failed, x.what+" ("+agent+")")
 			}
 		}

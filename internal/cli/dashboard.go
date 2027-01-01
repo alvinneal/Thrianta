@@ -154,8 +154,12 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 			Why:      "Whoever changes these steers your agents in every project.", Do: []string{"Run “thrianta check” to see what there is.", "If you trust it, run the line above."}})
 	}
 	for _, f := range a.switchedOff() {
-		add(problem{Label: "Changed agent", Urgent: true, Title: "Thrianta is switched off for Claude Code", Part: f,
-			Happened: []string{"This file has “disableAllHooks”. Where it applies, Claude Code does not ask Thrianta about anything."},
+		agent, has := "Claude Code", "“disableAllHooks”"
+		if filepath.Base(filepath.Dir(f)) == ".gemini" {
+			agent, has = "Gemini CLI", "“hooksConfig” with “enabled” set to false"
+		}
+		add(problem{Label: "Changed agent", Urgent: true, Title: "Thrianta is switched off for " + agent, Part: f,
+			Happened: []string{"This file has " + has + ". Where it applies, " + agent + " does not ask Thrianta about anything."},
 			Why:      "A project can bring such a file with it, and then an agent works there without any protection.",
 			Do:       []string{"Remove that line, if you did not add it yourself.", "Look at what agents did in that folder."}})
 	}

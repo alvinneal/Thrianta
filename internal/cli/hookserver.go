@@ -17,6 +17,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/alvinneal/Thrianta/internal/discovery"
 	"github.com/alvinneal/Thrianta/internal/redact"
 	"github.com/alvinneal/Thrianta/internal/watch"
 )
@@ -96,6 +97,9 @@ func (a *App) serverSettings(cwd string) ([]serverSetting, error) {
 	}
 	if a.agent == agentCodex {
 		file, shared = filepath.Join(a.codexHome(), "config.toml"), []string{".codex/config.toml"}
+	}
+	if a.agent == agentGemini {
+		file, shared = filepath.Join(a.geminiHome(), "settings.json"), []string{".gemini/settings.json"}
 	}
 	user, err := readSettings(file)
 	if err != nil {
@@ -212,12 +216,19 @@ func readSettings(f string) (map[string]json.RawMessage, error) {
 		}
 	}
 	var m map[string]json.RawMessage
-	return m, json.Unmarshal(b, &m)
+	if err = json.Unmarshal(b, &m); err != nil { // some agents allow comments in it
+		err = json.Unmarshal(discovery.StripJSONC(b), &m)
+	}
+	return m, err
 }
 
 // starts says what a server is, without secrets.
 func starts(x map[string]any) string {
-	if u, _ := x["url"].(string); u != "" {
+	u, _ := x["url"].(string)
+	if s, _ := x["httpUrl"].(string); s != "" { // of Gemini CLI
+		u = s
+	}
+	if u != "" {
 		u, _ = redact.URL(u)
 		return "connects to " + strconv.Quote(oneLine(u, 200))
 	}

@@ -77,16 +77,17 @@ func (a *App) askApp(why string, log *contracts.Event) string {
 
 func (a *App) questionForApp(why string, log *contracts.Event) appQuestion {
 	var in struct {
-		Command  string `json:"command"`
-		FilePath string `json:"file_path"`
-		Notebook string `json:"notebook_path"`
-		Path     string `json:"path"`
-		URL      string `json:"url"`
-		Content  string `json:"content"`
-		Old      string `json:"old_string"`
-		New      string `json:"new_string"`
-		Source   string `json:"new_source"`
-		Patch    string `json:"patch"` // of Codex
+		Command  string   `json:"command"`
+		FilePath string   `json:"file_path"`
+		Notebook string   `json:"notebook_path"`
+		Path     string   `json:"path"`
+		URL      string   `json:"url"`
+		URLs     []string `json:"urls"` // of Gemini CLI: the others
+		Content  string   `json:"content"`
+		Old      string   `json:"old_string"`
+		New      string   `json:"new_string"`
+		Source   string   `json:"new_source"`
+		Patch    string   `json:"patch"` // of Codex
 	}
 	json.Unmarshal(a.call.Input, &in)
 	agent := agentName(a.agentName())
@@ -99,7 +100,10 @@ func (a *App) questionForApp(why string, log *contracts.Event) appQuestion {
 		same = in.Command
 	case "WebFetch":
 		q.Kind, q.Title, q.What, q.Task = "host", "open a web page", in.URL, "The same address again, for the same reason"
-		same = in.URL
+		if len(in.URLs) > 0 {
+			q.What = strings.Join(append([]string{in.URL}, in.URLs...), "\n")
+		}
+		same = q.What
 	case "Read", "Grep":
 		q.Kind, q.Title, q.What, q.Task = "file", "read a file", file, "This file again, for the same reason"
 		same = file

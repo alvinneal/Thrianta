@@ -32,7 +32,7 @@ const (
 func (a *App) cmdHook(args []string) error {
 	fs := a.flags("hook")
 	settings := fs.Bool("settings", false, "print the settings for Claude Code")
-	fs.StringVar(&a.agent, "agent", agentClaude, "the agent that starts it: claude, copilot or codex")
+	fs.StringVar(&a.agent, "agent", agentClaude, "the agent that starts it: claude, copilot, codex or gemini")
 	app := fs.Bool("app", false, "ask in the desktop app if it runs")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -41,19 +41,26 @@ func (a *App) cmdHook(args []string) error {
 	if len(pos) > 0 {
 		return usageError{"hook: no arguments expected"}
 	}
-	if a.agent != agentClaude && a.agent != agentCopilot && a.agent != agentCodex {
-		return usageError{"hook: the agent is claude, copilot or codex"}
+	if a.agent != agentClaude && a.agent != agentCopilot && !a.cannotAsk() {
+		return usageError{"hook: the agent is claude, copilot, codex or gemini"}
 	}
 	if *app && a.agent == agentCopilot { // which goes on if a hook takes long
 		return usageError{"hook: --app does not work with Copilot"}
 	}
-	*app = *app || a.agent == agentCodex // which cannot ask itself
+	*app = *app || a.cannotAsk()
 	if *settings {
 		return a.hookSettings(*app)
 	}
 	in := a.In
 	if in == nil {
 		in = os.Stdin
+	}
+	if a.agent == agentGemini {
+		b, err := io.ReadAll(io.LimitReader(in, maxCall+1))
+		if err != nil {
+			b = nil
+		}
+		in = bytes.NewReader(geminiInput(b))
 	}
 	event, why, reply, log := a.judgeInTime(in)
 	if event == "UserPromptSubmit" {
@@ -84,7 +91,7 @@ func (a *App) cmdHook(args []string) error {
 			return nil
 		}
 		block := map[string]any{"decision": "block", "reason": why}
-		if a.agent != agentCodex { // which then ignores it all
+		if !a.cannotAsk() { // Codex then ignores it all
 			block["hookSpecificOutput"] = map[string]any{"hookEventName": event, "suppressOriginalPrompt": true}
 		}
 		b, err := json.Marshal(block)
@@ -115,11 +122,10 @@ func (a *App) cmdHook(args []string) error {
 			case "late":
 				because(&log, "app", "nobody answered in the app")
 				decision, why = "deny", "Thrianta asked the user about this action, and nobody answered in time, so it is denied. Do not try another way. Tell the user about it."
-			default:
-				if a.agent == agentCodex {
-					decision, why = "deny", codexRefuses(why, &log)
-				}
 			}
+		}
+		if decision == "ask" && why != "" && a.cannotAsk() {
+			decision, why = "deny", refusal(why, &log)
 		}
 		if why != "" {
 			log.Decision = contracts.Decision(decision)
@@ -163,6 +169,9 @@ func (a *App) cmdHook(args []string) error {
 			return copilotWarning(person)
 		}
 		return nil
+	}
+	if a.agent == agentGemini {
+		reply = geminiReply(reply)
 	}
 	b, err := json.Marshal(reply)
 	if err != nil {
@@ -512,9 +521,12 @@ func (a *App) hookSettings(app bool) error {
 	if a.agent == agentCopilot {
 		return e.Encode(copilotSettings(exe))
 	}
-	if a.agent == agentCodex {
+	if a.cannotAsk() {
 		if a.GOOS == "windows" {
-			return errors.New("the hook for Codex does not work on Windows yet: the app cannot be asked there")
+			return errors.New("the hooks for Codex and Gemini CLI do not work on Windows yet: the app cannot be asked there")
+		}
+		if a.agent == agentGemini {
+			return e.Encode(geminiSettings(exe))
 		}
 		return e.Encode(codexSettings(exe))
 	}

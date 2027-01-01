@@ -58,19 +58,25 @@ func codexServer(s string) string {
 
 const notAsked = "Thrianta refused this action, because its app is not open and nobody could be asked. Do not try another way. Tell the user about it: they can open the Thrianta app, and then you can try again.\n\n"
 
-// codexRefuses makes a refusal of a question that nobody can answer.
-func codexRefuses(why string, log *contracts.Event) string {
+// refusal is for a question that nobody can answer.
+func refusal(why string, log *contracts.Event) string {
 	because(log, "app", "the app was not open, so nobody could be asked")
 	return notAsked + why
 }
 
+// shellCommand starts the hook from a shell.
+func shellCommand(exe, agent string) string {
+	return `'` + strings.ReplaceAll(exe, `'`, `'\''`) + `' hook --agent ` + agent
+}
+
+// orStop refuses the action if Thrianta is gone or breaks. Codex and Gemini CLI go
+// on with it after any other status, and after this one if there is no text.
+const orStop = " || { echo 'Thrianta did not work, so this action is refused. Tell the user.' >&2; exit 2; }"
+
 func codexSettings(exe string) any {
 	type object = map[string]any
-	quoted := `'` + strings.ReplaceAll(exe, `'`, `'\''`) + `'`
 	hook := func(seconds int, after string) []object {
-		return []object{{"hooks": []object{{"type": "command", "command": quoted + " hook --agent " + agentCodex + after, "timeout": seconds}}}}
+		return []object{{"hooks": []object{{"type": "command", "command": shellCommand(exe, agentCodex) + after, "timeout": seconds}}}}
 	}
-	// Only status 2 with a text stops the action if Thrianta is gone or breaks.
-	const stop = " || { echo 'Thrianta did not work, so this action is refused. Tell the user.' >&2; exit 2; }"
-	return object{"hooks": object{"PreToolUse": hook(appWait, stop), "PostToolUse": hook(30, ""), "UserPromptSubmit": hook(10, "")}}
+	return object{"hooks": object{"PreToolUse": hook(appWait, orStop), "PostToolUse": hook(30, ""), "UserPromptSubmit": hook(10, "")}}
 }

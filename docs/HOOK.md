@@ -134,8 +134,45 @@ It asks about the same things as with Claude Code. What is different:
 - What a connected tool says about itself is not compared, and notes that Codex keeps in
   `~/.codex/memories` do not expire. A change of them by a command or a patch gives a question.
 
-Other agents: the hook of Gemini CLI can only refuse, like that of Codex. Cursor and OpenCode
-are not tried yet.
+### Gemini CLI
+
+For macOS and Linux. Tried with version 0.74.1 in a Debian container (ARM64), with `gemini -p`
+and a stand-in for the model and for the app, not with a real account or on a Mac. You need the
+desktop app of Thrianta, as with Codex. This prints the settings:
+
+```bash
+thrianta hook --agent gemini --settings
+```
+
+Google [replaced Gemini CLI](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)
+with Antigravity CLI for personal accounts in June 2026. It stays for paid API keys and for companies
+with a licence. Antigravity CLI has other hooks, which are not supported yet.
+
+Put its `hooks` into `~/.gemini/settings.json`, next to what is there, and start `gemini` again.
+
+**A project can switch all hooks off**, with `hooksConfig` in its own `.gemini/settings.json`, and
+then Thrianta sees nothing. Only a file that belongs to root wins against that. If you have no
+such file yet, this makes it on a Mac:
+
+```bash
+sudo mkdir -p "/Library/Application Support/GeminiCli"
+echo '{"hooksConfig":{"enabled":true}}' | sudo tee "/Library/Application Support/GeminiCli/settings.json"
+```
+
+On Linux it is `/etc/gemini-cli/settings.json`. Without it, `thrianta check` and the dashboard
+only tell you afterwards, and only about projects they know.
+
+To see that it works, ask Gemini to run `cat ~/.ssh/trial-missing.key`: Thrianta must ask, or
+refuse it if the app is closed. What is different from Claude Code:
+
+- **If the app is closed, a risky action is refused**, as with Codex.
+- The hook has a random name in the settings, because a project can also switch off a hook whose
+  name it knows. So keep `~/.gemini/settings.json` to yourself.
+- Gemini CLI goes on with an action if a hook breaks or takes too long. So the command of the hook
+  refuses if Thrianta fails or is gone. If the hook is stopped from outside, the action goes on.
+- What a connected tool says about itself is not compared.
+
+Cursor and OpenCode are not tried yet.
 
 ## What it asks about
 
@@ -526,5 +563,5 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 - PowerShell is not read.
 - An agent that may write to the folder of `thrianta` can replace it without a question.
 - After a yes, reading the same secret asks again the next time.
-- Only Claude Code, Copilot CLI and Codex CLI are covered. With Copilot, web pages, `apply_patch` and
+- Only Claude Code, Copilot CLI, Codex CLI and Gemini CLI are covered. With Copilot, web pages, `apply_patch` and
   the servers of GitHub were not tried: they need a login.

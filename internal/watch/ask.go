@@ -158,7 +158,16 @@ func (w *planned) call(c Call) error {
 		if url == "" {
 			return bare
 		}
-		_, err := w.program(&command{}, []string{"curl", url}, w.shell, 0)
+		argv := []string{"curl", url}
+		more, _ := in["urls"].([]any) // of Gemini CLI
+		for _, x := range more {
+			s, ok := x.(string)
+			if !ok {
+				return bare
+			}
+			argv = append(argv, s)
+		}
+		_, err := w.program(&command{}, argv, w.shell, 0)
 		return err
 	}
 	return nil
