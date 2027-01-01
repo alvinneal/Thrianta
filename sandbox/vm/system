@@ -1,0 +1,25 @@
+#!/bin/sh
+# Tests on complete systems: Fedora with SELinux and Ubuntu with AppArmor, both
+# with systemd, as they are after a normal installation. In parallel.
+#   vm/system [fedora|ubuntu]...
+# For development, THR_STEPS="..." runs only these steps; that never counts as
+# passed. "namespaces" is vm/experiments/namespaces.py.
+set -u
+cd "$(dirname "$0")/.."
+[ $# -gt 0 ] || set -- fedora ubuntu
+logs=$(mktemp -d) || exit 1
+for os in "$@"; do
+  { vm/box "$os" cargo build --offline --locked --quiet --workspace &&
+    timeout 400 podman run --rm --init --device /dev/kvm --network=none \
+      --cap-drop=all --security-opt=no-new-privileges --pids-limit=512 --memory=4g --cpus=4 --env THR_STEPS \
+      -v "$PWD:/src:ro,z" -v "thrianta-sbx-target-$os:/target:ro,z" \
+      localhost/thrianta-sbx-dev:system sh vm/system-boot.sh "$os"; } </dev/null >"$logs/$os" 2>&1 &
+done
+wait
+bad=0
+for os in "$@"; do
+  echo "===== $os"; cat "$logs/$os"
+  grep -q '^SYSTEM-TESTS-PASSED' "$logs/$os" || { echo "===== $os FAILED"; bad=1; }
+done
+rm -rf "$logs"
+exit $bad

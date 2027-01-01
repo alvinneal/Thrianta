@@ -1,0 +1,680 @@
+//! TaskGrant (spec §7.1): the single source of truth for what a task may do.
+//!
+//! [`TaskGrant::parse`] is the only way to obtain one, so a value of this type
+//! has always been validated (POL-01). Defaults grant nothing (POL-02).
+
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, net::IpAddr, path::PathBuf};
+
+/// Larger files are rejected before parsing.
+pub const MAX_GRANT_BYTES: usize = 64 * 1024;
+/// BPF-18, applied to each list of path prefixes.
+pub const MAX_PREFIXES: usize = 32;
+/// The kernel path buffer is 512 bytes including the terminator (EVT-01).
+pub const MAX_PATH: usize = 511;
+/// Any other list in the file.
+pub const MAX_LIST: usize = 256;
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum GrantError {
+    #[error("grant file is larger than {MAX_GRANT_BYTES} bytes")]
+    TooLarge,
+    #[error("grant file is not valid UTF-8")]
+    NotUtf8,
+    /// The message comes from the TOML parser and may quote the file:
+    /// escape it before display (SEC-14).
+    #[error("grant file does not parse: {0}")]
+    Syntax(String),
+    #[error("{field}: {reason}")]
+    Invalid {
+        field: &'static str,
+        reason: &'static str,
+    },
+}
+
+fn bad<T>(field: &'static str, reason: &'static str) -> Result<T, GrantError> {
+    Err(GrantError::Invalid { field, reason })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct TaskGrant {
+    pub version: u32,
+    pub task: Task,
+    #[serde(default)]
+    pub fs: Fs,
+    #[serde(default)]
+    pub exec: Exec,
+    #[serde(default)]
+    pub net: Net,
+    #[serde(default)]
+    pub env: Env,
+    #[serde(default)]
+    pub limits: Limits,
+    #[serde(default)]
+    pub commit: Commit,
+    #[serde(default)]
+    pub options: Options,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Task {
+    /// Free text for people and the correlator. Never read as policy.
+    pub description: String,
+    pub agent: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Fs {
+    pub read: Vec<SandboxPath>,
+    pub write: Vec<SandboxPath>,
+    pub ask: Vec<SandboxPath>,
+    pub deny: Vec<SandboxPath>,
+    pub extra_ro_binds: Vec<HostPath>,
+}
+
+impl Default for Fs {
+    fn default() -> Self {
+        Self {
+            read: vec![SandboxPath("/workspace/".into())],
+            write: vec![],
+            ask: vec![],
+            deny: vec![],
+            extra_ro_binds: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExecMode {
+    #[default]
+    Observe,
+    Allowlist,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Exec {
+    pub mode: ExecMode,
+    pub allow: Vec<SandboxPath>,
+    /// Only meaningful with `mode = "allowlist"`.
+    pub allow_workspace: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Net {
+    pub allow_hosts: Vec<HostRule>,
+    /// Hosts allowed to resolve to a private address (PRX-04).
+    pub allow_private: Vec<HostRule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Env {
+    /// Names only. Values are never stored in a grant (SEC-12).
+    pub pass: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Limits {
+    pub memory_mb: u32,
+    pub pids: u32,
+    pub cpu_pct: u32,
+    pub wall_clock_min: u32,
+    pub tmp_mb: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            memory_mb: 4096,
+            pids: 1024,
+            cpu_pct: 200,
+            wall_clock_min: 120,
+            tmp_mb: 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Commit {
+    pub max_files: u32,
+    pub max_bytes: u64,
+    /// Added to the built-in list of sensitive paths; nothing can be removed
+    /// from that list (CMT-06).
+    pub extra_sensitive: Vec<String>,
+}
+
+impl Default for Commit {
+    fn default() -> Self {
+        Self {
+            max_files: 500,
+            max_bytes: 52_428_800,
+            extra_sensitive: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HoneytokenAction {
+    #[default]
+    Freeze,
+    Alert,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Options {
+    pub nested_userns: bool,
+    pub honeytoken_action: HoneytokenAction,
+}
+
+/// An absolute, normalized path as seen inside the sandbox. A trailing slash
+/// means "this directory and everything below it".
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct SandboxPath(String);
+
+impl SandboxPath {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whole-component matching (BPF-18): `/workspace/src/` covers
+    /// `/workspace/src` and `/workspace/src/a`, never `/workspace/srcx`.
+    #[must_use]
+    pub fn covers(&self, path: &str) -> bool {
+        match self.0.strip_suffix('/') {
+            None => path == self.0,
+            Some(dir) => path
+                .strip_prefix(dir)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')),
+        }
+    }
+}
+
+impl TryFrom<String> for SandboxPath {
+    type Error = &'static str;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        check_absolute(&s)?;
+        Ok(Self(s))
+    }
+}
+
+/// A host path to bind read-only: absolute, or relative to the user's home
+/// when written as `~/…`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct HostPath(String);
+
+/// Home directories that hold credentials, never bound into a sandbox.
+const FORBIDDEN_IN_HOME: [&str; 4] = [".ssh", ".aws", ".gnupg", ".config/gh"];
+
+impl TryFrom<String> for HostPath {
+    type Error = &'static str;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        match s.strip_prefix('~') {
+            Some(rest) => check_absolute(rest)?,
+            None => check_absolute(&s)?,
+        }
+        Ok(Self(s))
+    }
+}
+
+impl HostPath {
+    /// Expands `~` and refuses credential directories, anything inside them,
+    /// and any parent that would expose them (`~`, `/home`, `/`).
+    ///
+    /// This check is lexical. The launcher must repeat it on the opened
+    /// directory, because a symlink can point anywhere (SEC-05).
+    pub fn resolve(&self, home: &str) -> Result<PathBuf, &'static str> {
+        check_absolute(home)?;
+        let home = home.trim_end_matches('/');
+        if home.is_empty() {
+            return Err("the home directory is /");
+        }
+        let full = match self.0.strip_prefix('~') {
+            Some(rest) => format!("{home}{rest}"),
+            None => self.0.clone(),
+        };
+        let path = PathBuf::from(full);
+        for dir in FORBIDDEN_IN_HOME {
+            let secret = PathBuf::from(format!("{home}/{dir}"));
+            if path.starts_with(&secret) || secret.starts_with(&path) {
+                return Err("would expose a credential directory");
+            }
+        }
+        Ok(path)
+    }
+}
+
+fn check_absolute(s: &str) -> Result<(), &'static str> {
+    if s.len() > MAX_PATH {
+        return Err("path is too long");
+    }
+    let Some(rest) = s.strip_prefix('/') else {
+        return Err("path must be absolute");
+    };
+    if s.chars().any(char::is_control) {
+        return Err("path contains a control character");
+    }
+    if s.contains(['*', '?', '[', ']', '{', '}']) {
+        return Err("glob characters are not supported; use a directory prefix ending in /");
+    }
+    // "/" itself is fine; "//" is not another spelling of it.
+    let inner = rest.strip_suffix('/').unwrap_or(rest);
+    if s != "/" && inner.split('/').any(|c| matches!(c, "" | "." | "..")) {
+        return Err("path must be normalized (no //, . or ..)");
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum HostPattern {
+    Exact(String),
+    /// `*.example.org`, stored as `example.org`. Matches subdomains only.
+    Suffix(String),
+    Ip(IpAddr),
+}
+
+/// `host:port` from `[net]` (PRX-03). Host names are lower case.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "String")]
+pub struct HostRule {
+    pub host: HostPattern,
+    pub port: u16,
+}
+
+impl TryFrom<String> for HostRule {
+    type Error = &'static str;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        let (host, port) = s.rsplit_once(':').ok_or("expected host:port")?;
+        // u16::from_str also accepts a leading '+'.
+        if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("invalid port");
+        }
+        let port = port
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p != 0)
+            .ok_or("invalid port")?;
+        if let Some(v6) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+            let ip = v6
+                .parse()
+                .map(IpAddr::V6)
+                .map_err(|_| "invalid IPv6 address")?;
+            return Ok(Self {
+                host: HostPattern::Ip(ip),
+                port,
+            });
+        }
+        if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+            return Ok(Self {
+                host: HostPattern::Ip(ip.into()),
+                port,
+            });
+        }
+        let lower = host.to_ascii_lowercase();
+        let host = match lower.strip_prefix("*.") {
+            Some(suffix) => {
+                check_hostname(suffix)?;
+                if !suffix.contains('.') {
+                    return Err("a wildcard needs at least two labels after it");
+                }
+                HostPattern::Suffix(suffix.to_owned())
+            }
+            None => {
+                check_hostname(&lower)?;
+                HostPattern::Exact(lower)
+            }
+        };
+        Ok(Self { host, port })
+    }
+}
+
+fn check_hostname(h: &str) -> Result<(), &'static str> {
+    let label_ok = |l: &str| {
+        !l.is_empty()
+            && l.len() <= 63
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    if h.len() > 253 || !h.split('.').all(label_ok) {
+        return Err("invalid host name");
+    }
+    // Resolvers read "127.1" and "0x7f.1" as addresses.
+    let last = h.rsplit('.').next().unwrap_or(h);
+    if last.starts_with("0x") || last.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("an unusual spelling of an IP address is not allowed");
+    }
+    Ok(())
+}
+
+impl TaskGrant {
+    /// Parses and validates a grant file. Any doubt is an error (SEC: fail closed).
+    pub fn parse(raw: &[u8]) -> Result<Self, GrantError> {
+        if raw.len() > MAX_GRANT_BYTES {
+            return Err(GrantError::TooLarge);
+        }
+        let text = std::str::from_utf8(raw).map_err(|_| GrantError::NotUtf8)?;
+        let grant: Self =
+            toml::from_str(text).map_err(|e| GrantError::Syntax(e.message().to_owned()))?;
+        grant.validate()?;
+        Ok(grant)
+    }
+
+    fn validate(&self) -> Result<(), GrantError> {
+        if self.version != 1 {
+            return bad("version", "only version 1 is supported");
+        }
+        if self.task.description.len() > 8192 {
+            return bad("task.description", "longer than 8192 bytes");
+        }
+        let agent = &self.task.agent;
+        let agent_ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+        if agent.is_empty() || agent.len() > 64 || !agent.bytes().all(agent_ok) {
+            return bad("task.agent", "use 1 to 64 of a-z, 0-9 and -");
+        }
+        for (field, list) in [
+            ("fs.read", &self.fs.read),
+            ("fs.write", &self.fs.write),
+            ("fs.ask", &self.fs.ask),
+            ("fs.deny", &self.fs.deny),
+        ] {
+            if list.len() > MAX_PREFIXES {
+                return bad(field, "more than 32 entries");
+            }
+        }
+        // "/" would also cover /proc, /dev and the generated /etc.
+        for (field, list) in [("fs.write", &self.fs.write), ("fs.ask", &self.fs.ask)] {
+            if list.iter().any(|p| p.as_str() == "/") {
+                return bad(field, "the root directory cannot be writable");
+            }
+        }
+        if self.exec.allow.iter().any(|p| p.as_str().ends_with('/')) {
+            return bad("exec.allow", "entries are files, not directories");
+        }
+        if self
+            .net
+            .allow_private
+            .iter()
+            .any(|r| matches!(r.host, HostPattern::Suffix(_)))
+        {
+            return bad(
+                "net.allow_private",
+                "wildcards are not allowed for private hosts",
+            );
+        }
+        for (field, len) in [
+            ("fs.extra_ro_binds", self.fs.extra_ro_binds.len()),
+            ("exec.allow", self.exec.allow.len()),
+            ("net.allow_hosts", self.net.allow_hosts.len()),
+            ("net.allow_private", self.net.allow_private.len()),
+            ("env.pass", self.env.pass.len()),
+            ("commit.extra_sensitive", self.commit.extra_sensitive.len()),
+        ] {
+            if len > MAX_LIST {
+                return bad(field, "more than 256 entries");
+            }
+        }
+        let name_ok = |n: &String| {
+            n.len() <= 256
+                && n.bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        };
+        if !self.env.pass.iter().all(name_ok) {
+            return bad("env.pass", "entries are variable names, without values");
+        }
+        if self.env.pass.iter().collect::<BTreeSet<_>>().len() != self.env.pass.len() {
+            return bad("env.pass", "duplicate name");
+        }
+        let sensitive_ok = |p: &String| {
+            !p.is_empty()
+                && p.len() <= MAX_PATH
+                && !p.starts_with('/')
+                && !p.chars().any(char::is_control)
+                && !p.split('/').any(|c| matches!(c, "" | "." | ".."))
+        };
+        if !self.commit.extra_sensitive.iter().all(sensitive_ok) {
+            return bad(
+                "commit.extra_sensitive",
+                "entries are normalized paths relative to the project",
+            );
+        }
+        let l = &self.limits;
+        for (field, value, min, max) in [
+            ("limits.memory_mb", l.memory_mb, 64, 1 << 20),
+            ("limits.pids", l.pids, 8, 1 << 16),
+            ("limits.cpu_pct", l.cpu_pct, 1, 100 * 1024),
+            ("limits.wall_clock_min", l.wall_clock_min, 1, 7 * 24 * 60),
+            ("limits.tmp_mb", l.tmp_mb, 1, 1 << 20),
+        ] {
+            if !(min..=max).contains(&value) {
+                return bad(field, "out of range");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: &str = "version = 1\n[task]\ndescription = \"d\"\nagent = \"claude-code\"\n";
+
+    fn parse(extra: &str) -> Result<TaskGrant, GrantError> {
+        TaskGrant::parse(format!("{MIN}{extra}").as_bytes())
+    }
+
+    #[test]
+    fn pol01_spec_example_parses() {
+        let spec = include_str!("../../../docs/SANDBOX_SPEC.md");
+        let toml = spec
+            .split("```toml\n")
+            .nth(1)
+            .unwrap()
+            .split("```")
+            .next()
+            .unwrap();
+        let g = TaskGrant::parse(toml.as_bytes()).unwrap();
+        assert_eq!(g.fs.write.len(), 2);
+        assert_eq!(
+            g.net.allow_hosts[0].host,
+            HostPattern::Exact("registry.npmjs.org".into())
+        );
+        assert_eq!(g.env.pass, ["ANTHROPIC_API_KEY"]);
+    }
+
+    #[test]
+    fn pol02_empty_grant_allows_nothing_but_reading() {
+        let g = parse("").unwrap();
+        assert_eq!(g.fs.read, [SandboxPath("/workspace/".into())]);
+        assert!(g.fs.write.is_empty() && g.fs.ask.is_empty() && g.net.allow_hosts.is_empty());
+        assert!(g.env.pass.is_empty() && !g.options.nested_userns && !g.exec.allow_workspace);
+        assert_eq!(g.options.honeytoken_action, HoneytokenAction::Freeze);
+        // A section that is present but empty means the same.
+        assert_eq!(
+            parse("[fs]\n[exec]\n[net]\n[limits]\n[options]\n").unwrap(),
+            g
+        );
+    }
+
+    #[test]
+    fn pol01_unknown_fields_rejected_everywhere() {
+        for extra in [
+            "x = 1",
+            "[fs]\nwrte = []",
+            "[exec]\nx=1",
+            "[net]\nx=1",
+            "[env]\nx=1",
+            "[limits]\nx=1",
+            "[commit]\nx=1",
+            "[options]\nx=1",
+            "[more]",
+        ] {
+            assert!(
+                matches!(parse(extra), Err(GrantError::Syntax(_))),
+                "{extra}"
+            );
+        }
+    }
+
+    #[test]
+    fn pol01_hostile_paths_rejected() {
+        for p in [
+            "",
+            "workspace",
+            "./a",
+            "/workspace/../etc",
+            "/workspace/./a",
+            "/a//b",
+            "//",
+            "/a/*",
+            "/a/[x]",
+            "/a\\u0000b",
+            "/a\\u001b[2J",
+        ] {
+            assert!(parse(&format!("[fs]\nwrite = [\"{p}\"]")).is_err(), "{p}");
+        }
+        assert!(parse(&format!("[fs]\nwrite = [\"/{}\"]", "a".repeat(511))).is_err());
+        for list in ["write", "ask"] {
+            assert!(parse(&format!("[fs]\n{list} = [\"/\"]")).is_err());
+        }
+        assert!(parse("[fs]\ndeny = [\"/\"]").is_ok());
+    }
+
+    #[test]
+    fn bpf18_prefixes_match_whole_components() {
+        let dir = SandboxPath::try_from("/workspace/src/".to_owned()).unwrap();
+        assert!(dir.covers("/workspace/src") && dir.covers("/workspace/src/a/b"));
+        assert!(!dir.covers("/workspace/srcx") && !dir.covers("/workspace"));
+        let file = SandboxPath::try_from("/workspace/package.json".to_owned()).unwrap();
+        assert!(file.covers("/workspace/package.json"));
+        assert!(
+            !file.covers("/workspace/package.json/x") && !file.covers("/workspace/package.json5")
+        );
+    }
+
+    #[test]
+    fn grant_limits_are_enforced() {
+        let many = |n: usize| {
+            (0..n)
+                .map(|i| format!("\"/w/{i}/\""))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        assert!(parse(&format!("[fs]\nwrite = [{}]", many(32))).is_ok());
+        assert!(parse(&format!("[fs]\nwrite = [{}]", many(33))).is_err());
+        for l in [
+            "memory_mb = 0",
+            "pids = 0",
+            "pids = -1",
+            "cpu_pct = 0",
+            "wall_clock_min = 0",
+            "tmp_mb = 0",
+            "memory_mb = 99999999999",
+        ] {
+            assert!(parse(&format!("[limits]\n{l}")).is_err(), "{l}");
+        }
+        assert_eq!(
+            TaskGrant::parse(&vec![b'#'; MAX_GRANT_BYTES + 1]),
+            Err(GrantError::TooLarge)
+        );
+        assert_eq!(TaskGrant::parse(b"\xff"), Err(GrantError::NotUtf8));
+    }
+
+    #[test]
+    fn prx03_host_rules() {
+        let rule = |s: &str| HostRule::try_from(s.to_owned());
+        assert_eq!(
+            rule("GitHub.com:443").unwrap().host,
+            HostPattern::Exact("github.com".into())
+        );
+        assert_eq!(
+            rule("*.npmjs.org:443").unwrap().host,
+            HostPattern::Suffix("npmjs.org".into())
+        );
+        assert!(matches!(
+            rule("10.0.0.1:80").unwrap().host,
+            HostPattern::Ip(_)
+        ));
+        assert!(matches!(rule("[::1]:80").unwrap().host, HostPattern::Ip(_)));
+        for s in [
+            "",
+            "github.com",
+            "github.com:",
+            "github.com:0",
+            "github.com:+443",
+            "github.com:65536",
+            "*:443",
+            "*.com:443",
+            "a.*.com:443",
+            "a b.com:1",
+            "a_b.com:1",
+            "-a.com:1",
+            "a..com:1",
+            "a.com.:1",
+            "::1:80",
+            "127.1:80",
+            "2130706433:80",
+            "0x7f000001:80",
+            "user@a.com:1",
+            "a.com/x:1",
+            "bücher.de:443",
+        ] {
+            assert!(rule(s).is_err(), "{s}");
+        }
+        assert!(parse("[net]\nallow_private = [\"*.corp.example:443\"]").is_err());
+    }
+
+    #[test]
+    fn grant_binds_never_expose_credentials() {
+        let bind = |s: &str| {
+            HostPath::try_from(s.to_owned())
+                .unwrap()
+                .resolve("/home/alice")
+        };
+        assert_eq!(
+            bind("~/.cargo/bin"),
+            Ok(PathBuf::from("/home/alice/.cargo/bin"))
+        );
+        assert!(bind("/opt/tool").is_ok() && bind("~/.sshx").is_ok());
+        for s in [
+            "~/.ssh",
+            "~/.ssh/config",
+            "/home/alice/.aws/",
+            "~/.config/gh/hosts.yml",
+            "~/.config",
+            "~/",
+            "/home/alice",
+            "/home",
+            "/",
+        ] {
+            assert!(bind(s).is_err(), "{s}");
+        }
+        for s in ["~", "~bob/x", "~/../bob", "rel"] {
+            assert!(HostPath::try_from(s.to_owned()).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn sec12_env_takes_names_not_values() {
+        for e in ["A=b", "", "1A", "A B"] {
+            assert!(parse(&format!("[env]\npass = [\"{e}\"]")).is_err(), "{e}");
+        }
+        assert!(parse("[env]\npass = [\"A\",\"A\"]").is_err());
+    }
+}

@@ -11,7 +11,8 @@ source: "code.claude.com/docs/en/settings, /mcp, /hooks, /managed-settings, /man
 env_credentials: [ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN]
 vendor_install_dirs:
   linux: ["~/.local/share/claude/versions"]
-vendor_install_source: "observed on a Fedora host (native installer symlinks ~/.local/bin/claude into this dir); not in vendor docs"
+  darwin: ["~/.local/share/claude/versions"]
+vendor_install_source: "observed on a Fedora host (native installer symlinks ~/.local/bin/claude into this dir); not in vendor docs. macOS: same directory in the claude.ai/install.sh layout, checked 2026-12-22"
 configs:
   - role: mcp
     format: claude_json

@@ -1,0 +1,137 @@
+//! DMN-09: from a request to an observed process.
+
+use crate::{
+    Shared,
+    log::now,
+    place::{self, Proc, Refusal},
+    sandboxes::{Meta, Sandbox},
+};
+use std::{
+    io,
+    os::fd::OwnedFd,
+    sync::{Arc, atomic::Ordering},
+};
+use thrianta_bpf::BpfError;
+use thrianta_common::{
+    event::{EventClass, Severity},
+    grant::{GrantError, TaskGrant},
+    id::{SandboxId, TaskId},
+    ipc::Response,
+};
+use thrianta_sys::pidfd::PidFd;
+
+/// Details are for the daemon's log only (IPC-05).
+#[derive(Debug, thiserror::Error)]
+pub enum CreateError {
+    #[error("grant: {0}")]
+    Grant(#[from] GrantError),
+    #[error("no usable pidfd came with the request")]
+    NoPidfd,
+    #[error("root may not create sandboxes")]
+    Root,
+    #[error("too many sandboxes")]
+    TooMany,
+    #[error("refused: {0}")]
+    Refused(#[from] Refusal),
+    #[error("kernel programs: {0}")]
+    Bpf(#[from] BpfError),
+    #[error("no random numbers")]
+    Random,
+    #[error("i/o: {0}")]
+    Io(#[from] io::Error),
+}
+
+fn random() -> Result<[u8; 16], CreateError> {
+    let mut b = [0; 16];
+    getrandom::fill(&mut b).map_err(|_| CreateError::Random)?;
+    Ok(b)
+}
+
+pub fn create(
+    shared: &Shared,
+    peer_pid: u32,
+    peer_uid: u32,
+    grant: &str,
+    pidfd: Option<OwnedFd>,
+) -> Result<Response, CreateError> {
+    if peer_uid == 0 {
+        return Err(CreateError::Root);
+    }
+    let grant = TaskGrant::parse(grant.as_bytes())?;
+    let stub = PidFd::from_received(pidfd.ok_or(CreateError::NoPidfd)?)
+        .map_err(|_| CreateError::NoPidfd)?;
+    // Before anything is created. Repeated right before the move.
+    let pid = place::check(&stub, &Proc, peer_pid, peer_uid)?;
+
+    let sandbox_id = SandboxId::from_random_bytes(random()?);
+    let cgroup = shared.slice.create(sandbox_id, &grant.limits)?;
+    let undo_cgroup = |e: CreateError| {
+        let _ = cgroup.remove();
+        e
+    };
+    // The kernel must know the cgroup before a process can be in it.
+    shared
+        .observer
+        .add(cgroup.id)
+        .map_err(|e| undo_cgroup(e.into()))?;
+    let undo_observe = |e: CreateError| {
+        let _ = shared.observer.remove(cgroup.id);
+        undo_cgroup(e)
+    };
+    let meta = Meta {
+        v: 1,
+        sandbox_id,
+        task_id: TaskId::from_random_bytes(random().map_err(undo_observe)?),
+        uid: peer_uid,
+        agent: grant.task.agent.clone(),
+        created: now().as_secs(),
+        wall_clock_min: grant.limits.wall_clock_min,
+        cgroup_id: cgroup.id,
+        pid,
+        start_time: place::start_time(pid).map_err(|e| undo_observe(e.into()))?,
+    };
+    let sandbox = Arc::new(Sandbox {
+        meta,
+        cgroup: cgroup.clone(),
+        agent: Some(stub),
+        placed: false.into(),
+        kill: false.into(),
+    });
+    match shared.sandboxes.insert(sandbox.clone()) {
+        Ok(true) => {}
+        Ok(false) => return Err(undo_observe(CreateError::TooMany)),
+        Err(e) => return Err(undo_observe(e.into())),
+    }
+    // SEC-12: the names of passed variables, never their values.
+    let detail = format!(
+        "uid {peer_uid}, agent {}, observed only, environment passed: [{}]",
+        grant.task.agent,
+        grant.env.pass.join(" ")
+    );
+    shared.log.daemon(
+        Some(sandbox.ids()),
+        EventClass::SandboxCreated,
+        Severity::Info,
+        &detail,
+    );
+
+    let placed = place_agent(&sandbox, peer_pid, peer_uid);
+    if placed.is_err() {
+        // Whoever is in there now, it is not a sandbox we can vouch for. The
+        // monitor kills and removes it.
+        sandbox.kill.store(true, Ordering::Release);
+    }
+    sandbox.placed.store(true, Ordering::Release);
+    placed?;
+    Ok(Response::Created {
+        sandbox_id,
+        cgroup: cgroup.name,
+    })
+}
+
+fn place_agent(s: &Sandbox, peer_pid: u32, peer_uid: u32) -> Result<(), Refusal> {
+    let stub = s.agent.as_ref().ok_or(Refusal::Gone)?;
+    let pid = place::check(stub, &Proc, peer_pid, peer_uid)?;
+    s.cgroup.add(pid)?;
+    place::check_moved(stub, &Proc, pid, &s.cgroup.name)
+}

@@ -1,0 +1,23 @@
+#!/bin/sh
+# PRF-01, PRF-02: measures both workloads, each in its own VM. Takes three to
+# four minutes. Not part of `make check`: timings do not belong in a pass/fail.
+#   vm/overhead [IMAGE]
+set -eu
+cd "$(dirname "$0")/.."
+image=${1:-fedora}
+vm/box "$image" cargo build --offline --locked --quiet --release -p thriantad -p thrianta-cli
+logs=$(mktemp -d)
+for w in "files 60" "build 120"; do
+  set -- $w
+  # Packed before the boot: many small files are slow to read from the guest.
+  THR_TTY=1 THR_CPUS=3 timeout -k 5 280 vm/box "$image" sh -c "
+    set -e; tar cf /target/bench-$1.tar -C / cargo/registry src
+    sh vm/guest.sh python3 /src/vm/experiments/overhead.py $2 $1; rm /target/bench-$1.tar" </dev/null >"$logs/$1" 2>&1 &
+done
+wait
+for w in files build; do
+  tr -d '\r' <"$logs/$w" >"$logs/$w.txt"
+  # The last line it prints. Anything less is a failed run: show all of it.
+  if grep -q "^RESULT events" "$logs/$w.txt"; then grep "^RESULT" "$logs/$w.txt"; else tail -n 20 "$logs/$w.txt"; fi
+done
+rm -rf "$logs"

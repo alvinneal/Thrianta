@@ -22,14 +22,26 @@ import (
 // App holds CLI state. Tests construct it directly with a custom
 // environment and data dir.
 type App struct {
+	In       io.Reader // nil: standard input
 	Out, Err io.Writer
 	Env      map[string]string
+	agent    string // that started the hook
+	news     string // about the memory of the agent, for the person
+	hint     string // and for the agent, with a message of the person
+	orders   bool   // and something in it seems to give orders
+	refuse   bool   // the hook does not ask, but refuses
 	GOOS     string
 	Cwd      string
 
 	// Hooks for tests: override how a scan sees the machine.
 	ScanHook func(*ScanSetup)
 
+	// The program that checks what an agent read. Empty: the one beside this.
+	TextCheck string
+
+	system  *outside // nil: there is none to use
+	disk    func(dir string) (encrypted, known bool)
+	notes   int // about the log of actions in there; -1: could not be read
 	dataDir string
 	json    bool
 	st      *store.Store
@@ -62,6 +74,17 @@ Usage:
   thrianta changes [--since <scan-id>] [--all] [--json]
   thrianta coverage [--scan <scan-id>] [--json]
   thrianta audit verify [--json]
+  thrianta watch [FILE] [--json]        warn about risky actions in a sandbox's event log (default: standard input)
+  thrianta hook [--settings]            for Claude Code: ask before a risky action (--settings prints how to set it up)
+  thrianta actions [--all] [--json]     what the hook asked about and what happened then; checks that its log was not changed
+  thrianta tools [allow|ask|block|reset NAME...]    what each connected tool may do without a question, or change that
+  thrianta memory [--check] [--json]    what Claude Code remembers between sessions, and who changed it (--check looks for orders in it)
+  thrianta memory show N | restore N    print an earlier version of such a file, or put it back
+  thrianta memory confirm [N...|all]    show the notes that you did not confirm yet, or confirm them: others expire
+  thrianta check [--accept]  are the agents still as you approved them, and does the hook still ask
+  thrianta replay  would the rules of now ask about the same actions as in the last 7 days
+  thrianta pause [--why TEXT] | resume  something is suspicious: stop all agents at once, or let them go on
+  thrianta dashboard [--no-open]        show all of this live in your browser, for this computer only
   thrianta schema [<name>] [--json]     data contracts: field table, or JSON Schema with --json
 
 Global flags (accepted by every command):
@@ -76,6 +99,11 @@ func (a *App) Run(args []string) int {
 	err := a.dispatch(args)
 	if err == nil {
 		return 0
+	}
+	var cw copilotWarning
+	if errors.As(err, &cw) {
+		fmt.Fprintln(a.Err, cw)
+		return 2
 	}
 	var ue usageError
 	code := 1
@@ -116,6 +144,24 @@ func (a *App) dispatch(args []string) error {
 		return a.cmdChanges(rest)
 	case "coverage":
 		return a.cmdCoverage(rest)
+	case "watch":
+		return a.cmdWatch(rest)
+	case "hook":
+		return a.cmdHook(rest)
+	case "actions":
+		return a.cmdActions(rest)
+	case "replay":
+		return a.cmdReplay(rest)
+	case "check":
+		return a.cmdCheck(rest)
+	case "pause", "resume":
+		return a.cmdPause(cmd, rest)
+	case "tools":
+		return a.cmdTools(rest)
+	case "memory":
+		return a.cmdMemory(rest)
+	case "dashboard":
+		return a.cmdDashboard(rest)
 	case "schema":
 		return a.cmdSchema(rest)
 	case "audit":
@@ -162,6 +208,8 @@ func (a *App) resolver() platform.PathResolver { return platform.NewResolver(a.G
 
 // DataDir returns the data dir, validating that it is not inside the
 // current project (principle 5: control plane stays outside the workspace).
+// The home folder, or one above it, is not a project: the default data dir is
+// in it, and a new terminal starts there.
 func (a *App) DataDir() (string, error) {
 	d := a.dataDir
 	if d == "" {
@@ -176,7 +224,7 @@ func (a *App) DataDir() (string, error) {
 	}
 	if a.Cwd != "" {
 		root := projectRoot(a.Cwd)
-		if inside(d, root) {
+		if inside(d, root) && !inside(filepath.FromSlash(a.resolver().Home()), root) {
 			return "", fmt.Errorf("data dir %s is inside the project %s; the audit log and database must live outside any project or workspace", d, root)
 		}
 	}

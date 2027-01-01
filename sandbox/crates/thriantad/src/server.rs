@@ -1,0 +1,319 @@
+//! The control socket (DMN-05 to DMN-08, spec section 8).
+
+use crate::{
+    Shared,
+    cgroup::in_slice,
+    create::{CreateError, create},
+    log::lock,
+    place::{ByPid as _, Handle, Proc},
+};
+use std::{
+    collections::HashMap,
+    io,
+    os::unix::net::{UnixListener, UnixStream},
+    sync::{Arc, Mutex, atomic::Ordering, mpsc::RecvTimeoutError},
+    thread,
+    time::{Duration, Instant},
+};
+use thrianta_common::{
+    escape::escape_str,
+    ipc::{self, IpcError, PeerError, Request, Response, SandboxInfo},
+};
+use thrianta_sys::{fdstream::FdStream, pidfd::PidFd};
+
+/// IPC-04. Requests on one connection are handled one after another, so there
+/// is never more than one in flight.
+const IDLE: Duration = Duration::from_secs(30);
+const SEND: Duration = Duration::from_secs(10);
+const MAX_CONNECTIONS: usize = 128;
+const MAX_PER_USER: usize = 32;
+
+/// Open connections by uid (SEC-19).
+#[derive(Default)]
+struct Slots(Mutex<HashMap<u32, usize>>);
+
+struct Slot {
+    slots: Arc<Slots>,
+    uid: u32,
+}
+
+impl Slots {
+    fn take(self: &Arc<Self>, uid: u32) -> Option<Slot> {
+        let mut m = lock(&self.0);
+        if m.values().fold(0, |a: usize, b| a.saturating_add(*b)) >= MAX_CONNECTIONS {
+            return None;
+        }
+        let n = m.entry(uid).or_default();
+        if *n >= MAX_PER_USER {
+            return None;
+        }
+        *n = n.saturating_add(1);
+        Some(Slot {
+            slots: self.clone(),
+            uid,
+        })
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut m = lock(&self.slots.0);
+        if let Some(n) = m.get_mut(&self.uid) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                m.remove(&self.uid);
+            }
+        }
+    }
+}
+
+struct Peer {
+    uid: u32,
+    process: PidFd,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum PeerRefusal {
+    #[error("the peer is gone")]
+    Gone,
+    #[error("the peer is inside a sandbox")]
+    Sandboxed,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+impl Peer {
+    fn of(stream: &UnixStream) -> io::Result<Self> {
+        Ok(Self {
+            uid: thrianta_sys::peer_uid(stream)?,
+            process: PidFd::of_peer(stream)?,
+        })
+    }
+
+    /// DMN-07. Also proves that the pid was the peer's when it was used.
+    fn check(&self) -> Result<u32, PeerRefusal> {
+        let pid = Handle::pid(&self.process)?.ok_or(PeerRefusal::Gone)?;
+        let cgroup = Proc.cgroup(pid);
+        if !Handle::alive(&self.process)? {
+            return Err(PeerRefusal::Gone);
+        }
+        if in_slice(&cgroup?) {
+            Err(PeerRefusal::Sandboxed)
+        } else {
+            Ok(pid)
+        }
+    }
+}
+
+pub fn serve(listener: &UnixListener, shared: &Arc<Shared>) -> ! {
+    let slots = Arc::new(Slots::default());
+    loop {
+        let stream = match listener.accept() {
+            Ok((s, _)) => s,
+            Err(e) => {
+                // Out of descriptors, for example. Do not spin.
+                eprintln!("thriantad: accept: {e}");
+                thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+        };
+        let Ok(uid) = thrianta_sys::peer_uid(&stream) else {
+            continue;
+        };
+        let Some(slot) = slots.take(uid) else {
+            eprintln!("thriantad: uid {uid} has too many connections");
+            continue;
+        };
+        let shared = shared.clone();
+        let spawned = thread::Builder::new()
+            .name("connection".into())
+            .spawn(move || {
+                let slot = slot;
+                if let Err(e) = connection(stream, &shared) {
+                    eprintln!(
+                        "thriantad: connection of uid {}: {}",
+                        slot.uid,
+                        escape_str(&e.to_string())
+                    );
+                }
+            });
+        if let Err(e) = spawned {
+            eprintln!("thriantad: cannot start a thread: {e}");
+        }
+    }
+}
+
+fn connection(stream: UnixStream, shared: &Shared) -> Result<(), Box<dyn std::error::Error>> {
+    stream.set_read_timeout(Some(IDLE))?;
+    stream.set_write_timeout(Some(SEND))?;
+    let peer = Peer::of(&stream)?;
+    let mut stream = FdStream::new(stream);
+    // Before reading anything from it.
+    if let Err(e) = peer.check() {
+        reply(
+            &mut stream,
+            0,
+            &Response::Error {
+                error: PeerError::Denied,
+            },
+        )?;
+        return Err(e.into());
+    }
+    loop {
+        let body = match ipc::read_frame(&mut stream) {
+            Ok(Some(b)) => b,
+            Ok(None) => return Ok(()),
+            Err(IpcError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let fd = stream.take_fd();
+        let (id, request) = match ipc::decode::<Request>(&body) {
+            Ok(r) => r,
+            Err(e) => {
+                reply(
+                    &mut stream,
+                    0,
+                    &Response::Error {
+                        error: PeerError::InvalidRequest,
+                    },
+                )?;
+                return Err(e.into());
+            }
+        };
+        // Again for every request: the peer may have changed since.
+        let pid = peer.check()?;
+        if let Request::Subscribe {
+            sandbox_id,
+            classes,
+        } = request
+        {
+            let events = shared
+                .sandboxes
+                .get(sandbox_id, peer.uid)
+                .and_then(|_| shared.log.subscribe(sandbox_id, classes));
+            let Some(events) = events else {
+                reply(
+                    &mut stream,
+                    id,
+                    &Response::Error {
+                        error: PeerError::NotFound,
+                    },
+                )?;
+                continue;
+            };
+            reply(&mut stream, id, &Response::Done {})?;
+            loop {
+                match events.recv_timeout(IDLE) {
+                    Ok(event) => reply(
+                        &mut stream,
+                        id,
+                        &Response::Event {
+                            event: Box::new(event),
+                        },
+                    )?,
+                    Err(RecvTimeoutError::Timeout) if peer.process.alive()? => {}
+                    Err(_) => return Ok(()),
+                }
+            }
+        }
+        let answer = match request {
+            Request::CreateSandbox { grant } => match create(shared, pid, peer.uid, &grant, fd) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!(
+                        "thriantad: sandbox for uid {}: {}",
+                        peer.uid,
+                        escape_str(&e.to_string())
+                    );
+                    let error = match e {
+                        CreateError::Grant(_) | CreateError::NoPidfd => PeerError::InvalidRequest,
+                        _ => PeerError::Denied,
+                    };
+                    Response::Error { error }
+                }
+            },
+            other => simple(shared, &peer, &other),
+        };
+        reply(&mut stream, id, &answer)?;
+    }
+}
+
+fn reply(stream: &mut FdStream, id: u64, r: &Response) -> Result<(), IpcError> {
+    ipc::write_frame(stream, &ipc::encode(id, r)?)
+}
+
+fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
+    let error = |error| Response::Error { error };
+    match request {
+        Request::Health {} => Response::Healthy {
+            version: env!("CARGO_PKG_VERSION").into(),
+        },
+        Request::ListSandboxes {} => Response::Sandboxes {
+            sandboxes: shared
+                .sandboxes
+                .visible_to(peer.uid)
+                .iter()
+                .map(|s| info(shared, s))
+                .collect(),
+        },
+        Request::KillSandbox { sandbox_id } => {
+            let Some(s) = shared.sandboxes.get(*sandbox_id, peer.uid) else {
+                return error(PeerError::NotFound);
+            };
+            s.kill.store(true, Ordering::Release);
+            // Answer when it is gone, not when it was asked to go.
+            let start = Instant::now();
+            while shared.sandboxes.get(*sandbox_id, 0).is_some() {
+                if start.elapsed() > SEND {
+                    return error(PeerError::Denied);
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            Response::Done {}
+        }
+        Request::ListAsks {} => Response::Asks { asks: vec![] },
+        Request::ResolveAsk { .. } => error(PeerError::NotFound),
+        // Phase 3. Must not look as if it had been applied.
+        Request::TightenPolicy { .. } => error(PeerError::Denied),
+        Request::CreateSandbox { .. } | Request::Subscribe { .. } => {
+            error(PeerError::InvalidRequest)
+        }
+    }
+}
+
+fn info(shared: &Shared, s: &crate::sandboxes::Sandbox) -> SandboxInfo {
+    let counters = shared
+        .observer
+        .counters(s.cgroup.id)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    SandboxInfo {
+        sandbox_id: s.meta.sandbox_id,
+        uid: s.meta.uid,
+        agent: s.meta.agent.clone(),
+        created: s.meta.created,
+        events: counters.emitted,
+        dropped: counters.dropped,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sec19_connections_are_limited_per_user_and_in_total() {
+        let slots = Arc::new(Slots::default());
+        let mut held: Vec<_> = (0..MAX_PER_USER).map(|_| slots.take(1).unwrap()).collect();
+        assert!(slots.take(1).is_none());
+        held.pop();
+        held.push(slots.take(1).unwrap());
+        for uid in 2..=4 {
+            held.extend((0..MAX_PER_USER).map(|_| slots.take(uid).unwrap()));
+        }
+        assert!(slots.take(5).is_none());
+        drop(held);
+        assert!(slots.take(5).is_some());
+    }
+}

@@ -1,0 +1,22 @@
+#!/bin/sh
+# `make vm-test`: the privileged suite on every kernel, in parallel.
+#   vm/test [IMAGE...]      nolsm: Fedora booted without BPF LSM
+set -u
+cd "$(dirname "$0")/.."
+[ $# -gt 0 ] || set -- fedora ubuntu k61 nolsm
+logs=$(mktemp -d) || exit 1
+for i in "$@"; do
+  image=$i opt=
+  [ "$i" != nolsm ] || { image=fedora opt=--nolsm; }
+  # shellcheck disable=SC2086
+  THR_TTY=1 THR_CPUS=4 timeout 600 vm/box "$image" sh vm/guest.sh $opt </dev/null >"$logs/$i" 2>&1 &
+done
+wait
+bad=0
+for i in "$@"; do
+  echo "===== $i"; tr -d '\r' <"$logs/$i"
+  # The guest prints this last, and only if every test passed.
+  grep -q '^VM-TESTS-PASSED' "$logs/$i" || { echo "===== $i FAILED"; bad=1; }
+done
+rm -rf "$logs"
+exit $bad

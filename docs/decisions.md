@@ -31,7 +31,7 @@ gopsutil v4.26 requires Go 1.26. We accept that rather than pin an old gopsutil.
 - The CLI uses stdlib `flag`, and JSONC is a ~60-line in-tree stripper. Neither justified a dependency.
 
 ## 2026-12-19 Data dir must be outside the project
-`DataDir()` refuses a data dir inside the current git work tree (or cwd). This upholds principle 5: the control plane's store and audit log are never inside a project or workspace.
+`DataDir()` refuses a data dir inside the current git work tree (or cwd). This upholds principle 5: the control plane's store and audit log are never inside a project or workspace. Since 2026-12-28 the home folder and those above it do not count as a project: the default data dir is in it, so every command failed in a new terminal.
 
 ## 2026-12-19 Logical paths and rooted filesystem
 Scanners see paths as slash-separated logical paths (`/home/a/...`, `C:/Users/a/...`) through `fsview.FS`. The host view maps them to OS paths. `fsview.Rooted` maps them under a fixture dir, and supports virtual symlinks and simulated permission-denied paths. As a result, Linux, macOS and Windows fixture tests run identically on any CI host. Real symlinks in fixtures would not survive a git checkout on Windows, and permission bits cannot be tested as root.
@@ -141,3 +141,131 @@ Registry and name matching cannot find custom agents (scripts, framework apps). 
 - Local-model clients exclude browsers, network tools, proxies and dev tools.
 - VS Code gets `role: editor`: it is shown as an editor hosting AI extensions, the extensions are the agents.
 - Text output groups results with a one-line description per group and uses installed / configured / not found for the stored present / missing.
+
+## 2026-12-22 macOS: sockets through libproc, applications by folder
+- TCP sockets are read with `proc_pidinfo`/`proc_pidfdinfo`, the interface `lsof` uses, so nothing is executed. This replaces the coverage gap from 2026-12-19. `github.com/ebitengine/purego` becomes a direct dependency for it; gopsutil already needed it on macOS, so nothing new is downloaded. The `socket_fdinfo` decoder has no build tag and is tested on every OS; a live test reads the test's own sockets on each CI runner.
+- Desktop applications are matched by exact folder name (`mac_apps`). Program names are compared without case, so Claude Desktop (`Claude`) used to count as Claude Code (`claude`).
+- `/usr/bin/git` and `/usr/bin/python3` are not probed when the Xcode command line tools are missing: they are placeholders that open an install dialog.
+- Applications are identified by bundle identifier first. Cursor 3.35.11 is downloaded as `Grok Build.app`, with the program, name and identifier unchanged, so matching the folder name alone missed it.
+- Installer layouts were checked with the vendors' macOS builds (npm, curl installers, zip downloads) on 2026-12-22. `amp` moved to the npm package `@ampcode/cli`; `jules` installs a Go program with main module `jules-cli`; the curl installer of `droid` leaves nothing that identifies it, so it is confirmed by `~/.factory`, which exists after its first run.
+- Versions of pipx, uv and Homebrew programs are read from the name of the package's metadata or version folder, so `--probe-versions` is not needed for them.
+
+## 2026-12-24 The sandbox is a Rust workspace with its own specification
+Managed workspaces are built in `sandbox/` following `sandbox/docs/SANDBOX_SPEC.md`: Rust and BPF LSM instead of Go and gVisor (gVisor moves to that spec's last phase). The root daemon parses untrusted input and BPF tooling is best supported there. The Go module is unaffected, and the sandbox command is named `thrianta-sandbox` to avoid a clash with this CLI. Sandbox decisions are recorded in `sandbox/docs/DECISIONS.md`.
+
+## 2026-12-24 Warnings from the sandbox's event log are rules in Go, and only advise
+`thrianta watch` reads the events as text instead of being part of the root daemon: it needs no privileges, a mistake in it cannot weaken the sandbox, and it can read the log of another system later. It has no way to allow anything (compare POL-09 of the sandbox specification). Rules come before a model because they are exact, free and explain themselves; a small model for text that an agent reads can be added beside them. `docs/WATCH.md` lists the rules and what they miss.
+
+## 2026-12-25 The text check is a separate program with a small local model
+`thrianta-textcheck` cleans a text (invisible characters, encodings, look-alike letters) and scores it with Prompt Injection Guard small of Horizon Labs (268 MB, Apache 2.0). The smaller Wolf Defender Edge was dropped: its strong compression made the results depend on the processor (60 of 65 attacks found on an M5, 47 on Linux). It calls ONNX Runtime through `purego`, which was already a dependency, so no Python and no C compiler are needed. It is a program of its own because native code must not run inside the command that keeps the inventory and the audit log, and because `thrianta` stays a static file on Linux. It downloads nothing by itself, accepts only the known model files (SHA-256), and only advises: half of the politely worded attacks and of those inside long files pass it, which is why the rules of `thrianta watch` exist beside it.
+
+## 2026-12-25 A hook asks before risky actions, with the rules of `thrianta watch`
+`thrianta hook` is started by Claude Code before each tool call. It turns the call into the programs and files that would be used and applies the existing rules, so there is one list of rules. It can only ask, never allow; it asks when it cannot understand a command, and the printed settings make Claude Code block if the hook fails. The shell reader is our own (standard library, compared with the real bash in a test) because a dependency that decides about security would have to be followed closely. If it proves too weak, `mvdan.cc/sh` is the one to look at. `thrianta` does not edit the settings of Claude Code itself: it prints what to add.
+
+## 2026-12-26 The hook remembers earlier steps of a session
+A download that is run later and a secret that is sent later were not noticed, because each action was judged alone. Each session now has a file to which the hooks only add lines, since several can run at the same time; there is no lock and no database. The hook before an action writes what the action would do, and the hook after it that it ran, so a refused read of a key does not count. A secret that is only named in program text is not remembered: on our own sessions that gave most of the needless questions. If the memory cannot be used, the hook asks.
+
+## 2026-12-27 What the agent reads from outside is checked, and only warned about
+After an action that returns text from outside, the hook gives it to `thrianta-textcheck`. A finding gives a warning to the person and a fixed note to the agent, and stops nothing: on our own sessions 14 of 455 such texts gave a warning, all of them harmless, and a question that is wrong that often would be clicked away. The note has no words of the text, so it cannot carry an order itself. Files of the project are not checked: a check takes about a second. The model stays in its own program, which is only searched beside `thrianta`, gets no environment beyond the folders it needs, and runs once at a time (800 MB).
+
+## 2026-12-27 The hook asks about more
+Counting the OWASP guidelines showed that it was silent about `rm -rf ~/Documents`, publishing, `sudo`, new MCP servers and `CLAUDE.md`. It now asks about them, and about MCP tools whose name says that they delete, send, publish or pay. Of 5,119 past actions 14 more would have given a question, 12 of them for tools that publish. Tools are judged by name only, which helps against mistakes and not against a malicious server. `sudo` and instruction files stay `low` in `thrianta watch`, as they are only lines in a log there.
+
+## 2026-12-27 The hook keeps a log
+`actions.jsonl` has every action the hook sees, before and after, as `event` records in the chain format of `audit.jsonl`. It is a file of its own: `audit.jsonl` is read completely each time it is opened, which is too slow for a program that runs twice per action. A second file has the length and the last hash, so that adding a record needs only the last line. A changed end is reported at once and the log is set aside, so that one damaged line does not stop the log for good. It is not signed: a key that the hook can use, every program of the user can use. If the log fails, actions go on, because it protects nothing by itself.
+
+## 2026-12-27 The hook asks when an agent does too much
+Four fixed limits per session, two to three times the most in 16 of our own sessions. It asks and does not refuse, because a big task can be wanted. The counts are lines in a file beside the memory of the session, not in it, because the memory is read completely each time. Counting uses the last 64 KB of that file. The commands of a skill count but are never refused by a limit: nobody can be asked there, and their number is fixed.
+
+## 2026-12-27 The question says how much would be deleted
+The hook counts the files itself and runs nothing: `git clean -n` or a dry run of a tool could start programs named in the project. It counts for at most one second, because macOS can hold a program that opens another app's folder until the person answers, and Claude Code blocks the action if the hook takes too long. The whole home folder is not counted. The log gets the numbers and no names of files.
+
+## 2026-12-27 The hook asks once for each connected server
+At the first use, and again if its settings are others or its name looks like a known one. The settings are read at each use, because a project can change them; the hash leaves out headers and variables that hold secrets. The answer belongs to what was asked, so a change between question and answer is not allowed with it. Changed tool descriptions are not noticed: a hook gets only the name and the input of a tool, and starting the server to ask it is ruled out. That needs a program between agent and server, which fits the guard.
+
+## 2026-12-28 The second agent is Copilot CLI
+Of the hooks of Codex, Gemini CLI, Cursor and Copilot CLI, only those of Copilot can ask the person before any tool. A refusal instead of a question would make the hook unusable, because some of its questions are answered with yes. With event names in the form of Claude Code, Copilot sends nearly the same input, so the rules are shared. An input of an unknown form gives a question, for both agents: a field with another name must not mean that nothing is checked.
+
+## 2026-12-28 The hook looks inside scripts before they run
+An agent can put a dangerous command into a file and start that. The hook now reads shell scripts and the scripts of `package.json` with the same reader as commands. Errors in them are ignored and not asked about: `configure` and the like cannot be understood completely, and a question for each would make people click yes. Only 200 scripts of 256 KB are read for one command, so that nobody can make the hook too slow. A script that changes between the question and the start is not noticed.
+
+## 2026-12-28 What the real Copilot CLI does differently
+The hook was written from the documentation and then tried with version 1.0.129, offline, with a stand-in for the model. Four things were wrong. Copilot ignores the whole answer after a line of the type "progress" if the hook is started without a shell; before an action that would have lost the question, so the hook writes one JSON object only and shows the person its warning with status 2, after successful actions only. Searches name their folders in `paths`. Every subagent has a session of its own, so the hook looks up the first one (`sessions/*.root`). Copilot's own tools were taken for unknown servers.
+
+## 2026-12-28 The OWASP count covers Claude Code and Copilot CLI
+A mark was "partly" if some agent was left out, which no work could ever change. Now the two agents that the hook supports count, and `OWASP.md` names them. Seven marks gave the agents as a reason. Five became "yes" by OWASP's own text: ASI02 2, 4 and 5 (which asks for a limit on cost, rate or tokens), ASI08 6 and ASI09 1. ASI01 2 and ASI02 7 stay "partly" for other reasons.
+
+## 2026-12-28 The dashboard explains each problem
+The first version listed the words of the log beside the raw command, which told nobody what to do. Each problem now says what happened, the exact file or address, why it matters and what to do. The texts are in `dashboardhelp.go`, one for each rule, and a test fails if a rule has none. For this the hook writes into its log also the part that a warning is about, redacted in the same way as the command beside it; before, that part was left out. Only a warning that points to an attack is "look now". The page does not say that all is well, only that nothing is urgent.
+
+## 2026-12-28 The dashboard is a live app on this computer
+Three versions as a single file were hard to read, and a file goes stale while agents work. `thrianta dashboard` now serves a page made with React, TypeScript and Recharts (`web/`), dark and dense like the usual monitoring tools, with one subject per page. It opens with the "disturbance" picture: lines that bend around the agents that were found, and red where something needs a look.
+
+A local server is one more thing that a website or a program could reach. So it listens on 127.0.0.1 only, refuses every other Host (a website can point its own name at 127.0.0.1), and gives data only for a token. The page gets the token once, for a key that comes through a file only the user can read, because every user can see the arguments of a program. The server only answers questions and changes nothing, and it ends 15 minutes after the last question. A program that runs as the same user can read the logs anyway, so the key does not protect against that.
+
+Names and commands on the page were written by others. React shows them as text only, a test refuses the ways around that, characters that turn a text around are written out, and the policy of the page allows only our own files. The page loads nothing from elsewhere, also no fonts.
+
+The built page is in the repository, so `go build` needs no Node, and CI builds it again and compares. The price is npm packages at build time: they are pinned with checksums, were at least two weeks old when chosen, and their install scripts are not run. There is no score for safety: it would hide what was not checked, which has its own page. The programs of a command are a guess from the shortened text in the log. Findings of the supply chain checks and of the sandbox are missing until those parts are joined.
+
+
+## 2026-12-28 A group with only you in it may write
+Many Linux systems give each user a group of their own and make new files writable by it (umask 002). The check before Thrianta starts a program took that for "writable by other users", so the text check and the version probes did not run there. A group may now write if it is the main group of the user, has the same name, lists nobody else and is nobody else's main group, by `/etc/passwd` and `/etc/group`. Whatever is unclear is refused. Members that only a directory service such as LDAP knows are not seen. Also, the sticky bit now excuses only a folder that everyone can write to, never a file.
+
+## 2026-12-28 Watch what an agent remembers
+Claude Code writes notes that it reads again in later sessions, so one planted line works for weeks. Asking about every note would be too much, so the hook works out the complete text that a write or an edit leads to, checks it, and asks only if it looks like orders, has the key of a known service in it, or could not be checked. It also asks about every note once a session has read a text that seemed to give orders, because the check misses quiet lies (2 of 7 in our test). Commands that change notes always ask. A write is announced by its hash first; at every hook all notes are compared with their last version, and what nobody announced is reported as a change by others. That needs no program in the background and costs about half a millisecond. Contents are kept as files named by their hash, not in the log. Looking for random-looking words gave questions about 6 of our 14 harmless notes, because of session IDs and names with dashes, so only the known forms of keys count.
+
+## 2026-12-28 Refuse messages from other sessions
+Claude Code lets sessions write to each other through a socket. On macOS and Linux every program of the user can use it, and in our test one could send in the name of another session. The first plan was a fingerprint of each message, noted by the hook of the sender and checked by the hook of the receiver. But a message without a label reaches the hook like a text that the user typed, so a forger only has to leave the label out. Claude Code can refuse all of them itself, and a project cannot undo that, so `hook --settings` now gives this setting and the dashboard says if it is missing. Who wants sessions that talk to each other has to accept the risk. For ASI04 5 this is "partly": the open way is closed, but nothing is signed.
+
+## 2026-12-28 Help a person not to trust too much
+Four of OWASP's guidelines for ASI09 were in reach on one computer. Stopping is one file that the hook looks at first; while it is there, everything is refused, so an agent cannot let itself go on. The page of the dashboard can now change this one thing, with the same token as before. After a suspicious text there are more questions, but only for 30 minutes and once for each computer, because all warnings in our own work were false. A typed key is held back once and not for good: a person can want to send it. The hook for typed messages has no "block on failure", or a broken Thrianta would keep a person from typing. What is unusual is a list of new names in a folder and gives no question, because new names are normal in new work.
+
+## 2026-12-28 Check the agents each day, and before they go on after a stop
+One fingerprint for each part (a skill, a plugin, a setting), so that the answer names what changed and fits in one file. The daily look runs after an action, where the hook has more time, and only its result is read before one. It asks once for each set of changes: updates are normal, and a question each day would be clicked away. Only for people who approved once, so nobody gets questions about a list they never saw. Claude Code on a Mac counts by the signature of its maker, because it updates itself every few days. The list is not signed: a key on the same computer, for the same user, would protect it only from programs that do not look for the key.
+
+## 2026-12-28 A search can name a secret without its name
+For `find`, Thrianta works out which of the known secrets the tests would select, and judges the program that gets them. Only known places in the home folder count, or a name that is clear by itself such as `id_rsa`: `config.json` in a project is no secret. In 228 real commands with `find` this gave no new question. Not followed: `fd`, `locate`, parentheses and `-prune` in detail, and lists that go through a file.
+
+## 2026-12-28 Read programs before they run, without a parser
+An agent could put into a Python file what it would be asked about as a command, and in our own past work it did: changes to settings and memory went through unnoticed. The hook now splits programs in five languages into words and texts, follows simple variables, and gives what they would do to the rules for commands. No parser: one for each language would be a large dependency, and nobody needs the full meaning to see `os.system("curl … | sh")`. All work is under one budget, because a program can be built to take long; what is beyond it is not judged. Of 2,739 past commands with programs, 25 got another answer, and one of them was wrong (fixed). 2,209 installed Python and Node files gave no question. An ordinary `eval` is no question by itself, only after a suspicious text.
+
+## 2026-12-28 Notes in the log of the system, instead of a signature
+A key on the same computer, for the same user, protects a log only from programs that do not look for the key. The log of the operating system takes lines from everyone and lets only an administrator change them, so the hook writes the number and hash of each record there (4 ms). Each record has the hash of the one before, so the newest note speaks for all. Who writes a new log cannot take the notes back; false notes only give a false alarm. The price: the system keeps them for some days only. The list of approved parts is tied to the log in the same way.
+
+## 2026-12-28 Look for slow changes, and judge the past again
+Slow changes are shares of actions, compared for each agent between the last 7 days and before, and only from 100 actions on both sides. They are shown, not asked about. Twenty times "yes" in a row is shown as well: it means that nobody reads the questions, or that a rule asks too much. A new version of Thrianta is a new policy, so `check --accept` first judges the past actions again and refuses if it would ask less. OWASP wants the actions run again in a copy of the computer. That needs the sandbox.
+
+## 2026-12-28 Show the task, instead of judging it
+Nothing on the computer can tell for sure whether an action fits to a task. We tried a rule on our past sessions: ask if a package or computer is named in a text from outside and never by the person. It would have asked at 149 of 417 installs, nearly all harmless. So each question shows the last message of the person, who can compare, and only in the 30 minutes after a suspicious text are packages asked about that this message does not name. The price is that the start of the message is in the memory of the session, on this computer.
+
+## 2026-12-28 Check documents, but not code
+Of what the agent read before, the text check warned about 2 of 37 files and 7 of 70 outputs of programs, all harmless and mostly code. So it looks at documents, and at all files in folders that others fill, once for each version in a session. Orders in a comment of the project's own code are missed.
+
+## 2026-12-28 A second look at long texts, and PDF files without a library
+A planted sentence is thinned out by its neighbours. Scoring each sentence alone found every attack of the tuning half, but also warned about 45 of 60 harmless documents. So the sentence also has to have words that fit: a list of our own, which an attacker can read and avoid. On texts that were not used for tuning, this found 50 of 64 instead of 46, with 4 instead of 3 false alarms in 70. That is a small gain, and more rules would only fit our own attacks better. For PDF files, a small reader with the standard library is enough, because it only has to find sentences, not draw pages; it runs in the separate program, under one budget, and is tested with random files.
+
+## 2026-12-28 Read what tools say from the history of the session
+A server can change what its tools say about themselves after a person allowed it, and the agent believes it. The hook gets only the name and the input of a tool. Asking the server means starting it, which the hook must not do. Claude Code writes the texts into the history of the session before the tool can be used: in our sessions for 665 of 682 uses, and the other 17 were a part of the app. The format is not documented, so if a text is missing the hook says so instead of staying quiet. In a week, 3 of 44 tools changed, all parts of the app, so a question for each change is bearable. Stopping such a text before the agent reads it needs the guard, which sits between the agent and the server.
+
+## 2026-12-28 Notes of an agent expire unless a person confirms them
+Claude Code writes its memory itself and believes it later, so one wrong or planted line would last forever. Checking the text finds orders, but no quiet lies. So a note counts as a hint until the person confirms it, and goes after 30 days, or 7 if the session had read texts from outside. Alternatives: only a notice (nobody reads the hundredth), or a question for each note (Claude Code writes them too often). Nothing goes without a notice 3 days before, and every version can be put back. The periods are our guess.
+
+## 2026-12-28 Each tool has a right of its own, in the hook
+One yes to a server allowed all of its tools, also those that it got later. Now each tool gets a question at its first use: in about five months of our own work that would have been 41 questions for 579 uses. A person can allow, block or be asked each time, and block a server except for some tools. A whole server cannot be allowed, because that is what this is against. The hook enforces it, as it sees each call of both agents before it runs. Rights in the kernel for each tool are better, but need a design in the sandbox, because a call through the shell does not say which tool it belongs to.
+
+## 2026-12-28 What a person can change on the dashboard
+A list of problems that never gets shorter is soon ignored. So a problem can be marked as checked. It moves to its own list, is written into the log, and comes back if it happens again; one without actions comes back after 30 days. What has to be repaired, such as a changed log or a hook that is switched off, cannot be marked.
+
+The dashboard also shows the tools with their rights, and the notes of Claude Code with their text. It can ask about a tool each time or block it, but not allow more and not confirm a note: that stays in the terminal, so that a page that somebody took over cannot give an agent more rights. An agent could start the dashboard itself and use its address, so the hook asks about that, too.
+
+## 2026-12-28 Changes are sorted by what they mean
+On our own computer 44 changes were in one list, and a new server looked like an update. Now each change that can give an agent more power, or that hides who made a program, comes first and says why. The rest is folded and grouped by thing. A program whose content changed without its version is in the first group: an update normally changes both. The sorting is a guess from the kind of change, so nothing is left out.
+
+## 2026-12-28 The Overview is a 3D picture of the computer
+The dashboard gets a new look, page by page, and starts with the frame and the Overview. The picture shows only what is in the data: agents as blocks, bars for the work they did, and lines between them. three.js draws it (MIT, one package, pinned). It is in a file of its own that is loaded after the page, and the security policy of the page did not have to change. The gate in the middle stands for the hook, which looked at each action that is shown. It draws only when something moves. Each block and bar is also a button, and the panel beside it says the same in words, so that the page also works without 3D.
+
+Activity has a second picture: time, kind of work, and how much. A flat chart of the same is one click away, because heights are easier to compare there, and phones start with it.
+
+Agents has a third one: an arc from each program to what it can use. It shows only connections that a scan found. A program that may run commands can reach more than that, such as a login of another program, and the picture does not say so.
+
+Tools, Memory, Changes and Not checked share a fourth one: rows of blocks, sheets or boxes. The height of a tool is the square root of its uses, because one tool has most of them and all others would look unused. The height of a note is the time that it has left. In Changes, a block is one thing in one scan, and its height is how much changed about it. In Not checked, a box is one place, and it is open if Thrianta looked at all of it. A full board shows only the name of the chosen thing. It has room for seven lines; the page says how many are only in the list. What a person can change there is the same as before.

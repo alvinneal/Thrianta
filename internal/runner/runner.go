@@ -157,3 +157,7 @@ func (p *Probe) Runs() int {
 	defer p.mu.Unlock()
 	return p.runs
 }
+
+// CheckTrusted reports an error if someone other than root or the current
+// user could have changed a file that is about to run.
+func CheckTrusted(path string) error { return checkTrusted(path) }

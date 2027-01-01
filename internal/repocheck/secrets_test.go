@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -47,7 +48,7 @@ func walk(t *testing.T, fn func(rel string, data []byte)) {
 		rel := filepath.ToSlash(strings.TrimPrefix(p, root+string(filepath.Separator)))
 		if d.IsDir() {
 			switch rel {
-			case ".git", "dist", ".idea", ".vscode":
+			case ".git", "dist", ".idea", ".vscode", "web/node_modules":
 				return filepath.SkipDir
 			}
 			return nil
@@ -75,6 +76,10 @@ func TestNoSecretsInRepo(t *testing.T) {
 	n := 0
 	walk(t, func(rel string, data []byte) {
 		n++
+		// Claude Code writes this one by itself; git says whether it could be committed.
+		if rel == ".claude/settings.local.json" && exec.Command("git", "-C", testfixture.RepoRoot(t), "check-ignore", "-q", rel).Run() == nil {
+			return
+		}
 		if forbiddenName.MatchString(rel) {
 			t.Errorf("%s: this kind of file must not be in the repository", rel)
 		}

@@ -412,7 +412,7 @@
           "description": "Where the fact came from."
         },
         "scanner": {
-          "description": "Scanner that recorded the fact: config, executable, process, extension, credential, manual.",
+          "description": "Scanner that recorded the fact: config, executable, process, extension, credential, manual; or hook.",
           "type": "string"
         }
       },

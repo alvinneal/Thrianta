@@ -1,0 +1,10 @@
+# Complete systems for `vm/system`: the official cloud images of Fedora and
+# Ubuntu, pinned by checksum, and what is needed to boot and log in to them.
+FROM localhost/thrianta-sbx-dev:fedora
+RUN dnf -y --setopt=install_weak_deps=False install qemu-img openssh-clients dosfstools mtools && dnf clean all
+RUN mkdir /images && cd /images \
+  && curl -fsSLo fedora https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2 \
+  && echo "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0  fedora" | sha256sum -c
+RUN cd /images \
+  && curl -fsSLo ubuntu https://cloud-images.ubuntu.com/releases/26.04/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img \
+  && echo "3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0  ubuntu" | sha256sum -c

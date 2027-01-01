@@ -1,0 +1,539 @@
+# Sandbox decisions
+
+Append-only. Each entry: date, decision, reason, requirement IDs. "Measured"
+means observed in the test VMs on Linux 6.1 (Debian 12), 7.0 (Ubuntu 26.04) and
+7.3 (Fedora 45). "From reading" means not yet measured.
+
+## 2026-12-24 The sandbox is a separate Rust workspace in `sandbox/`
+The main project's CLAUDE.md plans Go and gVisor for managed workspaces. The
+sandbox specification is newer and specific: Rust, BPF LSM, gVisor in phase 6.
+For the sandbox, the specification wins. The Go code is untouched. (§4)
+
+## 2026-12-24 The command is called `thrianta-sandbox`
+The spec says `thrianta doctor`, but the Go inventory CLI is already installed
+as `thrianta`. Two programs with one name would shadow each other. The Go CLI
+can forward to this one later. (§3.1, DOC-01)
+
+## 2026-12-24 Toolchain in containers, privileged tests in VMs inside them
+Rootless podman, all capabilities dropped, no-new-privileges, sources
+read-only, no network except for downloads. Base images are pinned by digest;
+distribution packages are not pinned. QEMU's own 9p server is used because
+virtiofsd needs capabilities. The third kernel (6.1) was added because the spec
+claims it as the minimum. The VM test program refuses to start without a marker
+on the kernel command line. (TST-02, SEC-04)
+
+## 2026-12-24 No generated BPF skeletons
+`libbpf-cargo` skeletons contain `unsafe`, which SEC-01 forbids outside
+`thrianta-sys`. We compile the object with `libbpf-cargo` and load it through
+the safe `libbpf-rs` API. Kernel types are a short hand-written header with
+CO-RE relocations instead of a generated `vmlinux.h`. (SEC-01, BPF-02)
+
+## 2026-12-24 Panic lints apply to every crate
+SEC-02 names five crates. The launcher, init, CLI and shared parsers handle
+hostile input too, so the lints are set for the workspace. (SEC-02)
+
+## 2026-12-24 Dependencies
+- `rustix`: safe system call wrappers (openat2, mount, capabilities). Reduces
+  our own `unsafe` to one call.
+- `libbpf-rs`, `libbpf-cargo` (build only): named in the spec.
+- `serde`, `serde_json`, `toml`: named in the spec.
+- `thiserror`: error types without hand-written boilerplate.
+- `base64`: required by EVT-02.
+- `libfuzzer-sys` (fuzzing only, separate workspace).
+- Command line arguments are parsed by hand; a parser crate is not justified
+  for one command.
+- Known warning: `cargo audit` reports `chrono` as unmaintained
+  (RUSTSEC-2026-0543), with no vulnerability. It comes from
+  `libbpf-cargo` → `tracing-subscriber`, runs only while building, and is not
+  linked into any program of ours. (SEC-04)
+
+## 2026-12-24 Fuzzing without a sanitizer
+The fuzzed crates forbid `unsafe`, so the findings that matter are panics,
+overflows and failed assertions. This works on stable Rust. (§10.3)
+
+## 2026-12-24 Grants: checks beyond the spec
+All of these only reject more. `/` cannot be writable. Read-only binds may not
+be a parent of a credential directory (`~/.config` would expose
+`~/.config/gh`). Wildcard hosts need two labels after `*.`. Unusual spellings
+of IP addresses (`127.1`, `0x7f000001`) are refused. Lists and the file size
+are capped. (POL-01, PRX-03)
+
+## 2026-12-24 Result: daemon capabilities (DOC-04)
+Measured by dropping one capability at a time and loading, attaching and
+pinning every §5.3 hook, then checking that the LSM hook really ran.
+
+| Kernel | `tp/…` tracepoints (as in BPF-15) | `tp_btf/…` tracepoints |
+|---|---|---|
+| 6.1 | `CAP_SYS_ADMIN` | `CAP_BPF CAP_PERFMON CAP_NET_ADMIN` |
+| 7.0 | `CAP_BPF CAP_PERFMON CAP_NET_ADMIN` | `CAP_BPF CAP_PERFMON CAP_NET_ADMIN` |
+| 7.3 | `CAP_BPF CAP_PERFMON CAP_NET_ADMIN` | `CAP_BPF CAP_PERFMON CAP_NET_ADMIN` |
+
+This covers loading and attaching only. Later duties of the daemon (cgroup
+writes, sockets, reading other processes) must be measured when they exist.
+The VM tests fail if the needed set changes.
+
+## 2026-12-24 Result: `bpf_d_path` support (BPF-16)
+Measured. All 19 hooks in §5.3 exist and load on all three kernels.
+
+| Hook | 6.1 | 7.0 | 7.3 |
+|---|---|---|---|
+| `file_open`, `bprm_check_security`, `sb_mount`, `mmap_file` | yes | yes | yes |
+| `move_mount`, `sb_pivotroot`, `file_mprotect` | no | no | no |
+| `path_mknod` | no | no | no |
+| `path_mkdir/link/symlink/unlink/rmdir/rename/truncate/chmod/chown` | no | yes | yes |
+| `inode_*` | no path argument at all | same | same |
+
+`file_truncate` does not exist on 6.1. `unix_find` does not exist on 6.1 or 7.0.
+
+## 2026-12-24 Result: unprivileged overlayfs (§13 risks 3 and 5)
+Measured. A user-namespace overlay with `userxattr` works with the upper layer
+on ext4 and on btrfs, and deletions appear as 0/0 devices (CMT-02). With
+Ubuntu's AppArmor restriction on, it fails; the per-program profile printed by
+`doctor` fixes it without lifting the restriction for other programs.
+
+## 2026-12-24 Result: attached does not mean enforcing (DOC-02)
+Measured. When `bpf` is missing from the kernel's `lsm=` list, LSM programs
+load and attach without an error and never run. The daemon must prove that a
+hook fires before it reports enforcement; `doctor --probe-bpf` already does.
+The VM suite boots one kernel this way.
+
+---
+
+# Open questions
+
+These parts of the spec cannot work as written, or are ambiguous. Nothing has
+been changed on our own authority. Q1 to Q3 block phase 1.
+
+## Q1 The launcher cannot clone into a root-owned cgroup (LCH-02, DMN-10)
+Measured on 6.1 and 7.3 (`vm/experiments/cgroup_entry.py`): `CLONE_INTO_CGROUP`
+by an unprivileged user into a root-owned cgroup fails with `EACCES`, also with
+a new user namespace, and also if the user owns only that cgroup's
+`cgroup.procs`. The kernel wants write access to the common parent too.
+- **A (recommended).** The child is cloned normally and waits. The daemon
+  checks it by pidfd, moves it into the cgroup, and tells it to go on. Measured:
+  works, and the child cannot move itself out. No untrusted code runs before the
+  move. Moving it after the mounts are set up also solves Q4.
+- B. Delegate the cgroup to the user. Breaks DMN-10: other processes of the
+  user could move the agent out of its sandbox cgroup.
+- C. The daemon starts the sandbox itself. More root code handling user input.
+
+## Q2 `inode_*` hooks see every overlay write twice (BPF-05 to BPF-08)
+Measured on 6.1 and 7.3 (`vm/experiments/overlay_hooks.py`): one file creation
+in an overlay calls `inode_create` for the overlay and again for the upper
+layer's file system; `file_open`, `inode_mkdir`, `inode_rename`,
+`inode_unlink` and `inode_setattr` behave alike. The second call has a path
+outside `/workspace`, so BPF-17 would deny every legitimate write. The
+`path_*` hooks are called once, for the overlay only, and receive the mount.
+- **A (recommended).** Enforce changes in `path_mknod`, `path_mkdir`,
+  `path_link`, `path_symlink`, `path_unlink`, `path_rmdir`, `path_rename`,
+  `path_truncate`, `path_chmod` and `path_chown`. Build paths with the bounded
+  walk, which needs no special helper. (Called once: measured for mknod, mkdir,
+  unlink, rename and truncate; from reading for the others.) Keep `file_open` for opens and ignore opens
+  overlayfs makes internally. How to recognise those safely is the first task of
+  phase 1: file mode flags are not enough, since copy-up opens carry none.
+- B. Keep `inode_*` and allow the backing file system. That exemption is a
+  hole if the sandbox can ever reach the same file system another way.
+
+## Q3 Tracepoint type (BPF-15)
+Use `tp_btf/…` instead of `tp/…`. Same events. On 6.1 this avoids
+`CAP_SYS_ADMIN`, which is close to full root. Recommended: yes.
+
+## Q4 The sandbox's own setup would be denied (BPF-11, LCH-02)
+The child is in the monitored cgroup before it mounts anything, and BPF-11
+denies mounts there. Option A of Q1, with the move after the mounts, avoids it.
+
+## Q5 Gaps in the hook list (§5.3), from reading
+- `inode_mknod`/`path_mknod`: FIFOs and sockets are created without
+  `inode_create`.
+- Truncating by path changes a file without opening it; BPF-08 mentions only
+  mode and owner.
+- `inode_setxattr`, `inode_removexattr`: not covered.
+- `unix_may_send`: datagrams reach a Unix socket without `connect`.
+Recommended: add them in phase 1. All exist on all three kernels.
+
+## Q6 Default write policy would block normal programs (POL-02, §7.2)
+Everything not granted is denied, so writes to `/tmp`, `/home/agent` and
+`/dev/null` are denied too. Recommended: always allow the sandbox's private
+tmpfs mounts and basic devices. Needed for phase 3.
+
+## Q7 btrfs snapshots need a subvolume (LCH-08)
+btrfs can snapshot only a subvolume, and a project is usually a plain
+directory in one. Recommended: snapshot when possible, otherwise reflink.
+Needed for phase 2.
+
+## Q8 `thrianta-init` has no capabilities to drop (INI-01), from reading
+It is executed as a non-root id, so the kernel clears its capabilities at exec
+and it can no longer change the bounding set. Recommended: the launcher's child
+drops the bounding set just before exec. Needed for phase 2.
+
+## Q9 seccomp cannot see the flags of `clone3` (INI-03), from reading
+They are in memory. Recommended: return `ENOSYS` for `clone3`, so libraries
+fall back to `clone`, whose flags can be filtered. Needed for phase 2.
+
+---
+
+# Phase 1
+
+## 2026-12-24 Q1 answered: the daemon moves a waiting process (LCH-02, DMN-09)
+Approved by the owner, with conditions: the launcher forks a stub that waits on
+a pipe; the stub is moved before it creates namespaces or executes anything; the
+daemon gets a pidfd and checks the owner, that the stub is a direct child of the
+requester, and that it is not in `thrianta.slice`; policy is loaded first; after
+the move the pidfd and `/proc/<pid>/cgroup` are checked again, otherwise the
+sandbox is killed; the stub gives up after 5 s.
+- Added by us, only stricter: the stub must already have `no_new_privs`, since a
+  setuid program running as root could leave the cgroup; and root may not
+  create sandboxes (LCH-01).
+- Remaining risk: `cgroup.procs` takes a pid, not a pidfd. If the stub dies and
+  its pid is reused between the last check and the write, a stranger's process
+  is moved. The check after the write notices, and the sandbox is killed, and
+  with it that process. The window is a few instructions long and the user would
+  need to cycle through all pids in it. The kernel has no pidfd interface for
+  this.
+- Because the move happens before the namespaces exist, Q4 stays open.
+
+## 2026-12-24 Q2 answered: `path_*` hooks, and which opens to skip (BPF-05 to BPF-08, BPF-16)
+Approved by the owner: `path_*` hooks for changes, and test `file_open` first.
+Measured on 6.1 and 7.3 (`vm/experiments/file_open_overlay.py`): `file_open`
+does fire twice on an overlay.
+
+| Open | 7.3 | 6.1 |
+|---|---|---|
+| asked for by a process | own inode, normal mount | own inode, normal mount |
+| overlayfs, backing file | own inode, internal mount | other inode |
+| overlayfs, copy-up and directories | own inode, internal mount | own inode, internal mount |
+| memfd reopened through `/proc/self/fd` (by a process) | own inode, internal mount, kernel-only file system | same |
+
+"Own inode": `f_inode == f_path.dentry->d_inode`. "Internal mount":
+`mnt_ns == MNT_NS_INTERNAL`. "Kernel-only": `SB_KERNMOUNT`.
+- **Different from the approval.** It named the file mode flag for newer
+  kernels. On 7.3 that flag (`FMODE_BACKING`) is missing on copy-up and
+  directory opens, is absent on 6.1, and is a macro that CO-RE cannot relocate.
+  The rule in BPF-16a uses the structures above instead. It is the same on all
+  kernels, so there is no separate 6.1 fallback, and it meets the condition that
+  no process may open a file unchecked: a process cannot get a path on an
+  internal mount, and memfds, the one exception, stay checked.
+- `doctor` now checks `CONFIG_SECURITY_PATH`.
+
+## 2026-12-24 Q3 answered: `tp_btf` tracepoints (BPF-15, DOC-04)
+Approved by the owner. The loader's set is `CAP_BPF CAP_PERFMON CAP_NET_ADMIN`.
+
+## 2026-12-24 Event schema additions (§6)
+`target.other_path` (rename, link, symlink) and the flag `EXEC_CHECK`. A check
+before an exec is not proof that the program ran; the completed exec is its own
+event and carries the arguments. Added before the schema became stable (EVT-04).
+
+## 2026-12-24 Dependencies added in phase 1
+- `sha2`: the audit chain and the name of the pin directory. Named in the spec.
+- `getrandom`: sandbox and task ids. Already in the tree through other crates.
+- `libc`: `fork` and a few constants `rustix` does not have. Only in
+  `thrianta-sys`.
+
+## 2026-12-24 The daemon uses threads, not tokio (§4)
+One monitor thread, and one thread per connection with at most 128 connections
+and 32 per user. Blocking code with time limits is easier to check than an
+async runtime, and it saves a large dependency in a root process. The proxy
+(phase 2) is a separate, unprivileged program and can still use tokio.
+
+## 2026-12-24 `thrianta-run` is a library
+The command is `thrianta-sandbox run`. A second program with the same job would
+only add a second way in. The library runs as the user, never as root (LCH-01).
+
+## 2026-12-24 The unit creates `thrianta.slice` (DMN-10, DOC-04)
+Measured: `/sys/fs/cgroup` has mode 0555, so creating a directory there takes
+`CAP_DAC_OVERRIDE`, which would let the daemon ignore every file permission.
+`ExecStartPre=+mkdir` does it instead. Without the slice the daemon refuses to
+start. The VM tests run the daemon with exactly `CAP_BPF CAP_PERFMON
+CAP_NET_ADMIN`; creating, limiting, killing and removing sandboxes needs no
+more.
+- The unit does not list `/sys` paths in `ReadWritePaths`. From reading, not yet
+  tested: `ProtectSystem=strict` leaves `/sys` alone, and an entry would turn the
+  directories into mount points that cannot be removed.
+
+## 2026-12-24 When the daemon stops itself
+Each of these would otherwise look like an agent that does nothing:
+- The audit log cannot be written. After a failed write the end of the file is
+  unknown, so nothing more is ever added to it by the same process (AUD-02).
+- The kernel programs were removed while it runs, by `doctor --unload` for
+  example. Checked every second. After the restart, sandboxes that went
+  unobserved are ended.
+- Programs load but never run (DOC-02). Checked at every start.
+
+## 2026-12-24 What the events mean (§5.3, §6)
+- At most 100,000 events per second and sandbox are kept (SEC-19). The rest is
+  counted as lost, like a full buffer, and appears as `audit.gap`.
+- `argv` appears only in the event of a completed exec. Other events carry the
+  program's path, or an empty one if the daemon has not seen its exec.
+  **Arguments are recorded as they are: a secret passed on a command line ends
+  up in the audit log**, which only root can read. See Q11.
+- `mem.wx` is reported once per process. JIT compilers would cause many.
+- `proc.ptrace` is reported only when it crosses the sandbox boundary (BPF-12).
+- `proc.exit` is reported when the main thread ends.
+- On 6.1, opening with `O_TRUNC` gives two write events, because the kernel
+  also calls `path_truncate`. Measured.
+- `limits.wall_clock_min` is real time, including time the machine is suspended.
+- Kernels older than 6.5 have no `SO_PEERPIDFD`. There the daemon opens the
+  pidfd from the pid in `SO_PEERCRED`, as DMN-06 says, which leaves the short
+  window that DMN-06 leaves.
+
+## 2026-12-24 Result: path walk and the verifier (BPF-16)
+Measured. A plain bounded loop over 64 levels exceeds the verifier's limit of
+1,000,000 instructions. With `bpf_loop` (available since 5.17) the largest
+program needs about 3,600. The path is built in the ring buffer record itself:
+a per-CPU buffer can be overwritten by another task when preempted.
+
+## 2026-12-24 Result: overhead in phase 1 (PRF-01, PRF-02)
+Measured on 7.3 in a VM with 2 CPUs, sources and output in memory, medians
+against the same machine without the daemon (`vm/overhead`).
+
+| Workload | not in a sandbox | in an observed sandbox | rounds |
+|---|---|---|---|
+| `cargo build` | −0.2 % | 0.0 % | 4 |
+| opening, creating, renaming and deleting small files without pause | +2.5 % | −4.9 % | 11 |
+
+The second one varies by about ±10 % between rounds, so its numbers only say that
+nothing large is hidden there. Not measured: `npm ci`, real disks, real
+hardware. The file storm loses 11,000 to 31,000 of about 125,000 events per
+round, all of them counted; the build loses none.
+
+---
+
+# Open questions from phase 1
+
+## Q10 systemd may want to manage `thrianta.slice` itself
+From reading. systemd owns the cgroup tree and expects to be the only writer
+outside delegated parts. It could remove controllers we enabled at the root or,
+if a unit is ever put in a slice of that name, change ours.
+- **A (recommended).** Ship a `thrianta.slice` unit, and run the daemon with
+  `Delegate=yes` in a slice of its own.
+- B. Keep creating it by hand.
+Needs a test on a full systemd machine, so before the first installation.
+
+## Q11 Secrets in command lines (SEC-12)
+`curl -H "Authorization: …"` puts a secret into `argv`, and the spec asks for
+`argv` in the log. SEC-12 names only environment values, honeytokens and
+headers in the proxy.
+- **A (recommended).** Redact known patterns (the Go scanner already has such
+  rules) in the daemon, before writing. Catches the common cases, not all.
+- B. Record only the program and the number of arguments. Safe, but loses much
+  of what makes the log useful.
+Before the first real use with credentials.
+
+---
+
+# Phase 2 preparation
+
+## 2026-12-24 Owner's answers to the phase 2 plan
+- **Q11, secrets in `argv`:** mask, and keep a hash (EVT-05). Ours, only
+  stricter: the hash is an HMAC with a random key that only root can read. With
+  a plain hash, whoever gets the log can test guesses for a short password.
+- **Q7:** btrfs snapshot when possible, else reflink, else the live directory
+  read-only with a warning.
+- **Q8, Q9:** the launcher's child drops the bounding set; `clone3` and
+  `io_uring` return `ENOSYS`. `TIOCSTI` and `TIOCLINUX` are blocked.
+- **Proxy connection:** decided after experiment 1.3. Leaning towards a
+  listening socket created inside the sandbox's network namespace and handed to
+  the proxy, without a forwarder. The spec changes only if that is chosen.
+- **Commit gate:** stays in phase 5. A read-only `diff` comes in phase 2.
+- **API keys for tests:** entered at run time only. Never in images, VM disks or
+  snapshots.
+- **CI:** also runs on pushes to the branch `sandbox`.
+
+## 2026-12-24 Proposal: phase 5 before phase 4 (not decided)
+Recommended order: 3, 5, 4. After phase 2 an agent can work but its result can
+only be looked at; the commit gate is what makes the sandbox useful. It needs
+asks and Cedar from phase 3 (CMT-06, CMT-07) and nothing from phase 4.
+Correlation makes the log easier to read and blocks nothing.
+Cost of the change: commits cannot be tied to single tool calls until phase 4.
+
+## 2026-12-24 Masking secrets in `argv` (EVT-05)
+- Written by hand on bytes, in `thrianta-common/src/redact.rs`. A regex crate
+  would be a large dependency in a root process that parses hostile input.
+- `-p VALUE` is always masked, as the owner asked. So `mkdir -p DIR` and
+  `ssh -p PORT` lose their value too. The directory still appears in its own
+  `file.mkdir` event.
+- Random-looking strings are masked, which includes full git commit hashes.
+  `argv_hash` still tells whether two commands were the same.
+- The flag `MASKED_ARGV` says that something was replaced, because an argument
+  can also really be `***`.
+- The hash covers what the kernel recorded: at most 4 KiB.
+- File names, symlink targets and socket names are not masked.
+- New dependencies: `hmac` (the hash; same project as `sha2`) and `zeroize`
+  (named in SEC-13; wipes the key's buffer).
+
+## 2026-12-24 Q5 answered: remaining hooks (BPF-08a, BPF-10)
+- Added `inode_setxattr`, `inode_removexattr` and `unix_may_send`.
+- Found while doing it: since 6.2, POSIX ACLs no longer pass through
+  `inode_setxattr`. `inode_set_acl` and `inode_remove_acl` are loaded where they
+  exist, judged by the kernel's type information, not its version.
+- These hooks get no mount. The path is searched below the mounts of the
+  working directory and the root; if that fails, the event has only device and
+  inode. On an overlay there is a second event for the backing file, without a
+  path from the sandbox's view. It is kept: too much is better than a rule that
+  could hide something.
+- Still not seen: changes of timestamps, and `chattr` flags.
+- The record format changed, so `THR_ABI` is 2.
+
+## 2026-12-24 Forks are tracked (BPF-15)
+Found by running the real Claude Code: 28 of 1,116 events had no program name.
+A shell forks a helper, the helper forks again, and the grandchild acts before
+the helper caused any event, so the daemon did not know what it was.
+`tp_btf/sched_process_fork` now tells the daemon about every new process. It is
+used for lineage and not logged; `proc.exit` already names each process and its
+parent. The only events without a program left are those of the first process
+before its first exec, when it is still our launcher.
+
+## 2026-12-24 Testing with real agents (phase 1 exit criterion)
+`vm/agent` runs the real Claude Code on a small broken repository in a VM and
+compares its own transcript and the changed files with the log.
+- `--fake` uses a fake API inside the VM: the real program, real tools, a
+  scripted model. It passes. Not in CI: the image downloads the agent.
+- Without it, the real API is used, and it asks for a key. The key goes through
+  a pipe into memory, never into an argument, an image, container settings or a
+  file on disk. Tested with an invalid key.
+- `claude -p PROMPT`: the prompt is masked in `argv`, because of the rule for
+  `-p`.
+
+## 2026-12-24 Result: overhead after these changes (PRF-01, PRF-02)
+Same method as before. The fork hook also runs for processes outside sandboxes.
+
+| Workload | not in a sandbox | in an observed sandbox | rounds |
+|---|---|---|---|
+| `cargo build` | +1.6 % | −2.7 % | 4 |
+| small files without pause | +2.0 % | +8.8 % | 10 |
+
+All within the variation between rounds (about ±10 %). The build lost no events.
+
+## 2026-12-24 Result: the log is complete for a real agent (phase 1 exit criterion)
+`vm/agent --local` runs the real Claude Code with a model in Ollama on the
+developer's machine, so it needs no key and costs nothing. Measured on 7.3 with
+`qwen3.5:4b`, four runs, in which the model chose its own steps:
+- It solved the task each time, with 5 to 8 shell commands and 13 to 16 changed
+  files per run.
+- Every changed file and every command was in the log. In the last three runs,
+  where this was reported, every command matched exactly. No event was lost and
+  every event named its program.
+- Limits: a small repository, one short task, one model that is not Claude, one
+  kernel. A longer task on a real project follows in phase 2.
+
+---
+
+# Phase 2
+
+## 2026-12-24 Phase 1 is done
+CI passes on GitHub for `e5a35ec`: unit tests, the VM suite on 6.1, 7.0 and
+7.3, and the fuzzers. The run with a real agent is recorded above.
+
+## 2026-12-24 Result: a moved process can build the whole sandbox (LCH-02 to LCH-05)
+Measured on 6.1, 7.0 and 7.3 (`vm/experiments/namespaces.py`), with separate
+real user ids for the daemon, the launcher and the proxy. After the daemon has
+moved the waiting stub, with `no_new_privs` set, the stub can create all seven
+namespaces in one call, map uid 1000, and mount everything LCH-04 lists.
+- The program started at the end has no capability in any set, bounding set
+  included (Q8: the launcher's child can drop it).
+- It is alone in its process list and has only descriptors 0 to 2 open. The old
+  root is gone. `/usr` cannot be written, remounted or unmounted.
+- Writes to `/workspace` went to the upper layer; the project did not change.
+- Bind mounts are made with `open_tree`, `mount_setattr` and `move_mount`, so
+  their flags are set before they are visible, also on submounts.
+- `subset=pid` hides `/proc/cmdline`, `/proc/cpuinfo` and `/proc/meminfo`. Some
+  programs may want them; step 7 will show.
+- Not measured: a system with SELinux enforcing. The Fedora test VM boots
+  without its policy. `doctor` tests user namespaces and overlayfs there, but
+  not this whole sequence.
+
+## 2026-12-24 Result: AppArmor on Ubuntu (LCH-14, §13 risk 5)
+Measured on 7.0 with the restriction on. Without a profile, creating the
+namespaces is refused (`EACCES`), and the sandbox does not start. With the
+profile that `doctor` prints, everything above works, and other programs stay
+restricted.
+- Any program of the user can ask to run under our profile (`aa-exec -p`),
+  because Ubuntu leaves `apparmor_restrict_unprivileged_unconfined` at 0 in the
+  test VM. This is true for every profile of this kind, so ours adds a way
+  around the restriction, but not a new kind of one.
+- The agent inherits our profile, so AppArmor no longer stops it from creating
+  user namespaces. Only seccomp does (INI-03). To look at: a second, stricter
+  profile for the agent.
+
+## 2026-12-24 D3 decided: the proxy owns a listener inside the sandbox (LCH-15, DMN-17)
+The owner leaned towards this and asked to decide after the experiment.
+Measured on all three kernels: the stub makes the listener, it is passed on as
+a descriptor, and a proxy with uid 990 and no privileges accepts connections
+from the sandbox and connects out through the host's network.
+- No forwarder: less of our code runs where the agent can attack it.
+- No process outside the sandbox can use its access, unlike with a socket file.
+- The daemon needs no new privilege. The proxy can tell that the listener is
+  from another network by its cookie.
+- The agent cannot take over the port while the listener exists.
+- While the proxy holds the listener, the network namespace stays alive. It is
+  gone within 0.3 s after the proxy closes it, so cleanup must close it.
+- For step 5, from reading: whether a socket blocks is a property shared by
+  every copy. A user could keep a copy of the listener and make `accept` block
+  in a proxy that serves other users too. One proxy process per sandbox avoids
+  this; how to start one without giving the daemon more privileges is open.
+
+---
+
+# Open questions from phase 2
+
+## Q12 Some sockets ignore the network namespace (INI-03)
+Measured on all three kernels: with no network at all, a program in the sandbox
+connected to a VM socket (`AF_VSOCK`) service of the host and got its answer.
+These sockets are used between virtual machines and their host. BPF-10 would
+refuse it, but only from phase 3 on. `AF_ALG` (kernel cryptography) can also be
+opened; it is no way out, but kernel code an agent does not need.
+- **A (recommended).** seccomp allows `socket` and `socketpair` only for
+  `AF_UNIX`, `AF_INET`, `AF_INET6` and `AF_NETLINK` with `NETLINK_ROUTE`, which
+  the C library needs. Everything else fails with `EAFNOSUPPORT`, as on a kernel
+  without it. New families are then refused by default. New escape test E35.
+- B. Refuse only `AF_VSOCK`. The next such family would be open again.
+
+## 2026-12-24 Q12 answered: allow only needed socket families (INI-03, E35)
+Approved by the owner: option A.
+
+## 2026-12-24 Tests on complete systems (TST-05)
+The owner asked for real systems, with everything a normal installation has, in
+every phase. `vm/system` boots the official Fedora 45 and Ubuntu 26.04 cloud
+images with their own kernels, systemd, SELinux enforcing or AppArmor, logs in
+over ssh and installs our software. No network is reachable from them.
+Measured with the phase 1 software, on Fedora (kernel 7.2, btrfs) and Ubuntu
+(7.0, ext4):
+- The service, the installer and its removal work. The daemon has exactly its
+  three capabilities. `doctor` says `full`. An agent runs, is recorded, survives
+  a restart of the daemon, and is killed. SELinux and AppArmor refused nothing;
+  on Fedora this was checked with the policy's silent rules switched on.
+- SELinux runs the daemon as `unconfined_service_t`. A policy of our own could
+  confine it further; not planned yet.
+- For Q10: `daemon-reload`, `daemon-reexec` and a resource setting on another
+  slice left our cgroups as they were. Q10 stays open until decided.
+- `vm/experiments/namespaces.py` gives the same results there, which closes the
+  gap "not measured with SELinux enforcing" above.
+
+## 2026-12-24 Correction: AppArmor on a complete Ubuntu (LCH-14)
+Above it says that any program can use our profile through `aa-exec`. That holds
+only in the small VM. A complete Ubuntu sets
+`apparmor_restrict_unprivileged_unconfined` to 1, and there the attempt is
+refused. Without a profile the namespaces are created, but mapping the ids is
+refused, so the sandbox still does not start.
+That the agent inherits our profile, and that only seccomp then stops it from
+creating user namespaces, is the same on both.
+
+## 2026-12-24 The process lockdown (INI-01, INI-03, E12, E24, E29, E35)
+`thrianta-init` refuses to start the agent unless it is PID 1, not root, and
+without a capability in any set. Then it installs the filter and runs the agent.
+- The filter is generated by our own code (about 100 lines), without a new
+  dependency. Checked in unit tests by an interpreter, and in the VMs by trying
+  72 calls with and without it. On 6.1, `TIOCSTI` really types into the terminal
+  without the filter; newer kernels usually refuse it themselves.
+- Added to the spec's list: `fspick`, `open_tree_attr` (both belong to the mount
+  family), `quotactl_fd` and `clock_adjtime` (variants of listed calls). `vm86`
+  exists only for 32-bit programs, which are killed.
+- Arguments are compared by their lower 32 bits, as the kernel ignores the rest
+  there. Comparing all 64 would let a program hide `TIOCSTI` behind rubbish.
+- A program that switches off address randomisation, such as `gdb` by default,
+  gets an error from `personality`, as the spec says.
+- Not done yet: INI-05, the message that explains a refused user namespace. It
+  comes with the launcher in step 3.
+- From reading: the agent keeps the user's supplementary groups, because giving
+  them up needs a privilege the launcher does not have. They matter only for
+  files that are visible inside, so step 3 must show none that rely on a group.

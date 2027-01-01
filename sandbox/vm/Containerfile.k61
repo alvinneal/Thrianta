@@ -1,0 +1,12 @@
+# Oldest supported kernel (spec: >= 6.1), from Debian 12, added on top of the
+# Fedora image. Only the kernel differs; userspace is Fedora's.
+FROM docker.io/library/debian@sha256:33fc44453a598baa52b37ff6508fda79efcf6a2accca7c211eb59251ced5c300 AS k61
+RUN apt-get update && cd /tmp \
+  && pkg=$(apt-cache depends linux-image-amd64 | sed -n 's/^ *Depends: //p') \
+  && apt-get download "$pkg" && mkdir /out && dpkg-deb -x ./*.deb /out
+
+FROM localhost/thrianta-sbx-dev:fedora
+COPY --from=k61 /out/lib/modules /usr/lib/modules
+COPY --from=k61 /out/boot /usr/lib/thrianta-k61
+RUN for d in /usr/lib/modules/6.1.*; do \
+      cp /usr/lib/thrianta-k61/vmlinuz-* "$d/vmlinuz" && cp /usr/lib/thrianta-k61/config-* "$d/config" && depmod "$(basename "$d")"; done

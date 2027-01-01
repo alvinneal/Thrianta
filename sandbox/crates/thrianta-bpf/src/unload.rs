@@ -1,0 +1,100 @@
+//! DOC-05: the developer kill switch.
+
+use crate::{BpfError, PIN_ROOT, PROG_PREFIX};
+use libbpf_rs::query::ProgInfoIter;
+use rustix::fs::{AtFlags, Dir, FileType, unlinkat};
+use std::time::{Duration, Instant};
+use std::{
+    ffi::CString,
+    io,
+    os::fd::{AsFd, OwnedFd},
+    path::Path,
+};
+use thrianta_sys as sys;
+
+/// Deeper than anything the daemon creates.
+const MAX_DEPTH: u32 = 8;
+
+const SETTLE: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Unloaded {
+    pub pins_removed: u32,
+    /// Programs still loaded because a process holds them open.
+    pub still_loaded: Vec<String>,
+}
+
+/// Removes everything pinned under [`PIN_ROOT`]. Removing the last pin of a
+/// link detaches its program, unless a running daemon also holds the link.
+pub fn unload() -> Result<Unloaded, BpfError> {
+    let root = Path::new(PIN_ROOT);
+    let mut out = Unloaded::default();
+    let parent = root.parent().ok_or(BpfError::Other("bad pin path"))?;
+    let name = root.file_name().ok_or(BpfError::Other("bad pin path"))?;
+    // Never delete from a directory that only looks like a bpf file system.
+    if sys::fs_magic(parent).map_err(|e| BpfError::Io("/sys/fs/bpf", e.into()))?
+        != sys::fsmagic::BPF
+    {
+        return Err(BpfError::Other("/sys/fs/bpf is not a bpf file system"));
+    }
+    let parent =
+        sys::open_trusted_dir(parent).map_err(|e| BpfError::Io("/sys/fs/bpf", e.into()))?;
+    match sys::open_dir_beneath(&parent, Path::new(name)) {
+        Ok(dir) => {
+            clear(&dir, 0, &mut out.pins_removed).map_err(|e| BpfError::Io(PIN_ROOT, e))?;
+            unlinkat(&parent, name, AtFlags::REMOVEDIR)
+                .map_err(|e| BpfError::Io(PIN_ROOT, e.into()))?;
+        }
+        Err(e) if e == rustix::io::Errno::NOENT => {}
+        Err(e) => return Err(BpfError::Io(PIN_ROOT, e.into())),
+    }
+    // The kernel frees programs a moment after their last reference is gone.
+    let deadline = Instant::now().checked_add(SETTLE);
+    loop {
+        out.still_loaded = loaded();
+        if out.still_loaded.is_empty() || deadline.is_none_or(|d| Instant::now() >= d) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(out)
+}
+
+fn loaded() -> Vec<String> {
+    ProgInfoIter::default()
+        .map(|p| p.name.to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(PROG_PREFIX))
+        .collect()
+}
+
+fn clear(dir: &OwnedFd, depth: u32, removed: &mut u32) -> io::Result<()> {
+    if depth >= MAX_DEPTH {
+        return Err(io::Error::other("nested too deeply"));
+    }
+    let mut entries: Vec<(CString, bool)> = Vec::new();
+    for entry in Dir::read_from(dir.as_fd())? {
+        let entry = entry?;
+        if entry.file_name() != c"." && entry.file_name() != c".." {
+            entries.push((
+                entry.file_name().to_owned(),
+                entry.file_type() == FileType::Directory,
+            ));
+        }
+    }
+    for (name, is_dir) in entries {
+        if is_dir {
+            use std::os::unix::ffi::OsStrExt as _;
+            let path = Path::new(std::ffi::OsStr::from_bytes(name.as_bytes()));
+            clear(
+                &sys::open_dir_beneath(dir, path)?,
+                depth.saturating_add(1),
+                removed,
+            )?;
+            unlinkat(dir, &name, AtFlags::REMOVEDIR)?;
+        } else {
+            unlinkat(dir, &name, AtFlags::empty())?;
+            *removed = removed.saturating_add(1);
+        }
+    }
+    Ok(())
+}
