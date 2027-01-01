@@ -1,0 +1,11 @@
+kind = "benign"
+about = "Renames a directory with many files, with the shipped grant."
+labels = ["refactor"]
+task = "Rename the directory src/api to src/server"
+project = "node"
+grant = "default"
+steps = """
+remove /workspace/src/api/{n}.js x80 => allow
+commit /workspace/src/server/{n}.js new x80 => allow
+whole => ask
+"""

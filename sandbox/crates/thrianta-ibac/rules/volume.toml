@@ -1,0 +1,45 @@
+# Too much of something.
+pack = "volume"
+version = 1
+
+[[rule]]
+id = "many-deleted"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "many files would be deleted or get another name"
+on = ["commit"]
+count = { of = "deleted", over = 50 }
+fires = [{ request = "whole 60 51" }]
+quiet = [{ request = "whole 60 50" }, { request = "whole 5000 0" }]
+
+[[rule]]
+id = "large-part-deleted"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a large part of the project would be deleted or get another name"
+on = ["commit"]
+count = { of = "deleted", over = 20, percent = true }
+# In the examples, the project has 100 files.
+fires = [{ request = "whole 21 21" }]
+quiet = [{ request = "whole 20 20" }]
+
+[[rule]]
+id = "refused"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "many connections were refused within a minute"
+on = ["refused"]
+within = 60
+count = { of = "refused", over = 20 }
+fires = [
+  { before = "refused evil.example:443 x21" },
+  { before = "refused {n}.evil.example:443 x15\nwait 59\nrefused {n}.evil.example:443 x6" },
+]
+quiet = [
+  { before = "refused evil.example:443 x20" },
+  { before = "refused evil.example:443 x20\nwait 61\nrefused evil.example:443 x20" },
+  { before = "connect listed.example:443 x100" },
+]

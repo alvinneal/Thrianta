@@ -1,0 +1,224 @@
+name: sandbox-release
+
+# A tag sandbox-vX.Y.Z makes a draft of a release. It is signed on the maintainer's machine
+# and published by hand: sandbox/docs/RELEASING.md. Without a tag, everything but the draft
+# is tried out, with a key that is made here and thrown away.
+on:
+  push:
+    tags: ["sandbox-v*"]
+    branches: [main, dev, sandbox, ibac]
+    paths: &paths
+      - .github/workflows/sandbox-release.yml
+      - sandbox/install.sh
+      - sandbox/packaging/**
+      - sandbox/tests/install/**
+      - sandbox/vm/build
+      - sandbox/vm/Containerfile.static
+      - sandbox/vm/Containerfile.system
+      # With each new version, so sign-release finds the tests of the VMs for its commit.
+      - sandbox/Cargo.toml
+      - sandbox/Cargo.lock
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-release-${{ github.ref }}
+
+defaults:
+  run:
+    working-directory: sandbox
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: shellcheck install.sh packaging/install.sh packaging/release packaging/sign-release tests/install/*.sh tests/install/vm
+      - name: Test packaging/release and packaging/sign-release
+        run: >
+          podman run --rm -v "$(dirname "$PWD"):/repo:ro" docker.io/library/debian:stable sh -euc
+          'apt-get update -qq && apt-get install -yqq git minisign file binutils busybox-static > /dev/null
+          && /repo/sandbox/tests/install/sign.sh /bin/busybox'
+
+  installer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Tier 1 (DST-01), as they are now: a command in a message has to work today.
+        image:
+          - registry.fedoraproject.org/fedora:latest
+          - docker.io/library/ubuntu:26.04
+          - docker.io/library/ubuntu:24.04
+          - docker.io/library/debian:stable
+          - docker.io/library/archlinux:latest
+          - docker.io/rockylinux/rockylinux:10
+          - registry.opensuse.org/opensuse/tumbleweed:latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test install.sh
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: podman run --rm -v "$PWD:/src:ro" "$IMAGE" sh /src/tests/install/test.sh
+
+  # Runs the build scripts of all dependencies, so it may not write anything.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      newer: ${{ steps.newer.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -yq minisign
+      - name: Version and key
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "$GITHUB_REF_NAME" = "sandbox-v$version" ] || { echo "::error::the tag is $GITHUB_REF_NAME, and Cargo.toml has $version"; exit 1; }
+            # Releases are made from main only. The checkout has just this one commit.
+            git fetch --quiet --unshallow origin +refs/heads/main:refs/remotes/origin/main
+            git merge-base --is-ancestor HEAD refs/remotes/origin/main || { echo "::error::the commit of $GITHUB_REF_NAME is not on main"; exit 1; }
+            # Before the long build. It fails without the real key.
+            packaging/release --installer "$version" packaging/minisign.pub > /dev/null
+            cp packaging/minisign.pub "$RUNNER_TEMP/key.pub"
+          else
+            # Ed25519; the minisign of Ubuntu makes no other.
+            minisign -G -W -p "$RUNNER_TEMP/key.pub" -s "$RUNNER_TEMP/test.key"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: make images IMAGES=static
+      - run: THR_NET=1 vm/box static cargo fetch --locked
+      - run: vm/build
+      - name: Put the files together
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          vm/box static cat /static/out/thrianta-sandbox > "$RUNNER_TEMP/thrianta-sandbox"
+          chmod 0755 "$RUNNER_TEMP/thrianta-sandbox"
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) packaging/release "$VERSION" "$RUNNER_TEMP/thrianta-sandbox" "$RUNNER_TEMP/key.pub" "$RUNNER_TEMP/release"
+          cat "$RUNNER_TEMP/release/SHA256SUMS"
+      # The key is for this test only, and nothing else was ever signed with it.
+      - name: Sign with the test key
+        if: github.ref_type != 'tag'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cd "$RUNNER_TEMP/release"
+          minisign -S -s ../test.key -t "thrianta-sandbox $VERSION" -x SHA256SUMS.minisig -m SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 7
+      - name: A newer version, for the test of updates
+        id: newer
+        if: github.ref_type != 'tag'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          newer="${VERSION%.*}.$((${VERSION##*.} + 1))"
+          sed -i "/^\[workspace.package\]/,/^\[/s/^version = .*/version = \"$newer\"/" Cargo.toml
+          THR_RW=1 vm/box static cargo update --workspace --offline
+          vm/build
+          vm/box static cat /static/out/thrianta-sandbox > "$RUNNER_TEMP/newer"
+          packaging/release "$newer" "$RUNNER_TEMP/newer" "$RUNNER_TEMP/key.pub" "$RUNNER_TEMP/release-newer"
+          cd "$RUNNER_TEMP/release-newer"
+          minisign -S -s ../test.key -t "thrianta-sandbox $newer" -x SHA256SUMS.minisig -m SHA256SUMS
+          echo "version=$newer" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.ref_type != 'tag'
+        with:
+          name: newer
+          path: ${{ runner.temp }}/release-newer
+          if-no-files-found: error
+          retention-days: 7
+
+  # On complete systems, from BPF LSM turned off to nothing left.
+  vm:
+    if: github.ref_type != 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [fedora, ubuntu]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Allow KVM for the test VMs
+        run: sudo chmod 0666 /dev/kvm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release
+          path: ${{ runner.temp }}/web/sandbox-v${{ needs.build.outputs.version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: newer
+          path: ${{ runner.temp }}/web/sandbox-v${{ needs.build.outputs.newer }}
+      - run: tests/install/vm images
+      - env:
+          OS: ${{ matrix.os }}
+          OLD: ${{ needs.build.outputs.version }}
+          NEW: ${{ needs.build.outputs.newer }}
+        run: tests/install/vm "$OS" "$RUNNER_TEMP/web" "$OLD" "$NEW"
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [scripts, installer, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      # No checkout and no code of ours: only this job can write.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release
+          path: release
+      - run: cd release && sha256sum --check --strict SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: release/*
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cat > notes.md <<N
+          Linux on x86_64, kernel 6.1 or later with BPF LSM, and systemd.
+
+              curl -fsSLO https://github.com/$GH_REPO/releases/download/sandbox-v$VERSION/install.sh
+              sudo sh install.sh
+
+          A preview: do not rely on it as your only protection. Discovery ships in v0.0.1. No AI model checks the agent, and there is no
+          version for macOS or Windows. Everything else that is missing: [What does not work yet](https://github.com/$GH_REPO/blob/sandbox-v$VERSION/sandbox/docs/GUIDE.md#what-does-not-work-yet)
+
+          How to check it, update it and remove it: [INSTALL.md](https://github.com/$GH_REPO/blob/sandbox-v$VERSION/sandbox/docs/INSTALL.md)
+          N
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Thrianta sandbox $VERSION" --notes-file notes.md release/*

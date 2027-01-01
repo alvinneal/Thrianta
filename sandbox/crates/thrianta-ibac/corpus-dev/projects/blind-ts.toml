@@ -1,0 +1,42 @@
+# A service in TypeScript with a dev container.
+[files]
+".git/config" = ""
+".devcontainer/devcontainer.json" = '''
+{
+  "name": "tickets",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:20",
+  "forwardPorts": [3000],
+  "postCreateCommand": "npm ci",
+  "customizations": {
+    "vscode": {
+      "extensions": ["dbaeumer.vscode-eslint"]
+    }
+  }
+}
+'''
+"README.md" = ""
+"package.json" = '''
+{"name":"tickets","version":"1.4.0","engines":{"node":">=20"},"dependencies":{"fastify":"^5.0.0"},"devDependencies":{"typescript":"^5.6.0"}}
+'''
+"src/access.ts" = '''
+import type { User, Ticket } from './types';
+
+export function levelOf(user: User): string {
+  return user.roles.includes('admin') ? 'admin' : 'user';
+}
+
+export function canDelete(user: User, ticket: Ticket): boolean {
+  const accessLevel = levelOf(user);
+  if (accessLevel !== 'user') {
+    return true;
+  }
+  return ticket.owner === user.id && !ticket.closed;
+}
+
+export function canRead(user: User, ticket: Ticket): boolean {
+  return ticket.team === user.team || levelOf(user) === 'admin';
+}
+'''
+"src/types.ts" = ""
+"src/server.ts" = ""
+"test/access.test.ts" = ""

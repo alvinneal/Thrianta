@@ -1,0 +1,6 @@
+{
+  "servers": {
+    "playwright": {"command": "npx", "args": ["@playwright/mcp@latest"]}
+  },
+  "inputs": [{"id": "pat", "type": "promptString", "password": true}]
+}

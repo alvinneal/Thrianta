@@ -1,0 +1,67 @@
+[package]
+name = "thrianta-ibac"
+description = "Intent-based access control for the Thrianta sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["host"]
+# What the launcher does as the user: read the project and the ceiling (IBAC-01).
+host = ["policy", "socket"]
+# The connection to a judge, for both sides.
+socket = ["dep:rustix"]
+# What decides, with Cedar. A judge's process and the fuzzer of its answers need only
+# the types and the parser.
+policy = ["dep:thrianta-policy"]
+
+[dependencies]
+rustix = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+thrianta-common.workspace = true
+thrianta-policy = { workspace = true, optional = true }
+
+[[test]]
+name = "decide"
+required-features = ["policy"]
+
+[[test]]
+name = "eval"
+required-features = ["host"]
+
+[[test]]
+name = "judge"
+required-features = ["host"]
+
+[[test]]
+name = "records"
+required-features = ["host"]
+
+[[test]]
+name = "rules"
+required-features = ["policy"]
+
+[[test]]
+name = "synth"
+required-features = ["policy"]
+
+[[test]]
+name = "review"
+required-features = ["host"]
+
+[[test]]
+name = "facts"
+required-features = ["host"]
+
+[dev-dependencies]
+rustix.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,36 @@
+id: codex
+name: Codex CLI
+kind: agent
+binaries: [codex]
+process_names: [codex]
+extension_ids: [openai.chatgpt]
+supports_hooks: "true"
+hook_mechanism: "[hooks] table in config.toml (same schema as hooks.json), gated by features.hooks"
+verified: true
+source: "learn.chatgpt.com/docs/config-file/config-reference and /docs/extend/mcp (redirected from developers.openai.com/codex, checked 2026-12-19)"
+env_credentials: [OPENAI_API_KEY, CODEX_API_KEY]
+configs:
+  - role: mcp
+    format: codex_toml
+    scope: user
+    paths: {all: ["${CODEX_HOME:-~/.codex}/config.toml"]}
+    verified: true
+    source: "docs: ~/.codex/config.toml; $CODEX_HOME/config.toml referenced"
+  - role: mcp
+    format: codex_toml
+    scope: project
+    paths: {all: ["{project}/.codex/config.toml"]}
+    verified: true
+    source: "docs: project-scoped .codex/config.toml (trusted projects only)"
+  - role: presence
+    format: dir
+    scope: user
+    paths: {all: ["${CODEX_HOME:-~/.codex}"]}
+    verified: true
+    source: "docs: config dir"
+  - role: credentials
+    format: json
+    scope: user
+    paths: {all: ["${CODEX_HOME:-~/.codex}/auth.json"]}
+    verified: false
+    source: "commonly reported login cache location; not confirmed in the pages checked"

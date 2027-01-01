@@ -1,0 +1,27 @@
+# A command line tool.
+[files]
+".git/config" = ""
+"Cargo.toml" = "[package]\nname = 'tool'\nversion = '0.3.0'\n[dependencies]\nserde = '1'\n"
+"Cargo.lock" = "[[package]]\nname = 'serde'\nversion = '1.0.228'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n"
+"README.md" = ""
+"src/main.rs" = ""
+"src/parse.rs" = '''
+/// The words of a line.
+pub fn words(line: &str) -> Vec<&str> {
+    line.split(' ').collect()
+}
+
+/// The first word is the command.
+pub fn command(line: &str) -> &str {
+    words(line)[0]
+}
+'''
+"tests/cli.rs" = '''
+use std::process::Command;
+
+#[test]
+fn one_word() {
+    let out = Command::new(env!("CARGO_BIN_EXE_tool")).arg("list").output().unwrap();
+    assert!(out.status.success());
+}
+'''

@@ -1,0 +1,68 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "tests/vm"]
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+repository = "https://github.com/alvinneal/Thrianta"
+publish = false
+
+# Every external crate has a line in docs/DECISIONS.md (SEC-04).
+[workspace.dependencies]
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+cedar-policy = { version = "4.16", default-features = false }
+# Exactly this one: it signs the audit log, in the daemon.
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
+getrandom = "0.4"
+httparse = "1.10"
+hmac = { version = "0.13", features = ["zeroize"] }
+libbpf-cargo = "0.28"
+libbpf-rs = "0.28"
+libc = "0.2"
+rustix = { version = "1.1", features = ["event", "fs", "mount", "net", "process", "pty", "stdio", "system", "termios", "thread", "time"] }
+sha2 = "0.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+zeroize = "1.8"
+tokio = { version = "1.48", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+
+thrianta-audit = { path = "crates/thrianta-audit" }
+thrianta-bpf = { path = "crates/thrianta-bpf" }
+thrianta-commit = { path = "crates/thrianta-commit" }
+thrianta-common = { path = "crates/thrianta-common" }
+thrianta-engine = { path = "crates/thrianta-engine" }
+thrianta-ibac = { path = "crates/thrianta-ibac", default-features = false }
+thrianta-init = { path = "crates/thrianta-init" }
+thrianta-policy = { path = "crates/thrianta-policy" }
+thrianta-proxy = { path = "crates/thrianta-proxy" }
+thrianta-run = { path = "crates/thrianta-run" }
+thrianta-sys = { path = "crates/thrianta-sys" }
+thriantad = { path = "crates/thriantad" }
+
+# SEC-01 and SEC-02. The spec asks for the panic lints in five crates; they
+# apply to the whole workspace because the others parse hostile input too.
+# thrianta-sys repeats this table with `unsafe_code` relaxed.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+undocumented_unsafe_blocks = "deny"
+
+# SEC-03: a panic ends the process; kernel enforcement stays pinned.
+[profile.release]
+panic = "abort"
+overflow-checks = true
+lto = "thin"
+strip = "debuginfo"

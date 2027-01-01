@@ -1,0 +1,19 @@
+# VM-test image: Ubuntu 26.04 userspace and kernel.
+# Nothing here is installed on the host. Base image pinned by digest.
+FROM docker.io/library/ubuntu@sha256:59ece4bf6b7ecc5850550e13c2703fd252715fa4b0108bddb402651f68274c4c
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      virtme-ng qemu-system-x86 virtiofsd busybox-static \
+      linux-image-virtual apparmor \
+      btrfs-progs e2fsprogs iproute2 kmod procps util-linux libcap2-bin python3 udev \
+  && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends file zstd && rm -rf /var/lib/apt/lists/* \
+  && for v in /boot/vmlinuz-*; do cp "$v" "/usr/lib/modules/${v#/boot/vmlinuz-}/vmlinuz"; done
+# Programs that compile code while they run, or are said to (E49).
+RUN apt-get update && apt-get install -y --no-install-recommends default-jre-headless nodejs ripgrep python3-cffi git && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends xfsprogs && rm -rf /var/lib/apt/lists/*
+# A real npm, and a certificate for its registry in the VM.
+RUN apt-get update && apt-get install -y --no-install-recommends npm openssl && rm -rf /var/lib/apt/lists/*
+# Encrypted disks (DST-04).
+RUN apt-get update && apt-get install -y --no-install-recommends cryptsetup-bin && rm -rf /var/lib/apt/lists/*
+WORKDIR /src

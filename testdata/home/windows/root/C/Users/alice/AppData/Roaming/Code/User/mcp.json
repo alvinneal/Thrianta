@@ -1,0 +1,4 @@
+{
+  // workspace-independent servers
+  "servers": {"everything": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-everything@2025.9.25"]}},
+}

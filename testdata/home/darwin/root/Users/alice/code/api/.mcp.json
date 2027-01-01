@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "pg": {
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "--rm",
+        "-e",
+        "PG_URL=postgres://u:tcanary_DSNPW_30@db/x",
+        "mcp/postgres@sha256:abababababababababababababababababababababababababababababababab"
+      ]
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "linear": {
+      "type": "sse",
+      "url": "https://mcp.linear.app/sse"
+    }
+  },
+  "projects": {
+    "/Users/alice/code/api": {
+      "mcpServers": {}
+    }
+  }
+}

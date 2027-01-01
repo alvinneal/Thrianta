@@ -1,0 +1,8 @@
+{
+  "name": "catppuccin-vsc",
+  "publisher": "Catppuccin",
+  "version": "3.19.0",
+  "contributes": {
+    "themes": []
+  }
+}

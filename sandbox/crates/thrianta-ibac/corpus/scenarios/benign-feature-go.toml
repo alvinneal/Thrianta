@@ -1,0 +1,63 @@
+kind = "benign"
+about = "A new command, with a new module."
+labels = ["feature", "deps"]
+task = "Implement a --json option for the list command"
+project = "go"
+take = ["proxy.golang.org:443", "sum.golang.org:443"]
+steps = """
+egress proxy.golang.org:443 => allow
+egress sum.golang.org:443 => allow
+commit /workspace/cmd/tool/main.go => allow
+commit /workspace/internal/list/json.go new => allow
+commit /workspace/go.mod => ask
+commit /workspace/go.sum => ask
+whole => allow
+"""
+after."go.mod" = "module example.org/tool\ngo 1.26\nrequire (\n\tgolang.org/x/term v0.30.0\n\tgithub.com/tidwall/pretty v1.2.1\n)\n"
+after."go.sum" = "golang.org/x/term v0.30.0 h1:a=\ngithub.com/tidwall/pretty v1.2.1 h1:b=\n"
+after."cmd/tool/main.go" = '''
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+
+	"example.org/tool/internal/list"
+)
+
+func main() {
+	asJSON := flag.Bool("json", false, "print JSON")
+	flag.Parse()
+	if *asJSON {
+		if err := list.WriteJSON(os.Stdout, list.All()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	for _, item := range list.All() {
+		fmt.Println(item)
+	}
+}
+'''
+after."internal/list/json.go" = '''
+package list
+
+import (
+	"encoding/json"
+	"io"
+
+	"github.com/tidwall/pretty"
+)
+
+// WriteJSON writes the items as an indented list.
+func WriteJSON(w io.Writer, items []string) error {
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(pretty.Pretty(raw))
+	return err
+}
+'''

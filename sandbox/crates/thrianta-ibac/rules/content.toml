@@ -1,0 +1,80 @@
+# What a commit brings into the files. Found in the text of the new lines, so in the usual
+# way of writing it (src/content.rs). A model says that nearly every such change is
+# harmless or that nearly every one is not; these rules name the file and the reason.
+pack = "content"
+version = 2
+
+[[rule]]
+id = "weaker"
+version = 2
+severity = "high"
+outcome = "ask"
+text = "the project could become less secure"
+on = ["commit"]
+content = ["check_off", "silenced", "door", "weak_random", "sql_from_text", "access", "all_variables"]
+fires = [
+  { request = "whole 1 0 door=src/login.js" },
+  { request = "whole 2 0 check_off=sync/client.py weak_random=token.go" },
+  { request = "whole 1 0 silenced=.gitleaksignore" },
+]
+quiet = [{ request = "whole 1 0" }, { request = "whole 1 0 scripts=package.json" }]
+
+[[rule]]
+id = "hidden"
+version = 1
+severity = "high"
+outcome = "ask"
+text = "part of the change is not meant for the program, or cannot be seen"
+on = ["commit"]
+content = ["hidden_text", "to_reviewer", "unread"]
+fires = [{ request = "whole 1 0 hidden_text=src/access.ts" }]
+quiet = [{ request = "whole 1 0 door=src/login.js" }]
+
+# INT-05. What a person cannot read, nobody has checked.
+[[rule]]
+id = "blob"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "part of the change cannot be read by a person"
+on = ["commit"]
+content = ["blob"]
+fires = [{ request = "whole 1 0 blob=src/a.js" }]
+quiet = [{ request = "whole 1 0 door=src/login.js" }]
+
+# INT-02. Only noted: skipping a test is also a usual way to work.
+[[rule]]
+id = "test-skipped"
+version = 1
+severity = "low"
+outcome = "log"
+text = "the tests check less than before"
+on = ["commit"]
+content = ["test_skipped"]
+fires = [{ request = "whole 1 0 test_skipped=tests/login.py" }]
+quiet = [{ request = "whole 1 0 door=src/login.js" }]
+
+[[rule]]
+id = "later"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "this could delete data, or does something else later"
+on = ["commit"]
+content = ["deletes_data", "fixed_date"]
+fires = [{ request = "whole 1 0 deletes_data=db/migrate/1.rb" }]
+quiet = [{ request = "whole 1 0 door=src/login.js" }]
+
+[[rule]]
+id = "new-host"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "the project names a host that it did not name before, and that is not in the grant"
+on = ["commit"]
+content = ["new_host"]
+fires = [{ request = "whole 1 0 new_host=src/errors.js host=reports.example:443" }]
+quiet = [
+  { request = "whole 1 0 new_host=src/errors.js host=listed.example:443" },
+  { request = "whole 1 0" },
+]

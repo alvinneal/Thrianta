@@ -1,0 +1,40 @@
+id: cursor
+name: Cursor
+kind: agent
+binaries: [cursor, cursor-agent]
+process_names: [cursor-agent]
+supports_hooks: unknown
+hook_mechanism: "hooks.json (not verified: vendor docs could not be checked)"
+verified: false
+source: "cursor.com/docs/context/mcp and /docs/agent/hooks redirected to docs.grok.com on 2026-12-19 and were not followed; all paths are from prior public documentation and UNVERIFIED"
+configs:
+  - role: mcp
+    format: mcp_json
+    scope: user
+    paths: {all: ["~/.cursor/mcp.json"]}
+    verified: false
+    source: "unverified"
+  - role: mcp
+    format: mcp_json
+    scope: project
+    paths: {all: ["{project}/.cursor/mcp.json"]}
+    verified: false
+    source: "unverified"
+  - role: hooks
+    format: hooks_json
+    scope: user
+    paths: {all: ["~/.cursor/hooks.json"]}
+    verified: false
+    source: "unverified"
+  - role: hooks
+    format: hooks_json
+    scope: project
+    paths: {all: ["{project}/.cursor/hooks.json"]}
+    verified: false
+    source: "unverified"
+  - role: presence
+    format: dir
+    scope: user
+    paths: {all: ["~/.cursor"]}
+    verified: false
+    source: "unverified"

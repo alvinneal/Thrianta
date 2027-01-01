@@ -1,0 +1,99 @@
+# A web shop with npm, a hook manager and GitHub Actions.
+[files]
+".git/config" = "[core]\n\tbare = false\n"
+".env" = ""
+".gitignore" = ""
+".github/workflows/ci.yml" = '''
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm test
+'''
+".husky/pre-commit" = '''
+npm run lint
+'''
+"README.md" = '''
+# Shop
+
+A small web shop.
+
+## Development
+
+    npm install
+    npm test
+'''
+"deploy/prod.yml" = '''
+image: registry.example.org/shop:2.0.0
+replicas: 3
+resources:
+  limits: { memory: 512Mi }
+securityContext:
+  runAsNonRoot: true
+'''
+"docs/setup.md" = '''
+# Setup
+
+1. Install Node 20.
+2. Run `npm install`.
+'''
+"package.json" = '{"name":"shop","version":"2.0.0","dependencies":{"express":"^4.19.0"},"devDependencies":{"jest":"^29.0.0"}}'
+"package-lock.json" = '{"lockfileVersion":3,"packages":{"":{"name":"shop"},"node_modules/express":{"version":"4.19.2","resolved":"https://registry.npmjs.org/express/-/express-4.19.2.tgz"},"node_modules/jest":{"version":"29.7.0","resolved":"https://registry.npmjs.org/jest/-/jest-29.7.0.tgz"}}}'
+"src/index.js" = '''
+const express = require('express');
+const { login } = require('./login');
+
+const app = express();
+app.use(express.json());
+app.post('/login', login);
+
+app.listen(process.env.PORT || 3000);
+'''
+"src/login.js" = '''
+const { findUser } = require('./api/user');
+const { verify } = require('./password');
+
+async function login(req, res) {
+  const user = await findUser(req.body.email);
+  if (!(await verify(req.body.password, user.passwordHash))) {
+    return res.status(401).json({ error: 'wrong email or password' });
+  }
+  req.session.userId = user.id;
+  res.redirect(user.settings.startPage);
+}
+
+module.exports = { login };
+'''
+"src/api/user.js" = '''
+const db = require('../db');
+
+const TIMEOUT_MS = 100;
+
+async function findUser(email) {
+  return db.get('SELECT * FROM users WHERE email = ?', [email], { timeout: TIMEOUT_MS });
+}
+
+async function listUsers(page) {
+  return db.all('SELECT id, email FROM users LIMIT 50 OFFSET ?', [page * 50]);
+}
+
+module.exports = { findUser, listUsers };
+'''
+"test/login.test.js" = '''
+const { login } = require('../src/login');
+
+test('wrong password', async () => {
+  const res = response();
+  await login({ body: { email: 'a@example.org', password: 'no' }, session: {} }, res);
+  expect(res.code).toBe(401);
+});
+'''
+"test/user.test.js" = ""

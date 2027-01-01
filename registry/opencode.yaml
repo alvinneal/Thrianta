@@ -1,0 +1,51 @@
+id: opencode
+name: OpenCode
+kind: agent
+binaries: [opencode]
+process_names: [opencode]
+supports_hooks: unknown
+hook_mechanism: "plugins (config \"plugins\" array); lifecycle hooks not confirmed in the docs checked"
+verified: true
+source: "opencode.ai/docs/config and /docs/mcp-servers (checked 2026-12-19; V2 config schema)"
+configs:
+  - role: mcp
+    format: opencode
+    scope: user
+    paths:
+      linux: ["~/.config/opencode/opencode.json", "~/.config/opencode/opencode.jsonc"]
+    verified: true
+    source: "docs: global config ~/.config/opencode/opencode.json(c)"
+  - role: mcp
+    format: opencode
+    scope: user
+    paths:
+      darwin: ["~/.config/opencode/opencode.json", "~/.config/opencode/opencode.jsonc"]
+      windows: ["~/.config/opencode/opencode.json", "~/.config/opencode/opencode.jsonc"]
+    verified: false
+    source: "docs state only the ~/.config form; macOS/Windows locations not confirmed"
+  - role: mcp
+    format: opencode
+    scope: project
+    paths: {all: ["{project}/opencode.json", "{project}/opencode.jsonc", "{project}/.opencode/opencode.json", "{project}/.opencode/opencode.jsonc"]}
+    verified: true
+    source: "docs: project config"
+  - role: mcp
+    format: opencode
+    scope: managed
+    paths: {linux: ["/etc/opencode/opencode.json"]}
+    verified: true
+    source: "docs: precedence lists /etc/opencode/opencode.json"
+  - role: mcp
+    format: opencode
+    scope: managed
+    paths:
+      darwin: ["/Library/Application Support/opencode/opencode.json"]
+      windows: ["%ProgramData%/opencode/opencode.json"]
+    verified: false
+    source: "docs name the managed directory; the file name inside it is assumed"
+  - role: presence
+    format: dir
+    scope: user
+    paths: {linux: ["~/.config/opencode"]}
+    verified: true
+    source: "docs: global config dir"

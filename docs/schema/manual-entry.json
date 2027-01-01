@@ -1,0 +1,94 @@
+{
+  "$id": "https://github.com/alvinneal/Thrianta/schema/manual-entry.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A hand-registered entity ('thrianta inventory add'). Survives rescans.",
+  "properties": {
+    "config_paths": {
+      "description": "Config files to parse for MCP servers on each scan.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "created_at": {
+      "description": "When the entry was registered.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "disabled": {
+      "description": "Disabled by the user.",
+      "type": "boolean"
+    },
+    "executable": {
+      "description": "Declared executable path; checked on each scan (status missing when absent).",
+      "type": "string"
+    },
+    "id": {
+      "description": "Entity ID (derived from kind and identity key).",
+      "type": "string"
+    },
+    "identity_key": {
+      "description": "Slug of the name; matches a registry id when the names agree, so the entry merges with the detected agent.",
+      "type": "string"
+    },
+    "kind": {
+      "description": "Entity kind (default agent).",
+      "enum": [
+        "agent",
+        "mcp_server",
+        "tool",
+        "executable",
+        "extension",
+        "integration",
+        "credential_ref",
+        "config_source"
+      ],
+      "type": "string"
+    },
+    "launch_command": {
+      "description": "Declared launch command (redacted on input).",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "mcp_format": {
+      "description": "Format of those config files (default mcp_json).",
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name.",
+      "type": "string"
+    },
+    "notes": {
+      "description": "User notes (scrubbed).",
+      "type": "string"
+    },
+    "tags": {
+      "description": "User tags.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "updated_at": {
+      "description": "Last edit.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "version": {
+      "description": "Declared version.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "identity_key",
+    "kind",
+    "name"
+  ],
+  "title": "Manual entry",
+  "type": "object",
+  "x-schema-version": "1"
+}

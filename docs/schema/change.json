@@ -1,0 +1,63 @@
+{
+  "$id": "https://github.com/alvinneal/Thrianta/schema/change.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A difference between two consecutive scans ('thrianta changes').",
+  "properties": {
+    "after": {
+      "description": "New value.",
+      "type": "string"
+    },
+    "before": {
+      "description": "Previous value (non-secret by construction).",
+      "type": "string"
+    },
+    "entity_id": {
+      "description": "Entity (or edge) the change is about.",
+      "type": "string"
+    },
+    "field": {
+      "description": "Changed field for type \"changed\": version, sha256, status, config, unpinned, value_present, hook_events, running, edge_state, ...",
+      "type": "string"
+    },
+    "kind": {
+      "description": "Entity kind.",
+      "enum": [
+        "agent",
+        "mcp_server",
+        "tool",
+        "executable",
+        "extension",
+        "integration",
+        "credential_ref",
+        "config_source"
+      ],
+      "type": "string"
+    },
+    "name": {
+      "description": "Entity name at the time of the change.",
+      "type": "string"
+    },
+    "scan_id": {
+      "description": "Scan that detected the change.",
+      "type": "string"
+    },
+    "type": {
+      "description": "added, removed or changed.",
+      "enum": [
+        "added",
+        "removed",
+        "changed"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "entity_id",
+    "scan_id",
+    "type"
+  ],
+  "title": "Change event",
+  "type": "object",
+  "x-schema-version": "1"
+}

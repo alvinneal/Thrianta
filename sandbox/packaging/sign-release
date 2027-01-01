@@ -1,0 +1,60 @@
+#!/bin/sh
+# Signs the draft of a release, on your machine. The key never leaves it.
+#   packaging/sign-release VERSION
+# It downloads the draft and checks it before it asks for your password. It uploads only
+# the signature, and does not publish. MINISIGN_KEY=FILE: another place for the key.
+# --without-ci as a second argument: also if CI did not test this commit.
+set -eu
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+version=${1:-} repo=alvinneal/Thrianta key=${MINISIGN_KEY:-$HOME/.minisign/minisign.key}
+tag=sandbox-v$version public=packaging/minisign.pub
+die() { echo "sign-release: $*. Nothing was signed." >&2; exit 1; }
+[ -n "$version" ] || { sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+for t in gh git minisign sha256sum; do command -v $t >/dev/null || die "$t is not installed"; done
+[ -f "$key" ] || die "there is no key in $key"
+# RWRTY0Iy: Ed25519, encrypted. It can still be that the password is empty.
+sed -n 2p "$key" | grep -q '^RWRTY0Iy' || die "$key is no Ed25519 key with a password; minisign -C gives it one"
+
+commit=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}") || die "there is no tag $tag here"
+theirs=$(gh api "repos/$repo/commits/$tag" -q .sha) || die "there is no tag $tag on GitHub"
+[ "$commit" = "$theirs" ] || die "$tag is another commit on GitHub ($theirs) than here ($commit)"
+[ "$(gh release view "$tag" -R $repo --json isDraft -q .isDraft)" = true ] || die "there is no draft for $tag"
+
+# The escape tests and the complete systems (TST-05), and install.sh in VMs. The run for the
+# tag does not count, as it leaves the VMs out.
+for w in sandbox sandbox-release; do
+  tested=$(gh run list -R $repo --workflow $w.yml --commit "$commit" --json conclusion,headBranch \
+    -q "[.[] | select(.conclusion == \"success\" and .headBranch != \"$tag\")] | length")
+  if [ "${tested:-0}" -gt 0 ]; then echo "ok    the workflow $w has passed for $commit"
+  elif [ "${2:-}" = --without-ci ]; then echo "WARN  the workflow $w has not passed for $commit"
+  else die "the workflow '$w' has not passed for $commit; see: gh run list --commit $commit"; fi
+done
+
+work=$(mktemp -d)
+trap 'rm -rf "${work:?}"' EXIT
+archive=thrianta-sandbox-$version-linux-x86_64.tar.gz
+gh release download "$tag" -R $repo -D "$work" -p SHA256SUMS -p install.sh -p "$archive" || die "the draft is not complete"
+for f in "$archive" install.sh SHA256SUMS; do
+  gh attestation verify "$work/$f" -R $repo --signer-workflow $repo/.github/workflows/sandbox-release.yml \
+    --source-ref "refs/tags/$tag" --source-digest "$commit" --deny-self-hosted-runners >/dev/null ||
+    die "GitHub does not confirm that it made $f from $commit"
+done
+echo "ok    GitHub made all files from $commit"
+[ "$(cut -d' ' -f3 "$work/SHA256SUMS" | tr '\n' ' ')" = "$archive install.sh " ] || die "SHA256SUMS names other files"
+(cd "$work" && sha256sum --check --strict --quiet SHA256SUMS) || die "a checksum is wrong"
+echo "ok    the checksums"
+# As it is in that commit, and not in this directory.
+mkdir "$work/source"
+git -C .. archive "$commit" sandbox/install.sh sandbox/packaging | tar -xf - -C "$work/source"
+cmp "$public" "$work/source/sandbox/packaging/minisign.pub" || die "$tag has another public key than this directory"
+sh "$work/source/sandbox/packaging/release" --installer "$version" "$work/source/sandbox/packaging/minisign.pub" | cmp - "$work/install.sh" ||
+  die "install.sh is not the one of $commit"
+echo "ok    install.sh is the one of $commit"
+
+minisign -S -s "$key" -t "thrianta-sandbox $version" -x "$work/SHA256SUMS.minisig" -m "$work/SHA256SUMS" || die "minisign did not sign"
+# As install.sh does it.
+[ "$(minisign -V -Q -P "$(sed -n 2p $public)" -x "$work/SHA256SUMS.minisig" -m "$work/SHA256SUMS")" = "thrianta-sandbox $version" ] ||
+  { echo "sign-release: this is not the key of $public. Nothing was uploaded." >&2; exit 1; }
+gh release upload "$tag" -R $repo "$work/SHA256SUMS.minisig"
+echo "The signature is in the draft. To publish it:  gh release edit $tag -R $repo --draft=false"

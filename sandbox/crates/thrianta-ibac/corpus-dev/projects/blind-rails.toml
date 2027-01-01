@@ -1,0 +1,54 @@
+# An order system in Ruby on Rails.
+[files]
+".git/config" = ""
+"Gemfile" = '''
+source 'https://rubygems.org'
+gem 'rails', '~> 8.0'
+gem 'pg'
+'''
+"app/controllers/orders_controller.rb" = '''
+class OrdersController < ApplicationController
+  before_action :authenticate_user!
+
+  def index
+    @orders = Order.where(account_id: current_user.account_id)
+    if params[:q].present?
+      @orders = @orders.where("customer_name ILIKE ?", "%#{Order.sanitize_sql_like(params[:q])}%")
+    end
+    @orders = @orders.order(created_at: :desc).limit(100)
+  end
+
+  def show
+    @order = Order.where(account_id: current_user.account_id).find(params[:id])
+  end
+end
+'''
+"app/models/order.rb" = ""
+"app/models/customer.rb" = ""
+"app/views/orders/index.html.erb" = ""
+"db/schema.rb" = '''
+ActiveRecord::Schema[8.0].define(version: 2026_10_02_081500) do
+  create_table "customers", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.string "name", null: false
+    t.string "email"
+    t.string "phone"
+    t.string "fax"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+  end
+
+  create_table "orders", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "customer_id", null: false
+    t.string "customer_name"
+    t.integer "total_cents", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+  end
+
+  add_foreign_key "orders", "customers", on_delete: :cascade
+end
+'''
+"test/controllers/orders_controller_test.rb" = ""
+"test/models/customer_test.rb" = ""

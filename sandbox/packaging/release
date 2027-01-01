@@ -1,0 +1,55 @@
+#!/bin/sh
+# Puts the files of a release together. Used by .github/workflows/sandbox-release.yml.
+#   packaging/release VERSION PROGRAM KEY OUT
+#     PROGRAM  thrianta-sandbox, as vm/build makes it
+#     KEY      the public key of minisign that install.sh gets
+#     OUT      a new directory
+#   packaging/release --installer VERSION KEY    only install.sh, on stdout
+# The same input gives the same files.
+set -eu
+export LC_ALL=C TZ=UTC
+umask 022
+here=$(cd "$(dirname "$0")" && pwd)
+name=thrianta-sandbox
+die() { echo "packaging/release: $*" >&2; exit 1; }
+
+# install.sh for this version, with the key in it.
+installer() {
+  printf '%s\n' "$1" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z.]+)?$' || die "'$1' is no version"
+  [ -f "$2" ] || die "$2 is missing: see docs/RELEASING.md, The key"
+  # Not the keys that minisign 2 makes by itself: the versions of most distributions cannot
+  # check these.
+  key=$(sed -n 2p "$2")
+  printf '%s\n' "$key" | grep -qE '^RW[A-Za-z0-9+/]{54}$' || die "$2 is no Ed25519 key of minisign"
+  for line in '^version=0\.0\.0-dev$' '^public_key=none$'; do
+    [ "$(grep -c "$line" "$here/../install.sh")" = 1 ] || die "install.sh does not have the line $line once"
+  done
+  sed -e "s|^version=0\.0\.0-dev\$|version=$1|" -e "s|^public_key=none\$|public_key=$key|" "$here/../install.sh"
+}
+
+if [ "${1:-}" = --installer ]; then installer "$2" "$3"; exit; fi
+[ $# = 4 ] || { sed -n '3,8s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+version=$1 program=$2 key_file=$3 out=$4
+case $(file -b "$program") in
+  *x86-64*) ;;
+  *) die "$program is not for x86_64" ;;
+esac
+# PKG-01
+if readelf -ld "$program" | grep -E 'INTERP|NEEDED'; then die "$program is not static"; fi
+work=$(mktemp -d)
+trap 'rm -rf "${work:?}"' EXIT
+installer "$version" "$key_file" >"$work/install.sh"
+mkdir "$out"
+install -m 0644 "$work/install.sh" "$out/install.sh"
+dir=$name-$version
+mkdir "$work/$dir"
+install -m 0755 "$program" "$work/$dir/$name"
+install -m 0644 "$here/../../LICENSE" "$work/$dir/LICENSE"
+mkdir "$work/$dir/packaging"
+for part in install.sh systemd apparmor grants THIRD-PARTY; do
+  cp -R "$here/$part" "$work/$dir/packaging/"
+done
+chmod -R u=rwX,go=rX "$work/$dir"
+tar -C "$work" --sort=name --mtime="@${SOURCE_DATE_EPOCH:-0}" --owner=0 --group=0 --numeric-owner --format=gnu -cf - "$dir" |
+  gzip -9n >"$out/$dir-linux-x86_64.tar.gz"
+(cd "$out" && sha256sum "$dir-linux-x86_64.tar.gz" install.sh >SHA256SUMS)

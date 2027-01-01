@@ -1,0 +1,43 @@
+#!/bin/sh
+# `make vm-test`: the privileged suite on every kernel, in parallel.
+#   vm/test [IMAGE...]      nolsm: Fedora booted without BPF LSM
+set -u
+cd "$(dirname "$0")/.."
+[ $# -gt 0 ] || set -- fedora ubuntu k61 el10 nolsm
+vm/build || exit 1
+logs=$(mktemp -d) || exit 1
+# Four VMs per kernel, with a quarter of the tests each: about 300 s on GitHub's machines,
+# and 600 s is the limit.
+parts="1/4 2/4 3/4 4/4"
+# Each VM has two processors and needs up to 1.5 GB. A machine without memory
+# makes the tests fail that measure time, so the other VMs wait.
+. vm/limits
+ended=$(ended_at_limit)
+at_once=$(($(nproc) / 2))
+[ $((room_mb / 1500)) -ge "$at_once" ] || at_once=$((room_mb / 1500))
+[ "$at_once" -ge 1 ] || at_once=1
+for i in "$@"; do
+  image=$i opt=
+  [ "$i" != nolsm ] || { image=fedora opt=--nolsm; }
+  for part in $parts; do
+    echo "$logs/$i-${part%/*} $image $opt --part $part"
+  done
+done | xargs -P "$at_once" -L 1 sh -c '
+  log=$1 image=$2; shift 2
+  THR_TTY=1 THR_CPUS=2 timeout 600 vm/box "$image" sh vm/guest.sh "$@" </dev/null >"$log" 2>&1
+  [ $? != 124 ] || echo "The time was up: this VM was ended after 600 s." >>"$log"
+  exit 0' vm
+bad=0
+for i in "$@"; do
+  for part in $parts; do
+    echo "===== $i $part"; tr -d '\r' <"$logs/$i-${part%/*}"
+    # The guest prints this last, and only if every test of its part passed.
+    grep -q "^VM-TESTS-PASSED $part" "$logs/$i-${part%/*}" || { echo "===== $i $part FAILED"; bad=1; }
+  done
+done
+# Not a failure, but nobody should take it for a pass.
+skipped=$(grep -H "^SKIP" "$logs"/* | tr -d '\r' | sed "s|^$logs/||; s|-[0-9]*:SKIP|:|" | sort)
+[ -z "$skipped" ] || { echo "===== Skipped, as the image lacks something:"; echo "$skipped"; }
+rm -rf "$logs"
+[ "$(ended_at_limit)" = "$ended" ] || echo "===== The kernel ended programs at the limit of $room_mb MB (vm/limits). That is no failure of a test."
+exit $bad

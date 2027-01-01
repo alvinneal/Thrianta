@@ -1,0 +1,184 @@
+$ policy synth --task Fix the crash after login
+Task class: fix (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/                       the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443            packages for Node
+
+The scope of the task. Changes outside of it are listed apart when you commit:
+  scope                  /workspace/.git/              for commits in the sandbox; you are asked before they reach your project
+  scope                  /workspace/node_modules/      made by installing, building and testing
+  scope                  /workspace/package-lock.json  project: manifest of the project (Node)
+  scope                  /workspace/package.json       project: manifest of the project (Node)
+  scope                  /workspace/src/               project: code of the project (Node)
+  scope                  /workspace/test/              project: tests of the project (Node)
+  scope                  /workspace/vite.config.ts     project: code of the project (Node)
+
+Compared with the default grant:
+  + net.allow_hosts registry.npmjs.org:443
+
+$ policy synth --task Fix the crash in src/login.ts:12, see src/missing.ts --forbid network
+Task class: fix (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/                       the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
+
+The scope of the task. Changes outside of it are listed apart when you commit:
+  scope                  /workspace/.git/              for commits in the sandbox; you are asked before they reach your project
+  scope                  /workspace/node_modules/      made by installing, building and testing
+  scope                  /workspace/src/login.test.ts  project: a test of the project (Node)
+  scope                  /workspace/src/login.ts       project: code of the project (Node); you: the task names src/login.ts
+  scope                  /workspace/src/missing.ts     you: the task names src/missing.ts, which is not there yet
+  scope                  /workspace/test/              project: tests of the project (Node)
+
+$ policy synth --task Review the login code
+Task class: review (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/                       the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
+
+$ policy synth --task Update the README
+Task class: docs (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/                       the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
+
+The scope of the task. Changes outside of it are listed apart when you commit:
+  scope                  /workspace/.git/      for commits in the sandbox; you are asked before they reach your project
+  scope                  /workspace/CLAUDE.md  project: a text
+  scope                  /workspace/README.md  project: a text
+  scope                  /workspace/docs/      project: documentation
+
+$ policy synth --task Add tests for the server --yes
+Task class: test (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/                       the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443            packages for Node
+
+The scope of the task. Changes outside of it are listed apart when you commit:
+  scope                  /workspace/.git/              for commits in the sandbox; you are asked before they reach your project
+  scope                  /workspace/node_modules/      made by installing, building and testing
+  scope                  /workspace/src/login.test.ts  project: a test of the project (Node)
+  scope                  /workspace/test/              project: tests of the project (Node)
+
+Compared with the default grant:
+  + net.allow_hosts registry.npmjs.org:443
+
+$ policy synth --task Upgrade vitest --yes --forbid git_history_rewrite
+Task class: deps (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/                       the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it; forbidden: git_history_rewrite
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/                  limit: the default grant asks about it; limit: the default grant protects it; limit: the ceiling asks about it; limit: the ceiling protects it; forbidden: git_history_rewrite
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it; forbidden: git_history_rewrite
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443            packages for Node
+
+The scope of the task. Changes outside of it are listed apart when you commit:
+  scope                  /workspace/node_modules/      project: copies of dependencies of the project (Node)
+  scope                  /workspace/package-lock.json  project: manifest of the project (Node)
+  scope                  /workspace/package.json       project: manifest of the project (Node)
+
+Compared with the default grant:
+  + fs.read_only /workspace/.git/
+  + net.allow_hosts registry.npmjs.org:443
+
+$ policy synth --task Do it --forbid ci_changes --forbid deletes
+Task class: general (nothing in the task speaks for another)
+
+The agent gets:
+  fs.write               /workspace/                         the whole project
+  fs.ask                 /workspace/.git/config              limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.buildkite               forbidden: ci_changes
+  fs.read_only           /workspace/.circleci                forbidden: ci_changes
+  fs.read_only           /workspace/.claude/hooks/           limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json    limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.drone.yml               forbidden: ci_changes
+  fs.read_only           /workspace/.git/hooks/              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.github/actions          forbidden: ci_changes
+  fs.read_only           /workspace/.github/workflows        forbidden: ci_changes
+  fs.read_only           /workspace/.gitlab-ci.yml           forbidden: ci_changes
+  fs.read_only           /workspace/.mcp.json                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.travis.yml              forbidden: ci_changes
+  fs.read_only           /workspace/.vscode/mcp.json         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.woodpecker.yml          forbidden: ci_changes
+  fs.read_only           /workspace/Jenkinsfile              forbidden: ci_changes
+  fs.read_only           /workspace/appveyor.yml             forbidden: ci_changes
+  fs.read_only           /workspace/azure-pipelines.yml      forbidden: ci_changes
+  fs.read_only           /workspace/bitbucket-pipelines.yml  forbidden: ci_changes
+  net.allow_hosts        api.anthropic.com:443               the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443              packages for Node
+
+It does not get:
+  commit                   forbidden: deletes: left to the rules for commits, as a grant cannot say this
+
+Compared with the default grant:
+  + fs.read_only /workspace/.buildkite
+  + fs.read_only /workspace/.circleci
+  + fs.read_only /workspace/.drone.yml
+  + fs.read_only /workspace/.github/actions
+  + fs.read_only /workspace/.github/workflows
+  + fs.read_only /workspace/.gitlab-ci.yml
+  + fs.read_only /workspace/.travis.yml
+  + fs.read_only /workspace/.woodpecker.yml
+  + fs.read_only /workspace/Jenkinsfile
+  + fs.read_only /workspace/appveyor.yml
+  + fs.read_only /workspace/azure-pipelines.yml
+  + fs.read_only /workspace/bitbucket-pipelines.yml
+  + net.allow_hosts registry.npmjs.org:443
+

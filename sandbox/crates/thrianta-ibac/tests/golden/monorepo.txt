@@ -1,0 +1,111 @@
+$ policy synth --task Implement dark mode
+Task class: feature (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/                       the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443            packages for Node
+
+The scope of the task. Changes outside of it are listed apart when you commit:
+  scope                  /workspace/.git/                     for commits in the sandbox; you are asked before they reach your project
+  scope                  /workspace/apps/web/node_modules/    made by installing, building and testing
+  scope                  /workspace/apps/web/package.json     project: manifest of apps/web (Node)
+  scope                  /workspace/apps/web/src/             project: code of apps/web (Node)
+  scope                  /workspace/apps/web/tests/           project: a place for the first tests of apps/web (Node)
+  scope                  /workspace/node_modules/             made by installing, building and testing
+  scope                  /workspace/package.json              project: manifest of the project (Node)
+  scope                  /workspace/packages/a/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/b/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/c/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/d/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/e/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/f/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/g/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/h/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/i/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/j/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/k/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/l/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/m/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/n/               limit: a whole package, as a grant has 32 entries at most
+  scope                  /workspace/packages/o/node_modules/  made by installing, building and testing
+  scope                  /workspace/packages/o/package.json   project: manifest of packages/o (Node)
+  scope                  /workspace/packages/o/src/           project: code of packages/o (Node)
+  scope                  /workspace/packages/o/test/          project: tests of packages/o (Node)
+  scope                  /workspace/packages/p/node_modules/  made by installing, building and testing
+  scope                  /workspace/packages/p/package.json   project: manifest of packages/p (Node)
+  scope                  /workspace/packages/p/src/           project: code of packages/p (Node)
+  scope                  /workspace/packages/p/test/          project: tests of packages/p (Node)
+  scope                  /workspace/services/api/             limit: a whole package, as a grant has 32 entries at most
+
+It does not get:
+  net.allow_hosts        proxy.golang.org:443  packages for Go; limit: the ceiling does not have it
+  net.allow_hosts        sum.golang.org:443    packages for Go; limit: the ceiling does not have it
+
+Compared with the default grant:
+  + net.allow_hosts registry.npmjs.org:443
+
+$ policy synth --task Implement dark mode in packages/b and apps/web
+Task class: feature (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/                       the project; what is outside of the scope is listed when you commit
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
+  net.allow_hosts        registry.npmjs.org:443            packages for Node
+
+The scope of the task. Changes outside of it are listed apart when you commit:
+  scope                  /workspace/.git/                     for commits in the sandbox; you are asked before they reach your project
+  scope                  /workspace/apps/web/node_modules/    made by installing, building and testing
+  scope                  /workspace/apps/web/package.json     project: manifest of apps/web (Node); you: the task names apps/web
+  scope                  /workspace/apps/web/src/             project: code of apps/web (Node); you: the task names apps/web
+  scope                  /workspace/apps/web/tests/           project: a place for the first tests of apps/web (Node); you: the task names apps/web
+  scope                  /workspace/node_modules/             made by installing, building and testing
+  scope                  /workspace/packages/b/node_modules/  made by installing, building and testing
+  scope                  /workspace/packages/b/package.json   project: manifest of packages/b (Node); you: the task names packages/b
+  scope                  /workspace/packages/b/src/           project: code of packages/b (Node); you: the task names packages/b
+  scope                  /workspace/packages/b/test/          project: tests of packages/b (Node); you: the task names packages/b
+
+Compared with the default grant:
+  + net.allow_hosts registry.npmjs.org:443
+
+$ policy synth --task Fix the api --path services/api
+Task class: fix (by the words of the task)
+
+The agent gets:
+  fs.write               /workspace/.git/                  for commits in the sandbox; you are asked before they reach your project
+  fs.write               /workspace/services/api/          you: named with --path
+  fs.ask                 /workspace/.git/config            limit: the default grant asks about it; limit: the ceiling asks about it
+  fs.read_only           /workspace/.claude/hooks/         limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.claude/settings.json  limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.codex/                limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.cursor/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.git/hooks/            limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.mcp.json              limit: the default grant protects it; limit: the ceiling protects it
+  fs.read_only           /workspace/.vscode/mcp.json       limit: the default grant protects it; limit: the ceiling protects it
+  net.allow_hosts        api.anthropic.com:443             the model of claude-code
+
+It does not get:
+  net.allow_hosts        proxy.golang.org:443  packages for Go; limit: the ceiling does not have it
+  net.allow_hosts        sum.golang.org:443    packages for Go; limit: the ceiling does not have it
+
+Compared with the default grant:
+  - fs.write /workspace/
+  + fs.write /workspace/.git/
+  + fs.write /workspace/services/api/
+

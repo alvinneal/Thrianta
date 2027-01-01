@@ -1,0 +1,11 @@
+# Example manual registration (thrianta inventory add --file agent.yaml)
+name: Research Bot
+kind: agent
+version: "0.3.0"
+executable: /opt/research-bot/bin/research-bot
+launch_command: /opt/research-bot/bin/research-bot --api-key tcanary_YAMLLAUNCH_23 --model local
+config_paths:
+  - ~/.research-bot/mcp.json
+mcp_format: mcp_json
+tags: [internal, experimental]
+notes: Prototype agent run by the research team.

@@ -1,0 +1,22 @@
+# The complete systems for tests/install/vm. The images are the ones of
+# vm/Containerfile.system; tests/install/vm reads address and checksum from there. The VMs
+# have no network, so minisign comes from here, from the distributions' own repositories. So does
+# git, which the image of Fedora does not have: the project of Claude Code is a repository.
+FROM docker.io/library/ubuntu:26.04 AS ubuntu
+RUN apt-get update -q && mkdir /minisign && cd /minisign && apt-get download minisign libsodium23
+
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y --setopt=install_weak_deps=False install \
+      qemu-system-x86-core qemu-img openssh-clients dosfstools mtools openssl python3 && dnf clean all
+RUN mkdir -p /minisign/fedora && cd /minisign/fedora && dnf -y download --arch x86_64 minisign libsodium git-core && rpm -K ./*.rpm
+COPY --from=ubuntu /minisign /minisign/ubuntu
+# A download that breaks off once does not end the job. The checksum decides what is taken.
+RUN printf 'retry = 6\nretry-all-errors\nretry-delay = 10\nconnect-timeout = 20\n' >/root/.curlrc
+# The program that Anthropic's own installer fetches, with the checksum from its manifest. The fake
+# API of vm/fake_api.py answers it, so there is no key here, and there must never be one.
+RUN mkdir /claude && cd /claude \
+  && curl -fsSLo 2.1.358 https://downloads.claude.ai/claude-code-releases/2.1.358/linux-x64/claude \
+  && echo "b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5  2.1.358" | sha256sum -c && chmod 755 2.1.358
+ARG FEDORA_URL FEDORA_SHA256 UBUNTU_URL UBUNTU_SHA256
+RUN mkdir /images && cd /images && curl -fsSLo fedora "$FEDORA_URL" && echo "$FEDORA_SHA256  fedora" | sha256sum -c
+RUN cd /images && curl -fsSLo ubuntu "$UBUNTU_URL" && echo "$UBUNTU_SHA256  ubuntu" | sha256sum -c

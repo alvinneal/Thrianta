@@ -1,0 +1,90 @@
+{
+  "$defs": {
+    "CoverageEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "description": "Why coverage is not complete, or what was inspected.",
+          "type": "string"
+        },
+        "scanner": {
+          "description": "Scanner reporting the coverage.",
+          "type": "string"
+        },
+        "scope": {
+          "description": "What was or was not inspected, e.g. \"agent:cursor\", \"processes\", \"process-environment\".",
+          "type": "string"
+        },
+        "status": {
+          "description": "complete, partial (some locations unreadable or unverified), unavailable (not inspected at all).",
+          "enum": [
+            "complete",
+            "partial",
+            "unavailable"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "scanner",
+        "scope",
+        "status"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/alvinneal/Thrianta/schema/scan.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Metadata of one scan run.",
+  "properties": {
+    "actor": {
+      "description": "Who ran the scan: user@host.",
+      "type": "string"
+    },
+    "coverage": {
+      "description": "What the scan could and could not see.",
+      "items": {
+        "$ref": "#/$defs/CoverageEntry"
+      },
+      "type": "array"
+    },
+    "finished": {
+      "description": "Finish time (UTC).",
+      "format": "date-time",
+      "type": "string"
+    },
+    "id": {
+      "description": "Scan ID, e.g. \"scan-000003\".",
+      "type": "string"
+    },
+    "os": {
+      "description": "Operating system scanned: linux, darwin, windows.",
+      "type": "string"
+    },
+    "probe_versions": {
+      "description": "Whether --probe-versions was used.",
+      "type": "boolean"
+    },
+    "schema_version": {
+      "description": "Inventory schema version the scan was recorded with.",
+      "type": "string"
+    },
+    "started": {
+      "description": "Start time (UTC).",
+      "format": "date-time",
+      "type": "string"
+    }
+  },
+  "required": [
+    "actor",
+    "id",
+    "os",
+    "probe_versions",
+    "schema_version",
+    "started"
+  ],
+  "title": "Scan",
+  "type": "object",
+  "x-schema-version": "1"
+}

@@ -1,0 +1,21 @@
+[package]
+name = "thrianta-proxy"
+description = "Egress proxy of the Thrianta sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+httparse.workspace = true
+rustix.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+thrianta-common.workspace = true
+thrianta-sys.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

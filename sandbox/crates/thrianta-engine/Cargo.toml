@@ -1,0 +1,20 @@
+[package]
+name = "thrianta-engine"
+description = "Between the daemon of the Thrianta sandbox and what decides besides the grant"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+thrianta-common.workspace = true
+thrianta-ibac = { workspace = true, features = ["policy"] }
+thrianta-policy.workspace = true
+
+[lints]
+workspace = true

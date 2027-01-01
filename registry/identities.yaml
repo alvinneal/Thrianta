@@ -1,0 +1,55 @@
+# How Thrianta confirms that a program with an agent's name really is that
+# agent, without running it. Checks, all read-only:
+#   npm:          the program lives in node_modules/<package> (symlink
+#                 target, or the path inside a Windows .cmd shim)
+#   python:       pipx/uv tool venv named after the package, or the module a
+#                 Python launch script imports (package or module name)
+#   go:           main module path in the Go build info embedded in the binary
+#   paths:        an install directory that only this agent uses
+#   confirm_dirs: a config directory that only this agent creates
+#   shim_paths:   a launcher that installs the agent on first use; it is not
+#                 the agent itself
+# If the program comes from a different package or Go module, it is not the
+# agent and is not listed. If nothing can be determined:
+#   collides: true   another well-known program uses this name, so the name
+#                    alone is not trusted; the find is reported in coverage
+#   collides: false  the name is distinctive; listed as "identified by name"
+#
+# Package names were checked against registry.npmjs.org (bin map),
+# pypi.org (wheel entry_points.txt) and proxy.golang.org on 2026-12-21.
+identities:
+  - {name: claude, npm: ["@anthropic-ai/claude-code"], paths: ["~/.local/share/claude/"], verified: true,
+     source: "npm bin map; native install dir observed on Linux 2026-12-21"}
+  - {name: codex, npm: ["@openai/codex"], paths: ["~/.codex/packages/"], verified: true,
+     source: "npm bin map; standalone install dir observed on Linux 2026-12-21"}
+  - {name: gemini, npm: ["@google/gemini-cli"], verified: true, source: "npm bin map"}
+  - name: copilot
+    npm: ["@github/copilot"]
+    shim_paths: ["/copilot-shim/"]
+    collides: true
+    collides_with: "AWS Copilot CLI (github.com/aws/copilot-cli) also installs 'copilot'"
+    verified: true
+    source: "npm bin map; VS Code's /usr/share/code/bin/copilot-shim/copilot observed on Linux 2026-12-21 (installs Copilot CLI on first run)"
+  - {name: opencode, npm: [opencode-ai], go: [github.com/opencode-ai/opencode], verified: true, source: "npm bin map; Go module on proxy.golang.org (archived Go version)"}
+  - {name: aider, python: [aider-chat, aider], verified: true, source: "PyPI aider-chat entry point aider = aider.main:main"}
+  - name: goose
+    confirm_dirs: {linux: ["~/.config/goose"], darwin: ["~/.config/goose"], windows: ["%APPDATA%/Block/goose"]}
+    collides: true
+    collides_with: "the goose database migration tool (github.com/pressly/goose) installs 'goose'"
+    verified: true
+    source: "config locations from block/goose documentation/docs/guides/config-files.md, checked 2026-12-21"
+  - {name: amp, npm: ["@sourcegraph/amp"], collides: true, collides_with: "short generic name", verified: true, source: "npm bin map"}
+  - {name: crush, npm: ["@charmland/crush"], go: [github.com/charmbracelet/crush], verified: true, source: "npm bin map; Go module"}
+  - {name: qwen, npm: ["@qwen-code/qwen-code"], verified: true, source: "npm bin map"}
+  - {name: cline, npm: [cline], verified: true, source: "npm bin map"}
+  - {name: auggie, npm: ["@augmentcode/auggie"], verified: true, source: "npm bin map"}
+  - {name: droid, npm: ["@factory/cli"], collides: true, collides_with: "generic name", verified: true, source: "npm bin map"}
+  - {name: jules, npm: ["@google/jules"], collides: true, collides_with: "generic name", verified: true, source: "npm bin map"}
+  - {name: kimi, python: [kimi-cli, kimi_cli], collides: true, collides_with: "generic name", verified: true, source: "PyPI kimi-cli entry point kimi = kimi_cli.__main__:main"}
+  - {name: codebuff, npm: [codebuff], verified: true, source: "npm bin map"}
+  - {name: plandex, go: [github.com/plandex-ai/plandex], verified: true, source: "Go module"}
+  - {name: interpreter, python: [open-interpreter, interpreter], collides: true, collides_with: "generic name", verified: true,
+     source: "PyPI open-interpreter entry point interpreter = interpreter.terminal_interface..."}
+  - {name: llm, python: [llm], collides: true, collides_with: "generic name", verified: true, source: "PyPI llm entry point llm = llm.cli:cli"}
+  - {name: sgpt, python: [shell-gpt, sgpt], verified: true, source: "PyPI shell-gpt entry point sgpt = sgpt:cli"}
+  - {name: mods, go: [github.com/charmbracelet/mods], collides: true, collides_with: "generic name", verified: true, source: "Go module"}

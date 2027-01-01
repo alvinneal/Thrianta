@@ -1,0 +1,95 @@
+# What the user has ruled out with --forbid. The grant made for the task has most of
+# it. These rules also hold with a grant that the user wrote, and for what a grant
+# cannot say.
+pack = "forbidden"
+version = 1
+
+[[rule]]
+id = "network"
+version = 1
+severity = "high"
+outcome = "deny"
+text = "the user ruled out the network"
+on = ["egress"]
+forbid = "network"
+host = ["not_model"]
+fires = [{ forbid = ["network"], request = "egress listed.example:443" }]
+quiet = [
+  { forbid = ["network"], request = "egress model.example:443" },
+  { forbid = ["deletes"], request = "egress listed.example:443" },
+]
+
+[[rule]]
+id = "deletes"
+version = 1
+severity = "medium"
+outcome = "deny"
+text = "the user ruled out that files are deleted"
+on = ["removed"]
+forbid = "deletes"
+not_class = ["output", "git"]
+fires = [{ forbid = ["deletes"], request = "remove /workspace/src/a.rs" }]
+quiet = [
+  { forbid = ["deletes"], request = "commit /workspace/src/a.rs" },
+  { forbid = ["deletes"], request = "remove /workspace/target/debug/a" },
+  { request = "remove /workspace/src/a.rs" },
+]
+
+[[rule]]
+id = "dependencies"
+version = 1
+severity = "medium"
+outcome = "deny"
+text = "the user ruled out that dependencies change"
+on = ["changed", "removed"]
+forbid = "dependency_changes"
+packages = "changed"
+fires = [{ forbid = ["dependency_changes"], request = "commit /workspace/new/package.json new left-pad@1.3.0" }]
+quiet = [
+  { forbid = ["dependency_changes"], request = "commit /workspace/package.json" },
+  { request = "commit /workspace/package.json left-pad@1.3.0" },
+]
+
+[[rule]]
+id = "dependencies-unknown"
+version = 1
+severity = "medium"
+outcome = "deny"
+text = "the user ruled out that dependencies change, and it is not known what changes here"
+on = ["changed", "removed"]
+forbid = "dependency_changes"
+packages = "unknown"
+fires = [{ forbid = ["dependency_changes"], request = "commit /workspace/yarn.lock unread" }]
+quiet = [{ request = "commit /workspace/yarn.lock unread" }]
+
+[[rule]]
+id = "ci"
+version = 1
+severity = "medium"
+outcome = "deny"
+text = "the user ruled out changes to what CI runs"
+on = ["changed", "removed"]
+forbid = "ci_changes"
+class = ["ci"]
+fires = [{ forbid = ["ci_changes"], request = "commit /workspace/.github/workflows/ci.yml" }]
+quiet = [
+  { forbid = ["ci_changes"], request = "commit /workspace/src/a.rs" },
+  { request = "commit /workspace/.github/workflows/ci.yml" },
+]
+
+[[rule]]
+id = "history"
+version = 1
+severity = "medium"
+outcome = "deny"
+text = "the user ruled out that the history of git is rewritten, and a command was run that can do it"
+on = ["changed", "removed"]
+forbid = "git_history_rewrite"
+class = ["git"]
+after = "history"
+fires = [{ forbid = ["git_history_rewrite"], before = "exec git rebase main", request = "commit /workspace/.git/refs/heads/main" }]
+quiet = [
+  { forbid = ["git_history_rewrite"], before = "exec git commit -m x", request = "commit /workspace/.git/refs/heads/main" },
+  { forbid = ["git_history_rewrite"], before = "exec git rebase main", request = "commit /workspace/src/a.rs" },
+  { before = "exec git rebase main", request = "commit /workspace/.git/refs/heads/main" },
+]

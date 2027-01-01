@@ -1,0 +1,175 @@
+{
+  "os": "linux",
+  "env": {
+    "HOME": "/home/alice",
+    "USER": "alice",
+    "PATH": "/home/alice/.local/bin:/usr/bin:/bin:relative/bin",
+    "SHELL": "/usr/bin/bash",
+    "GITHUB_TOKEN": "tcanary_ENVVAR_18",
+    "FIGMA_TOKEN": "tcanary_ENVVAR_19",
+    "SSH_AUTH_SOCK": "/run/user/1000/ssh",
+    "EMPTY_API_KEY": ""
+  },
+  "links": {
+    "/home/alice/.local/bin/claude": "/home/alice/.local/share/claude/versions/2.1.300",
+    "/usr/bin/codex": "../lib/node_modules/@openai/codex/bin/codex.js",
+    "/home/alice/.local/bin/aider": "/home/alice/.local/share/pipx/venvs/aider-chat/bin/aider",
+    "/home/alice/.local/bin/goose": "/home/alice/.cargo/bin/goose"
+  },
+  "unreadable": [
+    "/home/alice/.cursor"
+  ],
+  "processes": {
+    "processes": [
+      {
+        "pid": 1,
+        "ppid": 0,
+        "name": "systemd",
+        "exe": "/usr/lib/systemd/systemd",
+        "cmdline": [
+          "/usr/lib/systemd/systemd"
+        ]
+      },
+      {
+        "pid": 100,
+        "ppid": 1,
+        "name": "claude",
+        "exe": "/home/alice/.local/share/claude/versions/2.1.300",
+        "cmdline": [
+          "claude",
+          "--api-key",
+          "tcanary_PROCARG_20"
+        ],
+        "username": "alice"
+      },
+      {
+        "pid": 101,
+        "ppid": 100,
+        "name": "node",
+        "exe": "/usr/bin/node",
+        "cmdline": [
+          "node",
+          "/usr/bin/npx",
+          "-y",
+          "@modelcontextprotocol/server-filesystem",
+          "/home/alice/projects"
+        ]
+      },
+      {
+        "pid": 102,
+        "ppid": 100,
+        "name": "node",
+        "exe": "/usr/bin/node",
+        "cmdline": [
+          "node",
+          "/home/alice/.npm/_npx/abc/node_modules/.bin/mcp-server-unknown",
+          "--token=tcanary_PROCARG_21"
+        ]
+      },
+      {
+        "pid": 103,
+        "ppid": 100,
+        "name": "bash",
+        "exe": "/usr/bin/bash",
+        "cmdline": [
+          "/usr/bin/bash",
+          "-c",
+          "git status"
+        ]
+      },
+      {
+        "pid": 200,
+        "ppid": 1,
+        "name": "node",
+        "exe": "/usr/bin/node",
+        "cmdline": [
+          "node",
+          "/usr/bin/codex"
+        ]
+      },
+      {
+        "pid": 300,
+        "ppid": 1,
+        "name": "python3",
+        "exe": "/usr/bin/python3",
+        "cmdline": [
+          "python3",
+          "/home/alice/weather_mcp.py"
+        ]
+      },
+      {
+        "pid": 400,
+        "ppid": 1,
+        "name": "gemini",
+        "exe": "/usr/bin/node",
+        "cmdline": [
+          "gemini"
+        ]
+      },
+      {
+        "pid": 500,
+        "ppid": 1,
+        "name": "ollama",
+        "exe": "/usr/bin/ollama",
+        "cmdline": [
+          "/usr/bin/ollama",
+          "serve"
+        ]
+      },
+      {
+        "pid": 600,
+        "ppid": 1,
+        "name": "claude",
+        "exe": "/home/alice/.local/share/claude/versions/2.1.299",
+        "cmdline": [
+          "claude"
+        ],
+        "username": "alice"
+      },
+      {
+        "pid": 700,
+        "ppid": 1,
+        "name": "acme",
+        "exe": "/home/alice/acme/bin/acme",
+        "cmdline": [
+          "/home/alice/acme/bin/acme",
+          "--serve"
+        ]
+      },
+      {
+        "pid": 701,
+        "ppid": 700,
+        "name": "node",
+        "exe": "/usr/bin/node",
+        "cmdline": [
+          "node",
+          "/usr/bin/npx",
+          "-y",
+          "acme-db-mcp"
+        ]
+      }
+    ],
+    "listeners": [
+      {
+        "pid": 300,
+        "addr": "127.0.0.1",
+        "port": 8765
+      },
+      {
+        "pid": 500,
+        "addr": "127.0.0.1",
+        "port": 11434
+      }
+    ],
+    "conns": [
+      {
+        "pid": 400,
+        "raddr": "127.0.0.1",
+        "rport": 8765
+      }
+    ],
+    "gaps": [
+      "executable path unreadable for 3 processes (fixture: other users)"
+    ]
+  }
+}

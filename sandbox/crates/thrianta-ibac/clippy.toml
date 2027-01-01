@@ -1,0 +1,24 @@
+# Replaces the file of the workspace for this crate, so its lines are repeated.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+# INV-2: the deterministic layer is a pure function of its inputs. Time is passed
+# in, and maps have one order.
+disallowed-methods = [
+  { path = "std::time::Instant::now", reason = "INV-2: time is an input" },
+  { path = "std::time::SystemTime::now", reason = "INV-2: time is an input" },
+  { path = "std::env::var", reason = "INV-2: no hidden input" },
+  { path = "std::env::var_os", reason = "INV-2: no hidden input" },
+  { path = "std::fs::read", reason = "INV-2: no I/O" },
+  { path = "std::fs::read_to_string", reason = "INV-2: no I/O" },
+  { path = "std::fs::read_dir", reason = "INV-2: no I/O" },
+  { path = "std::fs::File::open", reason = "INV-2: no I/O" },
+]
+disallowed-types = [
+  { path = "std::collections::HashMap", reason = "INV-2: its order is random" },
+  { path = "std::collections::HashSet", reason = "INV-2: its order is random" },
+  { path = "std::net::TcpStream", reason = "IBAC-98: no network" },
+  { path = "std::net::UdpSocket", reason = "IBAC-98: no network" },
+]

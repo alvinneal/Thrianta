@@ -1,0 +1,48 @@
+# The only way out of one sandbox (PRX-01). It ends with the sandbox.
+[Unit]
+Description=Thrianta proxy of one sandbox
+Documentation=https://github.com/alvinneal/Thrianta
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/thrianta-sandbox proxy
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+User=thrianta-proxy
+Group=thrianta-proxy
+UMask=0077
+
+# The agent decides what this process reads, so it may do nothing but connect.
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+InaccessiblePaths=-/run/thrianta -/var/lib/thrianta
+
+MemoryMax=256M
+TasksMax=32
+LimitNOFILE=512
+LimitCORE=0

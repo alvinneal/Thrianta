@@ -1,0 +1,14 @@
+{
+  // OpenCode global config (JSONC with comments and trailing commas)
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "local-tool": {
+        "type": "local",
+        "command": ["node", "/home/alice/tools/mcp.js", "--token", "tcanary_OCARG_16"],
+        "environment": {"API_KEY": "{env:MY_API_KEY}", "MODE": "fast"}, /* inline comment */
+      },
+      "remote": {"type": "remote", "url": "https://mcp.example.com/mcp", "headers": {"Authorization": "Bearer {env:REMOTE_TOKEN}"}, "disabled": true},
+    },
+  },
+}

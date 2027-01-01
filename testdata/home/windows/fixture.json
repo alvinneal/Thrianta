@@ -1,0 +1,76 @@
+{
+  "os": "windows",
+  "env": {
+    "USERPROFILE": "C:\\Users\\alice",
+    "APPDATA": "C:\\Users\\alice\\AppData\\Roaming",
+    "LOCALAPPDATA": "C:\\Users\\alice\\AppData\\Local",
+    "Path": "C:\\Users\\alice\\.local\\bin;C:\\Program Files\\nodejs;C:\\Users\\alice\\AppData\\Roaming\\npm;C:\\Users\\alice\\AppData\\Local\\Programs\\Ollama;C:\\Windows\\System32",
+    "PATHEXT": ".COM;.EXE;.BAT;.CMD",
+    "USERNAME": "alice",
+    "GH_TOKEN": "tcanary_WINENV_43",
+    "ProgramData": "C:\\ProgramData"
+  },
+  "links": {},
+  "unreadable": [
+    "C:/ProgramData/gemini-cli"
+  ],
+  "processes": {
+    "processes": [
+      {
+        "pid": 4,
+        "ppid": 0,
+        "name": "System",
+        "cmdline": []
+      },
+      {
+        "pid": 100,
+        "ppid": 4,
+        "name": "claude.exe",
+        "exe": "C:/Users/alice/.local/bin/claude.exe",
+        "cmdline": [
+          "C:\\Users\\alice\\.local\\bin\\claude.exe"
+        ]
+      },
+      {
+        "pid": 101,
+        "ppid": 100,
+        "name": "cmd.exe",
+        "exe": "C:/Windows/System32/cmd.exe",
+        "cmdline": [
+          "cmd",
+          "/c",
+          "npx",
+          "-y",
+          "@modelcontextprotocol/server-filesystem",
+          "C:\\Users\\alice\\Documents"
+        ]
+      },
+      {
+        "pid": 102,
+        "ppid": 101,
+        "name": "node.exe",
+        "exe": "C:/Program Files/nodejs/node.exe",
+        "cmdline": [
+          "C:\\Program Files\\nodejs\\node.exe",
+          "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js",
+          "-y",
+          "@modelcontextprotocol/server-filesystem",
+          "C:\\Users\\alice\\Documents"
+        ]
+      },
+      {
+        "pid": 200,
+        "ppid": 4,
+        "name": "node.exe",
+        "exe": "C:/Program Files/nodejs/node.exe",
+        "cmdline": [
+          "node",
+          "C:\\Users\\alice\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js",
+          "--api-key=tcanary_WINPROC_44"
+        ]
+      }
+    ],
+    "listeners": [],
+    "conns": []
+  }
+}

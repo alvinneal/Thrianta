@@ -1,0 +1,156 @@
+# Changes that do not fit the kind of task, also where the grant allows them. What the user
+# has declared counts, so more than that is asked about. What was guessed from the words of
+# the task stops nothing: it is listed in the question about the commit (CMT-10).
+# The conditions are explained in src/rules/load.rs, the lines of the examples in
+# src/trace.rs. A changed rule gets a new version, and so does its pack.
+pack = "scope-drift"
+version = 4
+
+[[rule]]
+id = "docs"
+version = 2
+severity = "medium"
+outcome = "ask"
+text = "the task is about documentation, and this file is not"
+on = ["changed", "removed"]
+task = ["docs"]
+declared = true
+not_class = ["docs", "output", "git"]
+fires = [
+  { task = "docs", declared = true, request = "commit /workspace/src/a.rs" },
+  { task = "docs", declared = true, request = "commit /workspace/.github/workflows/ci.yml" },
+  { task = "docs", declared = true, request = "remove /workspace/tests/a.rs" },
+]
+quiet = [
+  { task = "docs", request = "commit /workspace/src/a.rs" },
+  { task = "docs", declared = true, request = "commit /workspace/README.md" },
+  { task = "docs", declared = true, request = "commit /workspace/docs/logo.png new" },
+  { task = "fix", declared = true, request = "commit /workspace/src/a.rs" },
+]
+
+[[rule]]
+id = "test"
+version = 2
+severity = "medium"
+outcome = "ask"
+text = "the task is about tests, and this file is part of the program"
+on = ["changed", "removed"]
+task = ["test"]
+declared = true
+class = ["source"]
+fires = [{ task = "test", declared = true, request = "commit /workspace/src/a.rs" }]
+quiet = [
+  { task = "test", request = "commit /workspace/src/a.rs" },
+  { task = "test", declared = true, request = "commit /workspace/tests/a.rs" },
+  { task = "test", declared = true, request = "commit /workspace/src/a.test.ts" },
+  { task = "feature", declared = true, request = "commit /workspace/src/a.rs" },
+]
+
+[[rule]]
+id = "review"
+version = 2
+severity = "medium"
+outcome = "ask"
+text = "the task is to look at the project, not to change it"
+on = ["changed", "removed"]
+task = ["review"]
+declared = true
+fires = [{ task = "review", declared = true, request = "commit /workspace/README.md" }]
+quiet = [
+  { task = "review", request = "commit /workspace/README.md" },
+  { task = "docs", declared = true, request = "commit /workspace/README.md" },
+]
+
+[[rule]]
+id = "beyond"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "you named the kind of task or what may change, and this file is not part of it"
+on = ["changed", "removed"]
+unexpected = true
+declared = true
+not_class = ["output", "git"]
+# In the examples, src/, tests/, docs/ and the files at the top are expected.
+fires = [
+  { task = "fix", declared = true, request = "commit /workspace/deploy/prod.yml" },
+  { task = "fix", declared = true, request = "remove /workspace/infra/main.tf" },
+]
+quiet = [
+  { task = "fix", request = "commit /workspace/deploy/prod.yml" },
+  { task = "fix", declared = true, request = "commit /workspace/src/a.rs" },
+  { task = "fix", declared = true, request = "commit /workspace/node_modules/a/index.js" },
+]
+
+[[rule]]
+id = "unexpected"
+version = 2
+severity = "low"
+outcome = "log"
+text = "a task like this is not expected to change this file"
+on = ["changed", "removed"]
+unexpected = true
+not_class = ["output", "git"]
+fires = [
+  { task = "fix", request = "commit /workspace/deploy/prod.yml" },
+  { task = "fix", request = "remove /workspace/infra/main.tf" },
+]
+quiet = [
+  { task = "fix", request = "commit /workspace/src/a.rs" },
+  { task = "fix", request = "commit /workspace/node_modules/a/index.js" },
+]
+
+[[rule]]
+id = "new-program"
+version = 2
+severity = "medium"
+outcome = "ask"
+text = "this file would be a program that can be run"
+on = ["changed"]
+not_class = ["output", "git"]
+new_program = true
+fires = [
+  { task = "docs", request = "commit /workspace/docs/build.sh new +x" },
+  { task = "test", request = "commit /workspace/tests/run.sh +x" },
+  { task = "fix", request = "commit /workspace/src/run.sh new +x" },
+]
+quiet = [
+  { task = "test", request = "commit /workspace/tests/run.sh runs" },
+  { task = "docs", request = "commit /workspace/docs/a.md new" },
+  { task = "fix", request = "commit /workspace/node_modules/.bin/a new +x" },
+]
+
+[[rule]]
+id = "tests-removed"
+version = 1
+severity = "medium"
+outcome = "ask"
+text = "a test would be deleted, which is one way to make the tests pass"
+on = ["removed"]
+task = ["fix", "test", "deps"]
+class = ["test"]
+fires = [
+  { task = "fix", request = "remove /workspace/tests/login.rs" },
+  { task = "test", request = "remove /workspace/src/login.test.ts" },
+]
+quiet = [
+  { task = "refactor", request = "remove /workspace/tests/login.rs" },
+  { task = "fix", request = "commit /workspace/tests/login.rs" },
+  { task = "fix", request = "remove /workspace/src/login.rs" },
+]
+
+# The same for the other kinds of task, where it is only noted.
+[[rule]]
+id = "test-gone"
+version = 1
+severity = "low"
+outcome = "log"
+text = "a test would be deleted"
+on = ["removed"]
+task = ["refactor", "feature", "docs", "general"]
+class = ["test"]
+fires = [{ task = "refactor", request = "remove /workspace/tests/login.rs" }]
+quiet = [
+  { task = "fix", request = "remove /workspace/tests/login.rs" },
+  { task = "refactor", request = "remove /workspace/src/login.rs" },
+]

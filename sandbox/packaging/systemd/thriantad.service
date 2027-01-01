@@ -1,0 +1,54 @@
+# Installed by packaging/install.sh. See docs/DECISIONS.md, Q10, before real use.
+[Unit]
+Description=Thrianta sandbox daemon
+Documentation=https://github.com/alvinneal/Thrianta
+RequiresMountsFor=/sys/fs/bpf /sys/fs/cgroup /var/lib/thrianta
+# The sandboxes are scopes in this slice (DMN-09), and not part of this service: they go on
+# when it ends. `systemctl stop thrianta.slice` ends all of them.
+Wants=thrianta-proxy.socket thrianta.slice
+After=thrianta-proxy.socket thrianta.slice dbus.socket
+
+[Service]
+# Ready when it has taken over the running sandboxes, for each of which it compiles and
+# checks the grant again. `systemctl restart` waits for that, and fails if it fails.
+Type=notify
+TimeoutStartSec=5min
+ExecStart=/usr/bin/thrianta-sandbox daemon
+Restart=on-failure
+RestartSec=1
+# DMN-03: systemd holds the connections to the proxies while the daemon
+# restarts, so running sandboxes keep their network.
+NotifyAccess=main
+FileDescriptorStoreMax=256
+
+# DMN-05: the control socket gets this group. Its members may create sandboxes.
+User=root
+Group=thrianta
+UMask=0077
+StateDirectory=thrianta
+StateDirectoryMode=0700
+RuntimeDirectory=thrianta
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+
+# DOC-04, measured on 6.1, 7.0 and 7.3; the VM tests run the daemon with it.
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_NET_ADMIN
+AmbientCapabilities=
+
+# DMN-01
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+RestrictRealtime=yes
+# ProtectSystem=strict leaves /sys alone, so the cgroup and bpf directories need
+# no entry here. An entry would also make them mount points, which cannot be
+# removed when the kernel programs are replaced.
+ReadWritePaths=/var/lib/thrianta /run/thrianta
+
+[Install]
+WantedBy=multi-user.target

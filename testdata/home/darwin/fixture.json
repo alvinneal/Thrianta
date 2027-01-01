@@ -1,0 +1,72 @@
+{
+  "os": "darwin",
+  "env": {
+    "HOME": "/Users/alice",
+    "USER": "alice",
+    "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+    "ANTHROPIC_API_KEY": "tcanary_MACENV_33"
+  },
+  "links": {
+    "/opt/homebrew/bin/ollama": "/opt/homebrew/Cellar/ollama/0.9.0/bin/ollama",
+    "/opt/homebrew/bin/node": "/opt/homebrew/Cellar/node/23.1.0/bin/node",
+    "/opt/homebrew/bin/codex": "../lib/node_modules/@openai/codex/bin/codex.js"
+  },
+  "unreadable": [
+    "/Users/alice/.gemini"
+  ],
+  "processes": {
+    "processes": [
+      {
+        "pid": 1,
+        "ppid": 0,
+        "name": "launchd",
+        "exe": "/sbin/launchd",
+        "cmdline": [
+          "/sbin/launchd"
+        ]
+      },
+      {
+        "pid": 50,
+        "ppid": 1,
+        "name": "claude",
+        "exe": "/Users/alice/.local/bin/claude",
+        "cmdline": [
+          "claude"
+        ]
+      },
+      {
+        "pid": 51,
+        "ppid": 50,
+        "name": "docker",
+        "exe": "/usr/local/bin/docker",
+        "cmdline": [
+          "docker",
+          "run",
+          "-i",
+          "--rm",
+          "-e",
+          "PG_URL=postgres://u:tcanary_PROCDSN_34@db/x",
+          "mcp/postgres@sha256:abababababababababababababababababababababababababababababababab"
+        ]
+      },
+      {
+        "pid": 60,
+        "ppid": 1,
+        "name": "ollama",
+        "exe": "/opt/homebrew/Cellar/ollama/0.9.0/bin/ollama",
+        "cmdline": [
+          "/opt/homebrew/bin/ollama",
+          "serve"
+        ]
+      }
+    ],
+    "listeners": [
+      {
+        "pid": 60,
+        "addr": "127.0.0.1",
+        "port": 11434
+      }
+    ],
+    "conns": []
+  }
+}

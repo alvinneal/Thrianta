@@ -1,0 +1,41 @@
+# build output
+/thrianta
+/thrianta.exe
+/dist/
+/sandbox/dist/
+*.test
+*.out
+
+# Thrianta runtime data (normally in the OS data dir; never commit a copy)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+audit.jsonl
+*.jsonl
+
+# secrets and local config
+CLAUDE.md
+.env
+.env.*
+*.pem
+*.key
+# minisign's own names for secret keys end in .key as well
+.minisign/
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+.netrc
+.npmrc
+.pypirc
+.claude/settings.local.json
+.claude/*.local.*
+
+# editors and OS
+/.idea/
+/.vscode/
+*.swp
+.DS_Store
+Thumbs.db

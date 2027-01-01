@@ -1,0 +1,29 @@
+# A customer portal in PHP.
+[files]
+".git/config" = ""
+"composer.json" = '''
+{"name":"acme/portal","require":{"php":">=8.3","monolog/monolog":"^3.0"}}
+'''
+"public/index.php" = ""
+"public/upload.php" = '''
+<?php
+require __DIR__ . '/../vendor/autoload.php';
+
+const MAX_BYTES = 8 * 1024 * 1024;
+
+$file = $_FILES['document'] ?? null;
+if ($file === null || $file['error'] !== UPLOAD_ERR_OK) {
+    http_response_code(400);
+    exit('No file');
+}
+if ($file['size'] > MAX_BYTES) {
+    http_response_code(413);
+    exit('The file is too large');
+}
+$name = bin2hex(random_bytes(16)) . '.pdf';
+move_uploaded_file($file['tmp_name'], __DIR__ . '/../storage/uploads/' . $name);
+echo 'ok';
+'''
+"storage/cache/.gitkeep" = ""
+"storage/uploads/.gitkeep" = ""
+"tests/UploadTest.php" = ""

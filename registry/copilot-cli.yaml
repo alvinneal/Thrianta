@@ -1,0 +1,39 @@
+id: copilot-cli
+name: GitHub Copilot CLI
+kind: agent
+binaries: [copilot]
+process_names: [copilot]
+supports_hooks: "true"
+hook_mechanism: "Copilot hooks: $COPILOT_HOME/hooks/ (default ~/.copilot/hooks/), .github/hooks/*.json, inline \"hooks\" in settings.json"
+verified: true
+source: "docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli, /reference/cli-command-reference, and code.visualstudio.com/docs/copilot/customization/hooks (checked 2026-12-19)"
+env_credentials: [COPILOT_GITHUB_TOKEN, GH_TOKEN, GITHUB_TOKEN]
+configs:
+  - role: mcp
+    format: mcp_json
+    scope: user
+    paths: {all: ["${COPILOT_HOME:-~/.copilot}/mcp-config.json"]}
+    verified: true
+    source: "docs: $COPILOT_HOME/mcp-config.json, default ~/.copilot"
+  - role: settings
+    format: mcp_json
+    scope: user
+    paths: {all: ["${COPILOT_HOME:-~/.copilot}/settings.json"]}
+    verified: true
+    source: "docs: settings.json in ~/.copilot or $COPILOT_HOME"
+  - role: hooks
+    format: hooks_json
+    scope: user
+    paths: {all: ["${COPILOT_HOME:-~/.copilot}/hooks"]}
+    verified: true
+    source: "docs (VS Code hooks page, shared format): user hooks dir"
+  - role: presence
+    format: dir
+    scope: user
+    paths: {all: ["${COPILOT_HOME:-~/.copilot}"]}
+    verified: true
+    source: "docs: config dir ~/.copilot, overridable with COPILOT_HOME"
+coverage_notes:
+  - scope: "copilot-cli:credentials"
+    status: unavailable
+    reason: "Copilot CLI login token storage location is not documented in the pages checked; not inspected"

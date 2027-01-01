@@ -1,0 +1,20 @@
+#!/bin/sh
+# Builds the program as it ships (PKG-01) and the test suite for the VMs. Both
+# are static, so every VM runs the same files. They end up in /static/out in
+# every vm/box; `make program` also copies the program to dist/.
+set -eu
+cd "$(dirname "$0")/.."
+# shellcheck disable=SC2016
+exec vm/box static sh -euc '
+  build() { cargo build --offline --locked --quiet --target "$triple" "$@"; }
+  triple=$(uname -m)-alpine-linux-musl
+  build --release -p thrianta-cli --features static & program=$!
+  build -p thrianta-vm-tests --features thrianta-bpf/static & tests=$!
+  wait $program; wait $tests
+  mkdir -p /target/out
+  for f in release/thrianta-sandbox debug/thrianta-vm-tests; do
+    f=/target/$triple/$f
+    if readelf -ld "$f" | grep -E "INTERP|NEEDED"; then echo "$f is not static" >&2; exit 1; fi
+    # Renamed into place: a VM that still runs keeps its own copy.
+    new=$(mktemp /target/out/new.XXXXXX); cp "$f" "$new"; chmod 755 "$new"; mv "$new" "/target/out/${f##*/}"
+  done'

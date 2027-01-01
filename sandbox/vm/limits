@@ -1,0 +1,50 @@
+# Sourced by everything in here that starts containers, as `podman $limits`.
+#
+# On a developer's machine, all containers together have a hard limit of memory. If
+# they need more, the kernel ends one of them, and never a program of the user's.
+# The limit is that of a slice in the user's own systemd, which needs no root. A
+# scope around the script would limit nothing: podman gives each container a place
+# of its own, wherever it is started from.
+#   THR_MEMORY_MB=N   another limit. Without it, a quarter of the memory, and less
+#                     if that would not leave 3 GB for the user's programs.
+# Nothing starts with less than 1800 MB, which is one VM with 2 GB of its own, or one
+# compiler at a time. So 4.8 GB have to be free, of which 3 GB stay free.
+#
+# Sets $limits, and $room_mb: how much there is to use. Also $jobs: how many compilers fit
+# into that, or nothing if there is no limit. `ended_at_limit` prints how
+# many programs the kernel has ended there.
+#
+# Also sets $target, the start of the names of the volumes for what is built. Each git
+# worktree has its own. All of them are at /src in a container, so cargo could not
+# tell their files apart, and tests could run the programs of another worktree.
+target=thrianta-sbx-target
+[ ! -f ../.git ] || target=$target-$(basename "$(dirname "$PWD")")
+room_mb=$(($(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo) / 1024 - 3000))
+limits= jobs=
+slice=thriantatests.slice
+limit_of() { cat "/sys/fs/cgroup$(systemctl --user show --property ControlGroup --value $slice)/$1" 2>/dev/null; }
+ended_at_limit() { echo 0; }
+if [ -z "${CI:-}" ]; then
+  if [ "$(systemctl --user is-active $slice)" = active ] && limit_of cgroup.events | grep -q '^populated 1'; then
+    # Others are running in it, so the limit stays as it is.
+    room_mb=$(($(limit_of memory.max) / 1048576))
+  else
+    most_mb=${THR_MEMORY_MB:-$(($(sed -n 's/^MemTotal: *\([0-9]*\) kB/\1/p' /proc/meminfo) / 4096))}
+    [ "$room_mb" -le "$most_mb" ] || room_mb=$most_mb
+    if [ "$room_mb" -lt 1800 ]; then
+      echo "vm: a test VM would take memory from your programs: $((room_mb + 3000)) MB are free, and 4800 are needed. Close something first." >&2
+      exit 1
+    fi
+    systemctl --user set-property --runtime $slice MemoryMax=${room_mb}M MemorySwapMax=0 &&
+      systemctl --user start $slice
+  fi
+  # Without the limit, nothing starts.
+  if [ "$(limit_of memory.max)" != $((room_mb * 1048576)) ] || [ "$(limit_of memory.swap.max)" != 0 ]; then
+    echo "vm: cannot limit the memory of the test VMs, so none is started" >&2
+    exit 1
+  fi
+  limits=--cgroup-parent=$slice
+  jobs=$((room_mb / 1200))
+  [ "$jobs" -ge 1 ] || jobs=1
+  ended_at_limit() { limit_of memory.events | sed -n 's/^oom_kill //p'; }
+fi
