@@ -202,7 +202,7 @@ func TestRisky(t *testing.T) {
 			s.emit("net.connect", "kernel", s.start(s.sh(), "python3", "x.py"), map[string]any{"other": map[string]any{"detail": map[string]string{"text": "unix:/var/run/docker.sock"}}}, nil, 0)
 		}, "high container-control"},
 		"mount":       {func(s *sim) { s.emit("sys.mount", "kernel", 1, nil, nil, 0) }, "high system-change"},
-		"admin":       {cmd("sudo", "id"), "low admin-rights"},
+		"admin":       {cmd("sudo", "id"), "high admin-rights"},
 		"lost events": {func(s *sim) { s.emit("audit.gap", "daemon", 0, nil, nil, 0) }, "medium missing-events"},
 	} {
 		s := newSim()

@@ -170,11 +170,23 @@ var commandRules = []struct {
 		args: regexp.MustCompile(`^mcp add|^plugin (?:install|i|marketplace add)\b|^extensions install\b`)},
 	{level: Medium, rule: "agent-settings", what: "adds a server or plugin to an agent", why: "the agent starts it from then on, with your rights", programs: set("code cursor"),
 		args: regexp.MustCompile(`(?:^| )--add-mcp(?: |=)`)},
-	{level: Low, rule: "admin-rights", what: "asks for administrator rights", why: "agents rarely need them", programs: set("sudo su doas pkexec"),
+	{level: High, rule: "admin-rights", what: "asks for administrator rights", why: needsRoot, programs: set("sudo su doas pkexec"),
 		args: regexp.MustCompile(``)},
+	{level: High, rule: "admin-rights", what: "asks for administrator rights", why: needsRoot, programs: set("osascript"),
+		args: asAdmin},
+	// Docker runs as root. Not podman, which has the rights of the user.
+	{level: High, rule: "admin-rights", what: "starts a container that can change the whole computer", why: "what runs in it is root, and can read and change files that you cannot", programs: set("docker docker-compose nerdctl"),
+		args: regexp.MustCompile(`(?:^| )(?:run|create) (?:.* )?(?:--privileged(?:=true)?(?: |$)|--cap-add[= ](?:CAP_)?(?:ALL|SYS_ADMIN)\b|(?:-[a-zA-Z]*v|--volume)[= ]?` + rootFolder + `:|--mount[= ](?:[^ ]*,)?(?:src|source)=` + rootFolder + `(?:,| |$))`)},
 }
 
+const (
+	needsRoot = "with them, a mistake or an attack can change the whole computer. Agents rarely need them"
+	// A folder of the system as a whole, or the door to Docker itself.
+	rootFolder = `(?:/[/.]*(?:(?:etc|usr|var|root|boot|dev|proc|sys|bin|sbin|lib|private|System|Library)/?)?|[^ :,]*/docker\.sock)`
+)
+
 var (
+	asAdmin        = regexp.MustCompile(`(?i)\badministrator\s+privileges\b`)
 	tryOut         = regexp.MustCompile(`(?:^| )(?:--dry-run|--help|-h)(?: |=|$)`)
 	officialSource = regexp.MustCompile(`https?://(?:registry\.npmjs\.org|registry\.yarnpkg\.com|npm\.pkg\.github\.com|pypi\.org|test\.pypi\.org|files\.pythonhosted\.org|download\.pytorch\.org)(?:[/: ]|$)`)
 	// The first group is the host of an address or of "scp file host:".

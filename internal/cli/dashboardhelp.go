@@ -89,7 +89,7 @@ var helps = map[string]help{
 		do: []string{"Check the address. If you do not know it, remove the packages and install them from the usual source."}},
 	"package-check": {kind: "Packages", why: "Without this check, a changed package is not noticed.",
 		do: []string{"Turn the check on again, and install the packages once more."}},
-	"admin-rights": {kind: "Administrator rights", why: "With these rights, a mistake or an attack can change the whole system. Agents rarely need them.",
+	"admin-rights": {kind: "Administrator rights", urgent: true, why: "With these rights, a mistake or an attack can change the whole system. Agents rarely need them.",
 		do: []string{"Check what the command changed."}},
 	"over-limit": {kind: "Too much at once", why: "An agent that is stuck or out of control does that. It can cost money and do a lot of damage quickly.",
 		do: []string{"Look at what AGENT did in that time, and end the session if it repeats itself."}},

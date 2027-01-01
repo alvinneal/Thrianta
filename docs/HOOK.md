@@ -119,7 +119,8 @@ and these that only the hook asks about:
 | `remote-control` | connects a shell to another computer |
 | `destroys` | deletes a folder directly in the home folder or in one like `Documents`, the folder the agent works in, or a key; also with `find … -delete`. Folders that fill again, such as `~/.cache`, are left out |
 | `publishes` | publishes a package, image, site or release, merges a pull request, or makes a repository public |
-| `admin-rights` | uses `sudo` or `doas` |
+| `admin-rights` | wants root: `sudo`, `su`, `doas`, `pkexec`, `osascript` with administrator privileges, or a Docker container that gets a folder of the system, Docker itself or all rights. This is what we call critical. Not if that is in a compose file, or in a script of AppleScript |
+| `safety-files` | also lets stopped agents go on, approves something for Thrianta, or answers a question of the sandbox (`thrianta-sandbox approve`) |
 | `agent-settings` | also adds an MCP server or plugin with a command, such as `claude mcp add` |
 | `agent-instructions` | changes `CLAUDE.md`, `AGENTS.md`, rules, skills or commands of an agent |
 | `agent-changed` | the daily check found that an agent is not as you approved it |

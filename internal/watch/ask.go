@@ -28,7 +28,7 @@ type Call struct {
 func Ask(c Call, old Memory) (out []Warning, learned Memory, err error) {
 	d := &detector{warn: func(w Warning) {
 		// Only lines in a log, but worth a question.
-		if w.Rule == "admin-rights" || w.Rule == "agent-instructions" || old.Careful && w.Level == Low {
+		if w.Rule == "agent-instructions" || old.Careful && w.Level == Low {
 			w.Level = Medium
 		}
 		if w.Level != Low {
@@ -566,6 +566,18 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 			own == "thrianta" && raw != a && slices.Contains(p.argv, "dashboard") && strings.HasPrefix(a, "app") // what the desktop app starts
 	}) {
 		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents, their notes, tools or servers are now", "only you should decide that")
+	}
+	if own := path.Base(p.argv[0]); own == "thrianta-sandbox" {
+		args := p.argv[1:]
+		if i := slices.Index(args, "--"); i >= 0 { // what it starts
+			args = args[:i]
+		}
+		if slices.Contains(args, "approve") || slices.Contains(args, "resume") {
+			w.say(p, High, "safety-files", "answers a question of the sandbox, or lets a stopped agent go on", "only you should decide that")
+		}
+	}
+	if n == "osascript" && asAdmin.MatchString(c.input) { // its arguments have a rule
+		w.say(p, High, "admin-rights", "asks for administrator rights", needsRoot)
 	}
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "dashboard") && (!slices.Contains(p.argv, "--json") || slices.ContainsFunc(p.argv, func(a string) bool { return strings.HasPrefix(strings.TrimLeft(a, "-"), "json=") })) {
 		w.say(p, Medium, "safety-files", "opens the dashboard of Thrianta", "whoever has its address can let stopped agents go on, and mark problems as checked")

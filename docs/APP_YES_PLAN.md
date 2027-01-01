@@ -4,13 +4,24 @@ Status: proposal of 2027-01-01, for Alvin and Kartik. Nothing of it is built or 
 It answers the open question in `NEXT.md` on `sandbox`, section 2. Delete this file when it is
 done, and keep what was decided in `decisions.md`.
 
-## In short
+## Decided (Alvin and Kartik, 2027-01-02)
 
-- **The daemon asks the person itself, for every yes,** and does not trust the app or the
-  command line to have done it. On Linux through polkit, the password dialog of the system.
-- **A no stays one click.** It only makes things stricter.
-- **On the Mac,** Touch ID or the password of the Mac, asked by the app, once it is signed.
-- This also closes a gap that is there **today, without the app**.
+- **Allow and deny, one click each.** That is the rule, because it is simple.
+- **Critical means root:** the agent wants to do something that needs elevated rights, such as
+  `sudo`. Only there may a password be worth it.
+- **An agent outside of a sandbox is an adversary.** So the hook asks before an agent runs
+  `thrianta-sandbox approve` or `resume`.
+
+What follows from that:
+
+- **Inside a sandbox nothing critical can happen.** `no_new_privs` is set, so `sudo` cannot work
+  there, and the daemon never asks about it. So the daemon does **not** need `pkcheck` now.
+- **Outside, the hook asks** before `sudo`, `su`, `doas`, `pkexec`, administrator rights through
+  `osascript`, and Docker containers that can change the whole computer. That matters most where
+  the system does not ask itself: for some minutes after a password, or with `NOPASSWD`.
+- **What stays open:** the hook is a guard rail and no wall. An agent without the hook, or one
+  that hides the command well, can still say yes in place of the person. The rest of this file is
+  the wall, if we want it later.
 
 ## The problem
 
@@ -25,7 +36,7 @@ the app. So the daemon cannot tell the two apart by the user.
 
 Who would do that: a second agent without a sandbox, such as one in an editor, that was tricked
 or wants to "help" the first one. DMN-14 keeps the sandbox away from the answers, but the threat
-model (section 2.2 of the spec) does not name this agent. This plan would add it.
+model (section 2.2 of the spec) does not name this agent. It was decided on 2027-01-02 to add it.
 
 ## What this can and cannot do
 
@@ -35,16 +46,27 @@ that. What we protect is narrower: **the walls of a sandbox do not open unless a
 Not covered: root, a program that reads the keyboard (any program can on X11), and a person who
 confirms without reading.
 
-## Which answers need a person
+## Which answers would need a person
+
+Only if we close the gap with a password. For now each is one click.
 
 | Request | Needs a person | Why |
 |---|---|---|
 | `ResolveAsk`, no | no | only stricter |
-| `ResolveAsk`, yes, once or for the task | **yes** | opens the sandbox |
-| `ResumeSandbox` | **yes, with a higher limit** | the pause was a protection |
+| `ResolveAsk`, yes to a **connection**, once or for the task | **yes** | what was sent is gone |
+| `ResolveAsk`, yes to a **change of files** | no | it only changes the copy. The person sees it again at `commit` |
+| `ResumeSandbox` | **yes** | the pause was a protection |
 | `TightenPolicy`, `KillSandbox` | no | only stricter |
 | `commit` | no | runs as the user, who can change the project anyway |
 | `discard` | no | the same, but the work of the agent is lost. Kept as it is |
+
+These two kinds are all that the daemon asks about today (`About` in `thriantad/src/asks.rs`). A new
+kind would need a person until somebody decides otherwise.
+
+**What this leaves open:** an agent outside can still fake a yes to a change of files. It gains a
+change in the copy, which the person can refuse at `commit`. But programs in the sandbox may run
+the changed file before that, with the rights of the sandbox. The log says for each yes whether a
+person confirmed it, and the app must not show the two as the same.
 
 ## The ways we looked at
 
@@ -108,17 +130,18 @@ The app should show the difference, as a yes for the sandbox is worth more.
 
 ## The price
 
-A password for each yes is tiring, and people who are tired confirm without reading. Three things
-keep this low: a good grant asks little, "for the task" ends repeated questions, and a finger is
+A password for each yes is tiring, and people who are tired confirm without reading. So only the
+answers marked above would need it. Three more things keep this low: a good grant asks little, "for the task" ends repeated questions, and a finger is
 quick where the system supports it. If the trial shows more than a few a day, the next step is
 fewer questions, and not a weaker yes.
 
-## Steps
+## Steps, if we want the wall
 
 1. **Trial, before anything is built:** a small program as root calls `pkcheck` with our text, on
    GNOME and KDE, on Fedora and Ubuntu. Does the whole text show? Does it work from the daemon's
    unit, with its limits? Does it work for an app started from the menu, and over ssh?
-2. **Daemon:** a yes needs `pkcheck`, or root. Tests: a yes without a person is refused; the time
+2. **Daemon:** a yes marked above needs `pkcheck`, or root. Tests: without a person it is
+   refused, and a yes to files is not; the time
    runs out while the dialog is open; the app is gone; two at once; a name with `$(...)`.
 3. **Command line:** the same rule for `approve`, and the way with `sudo`. This closes the gap of today.
 4. **App:** answers over `ResolveAsk`, once `SubscribeUser` is there. It shows "confirm in the
@@ -129,10 +152,8 @@ Steps 1 to 3 do not need the app, and they are worth doing without it.
 
 ## To decide
 
-1. **Alvin:** does an agent outside of a sandbox join the threat model as an adversary?
-2. **Alvin:** may the daemon start `pkcheck`? It starts only itself today.
-3. **Both:** a password for every yes, as proposed, or not for some kinds of questions?
-4. **Kartik:** the developer account from Apple, which the Mac part needs.
+1. **Both, later:** do we want the wall, with `pkcheck`?
+2. **Kartik:** the developer account from Apple, which the Mac part needs.
 
 ## Sources
 
