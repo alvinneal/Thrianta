@@ -670,7 +670,9 @@ fn cmt08_a_live_project() {
     assert!(at(s, ns + 1).is_ok());
     let why = whys(&at(s, ns).unwrap_err());
     assert!(why.contains("README was changed"), "{why}");
-    // Its own time can be set back. This one cannot.
+    // Its own time can be set back. This one cannot. The clock of the files moves every 10 ms at the
+    // slowest, and a second change before that would get the same time.
+    std::thread::sleep(Duration::from_millis(30));
     let f = fs::File::options()
         .write(true)
         .open(c.project("README"))
