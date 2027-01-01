@@ -2251,3 +2251,9 @@ proxy and the engine are parts of this one program. The discovery tool `thrianta
 CI on aa6f763: "cannot fork: this process has 2 threads". The task is worked out in a thread with a larger stack, and the kernel can count a thread for a moment after
 it was joined: 160 of 20000 times in a test, and 0 with the wait. So some starts with `--task` failed, without an agent having run. The start waits for it, at most a
 second. The check before the fork did not change.
+
+## 2027-01-01 A helper thread that does not end: no start (LCH-01)
+Asked for by Neal. Completes the entry above.
+- **The thread was joined before already.** That is not enough: the kernel wakes the one that joins before it stops counting the other. So the wait stays.
+- **After a second, `run` refuses by itself** and says that the agent was not started. Before, only the fork refused. Its own check is as it was, and counts for everybody.
+- `crates/thrianta-sys/tests/alone.rs` holds a thread alive past the wait: no start, no fork. It has no main of the test harness, as that has threads of its own.

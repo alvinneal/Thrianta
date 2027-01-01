@@ -56,6 +56,26 @@ pub fn set_hostname(name: &str) -> io::Result<()> {
     rustix::system::sethostname(name.as_bytes())
 }
 
+/// Waits until this process has one thread, for at most a second, and is an error if it still has
+/// more. Joining them is not enough: the kernel wakes the one that joins before it stops counting
+/// the other. For those who fork afterwards; the fork checks it again.
+pub fn alone() -> std::io::Result<()> {
+    let count = || fs::read_dir("/proc/self/task").map_or(0, Iterator::count);
+    for _ in 0..1000 {
+        if count() == 1 {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    match count() {
+        1 => Ok(()),
+        n => Err(std::io::Error::other(format!(
+            "the agent was not started: this program still has {n} threads after a second, and a \
+             start needs exactly one. Nothing was changed; please try again"
+        ))),
+    }
+}
+
 /// Forks a process with one thread, and refuses to if there are more.
 ///
 /// One that has ended and was joined can still count, for a moment. So whoever needs both
