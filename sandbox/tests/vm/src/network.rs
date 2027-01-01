@@ -322,6 +322,9 @@ fn ways_out() {
         assert!(fits, "{to}: {got}");
         if let Some(rule) = rule {
             assert!(got.contains(rule), "{to}: {got}");
+            // PRX-07
+            let line = got.contains("blocked by Thrianta: ") && got.contains("policy explain ");
+            assert!(line, "{to}: {got}");
         }
     }
     assert!(!r.to_string().contains("THIS-MACHINE"), "{r:#}");
@@ -353,6 +356,10 @@ fn ways_out() {
     for line in r["malformed"].as_array().unwrap() {
         assert_eq!(line, "HTTP/1.1 400 Bad Request", "{r:#}");
     }
+    // PRX-07
+    let why = r["why malformed"].as_str().unwrap();
+    let line = why.contains("(proxy.request): ") && why.contains("policy explain ");
+    assert!(line && why.starts_with("HTTP/1.1 400 Bad Request"), "{why}");
     assert_eq!(r["half a request"], "");
     assert_eq!(r["large"], true);
     assert_eq!(r["at once"], 64);
@@ -408,7 +415,7 @@ fn ways_out() {
         seen.iter()
             .filter(|e| e.0 == "-:0" && e.1 == Decision::Deny)
             .count(),
-        6
+        7
     );
     // Everything about a sandbox is recorded before its end.
     let last = all.iter().rposition(|e| e.class == EventClass::NetEgress);

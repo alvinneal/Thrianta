@@ -20,6 +20,7 @@ mod log;
 mod monitor;
 mod place;
 mod proxy;
+mod refusals;
 mod renew;
 mod rules;
 mod sandboxes;
@@ -89,6 +90,7 @@ struct Shared {
     /// the grant.
     pub engine: Arc<dyn thrianta_engine::Engine>,
     pub finished: commit::Finished,
+    pub refusals: refusals::Refusals,
     /// The monitor has written down everything that happened before this, on the kernel's
     /// clock.
     pub reached_ns: AtomicU64,
@@ -207,6 +209,7 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
         policy,
         engine,
         finished: commit::Finished::default(),
+        refusals: refusals::Refusals::default(),
         reached_ns: AtomicU64::new(0),
     });
     let how = match start {

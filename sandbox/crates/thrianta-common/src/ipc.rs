@@ -6,6 +6,7 @@ use crate::{
     event::{Event, EventClass},
     grant::SandboxPath,
     id::{AskId, SandboxId},
+    refused::Refused,
     request::{SlowPathRequest, Verdict},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -115,6 +116,11 @@ pub enum Request {
         sandbox_id: SandboxId,
         /// `None`: it cannot tell just now, and it could be too much.
         usage: Option<Usage>,
+    },
+    /// PRX-07, from the launcher: connections that were refused since it last asked. Also for a
+    /// moment after the sandbox has ended.
+    TakeRefused {
+        sandbox_id: SandboxId,
     },
     /// Lets a paused sandbox go on, if there is no reason left to pause it.
     ResumeSandbox {
@@ -371,6 +377,10 @@ pub enum Response {
     Disk {
         upper_mb: u32,
         paused: Option<Paused>,
+    },
+    /// To `TakeRefused`, the oldest first.
+    Refused {
+        refused: Vec<Refused>,
     },
     /// Sent repeatedly after `Subscribe`.
     Event {

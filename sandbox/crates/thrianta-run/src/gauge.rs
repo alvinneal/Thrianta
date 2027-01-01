@@ -28,6 +28,7 @@ use std::{
 use thrianta_common::{
     id::SandboxId,
     ipc::{Paused, Request, Response, Room, Usage},
+    refused::Refused,
 };
 use thrianta_sys::{self as sys, caps::Caps, fsmagic, ns, pidfd::PidFd, stub};
 
@@ -124,6 +125,14 @@ pub fn main(args: &[OsString]) -> ExitCode {
 }
 
 const CANNOT: &str = "cannot measure how much disk space the sandbox takes";
+
+/// PRX-07: a line for each connection that was refused and that nobody was told about.
+pub fn refused(client: &mut Client, sandbox_id: SandboxId) -> Vec<String> {
+    match client.request(&Request::TakeRefused { sandbox_id }, None) {
+        Ok(Response::Refused { refused }) => refused.iter().map(Refused::line).collect(),
+        _ => Vec::new(),
+    }
+}
 
 /// The user's terminal may be passing keys on just now, and then a line feed
 /// alone does not return to the left.
@@ -340,6 +349,11 @@ impl Reporter {
         };
         match answer {
             Ok(Response::Disk { upper_mb, paused }) => {
+                // PRX-07: if this fails, the log has them, and the next report says what is wrong.
+                let client = self.client.as_mut();
+                for line in client.map(|c| refused(c, self.id)).unwrap_or_default() {
+                    say(&line);
+                }
                 // Without a measurement, the pause is over or has another reason in a moment.
                 if let (Some(why), Some(usage)) = (paused.filter(|_| self.paused != paused), usage)
                 {

@@ -396,6 +396,9 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
                 None => error(PeerError::NotFound),
             }
         }
+        Request::TakeRefused { sandbox_id } => Response::Refused {
+            refused: shared.refusals.take(*sandbox_id, peer.uid),
+        },
         Request::ResumeSandbox {
             sandbox_id,
             upper_mb,

@@ -14,7 +14,7 @@ use std::{
     fs,
     io::{BufRead as _, BufReader},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Command, Output, Stdio},
     thread,
     time::Duration,
 };
@@ -84,9 +84,44 @@ impl Drop for Registry {
     }
 }
 
+/// PRX-07: the line about this host in the terminal, and its number.
+fn blocked(said: &str, host: &str, rule: &str) -> (String, String) {
+    let begin = format!("thrianta-sandbox: blocked by Thrianta: {host}:443 ({rule}): ");
+    let all: Vec<_> = said.lines().filter(|l| l.starts_with(&begin)).collect();
+    assert_eq!(all.len(), 1, "once, and no more: {begin}: {said}");
+    let (line, number) = all[0]
+        .split_once("Run: sudo thrianta-sandbox policy explain ")
+        .expect(said);
+    (line.to_owned(), number.trim().to_owned())
+}
+
+/// The command that it names, as root.
+fn explained(number: &str) -> String {
+    let c = |mut c: Command| c.args(["policy", "explain", number]).output().unwrap();
+    let o = c(command(&[]));
+    assert!(
+        !o.status.success() && text(&o).contains("only for root"),
+        "{}",
+        text(&o)
+    );
+    let o = c(Command::new(crate::CLI));
+    assert!(o.status.success(), "{}", text(&o));
+    println!("{}", stdout(&o));
+    stdout(&o)
+}
+
 /// Runs npm, and then a program that uses what it installed. Returns what that one and the
 /// install script say, and the questions. Only the registry gets a yes.
-fn npm(npm: &str, net: &str) -> (Value, Vec<Ask>) {
+fn npm(npm: &str, net: &str) -> (Value, Vec<Ask>, String) {
+    let (o, asked) = npm_with("ca.crt", npm, net);
+    assert!(o.status.success(), "{}", text(&o));
+    println!("{}", text(&o));
+    let said = stdout(&o);
+    let last = said.lines().last().unwrap_or_default();
+    (serde_json::from_str(last).unwrap(), asked, text(&o))
+}
+
+fn npm_with(ca: &str, npm: &str, net: &str) -> (Output, Vec<Ask>) {
     let grant = format!("{HOME}/npm.toml");
     fs::write(
         &grant,
@@ -94,7 +129,7 @@ fn npm(npm: &str, net: &str) -> (Value, Vec<Ask>) {
     )
     .unwrap();
     let script = format!(
-        "npm {npm} --cafile ca.crt --no-fund >&2 && node -p 'JSON.stringify({{sum: require(\"thr-left\"), \
+        "npm {npm} --cafile {ca} --no-fund >&2 && node -p 'JSON.stringify({{sum: require(\"thr-left\"), \
          did: require(\"thr-right/built.json\")}})'"
     );
     let mut c = command(&["run", "--grant", &grant, "--", "sh", "-c", &script]);
@@ -111,21 +146,17 @@ fn npm(npm: &str, net: &str) -> (Value, Vec<Ask>) {
         }
         thread::sleep(Duration::from_millis(50));
     }
-    let o = agent.join().unwrap();
-    assert!(o.status.success(), "{}", text(&o));
-    println!("{}", text(&o));
-    let said = stdout(&o);
-    let last = said.lines().last().unwrap_or_default();
-    (serde_json::from_str(last).unwrap(), asked)
+    (agent.join().unwrap(), asked)
 }
 
 fn npm_install() {
-    let fedora = Path::new("/etc/fedora-release").exists();
+    // Two versions of npm that differ a lot. Both images are meant to have one.
+    let system = fs::read_to_string("/etc/os-release").unwrap();
+    let must = ["ID=fedora", "ID=ubuntu"].map(|id| system.lines().any(|l| l == id));
     let here = ["npm", "openssl"].map(|p| Path::new("/usr/bin").join(p).exists());
-    assert!(!fedora || here == [true, true], "{here:?}");
+    assert!(must == [false, false] || here == [true, true], "{here:?}");
     if here != [true, true] {
-        println!("no npm or no openssl on this machine");
-        return;
+        crate::skip("no npm or no openssl");
     }
     let d = Daemon::start();
     plant();
@@ -148,12 +179,20 @@ fn npm_install() {
     // What the install script of a dependency got.
     let refused = json!({
         "ssh key": "ENOENT", "token of npm": "ENOENT", "hook of git": "EPERM",
-        "environment": "", "another host": 403,
+        "environment": "", "another host": "403 Blocked by Thrianta (net.unlisted)",
     });
-    let expected = json!({"sum": 42, "did": refused});
+    let mut expected = json!({"sum": 42, "did": refused});
 
-    let (said, asked) = npm("install thr-left", "");
+    let (said, asked, terminal) = npm("install thr-left", "");
     assert_eq!(said, expected);
+    let (why, number) = blocked(&terminal, "good.example", "net.unlisted");
+    assert!(why.contains("the user said no"), "{why}");
+    let why = explained(&number);
+    assert!(
+        why.contains("good.example:443") && why.contains("net.unlisted"),
+        "{why}"
+    );
+    assert!(why.contains("What the rules engine found"), "{why}");
     let about: Vec<_> = asked.iter().map(|a| describe(&a.requests)).collect();
     assert_eq!(
         about,
@@ -183,9 +222,31 @@ fn npm_install() {
 
     // And with the registry in the grant: no question, and the same packages.
     let hosts = "[net]\nunlisted = \"deny\"\nallow_hosts = [\"registry.npmjs.org:443\"]\n";
-    let (said, asked) = npm("ci", hosts);
+    let (said, asked, terminal) = npm("ci", hosts);
+    expected["did"]["another host"] = "403 Blocked by Thrianta (net.allow_hosts)".into();
     assert_eq!(said, expected);
+    let (_, number) = blocked(&terminal, "good.example", "net.allow_hosts");
+    let why = explained(&number);
+    assert!(why.contains("the grant does not name it"), "{why}");
+    assert!(!why.contains("rules engine"), "nobody asked it: {why}");
     assert!(asked.is_empty(), "{asked:?}");
+
+    // PRX-07: a refusal without a question, which ends npm at once. Both say what it was.
+    fs::copy(format!("{PROJECT}/ca.crt"), format!("{PROJECT}/ca.pem")).unwrap();
+    let (o, asked) = npm_with("ca.pem", "ci", "");
+    let said = text(&o);
+    println!("{said}");
+    assert!(!o.status.success() && asked.is_empty(), "{asked:?}");
+    let rule = "Blocked by Thrianta (flow/unlisted-host)";
+    assert!(
+        said.lines()
+            .any(|l| l.starts_with("npm") && l.contains(rule)),
+        "{said}"
+    );
+    let (why, number) = blocked(&said, "registry.npmjs.org", "flow/unlisted-host");
+    assert!(why.contains("looks like a secret was read"), "{why}");
+    let why = explained(&number);
+    assert!(why.contains("/workspace/ca.pem"), "{why}");
 
     let events = audit();
     let to = |host: &str, decision: Decision| {
@@ -196,7 +257,7 @@ fn npm_install() {
             .count()
     };
     assert!(to("registry.npmjs.org", Decision::Allow) >= 2);
-    assert_eq!(to("registry.npmjs.org", Decision::Deny), 0);
+    assert!(to("registry.npmjs.org", Decision::Deny) > 0, "with ca.pem");
     assert_eq!(to("good.example", Decision::Allow), 0);
     assert!(replay() > 0);
     drop(registry);

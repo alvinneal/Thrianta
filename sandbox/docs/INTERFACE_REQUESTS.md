@@ -123,7 +123,7 @@ Status: open. The process exists since I3. Needed for I4.
   enforcing; and after the package is removed there is no user, socket or file.
 
 ## IR-8 `policy` and `run --task` in `thrianta-sandbox` (IBAC-10, IBAC-36)
-Status: `run --task` is done on 1 Jan 2027 (`crates/thrianta-cli/src/task.rs`). `policy …` is for v0.1.
+Status: `run --task` is done on 1 Jan 2027 (`crates/thrianta-cli/src/task.rs`). `policy explain N` is done as well, with N as the number of the record of a refused connection (PRX-07). The rest of `policy …` is for v0.1.
 - **`policy …`:** `["policy", ..] => thrianta_ibac::cli::main(rest, &thrianta_judge::start, &mut stdout, &mut stderr)`. It returns an
   `ExitCode`, escapes everything that comes from the project, and prints its own usage. Until then:
   `cargo run -p thrianta-judge --example policy -- synth …`.

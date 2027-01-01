@@ -33,8 +33,9 @@ use thrianta_common::{
     event::{
         Attribution, Decision, EVENT_VERSION, Event, EventClass, Flags, Severity, Source, Target,
     },
-    grant::{Net, Unlisted},
+    grant::{HostRule, Net, Unlisted},
     proxy::{Egress, FromProxy, MAX_REPORT, MAX_SETUP, SOCKET, Setup, ToProxy, decode},
+    refused::Refused,
 };
 use thrianta_sys::net::{
     connect_packets, receive_packet, sandbox_listener, send_packet, send_packet_now,
@@ -143,7 +144,7 @@ fn reports(shared: &Arc<Shared>, sandbox: &Arc<Sandbox>, link: &Link) -> String 
             Ok(_) => return "it sent a descriptor".into(),
             Err(e) => return e.to_string(),
         };
-        let report = match decode(packet) {
+        let mut report = match decode(packet) {
             Some(FromProxy::Egress(report)) => report,
             Some(FromProxy::Ask {
                 id,
@@ -159,7 +160,28 @@ fn reports(shared: &Arc<Shared>, sandbox: &Arc<Sandbox>, link: &Link) -> String 
         };
         let (id, ended) = (report.id, report.ended.is_some());
         let to = report.target.clone().filter(|_| !ended);
-        shared.log.record(event(sandbox, report));
+        let mut refused = None;
+        if !report.allowed && !ended {
+            let of = sandbox.meta.sandbox_id;
+            let (rule, reason) = (shared.refusals).of(of, report.target.as_ref(), &report.rule);
+            let target = report.target.as_ref().map(HostRule::to_string);
+            report.rule.clone_from(&rule);
+            refused = Some(Refused {
+                number: 0,
+                target: target.unwrap_or_else(|| "a request".into()),
+                rule,
+                // So that the message is not too long, however much there is to say.
+                reason: reason.chars().take(300).collect(),
+            });
+        }
+        let number = shared.log.record(event(sandbox, report));
+        if let Some(new) = &mut refused {
+            new.number = number;
+            let meta = &sandbox.meta;
+            shared
+                .refusals
+                .add(meta.sandbox_id, meta.uid, new, Instant::now());
+        }
         shared.log.flush();
         if let Some(to) = to {
             asks::connected(shared, sandbox, &to);
@@ -167,7 +189,7 @@ fn reports(shared: &Arc<Shared>, sandbox: &Arc<Sandbox>, link: &Link) -> String 
         if ended {
             continue;
         }
-        let Ok(answer) = serde_json::to_vec(&ToProxy::Recorded { id }) else {
+        let Ok(answer) = serde_json::to_vec(&ToProxy::Recorded { id, refused }) else {
             return "no answer".into();
         };
         match send_packet(&link.socket, &answer, None) {

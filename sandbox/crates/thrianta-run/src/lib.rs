@@ -425,8 +425,14 @@ fn explain(state: &State) {
     }
 }
 
-/// Keeps what the agent changed, or removes the directory if that is nothing.
+/// Keeps what the agent changed, or removes the directory if that is nothing. Before that,
+/// what was refused since the gauge has looked: many programs end right after it (PRX-07).
 fn finish(state: &mut State, id: SandboxId) {
+    if let Ok(mut client) = Client::connect() {
+        for line in gauge::refused(&mut client, id) {
+            eprintln!("thrianta-sandbox: {line}");
+        }
+    }
     if state.changed() {
         state.keep();
         eprintln!(

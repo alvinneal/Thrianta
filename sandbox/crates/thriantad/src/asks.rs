@@ -24,6 +24,7 @@ use thrianta_common::{
     id::{AskId, SandboxId, TaskId},
     ipc::{Ask, MAX_BODY, Noted, Paused, PeerError, Response, Scope},
     kernel::KernelEvent,
+    refused::{UNLISTED, reason},
     request::{Address, FileAction, SlowPathRequest, describe},
 };
 use thrianta_engine::{Answer, Resolution};
@@ -49,6 +50,7 @@ const MAX_THINKING: usize = 64;
 const FIRST: Duration = Duration::from_secs(10);
 /// Connections that wait for the same answer. The proxy has at most 64 at all.
 const MAX_HELD: usize = 64;
+const MANY: &str = "too many connections wait for an answer";
 /// How long the monitor may take to come to a moment that has passed.
 const MAX_BEHIND: Duration = Duration::from_secs(10);
 
@@ -127,6 +129,17 @@ impl Asks {
 
     fn is_refused(&self, about: &About, now: Instant) -> bool {
         self.ended || self.quiet.is_some_and(|q| now < q) || self.refused.contains(about)
+    }
+
+    /// Why [`Asks::is_refused`] says so.
+    fn no(&self, about: &About) -> &'static str {
+        if self.ended {
+            "the sandbox has ended"
+        } else if self.refused.contains(about) {
+            "the user said no for the rest of this task"
+        } else {
+            "there were too many questions, so none is asked for a while"
+        }
     }
 
     /// Counts a new question. `false`: that is one too many.
@@ -308,13 +321,16 @@ pub fn host(
         HostPattern::Suffix(_) => false,
     };
     if !known {
-        return answer(s, &[number], false);
+        return refuse(shared, s, &target, &[number], "it is no name of one host");
     }
     let mut asks = lock(&s.asks);
     let about = About::Host(target);
     let open = asks.open.iter_mut().find(|o| o.about == about);
     if let Some(open) = open {
-        return hold(s, &mut open.held, number);
+        let About::Host(target) = &about else {
+            return;
+        };
+        return hold(shared, s, target, &mut open.held, number);
     }
     // What the grant allows is only a question if the engine has a reason.
     let refused = asks.ended || unlisted && asks.is_refused(&about, Instant::now());
@@ -323,17 +339,21 @@ pub fn host(
     };
     if let Some(next) = asks.next.iter_mut().find(|n| n.host == target) {
         if next.held.len() >= MAX_HELD {
-            return answer(s, &[number], false);
+            return refuse(shared, s, &target, &[number], MANY);
         }
         return next.held.push((number, address));
     }
     let same = asks.thinking.iter_mut();
     let mut same = same.filter(|(h, a, _)| *h == target && *a == address);
     if let Some((.., held)) = same.next() {
-        return hold(s, held, number);
+        return hold(shared, s, &target, held, number);
     }
-    if refused || asks.thinking.len() >= MAX_THINKING {
-        return answer(s, &[number], false);
+    if refused {
+        let why = asks.no(&About::Host(target.clone()));
+        return refuse(shared, s, &target, &[number], why);
+    }
+    if asks.thinking.len() >= MAX_THINKING {
+        return refuse(shared, s, &target, &[number], MANY);
     }
     asks.thinking.push((target.clone(), address, vec![number]));
     let (daemon, sandbox, host) = (shared.clone(), s.clone(), target.clone());
@@ -342,7 +362,14 @@ pub fn host(
         .spawn(move || think(&daemon, &sandbox, host, address));
     if let Err(e) = spawned {
         eprintln!("thriantad: cannot start a thread: {e}");
-        answer(s, &asks.thought(&target, address), false);
+        let held = asks.thought(&target, address);
+        refuse(
+            shared,
+            s,
+            &target,
+            &held,
+            "the daemon could not start a thread",
+        );
     }
 }
 
@@ -362,9 +389,9 @@ fn go_on(shared: &Arc<Shared>, s: &Arc<Sandbox>, which: impl Fn(&Next) -> bool) 
 }
 
 /// One more connection waits for the same answer (SEC-19).
-fn hold(s: &Sandbox, held: &mut Vec<u64>, number: u64) {
+fn hold(shared: &Shared, s: &Sandbox, to: &HostRule, held: &mut Vec<u64>, number: u64) {
     if held.len() >= MAX_HELD {
-        return answer(s, &[number], false);
+        return refuse(shared, s, to, &[number], MANY);
     }
     held.push(number);
 }
@@ -383,11 +410,14 @@ fn think(shared: &Shared, s: &Sandbox, host: HostRule, address: Address) {
     let Some(decision) = decision else {
         let id = s.meta.sandbox_id;
         eprintln!("thriantad: sandbox {id}: too many events to decide about a host");
-        return answer(s, &held, false);
+        let why = "too much happened at once to decide about it";
+        return refuse(shared, s, &host, &held, why);
     };
     let now = Instant::now();
     let about = About::Host(host.clone());
     let numbers = decision.numbers.clone();
+    let (verdict, rules) = (decision.verdict, decision.rules.clone());
+    let explanation = decision.explanation.clone();
     let mut said = None;
     if decision.verdict == Verdict::Ask {
         said = if asks.is_refused(&about, now) {
@@ -419,6 +449,13 @@ fn think(shared: &Shared, s: &Sandbox, host: HostRule, address: Address) {
     if let Some(said) = said {
         tell(shared, s.meta.sandbox_id, &numbers, said);
     }
+    if !yes {
+        let why = match verdict {
+            Verdict::Ask => asks.no(&About::Host(host.clone())),
+            _ => &explanation,
+        };
+        because(shared, s, &host, &rules, why);
+    }
     answer(s, &held, yes);
 }
 
@@ -436,6 +473,20 @@ pub fn tell(shared: &Shared, sandbox_id: SandboxId, numbers: &[u64], answer: Ans
         };
         shared.engine.resolve(resolution);
     }
+}
+
+/// PRX-07: why there is no yes to this host, before the proxy hears of it. Its rule is the
+/// first one that led to the question or to the no.
+fn because(shared: &Shared, s: &Sandbox, host: &HostRule, rules: &[String], why: &str) {
+    let rule = rules.first().map_or(UNLISTED, String::as_str);
+    let why = if why.is_empty() { reason(rule) } else { why };
+    shared.refusals.because(s.meta.sandbox_id, host, rule, why);
+}
+
+/// A no that is not about what the host is.
+fn refuse(shared: &Shared, s: &Sandbox, host: &HostRule, numbers: &[u64], why: &str) {
+    because(shared, s, host, &[], why);
+    answer(s, numbers, false);
 }
 
 /// To the proxy. If this fails, or the proxy is gone, that is a no as well.
@@ -584,6 +635,14 @@ fn close(shared: &Shared, s: &Sandbox, open: &Open, said: Answer, why: &str) {
         decision,
         &format!("{}: {word}, {why}: {}", open.id, describe(&open.requests)),
     );
+    if let (false, About::Host(host)) = (yes, &open.about) {
+        let rules = open.decision.as_ref().map_or(&[][..], |d| &d.rules);
+        let why = match said {
+            Answer::Refused { .. } => "the user said no",
+            _ => why,
+        };
+        because(shared, s, host, rules, why);
+    }
     answer(s, &open.held, yes);
 }
 

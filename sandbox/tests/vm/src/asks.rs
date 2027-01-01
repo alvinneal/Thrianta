@@ -887,7 +887,9 @@ fn hosts_of_the_grant() {
     assert_eq!(a.after(&ask, YES), "200 200");
     a.end();
     let events = audit();
-    let refused = |e: &&Event| e.class == C::NetEgress && e.rule_id.as_deref() == Some("engine");
+    // PRX-07: with the rule that led to it.
+    let of_engine = |r: &String| r.starts_with("flow/");
+    let refused = |e: &&Event| e.class == C::NetEgress && e.rule_id.as_ref().is_some_and(of_engine);
     let refused: Vec<_> = events.iter().filter(refused).collect();
     assert_eq!(refused.len(), 5);
     assert!(refused.iter().all(|e| e.decision == Decision::Deny));

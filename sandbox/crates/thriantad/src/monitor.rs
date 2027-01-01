@@ -428,6 +428,8 @@ impl Monitor<'_> {
             &why,
         );
         self.shared.log.end_subscriptions(s.meta.sandbox_id);
+        let now = std::time::Instant::now();
+        self.shared.refusals.ended(s.meta.sandbox_id, now);
         let id = s.meta.sandbox_id;
         let rules = rules.filter(|_| !s.unchanged.load(Ordering::Acquire));
         match rules.map(|r| self.shared.sandboxes.retire(&s.meta, &r)) {

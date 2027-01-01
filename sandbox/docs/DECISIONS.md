@@ -2115,3 +2115,34 @@ Decided by Neal in the policy design; this is how.
 ## 2027-01-01 `doctor` and BPF LSM (DOC-03)
 - It prints the way of Fedora and Red Hat, Debian and Ubuntu, openSUSE by its boot loader, and Arch with all three that are
   usual there, as only root can see which it is. Any other system gets the option alone. It still changes nothing.
+
+## 2027-01-01 A refused connection explains itself (PRX-07, IBAC-81, SEC-14, SEC-19)
+Asked for by Neal for v0: a 403 without a reason is not acceptable.
+- **The number is that of the record in the audit log,** not of a decision of the engine. Those count from 1 in each sandbox, and
+  there is none for what the grant alone refuses. `policy explain N` finds the engine's decision from the record.
+- **`sudo`, as the log is for root only.** The line says so. Letting users read parts of it through the daemon would be a new
+  way into it.
+- **The daemon gives the reason.** The launcher fetches it with the message `TakeRefused`, about twice a second and once after the end, as
+  many programs end right after a refusal. Only the user of the sandbox gets an answer (DMN-08).
+- **The record names the rule that led to the no,** for example `flow/unlisted-host`, where it said `engine` or `net.unlisted` before.
+- `decided-alone`: the rule is in the first line of the answer too. npm and others show that line and not the body.
+- `decided-alone`: the agent reads the same reason as the user. It is about what the agent did itself, and holds no content.
+- `policy explain` is in v0 with this. The other commands of `policy` stay in v0.1.
+
+## 2027-01-01 Tests that cannot run are skipped, not passed (TST-04)
+Asked for by Neal. `SKIP name: why`, and `SKIP a part of name` if only a part could not run. They are counted, and `vm/test`
+lists them at the end. The Ubuntu image has npm now, so the npm test runs there.
+
+## 2027-01-01 npm 9 failed in the sandbox on Ubuntu (LCH-05, LCH-06)
+Found as soon as the npm test ran there. npm 9.2, which Ubuntu 26.04 has, runs as many install scripts at once as `os.cpus()` lists.
+With `subset=pid` there is no `/proc/stat`, so that is 0: npm started none, and ended with "Exit handler never called". npm 10.9 in the
+Fedora image asks in another way and works.
+- `decided-alone`: the launcher sets `npm_config_foreground_scripts=true`. npm then runs one script at a time and shows what it
+  prints. `/proc` stays as it is. The price: packages with slow install scripts are built one after the other.
+- **Not fixed by this:** npm 9 with a `package-lock.json` of version 1, which npm 6 and older wrote. npm takes the same number there, and has no
+  setting for it. A newer npm works, or a new lock file made outside of the sandbox.
+
+## 2027-01-01 Open for Neal
+1. **Should `/proc/stat` and `/proc/cpuinfo` be there?** Programs that count CPUs with them get 0 (npm 9 with an old lock file, and
+   others that use `os.cpus().length`). It takes a whole `/proc` in which everything else is hidden one by one, so a new
+   file of a later kernel would show. That weakens LCH-05. Leaning towards no for v0.
