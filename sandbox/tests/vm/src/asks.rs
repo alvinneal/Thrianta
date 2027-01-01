@@ -57,7 +57,7 @@ fn asks_of(c: &mut Client) -> Option<Vec<Ask>> {
 }
 
 /// As root, who sees those of everybody.
-fn open() -> Vec<Ask> {
+pub fn open() -> Vec<Ask> {
     asks_of(&mut Client::connect().unwrap()).unwrap()
 }
 
@@ -235,7 +235,7 @@ impl Agent {
 }
 
 /// `approve` or `deny`, as the user who started the sandbox.
-fn answers(answer: &[&str], ask: &Ask) -> (bool, String) {
+pub fn answers(answer: &[&str], ask: &Ask) -> (bool, String) {
     let id = ask.ask_id.to_string();
     let args: Vec<_> = [answer[0], &id]
         .into_iter()
@@ -246,8 +246,8 @@ fn answers(answer: &[&str], ask: &Ask) -> (bool, String) {
 }
 
 const YES: &[&str] = &["approve"];
-const NO: &[&str] = &["deny"];
-const TASK: &[&str] = &["approve", "--task"];
+pub const NO: &[&str] = &["deny"];
+pub const TASK: &[&str] = &["approve", "--task"];
 const NEVER: &[&str] = &["deny", "--task"];
 
 /// What the log says about questions.

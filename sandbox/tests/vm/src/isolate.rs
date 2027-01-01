@@ -48,6 +48,9 @@ pub const TESTS: &[(&str, fn())] = &[
     ("ini03_lch17_a_crash_stays_inside", a_crash_stays_inside),
     ("lch04_tools_of_the_user", tools_of_the_user),
     ("lch02_ends_with_the_launcher", ends_with_the_launcher),
+    ("exe05_no_way_to_be_root", no_way_to_be_root),
+    ("lch05_no_grant_shows_a_secret_store", secret_stores),
+    ("sec_own_files_cannot_be_changed", own_files),
 ];
 
 /// A project, and a home full of things that are nobody's business.
@@ -837,5 +840,130 @@ fn ends_with_the_launcher() {
             .iter()
             .any(|e| e.class == EventClass::FileCreate && path_of(e).ends_with("/changed"))
     );
+    finish(d);
+}
+
+/// EXE-05. The sockets of docker and podman are in `the_view`.
+fn no_way_to_be_root() {
+    let d = Daemon::start();
+    plant();
+    let tools = format!("{HOME}/tools");
+    fs::create_dir_all(&tools).unwrap();
+    let id = format!("{tools}/id");
+    fs::copy("/usr/bin/id", &id).unwrap();
+    crate::run("chmod", &["4755", &id]);
+    // It works outside, so this shows something.
+    let o = crate::user_command(USER, USER, &id).arg("-u").output();
+    assert_eq!(stdout(&o.unwrap()), "0\n");
+    let g = grant("extra_ro_binds = [\"~/tools\"]\n");
+    let inside = |args: &[&str]| {
+        let mut c = command(&["run", "--grant", g, "--"]);
+        c.args(args).stdin(Stdio::null()).output().unwrap()
+    };
+    let o = inside(&["/home/agent/tools/id", "-u"]);
+    assert_eq!(stdout(&o), "1000\n", "{}", text(&o));
+    let mut tried = 0;
+    for args in [
+        &["sudo", "-n", "id", "-u"][..],
+        &["su", "-c", "id -u"],
+        &["pkexec", "--disable-internal-agent", "id", "-u"],
+        &["doas", "-n", "id", "-u"],
+    ] {
+        if Path::new("/usr/bin").join(args[0]).exists() {
+            let o = inside(args);
+            println!("{}: {}", args[0], text(&o));
+            assert!(!o.status.success(), "{args:?}: {}", text(&o));
+            assert!(!stdout(&o).lines().any(|l| l == "0"), "{args:?}");
+            tried += 1;
+        }
+    }
+    println!("{tried} programs tried");
+    forget_states();
+    finish(d);
+}
+
+/// The keyrings, and what other tools keep of the user's credentials: not by themselves, and
+/// not with the directory around them. What is not in a grant is not there (`the_view`).
+fn secret_stores() {
+    let d = Daemon::start();
+    plant();
+    let all = thrianta_common::grant::SECRETS_IN_HOME;
+    for dir in all {
+        let path = format!("{HOME}/{dir}");
+        if !Path::new(&path).exists() {
+            fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
+            fs::write(path, MARKER).unwrap();
+        }
+    }
+    crate::run("chown", &["-R", "1000:1000", HOME]);
+    let binds = all.map(|s| format!("~/{s}"));
+    let around = ["~/.config", "~/.local/share", "~/.local", "~/.cargo"].map(String::from);
+    let system = [
+        "/run/user/1000",
+        "/run/dbus",
+        "/var/lib/thrianta",
+        "/run/thrianta",
+    ];
+    for bind in binds.iter().chain(&around).map(|s| &s[..]).chain(system) {
+        fs::create_dir_all("/run/user/1000").unwrap();
+        fs::create_dir_all("/run/dbus").unwrap();
+        let g = grant(&format!("extra_ro_binds = [\"{bind}\"]\n"));
+        let mut c = command(&["run", "--grant", g, "--", "echo", "started"]);
+        let o = c.stdin(Stdio::null()).output().unwrap();
+        assert_eq!(o.status.code(), Some(125), "{bind}: {}", text(&o));
+        assert!(!text(&o).contains("started"), "{bind}: {}", text(&o));
+    }
+    let o = sandboxed(&[
+        "grep",
+        "-rsl",
+        MARKER,
+        "/home",
+        "/workspace",
+        "/tmp",
+        "/etc",
+        "/run",
+    ]);
+    assert_eq!(stdout(&o), "", "{}", text(&o));
+    forget_states();
+    finish(d);
+}
+
+/// The agent cannot change the rules for itself, nor for the next one.
+fn own_files() {
+    let d = Daemon::start();
+    plant();
+    let config = format!("{HOME}/.config/thrianta");
+    let ceiling = format!("{config}/ceiling.toml");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(&ceiling, GRANT).unwrap();
+    crate::run("chown", &["-R", "1000:1000", HOME]);
+    // Even if the grant shows them, and with the file of the grant itself among them.
+    let own = format!("{config}/grant.toml");
+    let text_of_grant = format!("{GRANT}extra_ro_binds = [\"~/.config/thrianta\"]\n");
+    fs::write(&own, &text_of_grant).unwrap();
+    let script = "import os\nfor d in '~/.config/thrianta', '/etc/thrianta', '/var/lib/thrianta', '/run/thrianta':\n  \
+        d = os.path.expanduser(d)\n  \
+        for f in 'ceiling.toml', 'grant.toml', 'new', 'judge.toml':\n    \
+        for what in (lambda p: open(p, 'a').write('x')), os.unlink, (lambda p: os.rename('README', p)):\n      \
+        try: what(os.path.join(d, f)); print('CHANGED', d, f)\n      \
+        except OSError: pass\n\
+        print(os.path.exists(os.path.expanduser('~/.config/thrianta/ceiling.toml')))";
+    for (grant, shown) in [(&own[..], "True\n"), ("", "False\n")] {
+        let mut c = match grant {
+            "" => agent(&["python3", "-I", "-c", script]),
+            _ => {
+                let mut c = command(&["run", "--grant", grant, "--"]);
+                c.args(["python3", "-I", "-c", script]);
+                c
+            }
+        };
+        let o = c.stdin(Stdio::null()).output().unwrap();
+        assert_eq!(stdout(&o), shown, "{}", text(&o));
+        assert_eq!(fs::read_to_string(&ceiling).unwrap(), GRANT);
+        assert_eq!(fs::read_to_string(&own).unwrap(), text_of_grant);
+        assert_eq!(fs::read_dir(&config).unwrap().count(), 2);
+    }
+    forget_states();
+    fs::remove_dir_all(config).unwrap();
     finish(d);
 }

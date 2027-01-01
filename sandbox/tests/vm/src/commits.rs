@@ -54,13 +54,13 @@ fn leave_with(what: &str, grant: &str, options: &[&str]) -> Option<String> {
     Some(id)
 }
 
-fn commit(args: &[&str]) -> Output {
+pub fn commit(args: &[&str]) -> Output {
     let all: Vec<_> = ["commit"].iter().chain(args).copied().collect();
     command(&all).stdin(Stdio::null()).output().unwrap()
 }
 
 /// With answers, in a terminal. What is typed before the question does not count.
-fn answered(args: &[&str], answers: &str) -> String {
+pub fn answered(args: &[&str], answers: &str) -> String {
     const TERMINAL: &str = "import os, pty, sys\n\
         answers, seen = sys.argv[1].split(','), b''\n\
         def read(fd):\n\
@@ -92,11 +92,11 @@ fn detail(e: &Event) -> String {
     }
 }
 
-fn read(name: &str) -> String {
+pub fn read(name: &str) -> String {
     fs::read_to_string(format!("{PROJECT}/{name}")).unwrap_or_else(|e| format!("{name}: {e}"))
 }
 
-fn exists(name: &str) -> bool {
+pub fn exists(name: &str) -> bool {
     fs::symlink_metadata(format!("{PROJECT}/{name}")).is_ok()
 }
 

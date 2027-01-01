@@ -1,6 +1,6 @@
 # What is left for v0
 
-As of 1 January 2027, 03:00 IST. Nothing leaves this list without Neal's yes, except by being done. The steps of the release
+As of 1 January 2027, 14:00 IST. Nothing leaves this list without Neal's yes, except by being done. The steps of the release
 itself are in [RELEASING.md](RELEASING.md).
 
 | | Item | State | Work left |
@@ -13,12 +13,12 @@ itself are in [RELEASING.md](RELEASING.md).
 | 6 | Metadata addresses always refused; unlisted hosts only on ports 80 and 443 (NET-03, NET-09) | done | none |
 | 7 | `run --task` (IR-8) | done, not yet on the complete systems | none |
 | 8 | `.npmrc` read at launch (IR-16) | done | none |
-| 9 | A real `npm install` in a VM, with a registry in the VM | open, nothing blocks it | about 1 h |
+| 9 | A real `npm install` in a VM, with a registry in the VM | done: `npm install` with a question, the commit, and `npm ci` with the registry in the grant | none |
 | 10 | Debian: "no cgroup is left" failed once after a kill (DMN-11) | not seen again in 120 rounds on Debian's kernel, and no process was left in any; cause not proven, the test records it now | none planned |
 | 11 | Ubuntu 24.04: once no output for 600 s in CI | cause not known | none planned |
 | 12 | Complete systems green with the scopes; then the warning in the README goes (Q10) | green on all seven at 20e41af | the text in the README |
 | 13 | Full run on Fedora, then the last CI run | open | about 30 min here, about 90 min in CI |
-| 14 | Smaller ones: tests for programs of the agent's, secret stores and own files; `doctor` says how to turn on BPF LSM on each system | open | about 1 h |
+| 14 | Smaller ones: tests for programs that make root, secret stores and own files; `doctor` says how to turn on BPF LSM on each system | done; the commands of `doctor` were not run on each system | none |
 
 ## For v0.1
 

@@ -17,5 +17,7 @@ RUN CARGO_BUILD_JOBS=8 CARGO_HOME=/tmp/c cargo install --locked --root /usr/loca
 RUN dnf -y --setopt=install_weak_deps=False install java-latest-openjdk-headless nodejs nodejs-npm ripgrep python3-cffi && dnf clean all
 # Encrypted disks (DST-04).
 RUN dnf -y --setopt=install_weak_deps=False install cryptsetup && dnf clean all
+# A certificate for the registry of packages in the VM.
+RUN dnf -y --setopt=install_weak_deps=False install openssl && dnf clean all
 ENV CARGO_HOME=/cargo CARGO_TARGET_DIR=/target
 WORKDIR /src

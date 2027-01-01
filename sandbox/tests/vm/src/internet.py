@@ -8,14 +8,16 @@ sandbox may reach. Prints "ready", and "asked NAME" for every lookup.
     rebind.example    alternates between a public address and this machine
     own.example       a public address of this machine
     NAME.example      for NAME in LOCAL below: an address that is not public
+    registry.npmjs.org  as good.example. With the argument "registry", nobody is on port 443:
+                      that is for registry.py
     slow.example      gets no answer, and any other name does not exist
 """
 import ipaddress, os, socket, struct, subprocess, sys, threading
 
-PUBLIC, SIX, OWN = "93.184.215.14", "2606:4700::7", "45.33.32.156"
+PUBLIC, SIX, OWN, REGISTRY = "93.184.215.14", "2606:4700::7", "45.33.32.156", "104.16.0.35"
 LOCAL = dict(loop="127.0.0.1", private="10.77.0.2", metadata="169.254.169.254", zero="0.0.0.0", mapped="::ffff:127.0.0.1",
              loop6="::1", ula="fd00:77::2", nat64="64:ff9b::7f00:1", cgnat="100.64.0.1")
-NAMES = {"good": [PUBLIC], "six": [SIX], "mixed": ["10.77.0.2", PUBLIC], "own": [OWN], **{k: [v] for k, v in LOCAL.items()}}
+NAMES = {"good": [PUBLIC], "six": [SIX], "mixed": ["10.77.0.2", PUBLIC], "own": [OWN], "registry.npmjs.org": [REGISTRY], **{k: [v] for k, v in LOCAL.items()}}
 DNS = "127.0.0.77"
 
 
@@ -72,9 +74,9 @@ def dns():
         s.sendto(head + q[12:i + 5] + answers, who)
 
 
-if sys.argv[1:] == ["other"]:
+if sys.argv[1:2] == ["other"]:
     for port in (80, 443, 8443):
-        serve(socket.AF_INET, "0.0.0.0", port, "INTERNET"); serve(socket.AF_INET6, "::", port, "INTERNET")
+        serve(socket.AF_INET, PUBLIC if port == 443 and "registry" in sys.argv else "0.0.0.0", port, "INTERNET"); serve(socket.AF_INET6, "::", port, "INTERNET")
     print("up", flush=True)
     sys.stdin.read()
     sys.exit()
@@ -86,11 +88,11 @@ ip("addr", "add", "10.77.0.1/24", "dev", "up0"); ip("addr", "add", f"{OWN}/32", 
 ip("addr", "add", "fd00:77::1/64", "dev", "up0", "nodad"); ip("link", "set", "up0", "up"); ip("link", "set", "lo", "up")
 ip(*inside, "addr", "add", "10.77.0.2/24", "dev", "eth9"); ip(*inside, "addr", "add", "fd00:77::2/64", "dev", "eth9", "nodad")
 ip(*inside, "link", "set", "lo", "up"); ip(*inside, "link", "set", "eth9", "up")
-for a in (f"{PUBLIC}/32", f"{SIX}/128"):
+for a in (f"{PUBLIC}/32", f"{REGISTRY}/32", f"{SIX}/128"):
     ip(*inside, "addr", "add", a, "dev", "lo")
 ip(*inside, "route", "add", f"{OWN}/32", "via", "10.77.0.1")
-ip("route", "add", f"{PUBLIC}/32", "via", "10.77.0.2"); ip("-6", "route", "add", f"{SIX}/128", "via", "fd00:77::2")
-other = subprocess.Popen(["ip", "netns", "exec", "internet", sys.executable, "-I", __file__, "other"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+ip("route", "add", f"{PUBLIC}/32", "via", "10.77.0.2"); ip("route", "add", f"{REGISTRY}/32", "via", "10.77.0.2"); ip("-6", "route", "add", f"{SIX}/128", "via", "fd00:77::2")
+other = subprocess.Popen(["ip", "netns", "exec", "internet", sys.executable, "-I", __file__, "other", *sys.argv[1:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 assert other.stdout.readline() == b"up\n"
 # This machine's own services, on all of its addresses.
 serve(socket.AF_INET, "0.0.0.0", 8443, "THIS-MACHINE"); serve(socket.AF_INET6, "::", 8443, "THIS-MACHINE")

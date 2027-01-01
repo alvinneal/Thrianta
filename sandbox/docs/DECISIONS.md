@@ -2102,3 +2102,16 @@ Decided by Neal in the policy design; this is how.
 - `decided-alone`: a link in the place of a file about packages is a question, as nobody knows what it will lead to.
 - `decided-alone`: what the rules only note is a list called "Also". It does not repeat what is outside of the scope.
 - `thrianta-run` depends on `thrianta-ibac`, without its default features. It was in the program already.
+
+## 2027-01-01 A real `npm install` as a test (LCH-04, PRX-01, PRX-03, CMT-10)
+- **The registry is in the VM**, under the name and port of the real one, with TLS and two packages made by the test. One has an
+  install script that also tries what it may not do. Nothing comes from the internet. The key is made in the VM.
+- `decided-alone`: `openssl` in the Fedora image, for that certificate. It is not part of what is shipped. Images without npm
+  say so and do not run this test.
+- **Found with it, and left as it is:** a program that reads any `*.pem` has read a secret for the rules, also if it is a public
+  certificate. npm with `cafile=ca.pem` in the project is then refused at every host that the grant does not name, without a
+  question (`flow/unlisted-host`). With the registry in `net.allow_hosts` it is a question.
+
+## 2027-01-01 `doctor` and BPF LSM (DOC-03)
+- It prints the way of Fedora and Red Hat, Debian and Ubuntu, openSUSE by its boot loader, and Arch with all three that are
+  usual there, as only root can see which it is. Any other system gets the option alone. It still changes nothing.
