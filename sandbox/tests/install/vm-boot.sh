@@ -4,7 +4,7 @@
 set -eu
 os=$1 old=$2 new=$3
 # Claude Code needs some. Its project is a repository, and the image of Fedora has no git.
-memory=1536 claude= steps="install task update"
+memory=1536 claude='' steps="install task update"
 [ "$os" != ubuntu ] || { memory=2304 claude=claude steps="install task claude update"; }
 d=$(mktemp -d); cd "$d"
 qemu-img create -q -f qcow2 -b "/images/$os" -F qcow2 disk 12G
@@ -62,7 +62,7 @@ step prepare "$old" "$new"
 step turn-off "$old" "$new"; restart
 step turn-on "$old" "$new"; restart
 # Each is a new login, as the group needs one.
-for s in $steps uninstall purge; do step $s "$old" "$new"; done
+for s in $steps uninstall purge; do step "$s" "$old" "$new"; done
 echo INSTALL-TESTS-PASSED
 in_vm sudo poweroff || true
 wait

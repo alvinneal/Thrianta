@@ -99,6 +99,8 @@ sed -n 's/^ *sudo \(dnf\|apt\|pacman\|zypper\) /\1 /p' out >hints
 ok "there is a command for this distribution" test -s hints
 [ ! -x /usr/bin/apt ] || apt-get update -qq >/dev/null 2>&1
 [ ! -x /usr/bin/pacman ] || pacman -Sy >/dev/null 2>&1
+# Rocky's list of mirrors was empty for a while on 1 Jan 2027. Its own server is in the same files.
+if [ -e /etc/rocky-release ]; then sed -i 's/^mirrorlist=/#&/; s/^#baseurl=/baseurl=/' /etc/yum.repos.d/rocky*.repo; fi
 while read -r tool rest; do
   case $tool in dnf | apt) set -- "$tool" -y ;; zypper) set -- zypper --non-interactive ;; pacman) set -- pacman --noconfirm ;; esac
   # shellcheck disable=SC2086
@@ -125,7 +127,7 @@ fi
 # --- the machine
 system; expect "check" 0 "It can run the sandbox" sh $I check
 ok "a missing git is only a warning" grep -q "warn  git is not installed" out
-ok "  with the command" grep -qE "(dnf|apt) install git$" out
+ok "  with the command" grep -qE "(dnf install|apt install|pacman -S|zypper install) git$" out
 echo x >fs/usr/bin/git; chmod 755 fs/usr/bin/git; expect "git" 0 "ok    git" sh $I check
 chmod 644 $I; expect "check without root" 0 "It can run the sandbox" as_tester "$T/$I check"
 expect "installation without root" 1 "this needs root" as_tester "$T/$I"

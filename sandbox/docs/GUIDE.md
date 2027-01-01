@@ -117,6 +117,8 @@ is paused as a whole, and `run` says so. Answer in **another terminal**:
 - After more than 20 refused connections in a minute, the agent is paused until `resume`.
 - After more than 10 questions in a minute, all are refused, and the agent stays paused until
   `resume`. The same happens to an open question when the daemon is restarted.
+- After a restart or an update of the daemon, an agent that still runs needs a yes before it connects to a host
+  again, also to one that the grant names.
 - After a restart of the daemon, a host outside of the grant is a question once more, also after
   a yes for the task: what the agent has read before is not known any more.
 - `tighten ID --ask PATH` takes back a yes for the task.
@@ -372,6 +374,9 @@ The first three will always be true. Later phases improve the others.
   otherwise. With `cafile=ca.pem` in `.npmrc`, `npm` reads it, and is then refused at every host that the
   grant does not name. Name the host in `net.allow_hosts`, and you are asked instead. Or give the certificate
   another name, such as `ca.crt`, or install it on your system, outside of the project.
+- **A question about the history of git at each commit, with Claude Code.** It runs git commands with so many
+  options that the log does not hold all of them. What is cut off could rewrite the history, so `commit` shows
+  `history/rewritten` and needs your answer, and `--yes` is not enough.
 - **npm 9 with an old lock file.** npm 9, which Ubuntu and Debian ship, fails with "Exit handler never called"
   if `package-lock.json` has `lockfileVersion: 1` (npm 6 and older wrote it). It counts the processors in
   `/proc/stat`, which the sandbox does not show. Use npm 10 or newer, or renew the lock file outside of

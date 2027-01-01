@@ -186,7 +186,7 @@ def claude():
         check(f"git {args[0]}", code == 0, out)
     code, out = here("thrianta-sandbox", "run", "--kind", "review", "--", "claude", "--version")
     check("run -- claude, with the rules that come with the program", code == 0 and version in out, [code, out])
-    code, out = here("thrianta-sandbox", "run", "--task", "Fix the failing test", "--path", "calc.py", "--yes", "--", "claude", "--version")
+    code, out = here("thrianta-sandbox", "run", "--task", "Fix the failing test", "--class", "fix", "--path", "calc.py", "--yes", "--", "claude", "--version")
     check("run --task makes rules and shows them", code == 0 and version in out and "/workspace/calc.py" in out, [code, out])
 
     must("the fake API", "sudo", "sh", "-c", "echo 127.0.0.1 model.internal >>/etc/hosts && "
@@ -218,8 +218,13 @@ def claude():
     check("diff ID lists its changes", code == 0 and "calc.py" in out and "NOTES.md" in out, "see above")
     code, out = here("thrianta-sandbox", "commit", sandbox, "--yes")
     check("--yes does not take over what needs an answer", code != 0 and not os.path.exists(f"{repo}/NOTES.md"), [code, out])
-    code, out = here("thrianta-sandbox", "commit", sandbox, "calc.py", "NOTES.md", "--yes")
-    check("commit takes over a part", code == 0, [code, out])
+    # In a terminal, as it has a question: git commands that Claude Code runs by itself are too long for the log.
+    at_terminal = ("import os, pty, sys\nseen, said = b'', False\n"
+                   "def read(fd):\n    global seen, said\n    data = os.read(fd, 65536); seen += data\n"
+                   "    if not said and b'Your answer: ' in seen:\n        said = True; os.write(fd, b'yes\\n')\n"
+                   "    return data\nsys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:], read)))")
+    code, out = here("python3", "-I", "-c", at_terminal, "thrianta-sandbox", "commit", sandbox, "calc.py", "NOTES.md")
+    check("commit takes over a part after a yes", code == 0, [code, out])
     code, out = here("python3", "-I", "-B", "-c", "import sys; sys.path.insert(0, '.'); import calc; sys.exit(calc.add(2, 3) != 5)")
     check("the project is fixed", code == 0 and os.path.exists(f"{repo}/NOTES.md"), out)
     code, out = here("thrianta-sandbox", "discard", sandbox, "--yes")

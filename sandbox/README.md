@@ -4,7 +4,9 @@ Runs an AI coding agent in a sandbox on Linux. The agent works on a copy of your
 nothing else of your machine, and reaches only the hosts that you allow. You look at its changes
 and decide which go into the project.
 
-**v0 is a preview.** Do not rely on it as your only protection.
+**v0 is a preview.** Do not rely on it as your only protection. It is for Linux and the terminal: there is no
+version for macOS or Windows, and no graphical interface. Fixed rules decide everything. No AI model checks
+the agent; a local one that can only make decisions stricter is planned for v0.1.
 
 ## Install
 

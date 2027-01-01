@@ -70,7 +70,7 @@ system, and nothing else of this machine. What it changes stays in the sandbox u
                  `thrianta-sandbox grant` prints, and any other command can only read the project
   --kind review  the agent changes nothing in the project, whatever the rules allow
   --kind change  it changes what the rules allow
-                 Without --kind and --task, `run` asks. In a script it does not start
+                 Without --kind or --class, `run` asks. In a script it does not start
   --no-isolate   NO SANDBOX: the agent has all of your rights. It is only recorded
 
 Rules for one task:

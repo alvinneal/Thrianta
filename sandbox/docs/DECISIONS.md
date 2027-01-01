@@ -2222,3 +2222,9 @@ clippy, all unit tests, and the real Claude Code in a VM of 2 GB. All passed, an
   before. Nothing below 1800 was tried. CI has no limit and did not change.
 - **As many compilers as fit,** one for each 1200 MB. With more, they end each other at the limit.
 - **Not with this little:** building the fuzz targets, where one compiler took 2 GB. CI does that. Not measured: the whole suite in the VMs.
+
+## 2027-01-01 What the first run on a clean machine showed (V0_CHECKLIST 17) `decided-alone`
+- **Claude Code works there from installation to `commit`.** Three checks failed because of the test: it gave `run --task` no `--class` in a script, and it expected `--yes` to be enough for a commit.
+- **The question `history/rewritten` stays as it is, as a known issue.** The kernel reports 16 arguments, and Claude Code puts more options than that before the name of the git command. What is not seen counts as a rewrite. To
+  ask less would mean trusting what is not seen.
+- The tests of `install.sh` use Rocky's own server, as its list of mirrors was empty for a while.
