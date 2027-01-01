@@ -54,6 +54,6 @@ printf '%s' "$key" | podman run $limits --rm -i --init --device /dev/kvm $net \
   localhost/thrianta-sbx-dev:agents sh -c '
     umask 077; cat >/key/api
     kernel=$(ls -d /usr/lib/modules/*/ | sort -V | head -n 1)
-    exec script -qec "vng -r ${kernel}vmlinuz --force-9p --user root --memory 3G --cpus 4 '"$guestnet"' \
+    exec script -qec "vng -r ${kernel}vmlinuz --force-9p --user root --memory 2G --cpus 4 '"$guestnet"' \
       --append thrianta.vmtest=1 -e \"python3 /src/vm/agent.py '"$agent $mode ${model:--} $how $strict"'\"" /dev/null </dev/null' |
   tee /dev/stderr | grep "^RESULT ALL-PASSED" >/dev/null  # so that a failed check is a failure of this script

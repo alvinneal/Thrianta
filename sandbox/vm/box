@@ -16,9 +16,10 @@ net=--network=none; [ "${THR_NET:-0}" = 1 ] && net=
 [ -e /dev/kvm ] && kvm="--device /dev/kvm" || kvm=
 # virtiofsd, which only this one needs, wants capabilities from root, and none from others.
 user=; [ "$image" != el10 ] || user="--user=1000:1000 --env=HOME=/tmp"
+jobs=${CARGO_BUILD_JOBS:-$jobs}
 tty=; [ "${THR_TTY:-0}" = 1 ] && tty=-t
 # shellcheck disable=SC2086
 exec podman run $limits --rm --init $tty $kvm $net $user \
-  --cap-drop=all --security-opt=no-new-privileges --pids-limit=2048 --memory=6g --oom-score-adj=1000 --cpus="${THR_CPUS:-8}" \
+  --cap-drop=all --security-opt=no-new-privileges --pids-limit=2048 --memory=6g --oom-score-adj=1000 --cpus="${THR_CPUS:-8}" ${jobs:+--env=CARGO_BUILD_JOBS=$jobs} \
   -v "$PWD:/src:$mode,z" -v thrianta-sbx-cargo:/cargo:z -v "$target-$vol:/target:z" -v "$target-static:/static:ro,z" \
   "localhost/thrianta-sbx-dev:$image" "$@"
