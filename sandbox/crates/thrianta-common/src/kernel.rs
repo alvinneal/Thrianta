@@ -23,8 +23,9 @@ const MISC: usize = 136;
 /// The operation whose second "path" is the attribute's name.
 const SET_XATTR: u8 = 20;
 const FORK: u8 = 21;
-/// Spec §6. Claude Code puts about 90 before the name of a git command, and the rules take what
-/// they cannot see for the worst.
+/// Spec §6. Do not lower it: the git commands of Claude Code have 83 to 94 arguments, with the name
+/// of the command near the end, and one that is cut off counts as suspicious. With 64, each commit
+/// asked about the history for no reason. More is no risk: the kernel sends 4096 bytes at most.
 const MAX_ARGS: usize = 256;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

@@ -370,6 +370,11 @@ The first three will always be true. Later phases improve the others.
 
 ## What does not work yet
 
+- **Discovery ships in v0.0.1.** Finding the agents and MCP servers on your machine is a program of its own, and not in
+  this release.
+- **Only Linux, and only the terminal.** There is no version for macOS or Windows, and no graphical interface.
+- **No AI model checks the agent.** Fixed rules decide everything. A local model that can only make them stricter is
+  planned for v0.1.
 - **Every `*.pem` in the project counts as a secret,** also a public certificate, and a grant cannot say
   otherwise. With `cafile=ca.pem` in `.npmrc`, `npm` reads it, and is then refused at every host that the
   grant does not name. Name the host in `net.allow_hosts`, and you are asked instead. Or give the certificate

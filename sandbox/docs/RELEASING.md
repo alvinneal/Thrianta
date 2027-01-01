@@ -69,8 +69,8 @@ Best also protect the tags `sandbox-v*` in the settings of the repository, so on
 
 1. Set `version` in `sandbox/Cargo.toml`, run `cargo check` for `Cargo.lock`, commit, push, and wait until the
    workflows `sandbox` and `sandbox-release` have passed for this commit.
-2. `git tag -a sandbox-vX.Y.Z -m "Thrianta sandbox X.Y.Z"` and push the tag. The workflow `sandbox-release` makes a draft
-   with the program, `install.sh`, `SHA256SUMS` and attestations. It fails if the tag and `Cargo.toml` differ, or without the public key.
+2. `git tag -a sandbox-vX.Y.Z -m "Thrianta sandbox X.Y.Z" origin/main` and push the tag. The workflow `sandbox-release` makes a draft
+   with the program, `install.sh`, `SHA256SUMS` and attestations. It fails if the tag and `Cargo.toml` differ, if the commit is not on `main`, or without the public key.
 3. `sandbox/packaging/sign-release X.Y.Z`. It checks that the tag is the same commit here and on GitHub, that CI has tested it,
    that GitHub has made the files from it, and that `install.sh` is the one of that commit. Then it asks for the password of the key, and uploads the signature.
 4. Write the notes, and publish the draft with the command that it prints.

@@ -2257,3 +2257,9 @@ Asked for by Neal. Completes the entry above.
 - **The thread was joined before already.** That is not enough: the kernel wakes the one that joins before it stops counting the other. So the wait stays.
 - **After a second, `run` refuses by itself** and says that the agent was not started. Before, only the fork refused. Its own check is as it was, and counts for everybody.
 - `crates/thrianta-sys/tests/alone.rs` holds a thread alive past the wait: no start, no fork. It has no main of the test harness, as that has threads of its own.
+
+## 2027-01-01 For the release 0.0.0
+Decided by Neal.
+- **256 arguments of a command stay** (EVT-01). 19 of 27 git commands of Claude Code were longer than 64.
+- **A release is made from `main` only.** The build for a tag fails if its commit is not on `main`.
+- **Discovery ships in v0.0.1.** README, GUIDE and the release notes say so.
