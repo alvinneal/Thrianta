@@ -42,6 +42,7 @@ func TestServersForTheApp(t *testing.T) {
 		{ID: "1", Name: "plain", Agents: []string{"Claude Code"}, Command: "node", Args: []string{main}},
 		{ID: "2", Name: "guarded", Command: "/x/thrianta-guard", Args: []string{"run", "g", "--", "node", main}},
 		{ID: "3", Name: "far", URL: "https://example.com/mcp"},
+		{ID: "4", Name: "ext", Extension: filepath.Dir(main)},
 	}
 	get := func() map[string]pageServer {
 		t.Helper()
@@ -64,6 +65,10 @@ func TestServersForTheApp(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 	if s := m["far"]; !s.Remote || s.Unknown == "" {
+		t.Errorf("%+v", s)
+	}
+
+	if s := m["ext"]; !s.Extension || s.Unknown == "" || s.Main != ".srv@1.0.0" || len(s.Packages) != 2 {
 		t.Errorf("%+v", s)
 	}
 

@@ -17,19 +17,20 @@ import (
 
 // pageServer is one MCP server, what it consists of, and whether that is approved.
 type pageServer struct {
-	ID       string        `json:"id"`
-	Name     string        `json:"name"`
-	Agents   []string      `json:"agents"`
-	State    string        `json:"state"`    // approved, new, changed or malware
-	Guarded  bool          `json:"guarded"`  // thrianta-guard starts it, and compares it each time
-	Approved int64         `json:"approved"` // when, or 0
-	Main     string        `json:"main"`     // the package it starts from
-	Remote   bool          `json:"remote"`   // it runs on another computer
-	Unknown  string        `json:"unknown"`  // why its packages are not known
-	Malware  []string      `json:"malware"`
-	Changes  []string      `json:"changes"` // since the approval
-	Notes    []string      `json:"notes"`
-	Packages []pagePackage `json:"packages"`
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Agents    []string      `json:"agents"`
+	State     string        `json:"state"`     // approved, new, changed or malware
+	Guarded   bool          `json:"guarded"`   // thrianta-guard starts it, and compares it each time
+	Approved  int64         `json:"approved"`  // when, or 0
+	Main      string        `json:"main"`      // the package it starts from
+	Extension bool          `json:"extension"` // that is an editor extension, which starts it in its own way
+	Remote    bool          `json:"remote"`    // it runs on another computer
+	Unknown   string        `json:"unknown"`   // why its packages are not known
+	Malware   []string      `json:"malware"`
+	Changes   []string      `json:"changes"` // since the approval
+	Notes     []string      `json:"notes"`
+	Packages  []pagePackage `json:"packages"`
 }
 
 type pagePackage struct {
@@ -85,7 +86,7 @@ func (a *App) serversOf(list []sbom.Server) (*pageServers, error) {
 	}
 	for i, s := range approvals.Compare(rep) { // one for each result, in the same order
 		r := rep.Results[i]
-		x := pageServer{ID: s.Key, Name: s.Name, Agents: s.Agents, State: s.State, Remote: r.Server.URL != "", Malware: s.Malware, Changes: s.Changes, Notes: append(s.Findings, s.Unsure...)}
+		x := pageServer{ID: s.Key, Name: s.Name, Agents: s.Agents, State: s.State, Extension: r.Server.Extension != "", Remote: r.Server.URL != "", Malware: s.Malware, Changes: s.Changes, Notes: append(s.Findings, s.Unsure...)}
 		if !r.Resolved {
 			x.Unknown = r.Reason
 		}

@@ -26,6 +26,9 @@ type Server struct {
 	Dir     string // package directory, when it is already known
 	Addon   string // the plugin or extension that brings it
 	Off     bool   // that add-on is turned off
+	// Extension is the folder of the editor extension that brings it. Which
+	// command starts it, only the code of the extension knows.
+	Extension string
 	// AnyCwd is set if it may be started from any folder, so that the folder
 	// is not part of what is approved.
 	AnyCwd bool
@@ -175,6 +178,10 @@ func ScanAddons(f FS, env Env, addons []*Addon, servers []Server, images ...*Ima
 
 func (s *scanner) examine(v Server, declared map[string]bool, rep *Report) (Result, target) {
 	r := Result{Server: v}
+	if v.Extension != "" {
+		s.extension(&r, declared)
+		return r, target{}
+	}
 	t, err := s.trace(v)
 	for _, p := range t.planned {
 		rep.Planned[p.Dir] = p

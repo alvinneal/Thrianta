@@ -346,7 +346,7 @@ func (p *Package) component() cdxComponent {
 	switch p.Type {
 	case "oci":
 		c.Type = "container"
-	case "plugin", "extension":
+	case "plugin", "extension", extensionType:
 		c.Type = "application"
 	case "model":
 		c.Type = "machine-learning-model"
@@ -404,7 +404,7 @@ func (p *Package) PURL() string {
 	name := strings.Replace(p.Name, "@", "%40", 1)
 	version := strings.ReplaceAll(url.PathEscape(p.Version), "+", "%2B")
 	switch p.Type {
-	case "extension", "skill", "instructions", "command", "subagent", "settings", "script":
+	case "extension", extensionType, "skill", "instructions", "command", "subagent", "settings", "script":
 		return ""
 	case "model":
 		if p.Commit == "" || !hubRE.MatchString(p.Name) {

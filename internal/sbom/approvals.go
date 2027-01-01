@@ -227,6 +227,8 @@ func (a *Approvals) Compare(rep *Report) []Status {
 		switch {
 		case v.URL != "":
 			s.Unsure = append(s.Unsure, "a remote server: what it does can change at any time without a trace here")
+		case v.Extension != "":
+			s.Unsure = append(s.Unsure, "only the files of its extension are compared, without .cache folders, and not what it downloads")
 		case !r.Resolved:
 			s.Unsure = append(s.Unsure, "its files are not known, so only the command that starts it is compared")
 		}

@@ -172,7 +172,8 @@ The desktop app shows the servers under Discover, Servers: their packages, the
 state of the approval, and known malware if `thrianta-guard update` got the list.
 It only shows them. Approving stays in the terminal. For a server that
 `thrianta-guard` starts, it says whether there is an approval; the guard itself
-compares the files at each start.
+compares the files at each start. If the files of an approved editor extension
+change without a new version, the app's Home screen warns as well.
 
 ### Start only what you approved, in a sandbox
 
@@ -498,6 +499,14 @@ ssh-keygen -Y verify -n thrianta -I me -f allowed_signers -s agents.cdx.json.sig
 | `npx`, `npm exec`, `node`, an installed command | project, global install, npx cache |
 | `uvx`, `uv tool run`, `uv run`, `pipx run`, `python`, `python -m`, an installed command | virtual environments, uv and pipx caches, the system's Python |
 | `docker run`, `podman run`, `nerdctl run` | the saved image: npm, Python, Debian/Ubuntu and Alpine packages |
+| an extension of VS Code or an editor made from it | the folder of the extension: its version, a SHA-256 over its files, and npm packages in its `node_modules` |
+
+An extension decides only while it runs which command starts its server.
+Running it to find out could start malware, so such a server stays "not
+resolved". Its extension is still recorded with an approval: files that change
+without a new version are reported, and an update shows as another version.
+Folders named `.cache` and the notes VS Code keeps in `package.json`
+(`__metadata`) are left out, because they change by themselves.
 
 | Add-on | Found for |
 |---|---|
@@ -559,6 +568,8 @@ add-on with gaps `incomplete`. Details CycloneDX has no field for are properties
 ## What it does not do yet
 
 - bun, pnpm and yarn launchers
+- look editor extensions up as known malware (the lists have none), see what
+  they download, or see npm packages that are bundled into their own files
 - instruction files in folders below a project, which agents read when they work
   there, and projects only another agent was used in
 - plugins started with `--plugin-dir`, and JavaScript functions a plugin

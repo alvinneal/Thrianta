@@ -306,6 +306,9 @@ func show(out io.Writer, rep *sbom.Report, packages bool) error {
 				count, scripts = "?", "?"
 			}
 		}
+		if r.Server.Extension != "" && len(r.Roots) > 0 {
+			names = rep.Packages[r.Roots[0]].Label() + " (extension)"
+		}
 		agents := strings.Join(r.Server.Agents, ", ")
 		if agents == "" {
 			agents = "-"

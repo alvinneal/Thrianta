@@ -14,8 +14,8 @@ const states: Record<Server["state"], { name: string; short: string; look: Look;
 };
 const order = Object.keys(states) as Server["state"][];
 const most = 40; // packages before "Show all"
-const holds = (s: Server) => (s.packages.length ? count(s.packages.length, "package") : s.remote ? "Runs on another computer" : "Packages not known");
-const starts = (s: Server) => (s.guarded ? (s.state === "approved" ? "Only as you approved it" : "Blocked until you approve it") : "Always, nothing blocks it");
+const holds = (s: Server) => (s.extension ? "An editor extension" : s.packages.length ? count(s.packages.length, "package") : s.remote ? "Runs on another computer" : "Packages not known");
+const starts = (s: Server) => (s.extension ? "When its editor wants, nothing blocks it" : s.guarded ? (s.state === "approved" ? "Only as you approved it" : "Blocked until you approve it") : "Always, nothing blocks it");
 // The name is from a settings file, and the person may paste this into a terminal.
 const approve = (s: Server) => "thrianta sbom --approve" + (/^\w[\w.@/ -]*$/.test(s.name) ? ` --for "${s.name}"` : "");
 
@@ -46,12 +46,12 @@ export function ServersPage({ backend, params, go }: Pick<Props, "params" | "go"
       {!found.checked && <div className="mb-5 rounded-2xl bg-asked-wash px-5 py-3 text-asked-text"><strong className="font-semibold">Not everything was checked for known malware.</strong> Thrianta needs a list for that, which it does not have for all packages. To get or renew it, run: <Command>{`"${found.guard}" update`}</Command></div>}
       <Stage title="What your agents connect to" about="A taller block has more packages in it." legend={options.slice(1).map(([o, name]) => [states[o as Server["state"]].look, name])} left={list.length - shelves.items.length}
         picture={{ shelves, chosen: open.id, onPick: show, about: "MCP servers as blocks, grouped by whether you approved them.", card: (id) => { const s = list.find((x) => x.id === id); return s && <Lines list={[s.name, states[s.state].name, holds(s)]} />; } }}>
-        <header><h2 className="text-xl font-semibold tracking-tight break-words">{open.name}</h2><p className="text-sm break-words text-soft">{open.agents.length ? "Used by " + open.agents.join(", ") : "No agent uses it now"}</p></header>
+        <header><h2 className="text-xl font-semibold tracking-tight break-words">{open.name}</h2><p className="text-sm break-words text-soft">{open.agents.length ? (open.extension ? "Comes from " : "Used by ") + open.agents.join(", ") : "No agent uses it now"}</p></header>
         <State look={state.look} icon={state.icon}>{state.name}</State>
-        <Facts list={[["Package", open.main], ["In it", holds(open)], ["Starts", starts(open)], ["Approved", open.approved ? exact(open.approved) : ""], ["Malware list", open.packages.length ? (found.checked ? "Of " + exact(found.checked) : "Not complete") : ""]]} />
+        <Facts list={[[open.extension ? "Extension" : "Package", open.main], ["In it", open.extension ? "" : holds(open)], ["Starts", starts(open)], ["Approved", open.approved ? exact(open.approved) : ""], ["Malware list", open.extension ? "Does not have extensions" : open.packages.length ? (found.checked ? "Of " + exact(found.checked) : "Not complete") : ""]]} />
         {open.malware.length > 0 && <Part title="What was found"><p>A package in it is malicious: {open.malware.join(", ")}. {open.guarded ? "thrianta-guard does not start it." : "Remove the server from the settings of your agents."} Then replace the keys and passwords that it could read.</p></Part>}
         {open.changes.length > 0 && <Part title="What changed"><Texts list={open.changes} /></Part>}
-        {open.unknown && <Part title="Why its packages are not known"><p className="break-words first-letter:uppercase">{open.unknown}.</p></Part>}
+        {open.unknown && <Part title={open.extension ? "What Thrianta cannot see" : "Why its packages are not known"}><p className="break-words first-letter:uppercase">{open.unknown}.</p></Part>}
         {open.notes.some((n) => !n.startsWith("not resolved")) && <Part title="Good to know"><Texts list={open.notes.filter((n) => !n.startsWith("not resolved"))} /></Part>}
         {open.state !== "malware" && !(open.guarded && open.state === "approved") && <Part title="What you can do">
           {!open.guarded && open.state !== "approved" && <p>If it is right, approve it in a terminal. Thrianta then shows when it changes: <Command>{approve(open)}</Command></p>}

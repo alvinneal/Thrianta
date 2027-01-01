@@ -28,8 +28,11 @@ const screens: [name: string, icon: LucideIcon, pages: Record<string, string>][]
 
 export function Window({ backend }: { backend: Backend }) {
   const { questions, ready, runs, log } = useView(), { found, error } = useServers(), bad = (found?.servers ?? []).filter((s) => s.state === "malware");
+  // The same version with other files: not an update, so somebody or something changed them.
+  // Only for extensions: in a server the user works on, that is normal.
+  const edited = (found?.servers ?? []).filter((s) => s.extension && s.state === "changed" && s.changes.some((c) => c.startsWith("WARNING: the files changed, but not the version")));
   useEffect(() => { const read = () => void readServers(backend), timer = setInterval(read, 3_600_000); read(); return () => clearInterval(timer); }, [backend]);
-  const waits: Record<string, number> = { Question: questions.length, Review: ready.length, Discover: bad.length, Evidence: Number(log?.state === "changed") }, { data, problem, message } = useData(), address = useAddress(), { go } = address;
+  const waits: Record<string, number> = { Question: questions.length, Review: ready.length, Discover: bad.length + edited.length, Evidence: Number(log?.state === "changed") }, { data, problem, message } = useData(), address = useAddress(), { go } = address;
   const [name, , pages] = screens.find(([, , p]) => address.page in p) ?? screens[0], page = address.page in pages ? address.page : "home";
   // Only the sandbox fills these two. Without it, or before it has something, they are not in the way.
   const empty: Record<string, boolean> = { Live: !runs.length, Review: !ready.length };
@@ -49,10 +52,10 @@ export function Window({ backend }: { backend: Backend }) {
         {off && <p role="alert" className="mb-5 rounded-2xl bg-failed-wash px-5 py-3 font-medium text-failed-text">{off} {data ? "What is below may be old." : "Questions still come up here."}</p>}
         {data?.paused && <p role="status" className="mb-5 rounded-2xl bg-failed-wash px-5 py-3 font-medium text-failed-text">All agents are stopped since {data.paused}. Thrianta refuses every new action.</p>}
         {Object.keys(pages).length > 1 && <div role="group" aria-label={name} className="surface mb-6 inline-flex gap-1 rounded-full p-1">
-          {Object.entries(pages).map(([id, title]) => <button key={id} type="button" aria-pressed={id === page} onClick={() => go(id)} className={"h-9 rounded-full px-4 text-sm font-medium whitespace-nowrap " + (id === page ? "bg-text text-panel" : "text-soft hover:text-text")}>{title}{id === "problems" && !!data?.problems.length && ` (${data.problems.length})`}{id === "servers" && bad.length > 0 && ` (${bad.length})`}</button>)}
+          {Object.entries(pages).map(([id, title]) => <button key={id} type="button" aria-pressed={id === page} onClick={() => go(id)} className={"h-9 rounded-full px-4 text-sm font-medium whitespace-nowrap " + (id === page ? "bg-text text-panel" : "text-soft hover:text-text")}>{title}{id === "problems" && !!data?.problems.length && ` (${data.problems.length})`}{id === "servers" && bad.length + edited.length > 0 && ` (${bad.length + edited.length})`}</button>)}
         </div>}
         {page === "question" ? <Asked backend={backend} /> : page === "review" ? <ReviewPage backend={backend} /> : page === "live" ? <LivePage backend={backend} go={go} /> : page === "log" ? <LogPage data={data} backend={backend} />
-          : page === "home" ? <><Home go={go} bad={bad} error={off ? "" : error} side={data && <Stop paused={!!data.paused} />} />{data && <Pages page={page} data={data} address={address} backend={backend} />}</>
+          : page === "home" ? <><Home go={go} bad={bad} edited={edited} error={off ? "" : error} side={data && <Stop paused={!!data.paused} />} />{data && <Pages page={page} data={data} address={address} backend={backend} />}</>
           : data ? <Pages page={page} data={data} address={address} backend={backend} /> : !off && <p className="text-soft">Reading what is on this computer.</p>}
       </main>
     </div>
@@ -75,13 +78,14 @@ function Pages({ page, data, address: { params, go }, backend }: { backend: Back
   }
 }
 
-function Home({ go, bad, error, side }: { go: ReturnType<typeof useAddress>["go"]; bad: Server[]; error: string; side: ReactNode }) {
+function Home({ go, bad, edited, error, side }: { go: ReturnType<typeof useAddress>["go"]; bad: Server[]; edited: Server[]; error: string; side: ReactNode }) {
   const { task, questions: [q], ready, runs, log } = useView(), now = useNow(), working = runs.filter((r) => !r.ended);
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4"><Heading title="Home" about="What your agents do, and what waits for you." />{side}</div>
       {bad.length > 0 ? <Warning title={bad.length > 1 ? `Known malware in ${bad.length} servers of your agents` : `Known malware in the server ${bad[0].name}`} onLook={() => go("servers", { open: bad[0].id })}>{bad.every((s) => s.guarded) ? "Thrianta does not start it." : "Remove it from the settings of your agents, and replace the keys and passwords that it could read."}</Warning>
         : error && <Warning title="Your servers could not be checked for malware" onLook={() => go("servers")}>{error}</Warning>}
+      {edited.length > 0 && <Warning title={edited.length > 1 ? `The files of ${edited.length} servers changed` : `The files of the server ${edited[0].name} changed`} onLook={() => go("servers", { open: edited[0].id })}>Their version is still the one you approved, so this was no update. If you did not change them, install it again.</Warning>}
       {log?.state === "changed" && <Warning title="The log of the sandbox was changed" onLook={() => go("log")}>Do not apply its changes before you know why.</Warning>}
       {ready.length > 0 && <div className="mb-4 flex items-center gap-4 rounded-2xl bg-good-wash px-4 py-3 text-good"><p className="min-w-0 flex-1"><strong className="block font-semibold">An agent has ended and left changes</strong><span className="text-sm">They are not in {ready[0].project} until you apply them.</span></p><Button main onClick={() => go("review")}>Review</Button></div>}
       {working.length > 0 && <div className="surface mb-4 flex items-center gap-4 rounded-2xl px-4 py-3"><p className="min-w-0 flex-1"><strong className="block font-semibold">{working.length > 1 ? `${working.length} agents work in the sandbox` : working[0].paused ? `${working[0].agent} is paused` : `${working[0].agent} works in the sandbox`}</strong><span className="text-sm text-soft">On a copy of {working[0].project}. See what it says, and what it really does.</span></p><Button onClick={() => go("live")}>Watch</Button></div>}

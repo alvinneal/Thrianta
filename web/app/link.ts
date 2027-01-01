@@ -23,7 +23,7 @@ export type LivePage = { entries: Entry[]; counts: { reads: number; files: numbe
 export type LogCheck = { state: "good" | "changed" | "unknown"; why: string; records: number; signed: number; key: string; at: number };
 // An MCP server, as internal/cli/dashboardservers.go describes it.
 export type Server = {
-  id: string; name: string; agents: string[]; state: "malware" | "changed" | "new" | "approved"; guarded: boolean; approved: number; main: string; remote: boolean; unknown: string;
+  id: string; name: string; agents: string[]; state: "malware" | "changed" | "new" | "approved"; guarded: boolean; approved: number; main: string; extension: boolean; remote: boolean; unknown: string;
   malware: string[]; changes: string[]; notes: string[]; packages: { name: string; version: string; type: string; bad: boolean; scripts: string[]; planned: boolean }[];
 };
 export type Servers = { guard: string; checked: number; servers: Server[] };
