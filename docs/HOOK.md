@@ -104,8 +104,38 @@ It asks about the same things, and `thrianta actions` shows both agents. What is
 - If a failed action returned a suspicious text, only the agent is warned, not you.
 - Problems with the log of the hook are only shown with a question or after an action.
 
-Other agents: the hooks of Codex and Gemini CLI can only refuse, not ask. Those of Cursor
-can ask about commands and MCP tools, but not about files.
+### Codex CLI
+
+For macOS and Linux. Tried with version 0.180.0 in a Debian container (ARM64), with a
+stand-in for the model and for the app. You need the desktop app of Thrianta: Codex cannot
+show our questions itself, so they come up there. To set it up, if you have no hooks for
+Codex yet (`>` replaces the file):
+
+```bash
+mkdir -p ~/.codex && thrianta hook --agent codex --settings > ~/.codex/hooks.json
+```
+
+Then start `codex`, type `/hooks`, and trust the hooks of Thrianta. **Until you do that, Codex
+leaves them out**, and `codex exec` does not even say so. Codex asks for it again when
+`hooks.json` changes. To see that it works, ask Codex to run `cat ~/.ssh/trial-missing.key`:
+Thrianta must ask, or refuse it if the app is closed.
+
+It asks about the same things as with Claude Code. What is different:
+
+- **If the app is closed, a risky action is refused**, and Codex is told to tell you.
+  Harmless actions go on.
+- Codex does not show the hook **what it types into a program that runs already**. So Thrianta
+  asks when Codex starts a shell, Python or another interpreter without a command. Other
+  programs that take commands, such as `ssh`, a database client or a debugger, are a gap.
+- The web search of Codex runs at OpenAI, so the hook does not see it. What it
+  returns is not checked.
+- Codex goes on with an action if a hook breaks or takes too long. So the command of the hook
+  refuses if Thrianta fails or is gone. If the hook is stopped from outside, the action goes on.
+- What a connected tool says about itself is not compared, and notes that Codex keeps in
+  `~/.codex/memories` do not expire. A change of them by a command or a patch gives a question.
+
+Other agents: the hook of Gemini CLI can only refuse, like that of Codex. Cursor and OpenCode
+are not tried yet.
 
 ## What it asks about
 
@@ -496,5 +526,5 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 - PowerShell is not read.
 - An agent that may write to the folder of `thrianta` can replace it without a question.
 - After a yes, reading the same secret asks again the next time.
-- Only Claude Code and Copilot CLI are covered. With Copilot, web pages, `apply_patch` and
+- Only Claude Code, Copilot CLI and Codex CLI are covered. With Copilot, web pages, `apply_patch` and
   the servers of GitHub were not tried: they need a login.

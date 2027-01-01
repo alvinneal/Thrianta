@@ -12,6 +12,7 @@ import (
 
 	"github.com/alvinneal/Thrianta/internal/contracts"
 	"github.com/alvinneal/Thrianta/internal/redact"
+	"github.com/alvinneal/Thrianta/internal/watch"
 )
 
 // With --app, the desktop app asks the person, and not the agent in its terminal.
@@ -85,9 +86,10 @@ func (a *App) questionForApp(why string, log *contracts.Event) appQuestion {
 		Old      string `json:"old_string"`
 		New      string `json:"new_string"`
 		Source   string `json:"new_source"`
+		Patch    string `json:"patch"` // of Codex
 	}
 	json.Unmarshal(a.call.Input, &in)
-	const agent = "Claude Code"
+	agent := agentName(a.agentName())
 	file := in.FilePath + in.Notebook + in.Path
 	q := appQuestion{Agent: agent, Project: a.call.Cwd, Kind: "program", Once: "Only this one time"}
 	same := string(a.call.Input)
@@ -104,6 +106,11 @@ func (a *App) questionForApp(why string, log *contracts.Event) appQuestion {
 	case "Write", "Edit", "MultiEdit", "NotebookEdit":
 		q.Kind, q.Title, q.What, q.Task = "file", "change a file", file, "Every change to this file, for the same reason"
 		same = file
+		if in.Patch != "" {
+			file = strings.Join(watch.PatchFiles(in.Patch), ", ")
+			q.What, same = file+"\n\n"+in.Patch, file
+			q.Task = "Every change to these files, for the same reason"
+		}
 		if in.Old != "" {
 			q.What += "\n\nTakes out:\n" + in.Old
 		}

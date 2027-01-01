@@ -19,6 +19,8 @@ type Call struct {
 	Home  string          `json:"-"`
 	// The folders in ~/.claude/projects that belong to the session. Empty: not known.
 	Memory []string `json:"-"`
+	// The agent does not say what it types into a program that runs already.
+	Typed bool `json:"-"`
 }
 
 // Ask returns why a person should be asked before the call runs: the warnings
@@ -35,7 +37,7 @@ func Ask(c Call, old Memory) (out []Warning, learned Memory, err error) {
 			out = append(out, w)
 		}
 	}}
-	w := &planned{home: strings.TrimRight(slashes(c.Home), "/"), cwd: slashes(c.Cwd), vars: map[string][]string{}, old: old, memory: c.Memory}
+	w := &planned{home: strings.TrimRight(slashes(c.Home), "/"), cwd: slashes(c.Cwd), vars: map[string][]string{}, old: old, memory: c.Memory, typed: c.Typed}
 	w.began = w.cwd
 	w.new = Memory{Fetched: map[string]bool{}, Known: map[string]bool{}, Secrets: map[string]bool{}, Sent: map[string]bool{}}
 	w.b = &box{agent: &proc{}, fetched: map[string]bool{}, written: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
@@ -211,6 +213,7 @@ type planned struct {
 	within string            // the script that is judged now
 
 	memory   []string // see Call
+	typed    bool     // see Call
 	old, new Memory
 	line     pipeState
 	last     []string // what the last pipe found
@@ -221,6 +224,7 @@ type pipeState struct {
 	download bool     // one of them reads from the internet, or a downloaded file
 	file     string   // that file
 	found    []string // secrets that a search in it names
+	piped    bool     // there is a program before this one
 }
 
 const (
@@ -290,7 +294,7 @@ func (w *planned) list(l []pipeline, depth int) error {
 				if file, ok := p.script(); ok && file == "" {
 					w.runs(p, w.line.file)
 				}
-				decoded = decoded || decoder(p)
+				decoded, w.line.piped = decoded || decoder(p), true
 				w.line.download = w.line.download || fetchers[p.name()]
 			}
 		}
@@ -555,6 +559,11 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	file, script := p.script()
 	if script {
 		w.runs(p, file)
+	}
+	if w.typed && script && file == "" && !w.line.piped && c.input == "" && len(c.subs) == 0 &&
+		!slices.ContainsFunc(c.redir, func(r redirect) bool { return strings.HasPrefix(r.op, "<") }) &&
+		!slices.ContainsFunc(p.argv[1:], func(a string) bool { return a == "--version" || a == "--help" || a == "-V" || a == "-h" || a == "-v" }) {
+		w.say(p, High, "hidden-command", "starts "+quote(n)+" and can then type commands into it", "this agent does not show Thrianta what it types there")
 	}
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "hook") && !slices.Contains(p.argv, "--settings") {
 		w.say(p, High, "safety-files", "talks to the hook of Thrianta", "it can change what Thrianta remembers about this session")
@@ -970,6 +979,14 @@ func riskyTool(name string) (rule string) {
 var patchFile = regexp.MustCompile(`(?m)^\*\*\* (Add File|Update File|Delete File|Move to): (.+?)\s*$`)
 
 // patch is about files changed by a text that begins with "*** Begin Patch".
+// PatchFiles are the files that a patch changes.
+func PatchFiles(s string) (l []string) {
+	for _, m := range patchFile.FindAllStringSubmatch(s, -1) {
+		l = append(l, m[2])
+	}
+	return l
+}
+
 func (w *planned) patch(s string) error {
 	l := patchFile.FindAllStringSubmatch(s, -1)
 	if len(l) == 0 {

@@ -138,6 +138,8 @@ func agentName(s string) string {
 		return "Claude Code"
 	case "copilot-cli":
 		return "GitHub Copilot CLI"
+	case "codex-cli":
+		return "Codex CLI"
 	case byYou:
 		return "You"
 	}

@@ -124,7 +124,7 @@ Thrianta should pause it, because it looks like a secret on its way out. The fil
 Choose **Deny**.
 
 What it asks about, and what the answers mean: [HOOK.md](HOOK.md). It works with GitHub Copilot CLI too, without the
-app: [HOOK.md](HOOK.md#github-copilot-cli).
+app: [HOOK.md](HOOK.md#github-copilot-cli). For Codex CLI, with the app: [HOOK.md](HOOK.md#codex-cli).
 
 ## 4. Say what is normal
 

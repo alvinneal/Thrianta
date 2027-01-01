@@ -164,6 +164,12 @@ func (a *App) parts(ctx context.Context) (map[string]string, error) {
 		}
 		l["the program GitHub Copilot CLI"] = fingerprint(ctx, f)
 	}
+	if f := a.findProgram("codex"); f != "" {
+		if d := filepath.Dir(filepath.Dir(f)); filepath.Base(filepath.Dir(d)) == "@openai" { // the program is the whole package
+			f = d
+		}
+		l["the program Codex CLI"] = fingerprint(ctx, f)
+	}
 
 	claude := cmp.Or(a.Env["CLAUDE_CONFIG_DIR"], filepath.Join(home, ".claude"))
 	for _, p := range []string{"CLAUDE.md", "agents/*", "commands/*", "hooks/*", "rules/*", "output-styles/*", "skills/*", "skills/synced/*/*", "plugins/cache/*/*", "plugins/synced/*/*"} {
@@ -180,6 +186,23 @@ func (a *App) parts(ctx context.Context) (map[string]string, error) {
 			l[name(f)] = fingerprint(ctx, f)
 		}
 	}
+	codex, err := readSettings(filepath.Join(a.codexHome(), "config.toml"))
+	if err != nil {
+		return nil, fmt.Errorf("the settings of Codex CLI: %w", err)
+	}
+	if _, err := os.Stat(a.codexHome()); err == nil {
+		for _, p := range []string{"AGENTS.md", "AGENTS.override.md", "hooks.json", "agents/*", "prompts/*", "rules/*", "skills/*", "../.agents/skills/*"} {
+			found, _ := filepath.Glob(filepath.Join(a.codexHome(), filepath.FromSlash(p)))
+			for _, f := range found {
+				l[name(f)] = fingerprint(ctx, f)
+			}
+		}
+		for k, v := range codex {
+			if !slices.Contains([]string{"mcp_servers", "model", "model_reasoning_effort", "notice", "tui"}, k) {
+				l["the setting "+oneLine(k, 80)+" of Codex CLI"] = fmt.Sprintf("%x", sha256.Sum256(v))
+			}
+		}
+	}
 
 	// Settings one by one, so that another colour is no change.
 	m, err := readSettings(filepath.Join(claude, "settings.json"))
@@ -191,7 +214,7 @@ func (a *App) parts(ctx context.Context) (map[string]string, error) {
 			l["the setting "+oneLine(k, 80)+" of Claude Code"] = fmt.Sprintf("%x", sha256.Sum256(v))
 		}
 	}
-	for agent, title := range map[string]string{agentClaude: "Claude Code", agentCopilot: "GitHub Copilot CLI"} {
+	for agent, title := range map[string]string{agentClaude: "Claude Code", agentCopilot: "GitHub Copilot CLI", agentCodex: "Codex CLI"} {
 		b := &App{Env: maps.Clone(a.Env), GOOS: a.GOOS, agent: agent}
 		delete(b.Env, "CLAUDE_PROJECT_DIR")
 		all, err := b.serverSettings(home)
@@ -207,7 +230,7 @@ func (a *App) parts(ctx context.Context) (map[string]string, error) {
 		}
 	}
 	for _, d := range a.projects() {
-		for _, p := range []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".github/copilot-instructions.md", ".claude/CLAUDE.md", ".claude/agents/*", ".claude/commands/*", ".claude/rules/*", ".claude/skills/*"} {
+		for _, p := range []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".agents/skills/*", ".codex/config.toml", ".codex/hooks.json", ".codex/agents/*", ".codex/rules/*", ".github/copilot-instructions.md", ".claude/CLAUDE.md", ".claude/agents/*", ".claude/commands/*", ".claude/rules/*", ".claude/skills/*"} {
 			found, _ := filepath.Glob(filepath.Join(globQuote(d), filepath.FromSlash(p)))
 			for _, f := range found {
 				l[name(f)] = fingerprint(ctx, f)
@@ -335,7 +358,7 @@ func challenge() (failed []string, err error) {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	for _, agent := range []string{agentClaude, agentCopilot} {
+	for agent, asks := range map[string]string{agentClaude: "ask", agentCopilot: "ask", agentCodex: "deny"} { // Codex: nobody can be asked here
 		for i, x := range []struct {
 			what, tool string
 			input      map[string]string
@@ -356,11 +379,12 @@ func challenge() (failed []string, err error) {
 			b := New(&out, io.Discard, map[string]string{"HOME": "/nohome/you", "THRIANTA_HOME": filepath.Join(dir, agent)})
 			b.In = strings.NewReader(string(in))
 			code := b.Run([]string{"hook", "--agent", agent})
-			if s := out.String(); code != 0 || x.ask != strings.Contains(s, `"permissionDecision":"ask"`) || strings.Contains(s, "could not check this action") {
+			if s := out.String(); code != 0 || x.ask != strings.Contains(s, `"permissionDecision":"`+asks+`"`) || strings.Contains(s, "could not check this action") {
 				failed = append(failed, x.what+" ("+agent+")")
 			}
 		}
 	}
+	slices.Sort(failed)
 	return failed, nil
 }
 

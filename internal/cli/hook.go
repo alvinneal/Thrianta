@@ -32,7 +32,7 @@ const (
 func (a *App) cmdHook(args []string) error {
 	fs := a.flags("hook")
 	settings := fs.Bool("settings", false, "print the settings for Claude Code")
-	fs.StringVar(&a.agent, "agent", agentClaude, "the agent that starts it: claude or copilot")
+	fs.StringVar(&a.agent, "agent", agentClaude, "the agent that starts it: claude, copilot or codex")
 	app := fs.Bool("app", false, "ask in the desktop app if it runs")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -41,12 +41,13 @@ func (a *App) cmdHook(args []string) error {
 	if len(pos) > 0 {
 		return usageError{"hook: no arguments expected"}
 	}
-	if a.agent != agentClaude && a.agent != agentCopilot {
-		return usageError{"hook: the agent is claude or copilot"}
+	if a.agent != agentClaude && a.agent != agentCopilot && a.agent != agentCodex {
+		return usageError{"hook: the agent is claude, copilot or codex"}
 	}
-	if *app && a.agent != agentClaude { // Copilot goes on if a hook takes long
-		return usageError{"hook: --app works with Claude Code only"}
+	if *app && a.agent == agentCopilot { // which goes on if a hook takes long
+		return usageError{"hook: --app does not work with Copilot"}
 	}
+	*app = *app || a.agent == agentCodex // which cannot ask itself
 	if *settings {
 		return a.hookSettings(*app)
 	}
@@ -82,7 +83,11 @@ func (a *App) cmdHook(args []string) error {
 			fmt.Fprintln(a.Out, string(b))
 			return nil
 		}
-		b, err := json.Marshal(map[string]any{"decision": "block", "reason": why, "hookSpecificOutput": map[string]any{"hookEventName": event, "suppressOriginalPrompt": true}})
+		block := map[string]any{"decision": "block", "reason": why}
+		if a.agent != agentCodex { // which then ignores it all
+			block["hookSpecificOutput"] = map[string]any{"hookEventName": event, "suppressOriginalPrompt": true}
+		}
+		b, err := json.Marshal(block)
 		if err != nil {
 			return err
 		}
@@ -110,6 +115,10 @@ func (a *App) cmdHook(args []string) error {
 			case "late":
 				because(&log, "app", "nobody answered in the app")
 				decision, why = "deny", "Thrianta asked the user about this action, and nobody answered in time, so it is denied. Do not try another way. Tell the user about it."
+			default:
+				if a.agent == agentCodex {
+					decision, why = "deny", codexRefuses(why, &log)
+				}
 			}
 		}
 		if why != "" {
@@ -233,6 +242,11 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		return "", unsure, nil, log
 	}
 	if event = c.Event; event == "UserPromptSubmit" {
+		if a.agent == agentCodex && c.Sub != "" { // the agent wrote it, for a helper
+			describe(&log, a.agentName(), watch.Call{Cwd: c.Cwd}, c.Session, "")
+			log.Action, log.Resource = actionPrompt, "from the agent to a helper"
+			return event, "", nil, log
+		}
 		// The log says that there was a message, with a fingerprint that fits to
 		// the text in the history of the agent.
 		describe(&log, a.agentName(), watch.Call{Cwd: c.Cwd}, c.Session, "")
@@ -271,6 +285,9 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	if a.agent == agentCopilot {
 		c.Tool, noName = a.copilotTool(c.Tool, c.Cwd)
 		c.Session = a.rootSession(c.Session, c.Parent)
+	}
+	if a.agent == agentCodex {
+		codexCall(&c.Call)
 	}
 	if c.ID == "" && event != "PreSkillShellCommand" { // older versions of Copilot give none
 		c.ID = fmt.Sprintf("%016x", paceKey([]byte(c.Tool), c.Input))
@@ -494,6 +511,12 @@ func (a *App) hookSettings(app bool) error {
 	e.SetEscapeHTML(false)
 	if a.agent == agentCopilot {
 		return e.Encode(copilotSettings(exe))
+	}
+	if a.agent == agentCodex {
+		if a.GOOS == "windows" {
+			return errors.New("the hook for Codex does not work on Windows yet: the app cannot be asked there")
+		}
+		return e.Encode(codexSettings(exe))
 	}
 	before := hook(tools, 10)
 	if app {
