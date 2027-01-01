@@ -1,4 +1,4 @@
-import { type Answer, type Backend, type Entry, type LogCheck, type Question, type Review, type Screen, type Servers, type View, cleaned, nothing, show, waitFor } from "./link";
+import { type Answer, type Backend, type Entry, type LogCheck, type Question, type Review, type Screen, type Servers, type View, cleaned, nothing, readServers, show, waitFor } from "./link";
 
 // Plays the backend in a browser, with made-up data: for work on the look, and for
 // the tests. The app itself never uses it.
@@ -114,6 +114,7 @@ export class Sample implements Backend {
     Ready: () => this.set({ ...nothing, task: { ...this.task(), status: "ready", files: 2 } }),
     Changes: () => this.wait("plain"), "Marked changes": () => this.wait("marked", "plain"), "Cannot apply": () => this.wait("refused"),
     "Good log": () => this.log({}), "Changed log": () => this.log({ state: "changed", why: "/var/lib/thrianta/audit/audit-2027-01-01.jsonl, line 413: the record was changed", records: 412, signed: 0 }), "Changed log on Home": () => this.log({ state: "changed", why: "x" }, "home"),
+    "Malware on Home": () => { this.list = "bad"; this.set(nothing); show("home"); void readServers(this); },
     Live: () => this.work(), "Live, paused": () => this.work("The disk of the sandbox is almost full."), "Live on Home": () => this.work("", "home"),
     Flagged: () => this.set({ ...nothing, task: { ...this.task(), status: "ready", files: 3, flagged: 1 } }),
   };

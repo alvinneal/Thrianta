@@ -123,9 +123,15 @@ fn thrianta(
     if window.label() != MAIN {
         return Err("Only the main window asks this.".into());
     }
-    app.engine
-        .ask(&question.to_string())
-        .map_err(|e| e.to_string())
+    // This one reads thousands of files. In a process of its own, it cannot hold up
+    // another question, such as the one that stops all agents.
+    let alone = engine::Engine::default();
+    let engine = if question["what"] == "servers" {
+        &alone
+    } else {
+        &app.engine
+    };
+    engine.ask(&question.to_string()).map_err(|e| e.to_string())
 }
 
 /// The changes of a sandbox: `look` at them, `apply` what was shown under that

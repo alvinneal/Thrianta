@@ -6,7 +6,7 @@ import { count, exact, number } from "../src/data";
 import type { Props } from "../src/pages";
 import { type Look, shelve } from "../src/shelf-data";
 import { Badge, Button, Empty, Facts, Heading, Panel } from "../src/ui";
-import type { Backend, Server, Servers } from "./link";
+import { type Backend, type Server, readServers, useServers } from "./link";
 
 const states: Record<Server["state"], { name: string; short: string; look: Look; icon: LucideIcon }> = {
   malware: { name: "Known malware", short: "Malware", look: "failed", icon: Bug }, changed: { name: "Changed since you approved it", short: "Changed", look: "asked", icon: GitCompareArrows },
@@ -19,11 +19,8 @@ const starts = (s: Server) => (s.guarded ? (s.state === "approved" ? "Only as yo
 // The name is from a settings file, and the person may paste this into a terminal.
 const approve = (s: Server) => "thrianta sbom --approve" + (/^\w[\w.@/ -]*$/.test(s.name) ? ` --for "${s.name}"` : "");
 
-let last: Servers | undefined; // shown while the files are read again
-
 export function ServersPage({ backend, params, go }: Pick<Props, "params" | "go"> & { backend: Backend }) {
-  const [found, setFound] = useState(last), [error, setError] = useState(""), [busy, setBusy] = useState(true);
-  const read = () => { setBusy(true); backend.servers().then((s) => { last = s; setFound(s); setError(""); }, (e) => setError(String(e))).finally(() => setBusy(false)); };
+  const { found, error, busy } = useServers(), read = () => void readServers(backend);
   useEffect(read, [backend]);
   const list = useMemo(() => (found?.servers ?? []).toSorted((a, b) => order.indexOf(a.state) - order.indexOf(b.state)), [found]);
   const shelves = useMemo(() => {

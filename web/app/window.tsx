@@ -1,5 +1,5 @@
 import { Activity, Bot, CircleHelp, FileText, GitCompareArrows, House, type LucideIcon, MonitorCog, Radar, ScrollText, ShieldCheck, SlidersHorizontal } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { ActivityPage } from "../src/activity";
 import { AgentsPage } from "../src/agents";
 import { MemoryPage, ToolsPage } from "../src/control";
@@ -11,7 +11,7 @@ import { Stop, useProps } from "../src/shared";
 import { Badge, Button, Code, Heading, Panel } from "../src/ui";
 import { Answers } from "./answers";
 import { kinds } from "./island";
-import { type Backend, type Question, type Screen, clock, result, useNow, useView } from "./link";
+import { type Backend, type Question, type Screen, type Server, clock, readServers, result, useNow, useServers, useView } from "./link";
 import { LivePage } from "./live";
 import { LogPage } from "./log";
 import { Rabbit } from "./rabbit";
@@ -27,7 +27,9 @@ const screens: [name: string, icon: LucideIcon, pages: Record<string, string>][]
 ];
 
 export function Window({ backend }: { backend: Backend }) {
-  const { questions, ready, runs, log } = useView(), waits: Record<string, number> = { Question: questions.length, Review: ready.length, Evidence: Number(log?.state === "changed") }, { data, problem, message } = useData(), address = useAddress(), { go } = address;
+  const { questions, ready, runs, log } = useView(), { found, error } = useServers(), bad = (found?.servers ?? []).filter((s) => s.state === "malware");
+  useEffect(() => { const read = () => void readServers(backend), timer = setInterval(read, 3_600_000); read(); return () => clearInterval(timer); }, [backend]);
+  const waits: Record<string, number> = { Question: questions.length, Review: ready.length, Discover: bad.length, Evidence: Number(log?.state === "changed") }, { data, problem, message } = useData(), address = useAddress(), { go } = address;
   const [name, , pages] = screens.find(([, , p]) => address.page in p) ?? screens[0], page = address.page in pages ? address.page : "home";
   // Only the sandbox fills these two. Without it, or before it has something, they are not in the way.
   const empty: Record<string, boolean> = { Live: !runs.length, Review: !ready.length };
@@ -47,10 +49,10 @@ export function Window({ backend }: { backend: Backend }) {
         {off && <p role="alert" className="mb-5 rounded-2xl bg-failed-wash px-5 py-3 font-medium text-failed-text">{off} {data ? "What is below may be old." : "Questions still come up here."}</p>}
         {data?.paused && <p role="status" className="mb-5 rounded-2xl bg-failed-wash px-5 py-3 font-medium text-failed-text">All agents are stopped since {data.paused}. Thrianta refuses every new action.</p>}
         {Object.keys(pages).length > 1 && <div role="group" aria-label={name} className="surface mb-6 inline-flex gap-1 rounded-full p-1">
-          {Object.entries(pages).map(([id, title]) => <button key={id} type="button" aria-pressed={id === page} onClick={() => go(id)} className={"h-9 rounded-full px-4 text-sm font-medium whitespace-nowrap " + (id === page ? "bg-text text-panel" : "text-soft hover:text-text")}>{title}{id === "problems" && !!data?.problems.length && ` (${data.problems.length})`}</button>)}
+          {Object.entries(pages).map(([id, title]) => <button key={id} type="button" aria-pressed={id === page} onClick={() => go(id)} className={"h-9 rounded-full px-4 text-sm font-medium whitespace-nowrap " + (id === page ? "bg-text text-panel" : "text-soft hover:text-text")}>{title}{id === "problems" && !!data?.problems.length && ` (${data.problems.length})`}{id === "servers" && bad.length > 0 && ` (${bad.length})`}</button>)}
         </div>}
         {page === "question" ? <Asked backend={backend} /> : page === "review" ? <ReviewPage backend={backend} /> : page === "live" ? <LivePage backend={backend} go={go} /> : page === "log" ? <LogPage data={data} backend={backend} />
-          : page === "home" ? <><Home go={go} side={data && <Stop paused={!!data.paused} />} />{data && <Pages page={page} data={data} address={address} backend={backend} />}</>
+          : page === "home" ? <><Home go={go} bad={bad} error={off ? "" : error} side={data && <Stop paused={!!data.paused} />} />{data && <Pages page={page} data={data} address={address} backend={backend} />}</>
           : data ? <Pages page={page} data={data} address={address} backend={backend} /> : !off && <p className="text-soft">Reading what is on this computer.</p>}
       </main>
     </div>
@@ -73,12 +75,14 @@ function Pages({ page, data, address: { params, go }, backend }: { backend: Back
   }
 }
 
-function Home({ go, side }: { go: (s: Screen) => void; side: ReactNode }) {
+function Home({ go, bad, error, side }: { go: ReturnType<typeof useAddress>["go"]; bad: Server[]; error: string; side: ReactNode }) {
   const { task, questions: [q], ready, runs, log } = useView(), now = useNow(), working = runs.filter((r) => !r.ended);
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4"><Heading title="Home" about="What your agents do, and what waits for you." />{side}</div>
-      {log?.state === "changed" && <div role="alert" className="mb-4 flex items-center gap-4 rounded-2xl bg-failed-wash px-4 py-3 text-failed-text"><p className="min-w-0 flex-1"><strong className="block font-semibold">The log of the sandbox was changed</strong><span className="text-sm">Do not apply its changes before you know why.</span></p><Button main onClick={() => go("log")}>Look</Button></div>}
+      {bad.length > 0 ? <Warning title={bad.length > 1 ? `Known malware in ${bad.length} servers of your agents` : `Known malware in the server ${bad[0].name}`} onLook={() => go("servers", { open: bad[0].id })}>{bad.every((s) => s.guarded) ? "Thrianta does not start it." : "Remove it from the settings of your agents, and replace the keys and passwords that it could read."}</Warning>
+        : error && <Warning title="Your servers could not be checked for malware" onLook={() => go("servers")}>{error}</Warning>}
+      {log?.state === "changed" && <Warning title="The log of the sandbox was changed" onLook={() => go("log")}>Do not apply its changes before you know why.</Warning>}
       {ready.length > 0 && <div className="mb-4 flex items-center gap-4 rounded-2xl bg-good-wash px-4 py-3 text-good"><p className="min-w-0 flex-1"><strong className="block font-semibold">An agent has ended and left changes</strong><span className="text-sm">They are not in {ready[0].project} until you apply them.</span></p><Button main onClick={() => go("review")}>Review</Button></div>}
       {working.length > 0 && <div className="surface mb-4 flex items-center gap-4 rounded-2xl px-4 py-3"><p className="min-w-0 flex-1"><strong className="block font-semibold">{working.length > 1 ? `${working.length} agents work in the sandbox` : working[0].paused ? `${working[0].agent} is paused` : `${working[0].agent} works in the sandbox`}</strong><span className="text-sm text-soft">On a copy of {working[0].project}. See what it says, and what it really does.</span></p><Button onClick={() => go("live")}>Watch</Button></div>}
       {!task ? q ? <Waits q={q} go={go} /> : <p className="surface rounded-2xl px-6 py-3 text-sm text-soft"><strong className="mr-2 font-semibold text-text">No open questions</strong>When Thrianta has one, it is here and in the island.</p> : (
@@ -92,6 +96,9 @@ function Home({ go, side }: { go: (s: Screen) => void; side: ReactNode }) {
     </>
   );
 }
+
+// Names and errors can be long, and the button has to stay in sight.
+const Warning = ({ title, children, onLook }: { title: string; children: ReactNode; onLook: () => void }) => <div role="alert" className="mb-4 flex items-center gap-4 rounded-2xl bg-failed-wash px-4 py-3 text-failed-text"><p className="min-w-0 flex-1 break-words"><strong className="line-clamp-2 font-semibold">{title}</strong><span className="line-clamp-3 text-sm">{children}</span></p><Button main onClick={onLook}>Look</Button></div>;
 
 function Waits({ q, go }: { q: Question; go: (s: Screen) => void }) {
   const now = useNow();

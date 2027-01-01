@@ -70,6 +70,18 @@ export function follow(b: Backend) {
 const subscribe = (f: () => void) => { waiting.add(f); return () => waiting.delete(f); };
 export const useView = () => useSyncExternalStore(subscribe, () => view);
 
+// What is in the MCP servers. The window asks for it when it opens and each hour, for the
+// warning on Home, and the page Servers when somebody looks. Old results stay until there are new ones.
+type Looked = { found?: Servers; error: string; busy: boolean };
+let looked: Looked = { error: "", busy: false };
+const looking = new Set<() => void>(), tell = (l: Looked) => { looked = l; for (const f of looking) f(); };
+export async function readServers(b: Backend) {
+  if (looked.busy) return;
+  tell({ ...looked, busy: true });
+  try { tell({ found: await b.servers(), error: "", busy: false }); } catch (e) { tell({ ...looked, error: String(e), busy: false }); }
+}
+export const useServers = () => useSyncExternalStore((f) => { looking.add(f); return () => looking.delete(f); }, () => looked);
+
 let now = Date.now();
 export const useNow = () => useSyncExternalStore((f) => { const t = setInterval(() => { now = Date.now(); f(); }, 250); return () => clearInterval(t); }, () => now);
 export const clock = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
