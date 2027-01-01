@@ -12,6 +12,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends file zstd && rm
 # Programs that compile code while they run, or are said to (E49).
 RUN apt-get update && apt-get install -y --no-install-recommends default-jre-headless nodejs ripgrep python3-cffi git && rm -rf /var/lib/apt/lists/*
 RUN apt-get update && apt-get install -y --no-install-recommends xfsprogs && rm -rf /var/lib/apt/lists/*
+# A real npm, and a certificate for its registry in the VM.
+RUN apt-get update && apt-get install -y --no-install-recommends npm openssl && rm -rf /var/lib/apt/lists/*
 # Encrypted disks (DST-04).
 RUN apt-get update && apt-get install -y --no-install-recommends cryptsetup-bin && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
