@@ -11,6 +11,8 @@ Claude Code decides as it always does.
 
 ## Set it up
 
+All of Thrianta, step by step: [INSTALL.md](INSTALL.md). Only the hook:
+
 1. Put `thrianta` in a place where it stays, such as `~/.local/bin`.
 2. Run `thrianta hook --settings` from there and add what it prints to
    `~/.claude/settings.json`. If there are hooks already, add these beside them.

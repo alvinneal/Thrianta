@@ -12,6 +12,8 @@ How discovery works, step by step: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md
 
 To see it at work on a made-up computer: `go run ./cmd/thrianta-demo`, see [docs/DEMO.md](docs/DEMO.md).
 
+To install it with the questions for Claude Code and the desktop app: [docs/INSTALL.md](docs/INSTALL.md).
+
 ## Quick start
 
 ```sh
