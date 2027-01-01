@@ -81,6 +81,8 @@ const PIPES: [u8; 3] = *b"012";
 const READY: u8 = b'R';
 /// The proxy's listener (LCH-15). The stub waits until a proxy has it.
 const LISTENER: u8 = b'L';
+/// The listener for tool calls (ADP-01). The stub waits until the daemon has it.
+const INTENT: u8 = b'I';
 /// A program that the grant lists (BPF-09), as it is in the sandbox.
 const LISTED: u8 = b'X';
 /// The same, and it is in `exec.jit`.
@@ -105,6 +107,8 @@ pub enum RunError {
         "cannot connect the sandbox to its proxy: {0}. Is thrianta-proxy.socket running? See: systemctl status thrianta-proxy.socket"
     )]
     Network(Box<RunError>),
+    #[error("the daemon does not take reports about tool calls: {0}")]
+    Intent(Box<RunError>),
     #[error("cannot put the rules of the grant in force: {0}")]
     Rules(Box<RunError>),
     #[error("protocol: {0}")]
@@ -330,6 +334,13 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
                 client
                     .request(&request, Some(fd.as_fd()))
                     .map_err(|e| RunError::Network(Box::new(e)))?;
+                stub.go_on()?;
+            }
+            Some((INTENT, Some(fd))) => {
+                let request = Request::SetIntent { sandbox_id };
+                client
+                    .request(&request, Some(fd.as_fd()))
+                    .map_err(|e| RunError::Intent(Box::new(e)))?;
                 stub.go_on()?;
             }
             Some((tag @ (LISTED | JIT), Some(fd))) => {
@@ -580,7 +591,7 @@ impl Plan<'_> {
         channel: &mut Channel,
         report: &UnixStream,
     ) -> Result<std::convert::Infallible, RunError> {
-        View {
+        let intent = View {
             home: self.home,
             project: self.project,
             state,
@@ -589,6 +600,10 @@ impl Plan<'_> {
             tmp_mb: self.grant.limits.tmp_mb,
         }
         .enter()?;
+        // Closed here, as with LCH-15: no process in the sandbox ever has it.
+        channel.send(INTENT, intent.as_fd())?;
+        drop(intent);
+        channel.wait()?;
         let project = mnt::locate(Path::new(PROJECT)).map_err(io::Error::from)?;
         if self.grant.exec.mode == ExecMode::Allowlist {
             programs(&self.grant.exec, &project, channel)?;

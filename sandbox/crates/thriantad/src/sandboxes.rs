@@ -14,7 +14,10 @@ use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{self, Read as _, Write as _},
-    os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _},
+    os::unix::{
+        fs::{DirBuilderExt as _, OpenOptionsExt as _},
+        net::UnixListener,
+    },
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -81,6 +84,8 @@ pub struct Sandbox {
     pub unchanged: AtomicBool,
     /// Set once it has a network (DMN-17).
     pub proxy: Mutex<Option<Arc<Link>>>,
+    /// Set once its hook can report tool calls (ADP-01).
+    pub intent: Mutex<Option<Arc<UnixListener>>>,
     /// Its limit and state now. Those in `meta` are from the start.
     pub disk: Mutex<Disk>,
     /// `None` before they are in force, after the end, and with `run --no-isolate`.
@@ -458,6 +463,7 @@ mod tests {
             ending: false.into(),
             unchanged: false.into(),
             proxy: Mutex::default(),
+            intent: Mutex::default(),
             disk: Mutex::new(Disk::new(Some(5))),
             rules: Mutex::default(),
             asks: Mutex::default(),

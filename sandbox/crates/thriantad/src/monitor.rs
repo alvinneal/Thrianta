@@ -3,7 +3,7 @@
 //! recorded before the record that it ended.
 
 use crate::{
-    Shared, asks, disk,
+    Shared, asks, disk, intent,
     log::{lock, now, now_ns},
     proxy,
     sandboxes::Sandbox,
@@ -404,6 +404,7 @@ impl Monitor<'_> {
         if !proxy::end(s, since) {
             return Ok(false);
         }
+        intent::end(s);
         let live = self.shared.sandboxes.all();
         // A full buffer holds fewer records than this many batches.
         for _ in 0..64 {

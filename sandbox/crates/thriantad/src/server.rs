@@ -5,7 +5,7 @@ use crate::{
     cgroup::in_slice,
     commit,
     create::{CreateError, Created, create},
-    disk,
+    disk, intent,
     log::lock,
     place::{ByPid as _, Handle, Proc},
     proxy, rules,
@@ -269,6 +269,22 @@ fn connection(stream: UnixStream, shared: &Arc<Shared>) -> Result<(), Box<dyn st
                     },
                 }
             }
+            Request::SetIntent { sandbox_id } => {
+                match (completes(&mut created, sandbox_id, |c| c.intent.take()), fd) {
+                    (Some((sandbox, ())), Some(fd)) => match intent::start(shared, &sandbox, fd) {
+                        Ok(()) => Response::Done {},
+                        Err(e) => {
+                            eprintln!("thriantad: tool calls of sandbox {sandbox_id}: {e}");
+                            Response::Error {
+                                error: PeerError::Denied,
+                            }
+                        }
+                    },
+                    _ => Response::Error {
+                        error: PeerError::InvalidRequest,
+                    },
+                }
+            }
             Request::SetProgram { sandbox_id, jit } => {
                 // Put back only if all is well. Without rules, nothing can start.
                 match (completes(&mut created, sandbox_id, |c| c.rules.take()), fd) {
@@ -412,6 +428,7 @@ fn simple(shared: &Shared, peer: &Peer, request: &Request) -> Response {
         },
         Request::CreateSandbox { .. }
         | Request::SetListener { .. }
+        | Request::SetIntent { .. }
         | Request::SetProgram { .. }
         | Request::SetProject { .. }
         | Request::TightenPolicy { .. }

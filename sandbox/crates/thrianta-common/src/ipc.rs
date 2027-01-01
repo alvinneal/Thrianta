@@ -93,6 +93,11 @@ pub enum Request {
     SetListener {
         sandbox_id: SandboxId,
     },
+    /// Comes with the listener of the intent socket (ADP-01), on the same
+    /// connection.
+    SetIntent {
+        sandbox_id: SandboxId,
+    },
     /// Comes with a descriptor of a program that `exec.allow` names, as it was
     /// found in the sandbox, on the same connection. Before `SetProject`.
     SetProgram {

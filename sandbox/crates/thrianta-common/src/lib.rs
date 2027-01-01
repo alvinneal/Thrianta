@@ -8,6 +8,7 @@ pub mod escape;
 pub mod event;
 pub mod grant;
 pub mod id;
+pub mod intent;
 pub mod ipc;
 pub mod kernel;
 pub mod proxy;

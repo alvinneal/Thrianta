@@ -437,7 +437,7 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 | `/tmp` | tmpfs (grant limit, default 1 GiB) | nosuid, nodev |
 | `/proc` | new procfs, `subset=pid`, `hidepid=invisible` | nosuid, nodev, noexec |
 | `/dev` | tmpfs with bind nodes `null zero full random urandom tty` + new `devpts` (`newinstance,ptmxmode=0666`) + `shm` tmpfs | nosuid, noexec |
-| `/run/thrianta/intent.sock` | bind of this sandbox's intent socket | |
+| `/run/thrianta/intent.sock` | this sandbox's intent socket (ADP-01), made in the root tmpfs, 0600 | ro, nosuid, nodev |
 | `/run/thrianta/thrianta-sandbox` | ro bind of the program itself, for its role `init` | ro, nosuid, nodev |
 | extra ro binds | from the grant (`~/.cargo/bin`, `~/.nvm/...`), `~` becomes `/home/agent`. Directories as a read-only overlay, so that sockets in them lead nowhere; single regular files as a bind; nothing else | ro, nosuid, nodev |
 
@@ -518,8 +518,8 @@ BPF C sources MUST declare a GPL-compatible license (`"Dual BSD/GPL"`), because 
 
 ### 5.8 Adapters and correlation
 
-- **ADP-01** The intent socket (`/run/thrianta/intent/<sandbox_id>.sock`, bind-mounted at `/run/thrianta/intent.sock`) accepts newline-delimited JSON, max 64 KiB per message and 100 msg/s, from inside the sandbox. Every field is untrusted.
-- **ADP-02** Message types: `tool_call_start {tool_call_id, tool, args_summary}`, `tool_call_end {tool_call_id, status}`, `intent {text}`, `request_tool_cgroup {tool_call_id}`. Schemas use `deny_unknown_fields`. String fields are capped (tool 64 B, args_summary 4 KiB, text 8 KiB).
+- **ADP-01** The intent socket (`/run/thrianta/intent.sock`) accepts newline-delimited JSON, max 64 KiB per message and 100 msg/s, from inside the sandbox. Every field is untrusted. The launcher makes it in the view of the sandbox and hands its listener to the daemon (`SetIntent`), once and only on the connection that created the sandbox. The daemon serves one connection at a time, for at most 500 ms, and answers `ok` and a newline when a message is in the log. What it cannot use is dropped, counted, and recorded as `audit.gap`. With `--no-isolate` there is no such socket.
+- **ADP-02** Message types: `tool_call_start {tool_call_id, tool, args_summary}`, `tool_call_end {tool_call_id, status}`, `intent {text}`, `request_tool_cgroup {tool_call_id}`. Schemas use `deny_unknown_fields`. String fields are capped (tool_call_id and tool 128 B, without spaces and control characters, args_summary 4 KiB, text 8 KiB). `status` is `ok`, `failed` or `refused`. Secrets are masked (EVT-05). Not built yet: `request_tool_cgroup`, ADP-03's shim and ADP-04.
 - **ADP-03** Claude Code adapter (first): `PreToolUse` / `PostToolUse` hook scripts that write to the intent socket. For Bash tool calls, if the hook can rewrite the command, wrap it with `thrianta-shim <tool_call_id> -- <cmd>`. The shim asks for a tool-call cgroup and moves itself into it before exec (the daemon does the move after verifying the shim's pidfd is in that sandbox).
 - **ADP-04** Correlator: an event belongs to tool call T if its cgroup is `tc-T`. Otherwise it is matched by process lineage (descendant of the process that was running when `tool_call_start` arrived) within the call's time window. Each correlated event carries `attribution: cgroup | lineage | none`.
 - **ADP-05** Intent events never widen policy and never suppress kernel events. They are recorded with `source = agent_reported`.
@@ -697,7 +697,7 @@ Generated from `[fs]` and `[commit]`. Each `Change` is evaluated as `commit_chan
 
 - **IPC-01** Framing: u32 big-endian length + JSON body. Max body 1 MiB; larger → close the connection.
 - **IPC-02** Every message has `{"v":1,"id":<u64>,"type":...}`. `deny_unknown_fields`. An unknown version → error reply, then close.
-- **IPC-03** Requests (control socket): `CreateSandbox`, `ListSandboxes`, `KillSandbox`, `ReportUsage {sandbox_id, usage}`, `ResumeSandbox {sandbox_id, upper_mb}`, `SetListener {sandbox_id}`, `SetProgram {sandbox_id}` and `SetProject {sandbox_id}` (each with a descriptor), `ListAsks` (the open questions of the peer's own sandboxes), `ResolveAsk {ask_id, approve, scope: once|task}`, `TightenPolicy`, `ReviewCommit {sandbox_id, changes}` (what the rules say about each change, at most 500 in a message), `CommitDone {sandbox_id, outcome, hash}`, `Subscribe {sandbox_id, classes}` (event stream), `Health`.
+- **IPC-03** Requests (control socket): `CreateSandbox`, `ListSandboxes`, `KillSandbox`, `ReportUsage {sandbox_id, usage}`, `ResumeSandbox {sandbox_id, upper_mb}`, `SetListener {sandbox_id}`, `SetIntent {sandbox_id}`, `SetProgram {sandbox_id}` and `SetProject {sandbox_id}` (each with a descriptor), `ListAsks` (the open questions of the peer's own sandboxes), `ResolveAsk {ask_id, approve, scope: once|task}`, `TightenPolicy`, `ReviewCommit {sandbox_id, changes}` (what the rules say about each change, at most 500 in a message), `CommitDone {sandbox_id, outcome, hash}`, `Subscribe {sandbox_id, classes}` (event stream), `Health`.
 - **IPC-04** Per-connection limits: 32 in-flight requests, 30 s idle timeout on non-subscribe connections.
 - **IPC-05** All error replies are generic to the peer ("invalid request", "not found", "denied") and detailed only in the daemon log.
 
