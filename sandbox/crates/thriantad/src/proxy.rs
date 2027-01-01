@@ -35,7 +35,7 @@ use thrianta_common::{
     },
     grant::{HostRule, Net, Unlisted},
     proxy::{Egress, FromProxy, MAX_REPORT, MAX_SETUP, SOCKET, Setup, ToProxy, decode},
-    refused::Refused,
+    refused::{Explained, Refused},
 };
 use thrianta_sys::net::{
     connect_packets, receive_packet, sandbox_listener, send_packet, send_packet_now,
@@ -160,28 +160,29 @@ fn reports(shared: &Arc<Shared>, sandbox: &Arc<Sandbox>, link: &Link) -> String 
         };
         let (id, ended) = (report.id, report.ended.is_some());
         let to = report.target.clone().filter(|_| !ended);
-        let mut refused = None;
-        if !report.allowed && !ended {
-            let of = sandbox.meta.sandbox_id;
-            let (rule, reason) = (shared.refusals).of(of, report.target.as_ref(), &report.rule);
-            let target = report.target.as_ref().map(HostRule::to_string);
-            report.rule.clone_from(&rule);
-            refused = Some(Refused {
-                number: 0,
-                target: target.unwrap_or_else(|| "a request".into()),
-                rule,
-                // So that the message is not too long, however much there is to say.
-                reason: reason.chars().take(300).collect(),
-            });
-        }
+        let meta = &sandbox.meta;
+        let refusal = (!report.allowed && !ended).then(|| {
+            let target = report.target.as_ref();
+            let why = (shared.refusals).of(meta.sandbox_id, target, &report.rule);
+            report.rule.clone_from(&why.rule);
+            let target = target.map(HostRule::to_string);
+            (target.unwrap_or_else(|| "a request".into()), why)
+        });
         let number = shared.log.record(event(sandbox, report));
-        if let Some(new) = &mut refused {
-            new.number = number;
-            let meta = &sandbox.meta;
-            shared
-                .refusals
-                .add(meta.sandbox_id, meta.uid, new, Instant::now());
-        }
+        let refused = refusal.map(|(target, why)| {
+            let new = Explained {
+                refused: Refused {
+                    number,
+                    target,
+                    rule: why.rule,
+                    reason: why.reason,
+                },
+                sandbox_id: meta.sandbox_id,
+                ts_ns: now_ns(),
+                asked: why.asked,
+            };
+            (shared.refusals).refused(meta.sandbox_id, meta.uid, new, Instant::now())
+        });
         shared.log.flush();
         if let Some(to) = to {
             asks::connected(shared, sandbox, &to);

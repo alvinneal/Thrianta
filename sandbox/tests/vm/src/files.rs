@@ -718,7 +718,10 @@ print('new', t('src/new'), 'old', t('src/a'), 'ask', t('asked'), 'read', open('R
     let (n, _, shown) = on_a_terminal(&[], &grant);
     assert!(n == 0 && shown.contains(NOTHING), "{shown}");
     let (_, code, shown) = on_a_terminal(&[], &[&grant[..], &["--kind", "change"]].concat());
-    assert!(code == 125 && shown.contains("another `kind`"), "{shown}");
+    assert!(
+        code == 125 && shown.contains("another `kind`"),
+        "{code}: {shown:?}"
+    );
     // A script: nobody can be asked, and nothing is assumed, whatever the grant allows.
     let script = |args: &[&str]| {
         let _no = NoToAll::start();

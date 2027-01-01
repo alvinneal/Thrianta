@@ -1,6 +1,7 @@
 //! What an agent and its user are told about a connection that was refused (PRX-07).
 
 use crate::escape::{escape, escape_str};
+use crate::id::SandboxId;
 use serde::{Deserialize, Serialize};
 
 /// Of a reason, in characters as they are shown.
@@ -22,13 +23,24 @@ pub struct Refused {
     pub reason: String,
 }
 
+/// What the daemon still knows about one, for `policy explain`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Explained {
+    /// With the whole reason.
+    pub refused: Refused,
+    pub sandbox_id: SandboxId,
+    pub ts_ns: u64,
+    /// Why it was a question, if it was one.
+    pub asked: String,
+}
+
 impl Refused {
-    /// One line, for a terminal and for the agent (SEC-14). The log is for root only, and so
-    /// is the command.
+    /// One line, for a terminal and for the agent (SEC-14).
     #[must_use]
     pub fn line(&self) -> String {
         format!(
-            "blocked by Thrianta: {} ({}): {}. Run: sudo thrianta-sandbox policy explain {}",
+            "blocked by Thrianta: {} ({}): {}. Run: thrianta-sandbox policy explain {}",
             escape_str(&self.target),
             escape_str(&self.rule),
             escape(self.reason.as_bytes(), MAX_REASON),
@@ -69,7 +81,7 @@ mod tests {
         assert_eq!(
             all.line(),
             "blocked by Thrianta: a.example:443 (net.allow_hosts): the grant does not name it. \
-             Run: sudo thrianta-sandbox policy explain 7"
+             Run: thrianta-sandbox policy explain 7"
         );
         let bad = Refused {
             target: "a\r\nX: y\u{1b}[2K".into(),

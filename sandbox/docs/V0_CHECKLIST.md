@@ -17,9 +17,9 @@ itself are in [RELEASING.md](RELEASING.md).
 | 10 | Debian: "no cgroup is left" failed once after a kill (DMN-11) | not seen again in 120 rounds on Debian's kernel, and no process was left in any; cause not proven, the test records it now | none planned |
 | 11 | Ubuntu 24.04: once no output for 600 s in CI | cause not known | none planned |
 | 12 | Complete systems green with the scopes; then the warning in the README goes (Q10) | green on all seven at 20e41af | the text in the README |
-| 13 | Full run on Fedora, then the last CI run | Fedora: 134 of 134 with row 14a. CI on ec03580: the complete systems failed in one check, whose text was out of date; fixed, needs one more push | about 90 min in CI |
+| 13 | Full run on Fedora, then the last CI run | Fedora: 134 of 134 with row 14a. CI on ec03580: the complete systems failed in one check, whose text was out of date, and E59 failed on xfs with Red Hat's kernel; both fixed, needs one more push | about 90 min in CI |
 | 14 | Smaller ones: tests for programs that make root, secret stores and own files; `doctor` says how to turn on BPF LSM on each system | done; the commands of `doctor` were not run on each system | none |
-| 14a | Refused connections say why, in the answer and in the terminal, with `policy explain N` (PRX-07); tests that cannot run count as skipped | done | none |
+| 14a | Refused connections say why, in the answer and in the terminal, with `policy explain N`, without root for one's own sandboxes (PRX-07); tests that cannot run count as skipped | done | none |
 
 ## For v0.1
 

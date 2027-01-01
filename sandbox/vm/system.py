@@ -179,6 +179,9 @@ def after():
     check("its actions are recorded", wait(made), log())
     # DMN-09: each sandbox is a scope of systemd, which leaves its limits alone.
     scope = f"sbx-{sandboxes().split()[0]}.scope"
+    # LCH-18: without them, the launcher notices late that the disk fills up.
+    signs = [sh("cat", f"/sys/fs/cgroup/thrianta.slice/{scope}/{file}") for file in ("io.stat", "memory.stat")]
+    check("the user can read how much a sandbox writes", all(code == 0 for code, _ in signs) and "file_dirty" in signs[1][1], signs)
     limits = lambda: [root("cat", f"/sys/fs/cgroup/thrianta.slice/{scope}/{f}") for f in ("memory.max", "memory.swap.max", "pids.max", "cpu.max")]
     was = limits()
     check("it is a scope with limits", all(code == 0 and "max" not in out.split()[0] for code, out in was)
@@ -605,6 +608,15 @@ unlisted = "deny"
     check("this machine cannot be reached, whatever a name leads to", "THIS-MACHINE" not in line and {v[:3] for v in r["rebind"]} == {"200", "403"}, r["rebind"])
     check("much data passes unchanged, and 64 connections at once", r["large"] is True and r["at once"] == 64, [r["large"], r["at once"]])
 
+    # PRX-07. Before the daemon is restarted, as it keeps them in memory only.
+    told = re.search(r"blocked by Thrianta: other\.example:443 \(net\.allow_hosts\): .*policy explain (\d+)", r["tunnels"]["other.example:443"])
+    check("the agent is told why", told, r["tunnels"])
+    explain = ("thrianta-sandbox", "policy", "explain", told[1] if told else "0")
+    for who, (code, out) in (("the user", sh(*explain)), ("root", root(*explain))):
+        check(f"policy explain knows the refusal, for {who}", code == 0 and "other.example:443" in out and "net.allow_hosts" in out, out)
+    code, out = sh("sudo", "-u", "nobody", *explain)
+    check("but not for another user", code != 0 and "other.example" not in out, out)
+
     pids = root("pgrep", "-u", "thrianta-proxy")[1].split()
     status = root("cat", f"/proc/{pids[0]}/status")[1] if pids else ""
     find = lambda key: re.search(rf"^{key}:\s*(\S+)", status, re.M)[1]
@@ -626,11 +638,6 @@ unlisted = "deny"
     check("without a daemon, nothing gets out", "200" not in out, out)
     root("systemctl", "start", "thriantad")
     wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
-    # PRX-07
-    told = re.search(r"blocked by Thrianta: other\.example:443 \(net\.allow_hosts\): .*policy explain (\d+)", r["tunnels"]["other.example:443"])
-    check("the agent is told why", told, r["tunnels"])
-    code, out = root("thrianta-sandbox", "policy", "explain", told[1] if told else "0")
-    check("policy explain knows the refusal", code == 0 and "other.example:443" in out and "net.allow_hosts" in out, out)
     p.stdin.close()
     terminal = p.stderr.read()
     check("and so is the user, in the terminal", told and told[0] in terminal, terminal)

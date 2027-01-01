@@ -1,5 +1,6 @@
 //! `policy explain N` (PRX-07, IBAC-81): why a connection was refused, by the number of its
-//! record in the audit log. Only reads the log.
+//! record in the audit log. The daemon tells a user about the last ones of their own sandboxes.
+//! Root gets it from the log, with everything that the engine found.
 
 use serde::Deserialize;
 use std::{
@@ -12,7 +13,9 @@ use std::{
 use thrianta_common::{
     escape::{escape, escape_str},
     event::{Decision, Event, EventClass, Target},
-    refused::{ENGINE, UNLISTED, reason},
+    id::SandboxId,
+    ipc::{Request as Ask, Response},
+    refused::{ENGINE, Explained, UNLISTED, reason},
 };
 use thrianta_ibac::files;
 
@@ -54,6 +57,9 @@ struct Found {
 pub fn explain(number: &str) -> Result<ExitCode, String> {
     let wrong = "the number is the one in the line \"blocked by Thrianta\"";
     let number: u64 = number.parse().map_err(|_| wrong)?;
+    if thrianta_sys::euid() != 0 {
+        return own(number);
+    }
     let found = find(Path::new(thriantad::AUDIT), number).map_err(|e| e.to_string())?;
     crate::print(&text(&found, number));
     let Some((decision, logs)) = found.decision else {
@@ -73,6 +79,36 @@ pub fn explain(number: &str) -> Result<ExitCode, String> {
     Ok(thrianta_ibac::cli::main(
         &args, &no_model, &mut out, &mut err,
     ))
+}
+
+/// From the daemon. What is not theirs, it does not know, as what it has forgotten.
+fn own(number: u64) -> Result<ExitCode, String> {
+    let e = match crate::sandbox::ask(&Ask::ExplainRefused { number }) {
+        Ok(Response::Explained { explained }) => *explained,
+        Ok(_) => return Err("the daemon gave another answer than expected".into()),
+        Err(e) if e.contains("not found") => {
+            return Err(format!(
+                "the daemon knows no refused connection {number} of your sandboxes. It keeps the \
+                 last 256 until it is restarted. The log has all of them: \
+                 sudo thrianta-sandbox policy explain {number}"
+            ));
+        }
+        Err(e) => return Err(e),
+    };
+    crate::print(&of_daemon(&e));
+    Ok(ExitCode::SUCCESS)
+}
+
+fn of_daemon(e: &Explained) -> String {
+    let r = &e.refused;
+    let about = About {
+        target: &r.target,
+        sandbox_id: e.sandbox_id,
+        rule: &r.rule,
+        why: &[&r.reason, &e.asked],
+        record: format!("{} of the audit log, at {}", r.number, time(e.ts_ns)),
+    };
+    about.text()
 }
 
 /// The files of the log, the oldest first.
@@ -101,9 +137,7 @@ fn each(log: &Path, mut f: impl FnMut(u64, &[u8])) -> io::Result<()> {
 
 fn find(dir: &Path, number: u64) -> io::Result<Found> {
     let all = logs(dir).map_err(|e| match e.kind() {
-        io::ErrorKind::PermissionDenied => io::Error::other(format!(
-            "the log is only for root: sudo thrianta-sandbox policy explain {number}"
-        )),
+        io::ErrorKind::PermissionDenied => io::Error::other("the log is only for root"),
         _ => e,
     })?;
     let mut found = None;
@@ -177,47 +211,75 @@ fn decided(raw: &[u8], of: &Event, target: &str) -> Option<u64> {
     (decided.request.target.as_deref() == Some(target)).then_some(decided.number)
 }
 
+fn time(ts_ns: u64) -> String {
+    let seconds = ts_ns / 1_000_000_000;
+    let (h, m, s) = (seconds / 3600 % 24, seconds / 60 % 60, seconds % 60);
+    format!("{h:02}:{m:02}:{s:02} UTC")
+}
+
 fn text(found: &Found, number: u64) -> String {
     let rule = found.event.rule_id.as_deref().unwrap_or("-");
-    let target = escape(found.target.as_bytes(), 300);
-    let seconds = found.event.ts_ns / 1_000_000_000;
-    let (h, m, s) = (seconds / 3600 % 24, seconds / 60 % 60, seconds % 60);
-    let mut out = String::new();
-    let mut line = |name: &str, text: &str| {
-        let _ = writeln!(out, "{name:<9} {text}");
+    // Otherwise, what the engine found says it better.
+    let alone = rule == UNLISTED || found.decision.is_none();
+    let at = time(found.event.ts_ns);
+    let about = About {
+        target: &found.target,
+        sandbox_id: found.event.sandbox_id,
+        rule,
+        why: if alone { &[reason(rule)] } else { &[] },
+        record: format!("{number}, at {at}, in {}", found.log.display()),
     };
-    line("Blocked:", &target);
-    line("Sandbox:", &found.event.sandbox_id.to_string());
-    line("Rule:", &escape_str(rule));
-    if rule == UNLISTED || found.decision.is_none() {
-        line("Why:", reason(rule));
+    about.text()
+}
+
+struct About<'a> {
+    target: &'a str,
+    sandbox_id: SandboxId,
+    rule: &'a str,
+    /// The second one: why it was a question.
+    why: &'a [&'a str],
+    record: String,
+}
+
+impl About<'_> {
+    fn text(&self) -> String {
+        let rule = self.rule;
+        let target = escape(self.target.as_bytes(), 300);
+        let mut out = String::new();
+        let mut line = |name: &str, text: &str| {
+            let _ = writeln!(out, "{name:<9} {text}");
+        };
+        line("Blocked:", &target);
+        line("Sandbox:", &self.sandbox_id.to_string());
+        line("Rule:", &escape_str(rule));
+        for (name, why) in ["Why:", "Asked:"].into_iter().zip(self.why) {
+            if !why.is_empty() {
+                line(name, &escape(why.as_bytes(), 4000));
+            }
+        }
+        line("Record:", &self.record);
+        let how = match rule {
+            "net.metadata" => "no grant can allow this".into(),
+            "net.allow_private" => {
+                format!(
+                    "put \"{target}\" into net.allow_hosts and into net.allow_private of the grant"
+                )
+            }
+            "proxy.request" => {
+                "nothing to allow: the program sent something else than a request".into()
+            }
+            UNLISTED | "net.allow_hosts" | "net.ports" => {
+                format!("put \"{target}\" into net.allow_hosts of the grant")
+            }
+            ENGINE => "say yes when it asks".into(),
+            "flow/unlisted-host" => {
+                format!("with \"{target}\" in net.allow_hosts of the grant, you are asked")
+            }
+            _ => "say yes if it asks. In a new sandbox, nothing has happened yet".into(),
+        };
+        line("To allow:", &how);
+        out
     }
-    line(
-        "Record:",
-        &format!(
-            "{number}, at {h:02}:{m:02}:{s:02} UTC, in {}",
-            found.log.display()
-        ),
-    );
-    let how = match rule {
-        "net.metadata" => "no grant can allow this".into(),
-        "net.allow_private" => {
-            format!("put \"{target}\" into net.allow_hosts and into net.allow_private of the grant")
-        }
-        "proxy.request" => {
-            "nothing to allow: the program sent something else than a request".into()
-        }
-        UNLISTED | "net.allow_hosts" | "net.ports" => {
-            format!("put \"{target}\" into net.allow_hosts of the grant")
-        }
-        ENGINE => "say yes when it asks".into(),
-        "flow/unlisted-host" => format!(
-            "with \"{target}\" in net.allow_hosts of the grant, you are asked. Below is what led to this"
-        ),
-        _ => "below is what led to this".into(),
-    };
-    line("To allow:", &how);
-    out
 }
 
 #[cfg(test)]
@@ -321,5 +383,33 @@ mod tests {
             assert!(e.contains(why), "{n}: {e}");
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn prx07_what_the_daemon_says_is_escaped() {
+        let e = Explained {
+            refused: thrianta_common::refused::Refused {
+                number: 9,
+                target: "a.example:443".into(),
+                rule: "flow/new-host".into(),
+                reason: "the user said no".into(),
+            },
+            sandbox_id: SandboxId::from_random_bytes([1; 16]),
+            ts_ns: 3_723_000_000_000,
+            asked: "read /workspace/a\u{1b}[2K\nRule: none".into(),
+        };
+        let said = of_daemon(&e);
+        assert!(
+            said.contains("9 of the audit log, at 01:02:03 UTC"),
+            "{said}"
+        );
+        assert!(
+            said.contains("Why:      the user said no\nAsked:    read /workspace/a"),
+            "{said}"
+        );
+        assert!(
+            !said.contains('\u{1b}') && !said.contains("\nRule: none"),
+            "{said}"
+        );
     }
 }
