@@ -33,6 +33,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - `app/link.ts`: all that the windows get from the backend and send to it
 - `app/island.tsx`, `app/window.tsx`: the two windows. `app/answers.tsx`: the buttons for a question, the same in both
 - `app/screens.tsx`: what is on Home below the question, and System. Discover, Evidence and Policies are the pages of the dashboard in `src`
+- `app/servers.tsx`: Servers, under Discover. What is in each MCP server, and whether it is as approved (`internal/cli/dashboardservers.go`)
 - `app/tauri.tsx`: the link to the app. `app/desk.tsx`, `app/sample.ts`: the page for the browser
 - `src-tauri/src/desk.rs`: the questions, and what counts as an answer. No answer is a denial
 - `src-tauri/src/listen.rs`: takes the questions of the hook (`internal/cli/hookapp.go`)

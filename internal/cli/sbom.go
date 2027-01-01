@@ -183,6 +183,14 @@ func (a *App) scannedServers() ([]sbom.Server, error) {
 	if err := a.open(); err != nil {
 		return nil, err
 	}
+	l, err := a.inventoryServers()
+	if err == nil && len(l) == 0 {
+		err = errors.New("the last scan found no MCP servers. Run: thrianta scan")
+	}
+	return l, err
+}
+
+func (a *App) inventoryServers() ([]sbom.Server, error) {
 	inv, err := a.st.Current()
 	if err != nil {
 		return nil, err
@@ -191,11 +199,7 @@ func (a *App) scannedServers() ([]sbom.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := sbom.ReadInventory(bytes.NewReader(b))
-	if err == nil && len(l) == 0 {
-		err = errors.New("the last scan found no MCP servers. Run: thrianta scan")
-	}
-	return l, err
+	return sbom.ReadInventory(bytes.NewReader(b))
 }
 
 func readImages(name string, withCode bool) ([]*sbom.Image, error) {

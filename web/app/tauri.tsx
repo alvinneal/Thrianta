@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { source } from "../src/data";
 import { Island, type Notch } from "./island";
-import { type Backend, type Screen, type View, follow, show as open } from "./link";
+import { type Backend, type Screen, type Server, type Servers, type View, cleaned, follow, show as open } from "./link";
 
 // The backend is src-tauri/src/main.rs.
 type Message = { view: View } | { open: Screen };
@@ -25,6 +25,12 @@ const backend: Backend = {
   live: (id, after) => invoke("changes", { how: "live", id, number: after }),
   end: (id) => invoke("changes", { how: "end", id, number: 0 }),
   resume: (id) => invoke("changes", { how: "resume", id, number: 0 }),
+  async servers() {
+    const { text, error } = await ask("servers", {});
+    if (error) throw cleaned(error);
+    const s: Servers = JSON.parse(text), none = <T,>(l: T[] | null) => l ?? [];
+    return cleaned({ ...s, servers: s.servers.map((x): Server => ({ ...x, agents: none(x.agents), malware: none(x.malware), changes: none(x.changes), notes: none(x.notes), packages: none(x.packages).map((p) => ({ ...p, scripts: none(p.scripts) })) })) });
+  },
   checkLog: () => invoke("changes", { how: "log", id: "", number: 0 }),
   // The window is as large as the old and the new size until the island has it.
   resize(width, height) {

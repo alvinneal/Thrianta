@@ -59,6 +59,8 @@ type dashboardServer struct {
 	pause func(on bool) error // stops all agents, or lets them go on
 	check func(key string, on bool) error
 	tool  func(name, right string) error
+	// what MCP servers consist of. Only the desktop app asks this.
+	servers func() ([]byte, error)
 
 	change sync.Mutex
 
@@ -195,6 +197,8 @@ func (s *dashboardServer) serveApp(in io.Reader, out io.Writer) error {
 			if body, head.Tag, err = s.data(); head.Tag == q.Tag {
 				body = nil
 			}
+		} else if err == nil && q.What == "servers" && s.servers != nil {
+			body, err = s.servers()
 		} else if err == nil {
 			err = s.edit(q.What, bytes.NewReader(lines.Bytes()))
 		}
@@ -321,6 +325,13 @@ func (a *App) cmdDashboard(args []string) error {
 		return a.tighten(p, name, right)
 	}
 	if *app {
+		s.servers = func() ([]byte, error) {
+			l, err := a.servers()
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(l)
+		}
 		in := a.In
 		if in == nil {
 			in = os.Stdin

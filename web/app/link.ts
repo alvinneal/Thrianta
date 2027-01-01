@@ -21,6 +21,12 @@ export type Entry = { n: number; at: number; kind: "call" | "end" | "file" | "pr
 export type LivePage = { entries: Entry[]; counts: { reads: number; files: number; programs: number; hosts: number; refused: number }; late: boolean; ended: boolean };
 // Whether the log of the sandbox is as it was written.
 export type LogCheck = { state: "good" | "changed" | "unknown"; why: string; records: number; signed: number; key: string; at: number };
+// An MCP server, as internal/cli/dashboardservers.go describes it.
+export type Server = {
+  id: string; name: string; agents: string[]; state: "malware" | "changed" | "new" | "approved"; guarded: boolean; approved: number; main: string; remote: boolean; unknown: string;
+  malware: string[]; changes: string[]; notes: string[]; packages: { name: string; version: string; type: string; bad: boolean; scripts: string[]; planned: boolean }[];
+};
+export type Servers = { guard: string; checked: number; servers: Server[] };
 export type View = { task: Task | null; questions: Question[]; ready: Ready[]; runs: Run[]; log: LogCheck | null };
 export type Screen = "home" | "live" | "question" | "review" | "log";
 
@@ -41,6 +47,7 @@ export type Backend = {
   live(id: string, after: number): Promise<LivePage>; // the entries after that number
   end(id: string): Promise<unknown>;
   resume(id: string): Promise<unknown>;
+  servers(): Promise<Servers>; // reads all their files
   checkLog(): Promise<unknown>; // the answer comes with the next view
 };
 

@@ -13,7 +13,7 @@ export const startAngle = first, headings = ["Programs", "Connected servers", "K
 export function createView(canvas: HTMLCanvasElement, labels: Map<string, HTMLElement>, on: Handlers, rows: number): View {
   const deep = Math.max(5.6, Math.min(9.6, rows * 1.08 + 1.2));
   let bases: { id: string; o: Mesh }[] = [], arcs: { a: string; b: string; o: Mesh }[] = [], shape = "";
-  const stage = createStage(canvas, labels, on, { size: [wide, deep], first, view: [0.76, 0.65], room: () => (canvas.clientWidth < 640 ? { head: 56, below: 56, left: 14, right: 14 } : { head: 64, below: 72, left: 150, right: 96 }), points: () => [[0, 1.9, -deep / 3]], step: () => false, paint: () => paint() });
+  const stage = createStage(canvas, labels, on, { size: [wide, deep], first, view: [0.76, 0.65], room: () => (innerWidth < 640 ? { head: 56, below: 56, left: 14, right: 14 } : { head: 64, below: 72, left: 150, right: 96 }), points: () => [[0, 1.9, -deep / 3]], step: () => false, paint: () => paint() });
   const { world, m, mesh, places, solid, now, next } = stage;
   columns.forEach((x) => mesh(box(2.1, 0.14, deep - 0.9, 0.06), m.body, x, boardTop + 0.07, 0, world));
   const paint = () => {

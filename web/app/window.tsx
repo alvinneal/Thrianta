@@ -17,11 +17,12 @@ import { LogPage } from "./log";
 import { Rabbit } from "./rabbit";
 import { ReviewPage } from "./review";
 import { Recent, SystemPage } from "./screens";
+import { ServersPage } from "./servers";
 
 // The pages of the dashboard have their old names, because they link to each other.
 const screens: [name: string, icon: LucideIcon, pages: Record<string, string>][] = [
   ["Home", House, { home: "Home" }], ["Live", Activity, { live: "Live" }], ["Question", CircleHelp, { question: "Question" }], ["Review", GitCompareArrows, { review: "Review" }],
-  ["Discover", Radar, { agents: "Agents and access", changes: "Changes" }], ["Evidence", ScrollText, { activity: "Actions", problems: "Problems", log: "Logs" }],
+  ["Discover", Radar, { agents: "Agents and access", servers: "Servers", changes: "Changes" }], ["Evidence", ScrollText, { activity: "Actions", problems: "Problems", log: "Logs" }],
   ["Policies", SlidersHorizontal, { tools: "Tools", memory: "Memory" }], ["System", MonitorCog, { system: "Protection", coverage: "Not checked" }],
 ];
 
@@ -61,6 +62,7 @@ function Pages({ page, data, address: { params, go }, backend }: { backend: Back
   switch (page) {
     case "home": return <Recent {...props} />;
     case "agents": return <AgentsPage {...props} />;
+    case "servers": return <ServersPage {...props} backend={backend} />;
     case "changes": return <ChangesPage {...props} />;
     case "activity": return <ActivityPage {...props} />;
     case "problems": return <ProblemsPage {...props} />;

@@ -168,6 +168,12 @@ can fake a terminal or edit `~/.config/thrianta/guard/approvals.json`. To notice
 Memory files such as `MEMORY.md` are expected to change often. They are reported
 all the same, because agents obey them.
 
+The desktop app shows the servers under Discover, Servers: their packages, the
+state of the approval, and known malware if `thrianta-guard update` got the list.
+It only shows them. Approving stays in the terminal. For a server that
+`thrianta-guard` starts, it says whether there is an approval; the guard itself
+compares the files at each start.
+
 ### Start only what you approved, in a sandbox
 
 `thrianta sbom` only reports. `thrianta-guard`, a separate program, does the blocking:
