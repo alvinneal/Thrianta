@@ -6,6 +6,7 @@ use libfuzzer_sys::fuzz_target;
 use std::sync::OnceLock;
 use thrianta_common::{
     grant::{SandboxPath, TaskGrant},
+    request::Runs,
     sensitive,
 };
 use thrianta_policy::{Engine, FileAction, Request, Verdict};
@@ -75,5 +76,7 @@ fuzz_target!(|data: &[u8]| {
             }
         }
     }
-    let _ = sensitive::kind(path, how & 1 != 0, &grant.commit.extra_sensitive);
+    for runs in [Runs::ByPath, Runs::Hooks, Runs::SameParts] {
+        let _ = sensitive::kind(path, how & 1 != 0, &grant.commit.extra_sensitive, runs);
+    }
 });

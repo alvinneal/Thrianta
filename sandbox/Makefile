@@ -29,6 +29,7 @@ fmt-fix:
 	THR_RW=1 $(BOX) cargo fmt --all
 clippy:
 	$(BOX) $(CARGO) clippy --workspace --all-targets -- -D warnings
+	$(BOX) $(CARGO) check --manifest-path fuzz/Cargo.toml --target-dir /target/fuzz-check
 test:
 	$(BOX) $(CARGO) test --workspace
 # How long the engine takes for a decision, optimized as in the program (IBAC-53).
