@@ -22,6 +22,7 @@ const (
 	actionFailed = "tool.failed"
 
 	agentClaude = "claude-code"
+	byYou       = "you" // instead of an agent
 	actionsFile = "actions.jsonl"
 	maxResource = 500 // characters
 	showLast    = 50

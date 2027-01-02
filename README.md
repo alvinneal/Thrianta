@@ -133,6 +133,7 @@ Results are grouped, and each group says what it holds:
 | `schema [<name>]` | The data contracts: list, field table, or JSON Schema with `--json`. |
 | `audit verify` | Recompute the audit log's hash chain and compare it with the database. |
 | `actions` | What agents did, what the hook asked about, and what happened then. `--all` also shows ordinary actions. |
+| `tools [allow\|ask\|block\|reset NAME...]` | What each tool of a connected server may do. See [docs/HOOK.md](docs/HOOK.md#connected-servers-mcp). |
 | `hook --settings` | Print the settings that make Claude Code ask before a risky action. See [docs/HOOK.md](docs/HOOK.md). |
 | `watch [FILE]` | Warn about risky actions in the event log of the [sandbox](sandbox/README.md). Only advises, blocks nothing. See [docs/WATCH.md](docs/WATCH.md). |
 

@@ -84,20 +84,40 @@ to. It asks again if
   question shows what is new. An agent believes these texts, so a server that was harmless
   at first can use them to mislead it later.
 
-What you allowed is in `servers.jsonl` and `tools.jsonl` in the data folder. Delete the files
-to be asked anew.
+What you allowed is in `servers.jsonl`, `tools.jsonl` and `toolsused.jsonl` in the data folder.
+Delete the files to be asked anew.
+
+**Each tool of a server has a right of its own**, so that a weather server you allowed cannot
+suddenly send mail:
+
+| Tool | What happens |
+|---|---|
+| used for the first time | one question |
+| its name says that it sends, deletes or pays | a question each time |
+| you allowed it with `thrianta tools allow` | none because of its name, and none at the first use |
+| you want to be asked | a question each time |
+| you blocked it | it does not run, and the agent is told not to try another way |
+
+    thrianta tools                      what each tool may do
+    thrianta tools block github         block a whole server
+    thrianta tools allow github__get    but not this tool
+    thrianta tools ask WebFetch         be asked about a tool of Claude Code itself
+    thrianta tools reset github         back to the normal rules
+
+Only a single tool can be allowed, never a whole server. If an agent runs one of these
+commands, the hook asks you. Each change is in the log (`thrianta actions --all`).
 
 The hook starts no server for this. It reads the descriptions in the history that Claude Code
 keeps of the session, which is not a documented format. If a text is not there, the hook says
 once in a session that it cannot check this server.
 
 Limits: the agent has read a text before it uses the tool, so an order in it can already have
-worked, also through another tool. What a new tool says about itself is not judged, and a new
-tool of a server you allowed gives no question, unless its name says that it sends or deletes.
+worked, also through another tool. What a new tool says about itself is not judged.
 The general instructions of a server are not checked. If the program of a server is replaced in
 the same place and its tools say the same as before, that is not noticed. The settings of
 plugins, of connectors from claude.ai and of `--mcp-config` are not read: for those, only the
-name counts. What a server does by itself is not limited by the hook.
+name counts. The rights hold for calls of the agent: what a server does by itself,
+and what a program in the shell does, is not limited by them.
 
 ## What it remembers
 
@@ -161,5 +181,4 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 - An MCP server chooses the names of its tools, so a malicious one can hide what they do.
 - PowerShell is not read.
 - An agent that may write to the folder of `thrianta` can replace it without a question.
-- Not here yet: a right for each tool of a server, texts that give orders, and other
-  agents than Claude Code.
+- Not here yet: texts that give orders, and other agents than Claude Code.

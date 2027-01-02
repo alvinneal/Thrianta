@@ -69,6 +69,7 @@ Usage:
   thrianta audit verify [--json]
   thrianta hook [--settings]            ask before a risky action of Claude Code, which starts it; --settings prints how
   thrianta actions [--all] [--json]     what agents did, and what the hook asked about
+  thrianta tools [allow|ask|block|reset NAME...] [--json]   what each tool of a connected server may do
   thrianta watch [FILE] [--json]        warn about risky actions in a sandbox's event log (default: standard input)
   thrianta schema [<name>] [--json]     data contracts: field table, or JSON Schema with --json
 
@@ -135,6 +136,8 @@ func (a *App) dispatch(args []string) error {
 		return a.cmdActions(rest)
 	case "hook":
 		return a.cmdHook(rest)
+	case "tools":
+		return a.cmdTools(rest)
 	case "watch":
 		return a.cmdWatch(rest)
 	case "help", "-h", "--help":

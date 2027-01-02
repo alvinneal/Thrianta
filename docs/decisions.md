@@ -176,3 +176,6 @@ Before a command gets packages from npm or PyPI, the hook compares their names w
 
 ## 2027-01-03 The hook asks about connected servers
 A person allows a server once, by its name and how it is set up, because the same name can stand for another program in another project. Passwords are left out of the comparison, so that a new one gives no question. What a tool says about itself is compared as well, since the agent believes it and a server can change it later. The hook does not start servers to learn this: it reads the history of the session. That format is not documented, so if the text is missing the hook says so instead of staying silent.
+
+## 2027-01-03 Each tool of a connected server has a right of its own
+Allowing a server said nothing about the tools it adds later, and the server chooses their names. Each tool now gives one question at its first use, and a person can allow, block or be asked about it each time with `thrianta tools`. A whole server can be blocked but not allowed, because nobody knows which tools it will have tomorrow. The hook enforces this, so it holds for calls of the agent and not for what a server does by itself.
