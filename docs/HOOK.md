@@ -61,6 +61,30 @@ you refused does not count as done. The memory has names of files, computers and
 never contents. It is in the folder `sessions` of Thrianta's data folder, only readable by you,
 and is deleted after 30 days without use.
 
+## What it writes down
+
+Every action that the hook sees is in a log on this computer, `actions.jsonl` in
+Thrianta's data folder: one line before it, with what the hook said, and one after it,
+if it ran.
+
+    thrianta actions          # questions and warnings, and what happened then
+    thrianta actions --all    # every action the hook sees
+
+    TIME          ASKED  RESULT   ACTION                             WHY
+    Dec 27 15:13  yes    not run  Bash: cat ~/.ssh/trial-missing.key reads-secret: reads an SSH private key
+
+- **Not seen**: tools that `hook --settings` does not list, such as searching for file
+  names and starting a subagent. What the subagent itself does is seen.
+- **Not in it**: what files and messages contain, results, the input of MCP tools, and what
+  is searched for. Passwords and keys in commands are replaced by `<redacted>`. That is
+  pattern matching, so an unusual one can be missed.
+- **Changes are noticed.** Each line has the hash of the one before, and a second file has
+  the length and the last hash. If the end was changed, you are told at the next action, the
+  old log is kept, and a new one begins. `thrianta actions` checks every line.
+- **Not noticed yet:** somebody who writes both files anew. It is not a signature.
+- If the log cannot be written, the action goes on, and you are told each time.
+- It stays until you delete it. After 32 MB, about 50,000 actions, a new file begins.
+
 ## How it works
 
 `internal/watch/shell.go` reads the command as a shell would: quotes, variables with a
@@ -84,5 +108,5 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 - An MCP server chooses the names of its tools, so a malicious one can hide what they do.
 - PowerShell is not read.
 - An agent that may write to the folder of `thrianta` can replace it without a question.
-- Not here yet: a log of the actions, known malware in packages, connected servers, texts that give
+- Not here yet: known malware in packages, connected servers, texts that give
   orders, and other agents than Claude Code.

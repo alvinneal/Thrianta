@@ -69,7 +69,7 @@ The document 'thrianta inventory export' writes: every entity, edge and coverage
 | `entities[].attributes.mcp_format` | string |  | Format of the declared config files of a manual entry. |
 | `entities[].attributes.detected` | bool |  | A manual entry that a scan also detected (the two were merged). |
 | `entities[].evidence` | list of objects | yes | Every fact behind this entity, with its basis and source. |
-| `entities[].evidence[].scanner` | string | yes | Scanner that recorded the fact: config, executable, process, extension, credential, manual. |
+| `entities[].evidence[].scanner` | string | yes | Scanner that recorded the fact: config, executable, process, extension, credential, manual; or hook. |
 | `entities[].evidence[].fact` | string | yes | Human-readable statement of what was seen. Never contains file content or secret values. |
 | `entities[].evidence[].basis` | enum | yes | How the fact is known: observed (seen directly), inferred (derived by a rule), declared (stated by a user or config). Values: observed, inferred, declared. |
 | `entities[].evidence[].ref` | object | yes | Where the fact came from. |
@@ -83,7 +83,7 @@ The document 'thrianta inventory export' writes: every entity, edge and coverage
 | `edges[].relation` | enum | yes | configures (config -> agent/server), launches (agent -> server, executable -> agent), exposes (extension -> server), uses (server -> credential/executable), connects_to (agent -> HTTP server). Values: configures, launches, exposes, uses, connects_to. |
 | `edges[].state` | enum | yes | configured (stated in a config file), observed (seen in the process table), both. Values: configured, observed, both. |
 | `edges[].evidence` | list of objects | yes | Facts behind the edge. |
-| `edges[].evidence[].scanner` | string | yes | Scanner that recorded the fact: config, executable, process, extension, credential, manual. |
+| `edges[].evidence[].scanner` | string | yes | Scanner that recorded the fact: config, executable, process, extension, credential, manual; or hook. |
 | `edges[].evidence[].fact` | string | yes | Human-readable statement of what was seen. Never contains file content or secret values. |
 | `edges[].evidence[].basis` | enum | yes | How the fact is known: observed (seen directly), inferred (derived by a rule), declared (stated by a user or config). Values: observed, inferred, declared. |
 | `edges[].evidence[].ref` | object | yes | Where the fact came from. |
@@ -158,7 +158,7 @@ One discovered or registered thing: agent, MCP server, executable, extension, in
 | `attributes.mcp_format` | string |  | Format of the declared config files of a manual entry. |
 | `attributes.detected` | bool |  | A manual entry that a scan also detected (the two were merged). |
 | `evidence` | list of objects | yes | Every fact behind this entity, with its basis and source. |
-| `evidence[].scanner` | string | yes | Scanner that recorded the fact: config, executable, process, extension, credential, manual. |
+| `evidence[].scanner` | string | yes | Scanner that recorded the fact: config, executable, process, extension, credential, manual; or hook. |
 | `evidence[].fact` | string | yes | Human-readable statement of what was seen. Never contains file content or secret values. |
 | `evidence[].basis` | enum | yes | How the fact is known: observed (seen directly), inferred (derived by a rule), declared (stated by a user or config). Values: observed, inferred, declared. |
 | `evidence[].ref` | object | yes | Where the fact came from. |
@@ -178,7 +178,7 @@ A relationship between two entities, configured (from a config file), observed (
 | `relation` | enum | yes | configures (config -> agent/server), launches (agent -> server, executable -> agent), exposes (extension -> server), uses (server -> credential/executable), connects_to (agent -> HTTP server). Values: configures, launches, exposes, uses, connects_to. |
 | `state` | enum | yes | configured (stated in a config file), observed (seen in the process table), both. Values: configured, observed, both. |
 | `evidence` | list of objects | yes | Facts behind the edge. |
-| `evidence[].scanner` | string | yes | Scanner that recorded the fact: config, executable, process, extension, credential, manual. |
+| `evidence[].scanner` | string | yes | Scanner that recorded the fact: config, executable, process, extension, credential, manual; or hook. |
 | `evidence[].fact` | string | yes | Human-readable statement of what was seen. Never contains file content or secret values. |
 | `evidence[].basis` | enum | yes | How the fact is known: observed (seen directly), inferred (derived by a rule), declared (stated by a user or config). Values: observed, inferred, declared. |
 | `evidence[].ref` | object | yes | Where the fact came from. |
@@ -265,7 +265,7 @@ User tags, notes and disabled flag attached to a detected entity.
 
 ## Audit record (`audit-record`, v1)
 
-One line of audit.jsonl: an append-only, SHA-256 hash-chained record. hash = sha256 of the canonical JSON of the record with hash empty; prev_hash links to the previous record.
+One line of audit.jsonl or actions.jsonl: an append-only, SHA-256 hash-chained record. hash = sha256 of the canonical JSON of the record with hash empty; prev_hash links to the previous record.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -273,7 +273,7 @@ One line of audit.jsonl: an append-only, SHA-256 hash-chained record. hash = sha
 | `seq` | integer | yes | Sequence number, starting at 1, with no gaps. |
 | `time` | timestamp | yes | Time the record was written (UTC). |
 | `actor` | string | yes | Who caused the record: user@host, or a component. |
-| `type` | string | yes | Record type: scan.started, scan.finished, scan.failed, inventory.change, inventory.annotate, manual.add, manual.edit, manual.remove. |
+| `type` | string | yes | Record type: scan.started, scan.finished, scan.failed, inventory.change, inventory.annotate, manual.add, manual.edit, manual.remove; in actions.jsonl hook.action (the payload is an event), log.restarted, log.continued. |
 | `payload` | json | yes | Type-specific details. Never contains secret values. |
 | `prev_hash` | string | yes | hash of the previous record (64 zeros for the first record). |
 | `hash` | string | yes | sha256 (hex) of the canonical JSON of this record with hash set to "". |
@@ -295,7 +295,7 @@ Normalized runtime event shared by later phases (gateways, policy, telemetry). P
 | `resource` | string |  | What it happened to. |
 | `decision` | enum | yes | Policy decision: allow, ask, deny, none (observe-only). Values: allow, ask, deny, none. |
 | `evidence` | list of objects |  | Facts behind the event. |
-| `evidence[].scanner` | string | yes | Scanner that recorded the fact: config, executable, process, extension, credential, manual. |
+| `evidence[].scanner` | string | yes | Scanner that recorded the fact: config, executable, process, extension, credential, manual; or hook. |
 | `evidence[].fact` | string | yes | Human-readable statement of what was seen. Never contains file content or secret values. |
 | `evidence[].basis` | enum | yes | How the fact is known: observed (seen directly), inferred (derived by a rule), declared (stated by a user or config). Values: observed, inferred, declared. |
 | `evidence[].ref` | object | yes | Where the fact came from. |
