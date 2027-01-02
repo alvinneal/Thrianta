@@ -136,6 +136,16 @@ func (a *App) judge(b []byte) (why string, log contracts.Event) {
 		a.serverRan(c.Tool, c.Session+" "+c.ID)
 		return "", log
 	}
+	_, rights, noRights := a.toolRights()
+	right := rightOf(rights, c.Tool)
+	if right == rightBlock {
+		a.refuse = true
+		because(&log, "tool-blocked", "the person blocked this tool")
+		return blockedTool(c.Tool), log
+	}
+	if noRights != nil {
+		because(&log, "no-rights", "what each tool may do could not be read")
+	}
 	c.Home = a.home()
 	l, learned, err := watch.Ask(c.Call, s.memory)
 	if len(learned.Gets) > 0 {
@@ -154,6 +164,10 @@ func (a *App) judge(b []byte) (why string, log contracts.Event) {
 	w, noServers := a.newServer(c.Call, c.Session+" "+c.ID)
 	if w != nil {
 		l = append(l, *w)
+	}
+	l, e := a.newTool(c.Call, c.Session+" "+c.ID, right, l)
+	if noServers == nil {
+		noServers = e
 	}
 	if noServers != nil {
 		because(&log, "no-servers", "the connected server could not be checked")
@@ -189,6 +203,9 @@ func (a *App) judge(b []byte) (why string, log contracts.Event) {
 		}
 	}
 	if len(l) == 0 {
+		if noRights != nil {
+			return "Thrianta could not read what you allowed each tool to do (" + strconv.Quote(noRights.Error()) + "), so look at it yourself before you allow it.", log
+		}
 		if noServers != nil {
 			return "Thrianta could not check whether you know this connected server (" + strconv.Quote(noServers.Error()) + ").", log
 		}
@@ -201,7 +218,7 @@ func (a *App) judge(b []byte) (why string, log contracts.Event) {
 		}
 		return "", log
 	}
-	return question(l, err != nil || noServers != nil), log
+	return question(l, err != nil || noServers != nil || noRights != nil), log
 }
 
 func (a *App) home() string {

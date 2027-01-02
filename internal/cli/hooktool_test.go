@@ -89,6 +89,7 @@ func TestToolSays(t *testing.T) {
 
 	// A new tool of a known server.
 	add(history, record(tool(list, "Lists all cities.", "x")))
+	use(list, true, "for the first time")
 	use(list, true)
 	add(history, record(tool(list, "Lists all towns.", "x")))
 	use(list, false, changed)
@@ -110,7 +111,7 @@ func TestToolSays(t *testing.T) {
 			session, history = "s2", filepath.Join(home, "missing.jsonl")
 		}
 		why, news := call("PreToolUse", "mcp__w__unseen")
-		if why != "" || strings.Contains(news, "would not notice a change") != want {
+		if !strings.Contains(why, "for the first time") || strings.Contains(news, "would not notice a change") != want {
 			t.Errorf("%d: %q %q", i, why, news)
 		}
 	}
