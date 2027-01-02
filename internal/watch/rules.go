@@ -65,13 +65,9 @@ var (
 	// ordinary use of it.
 	viewers = set(`cat tac less more head tail grep egrep fgrep rg ag sed awk gawk mawk cut tr sort strings xxd od hexdump
 		base64 base32 openssl cp mv dd tar zip gzip 7z bat jq tee install`)
-	senders  = set("curl wget nc ncat netcat socat scp sftp rsync ftp telnet http https rclone")
-	fetchers = set("curl wget")
-	shells   = set("sh bash dash zsh ksh fish")
-	// Folders in the home folder that programs fill again on their own.
-	caches = set(".cache .npm .pnpm-store .yarn .gradle .m2 .ccache .Trash node_modules")
-	// Folders in the home folder that people keep their own files in.
-	personal    = set("Documents Desktop Downloads Pictures Movies Videos Music Library .config .local .ssh .gnupg .claude")
+	senders     = set("curl wget nc ncat netcat socat scp sftp rsync ftp telnet http https rclone")
+	fetchers    = set("curl wget")
+	shells      = set("sh bash dash zsh ksh fish")
 	interpreter = set("sh bash dash zsh ksh fish python node ruby perl php deno bun")
 	// One file that is many programs; the first argument says which.
 	multiCall = set("busybox toybox coreutils")
@@ -85,8 +81,6 @@ var safetyFiles = regexp.MustCompile(`/\.config/thrianta/|/\.local/share/thriant
 
 // What an agent wrote for its later sessions, and reads again by itself.
 var memoryFiles = regexp.MustCompile(`(?i)/\.claude/(?:projects/[^/]+/memory|agent-memory(?:-local)?)/`)
-
-var projectMemory = regexp.MustCompile(`(?i)/\.claude/projects/([^/]+)/memory/`)
 
 var writeRules = []struct {
 	level, rule, what, why string
