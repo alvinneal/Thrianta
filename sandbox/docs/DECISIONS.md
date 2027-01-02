@@ -1249,7 +1249,7 @@ reason in the log, so that the next time explains itself.
   the agent ever get one, reaches nothing.
 - `lsm/unix_stream_connect` is new: only there is it known whose socket it is. A Unix socket has to
   be made in the same sandbox. This does not depend on its name or on how it can be seen. When
-  phase 4 adds the daemon's intent socket, that needs an exception.
+  phase 4 adds the daemon's intent socket, that needs an exception. (It did not, see 2026-12-30.)
 - Sockets of the machine were out of reach before, too: directories are shown as overlays, where
   sockets lead nowhere, and the launcher shows no socket files.
 - `0.0.0.0` and `::` are refused as addresses to connect to, and allowed to bind to (D8).
@@ -2265,3 +2265,31 @@ Decided by Neal.
 - **Discovery ships in v0.0.1.** README, GUIDE and the release notes say so.
 - **The key of the releases** was made by Neal, and checked with the minisign of Ubuntu 24.04 and 26.04 and of Debian. CI checks it on all of Tier 1.
 - **Claude Code on a clean machine: on Fedora too,** and not only on Ubuntu. Its API is the fake one on both, so CI needs no key.
+
+## 2027-01-01 Tool calls in the log, on the commit gate for v0 (ADP-01, ADP-02, ADP-05)
+From pull request 4, which was made on another commit gate.
+- **The engine gets them now.** It had a place for them already (`Session::observe`), and nobody sent any. It keeps the last 64 as
+  claims. No rule believes them, and the judge does not see them yet.
+- **The socket is made in the sandbox**, and its listener goes to the daemon, as with the proxy (LCH-15). So
+  BPF-10 needs no exception: the kernel still refuses every Unix socket that the sandbox did not make. A bind
+  mount of a socket of the daemon, as the specification had it, would have needed one.
+- **It is what the agent says**, `source = agent_reported`. Every program in the sandbox can write there, leave a
+  call out, or make one up. What it really did is what the kernel saw, and nothing said here changes that.
+- One thread and one connection at a time for each sandbox, 500 ms for each connection, 100 messages a second.
+  An agent that floods it delays its own reports only.
+- The hook gets an answer once the message is on its way to the disk. It must not wait long for it, or stop the
+  agent if none comes.
+- Names of tools may have 128 bytes instead of 64: those of MCP servers are often longer than 64.
+- systemd keeps the listener while the daemon restarts, as `intent-<sandbox_id>`. Without it (a daemon started by
+  hand) the log says that tool calls are not recorded any more.
+- Not built: cgroups for tool calls, the shim, and matching kernel events to calls (ADP-03, ADP-04).
+
+## 2027-01-01 A sandbox that the daemon was killed over keeps its rules (CMT-07, CMT-11)
+- The daemon lets go of a sandbox in steps, and keeps its rules at the end of them. Killed in between, it found a sandbox at the next
+  start that nobody observes, ended it, and forgot the rules. Then its changes could not be applied, and `discard` left no record.
+- Now they are kept there too, as for a sandbox that ended while the daemon was down.
+- Found by `cmt11_discard_and_the_log`, which failed once in 14 runs. `cmt07_the_rules_after_a_crash_at_the_end` does it every time.
+
+## 2027-01-02 What is masked already is no finding (EVT-05)
+- `mask_argv` replaced the `***` in `KEY=***` by `***`, and said that it had masked something. No secret was shown; the log could
+  say "masked" about a command that was recorded as it was. Found by fuzzing (`redact`).

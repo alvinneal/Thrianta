@@ -16,10 +16,10 @@ TimeoutStartSec=5min
 ExecStart=/usr/bin/thrianta-sandbox daemon
 Restart=on-failure
 RestartSec=1
-# DMN-03: systemd holds the connections to the proxies while the daemon
-# restarts, so running sandboxes keep their network.
+# DMN-03: systemd holds the connections to the proxies, and the sockets for tool
+# calls, while the daemon restarts. Two for each of 256 sandboxes.
 NotifyAccess=main
-FileDescriptorStoreMax=256
+FileDescriptorStoreMax=512
 
 # DMN-05: the control socket gets this group. Its members may create sandboxes.
 User=root

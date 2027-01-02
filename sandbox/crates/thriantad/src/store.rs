@@ -1,6 +1,6 @@
-//! Connections to proxies survive a restart of the daemon in systemd's
-//! descriptor store (DMN-03): `FDSTORE` in sd_notify(3), `LISTEN_FDS` in
-//! sd_listen_fds(3).
+//! Connections to proxies, and the listeners for tool calls, survive a restart of
+//! the daemon in systemd's descriptor store (DMN-03): `FDSTORE` in sd_notify(3),
+//! `LISTEN_FDS` in sd_listen_fds(3).
 
 use rustix::net::{
     AddressFamily, SendAncillaryBuffer, SendAncillaryMessage, SendFlags, SocketAddrUnix,
@@ -17,18 +17,50 @@ use std::{
     },
 };
 use thrianta_common::id::SandboxId;
-use thrianta_sys::{net::is_packet_socket, stub::claim_fd};
+use thrianta_sys::{
+    net::{is_packet_socket, is_unix_listener},
+    stub::claim_fd,
+};
 
 /// So that a wrong number cannot make this run for long.
 const MAX: i32 = 1024;
 
-pub fn save(id: SandboxId, fd: &OwnedFd) -> io::Result<()> {
-    notify(&format!("FDSTORE=1\nFDNAME={id}"), Some(fd))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Proxy,
+    /// ADP-01
+    Intent,
 }
 
-pub fn forget(id: SandboxId) {
+const INTENT: &str = "intent-";
+
+fn name(kind: Kind, id: SandboxId) -> String {
+    match kind {
+        Kind::Proxy => id.to_string(),
+        Kind::Intent => format!("{INTENT}{id}"),
+    }
+}
+
+fn parse(name: &str) -> Option<(Kind, SandboxId)> {
+    match name.strip_prefix(INTENT) {
+        Some(id) => Some((Kind::Intent, id.parse().ok()?)),
+        None => Some((Kind::Proxy, name.parse().ok()?)),
+    }
+}
+
+pub fn save(kind: Kind, id: SandboxId, fd: &OwnedFd) -> io::Result<()> {
+    notify(&format!("FDSTORE=1\nFDNAME={}", name(kind, id)), Some(fd))
+}
+
+pub fn forget(kind: Kind, id: SandboxId) {
     // It also forgets connections that were closed by itself.
-    let _ = notify(&format!("FDSTOREREMOVE=1\nFDNAME={id}"), None);
+    let _ = notify(&format!("FDSTOREREMOVE=1\nFDNAME={}", name(kind, id)), None);
+}
+
+#[derive(Default)]
+pub struct Restored {
+    pub proxies: HashMap<SandboxId, OwnedFd>,
+    pub intents: HashMap<SandboxId, OwnedFd>,
 }
 
 /// The daemon does its work. Without systemd, nobody waits for this.
@@ -70,24 +102,44 @@ fn notify(message: &str, fd: Option<&OwnedFd>) -> io::Result<()> {
 
 /// What was in the store when systemd started this process. To be called once,
 /// before anything else is opened.
-pub fn restored() -> HashMap<SandboxId, OwnedFd> {
+pub fn restored() -> Restored {
     let number = |name: &str| env::var(name).ok().and_then(|v| v.parse::<i32>().ok());
     let own = i32::try_from(std::process::id()).ok();
     if own.is_none() || number("LISTEN_PID") != own {
-        return HashMap::new();
+        return Restored::default();
     }
     let count = number("LISTEN_FDS").unwrap_or(0).clamp(0, MAX);
     let names = env::var("LISTEN_FDNAMES").unwrap_or_default();
     let mut names = names.split(':');
-    let mut found = HashMap::new();
+    let mut found = Restored::default();
     for n in (3i32..).take(usize::try_from(count).unwrap_or(0)) {
-        let name = names.next().and_then(|n| n.parse().ok());
+        let name = names.next().and_then(parse);
         // What is not wanted is closed here.
-        if let (Ok(fd), Some(id)) = (claim_fd(n), name)
-            && is_packet_socket(&fd)
-        {
-            found.insert(id, fd);
+        match (claim_fd(n), name) {
+            (Ok(fd), Some((Kind::Proxy, id))) if is_packet_socket(&fd) => {
+                found.proxies.insert(id, fd);
+            }
+            (Ok(fd), Some((Kind::Intent, id))) if is_unix_listener(&fd) => {
+                found.intents.insert(id, fd);
+            }
+            _ => {}
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dmn03_names_in_the_store() {
+        let id = SandboxId::from_random_bytes([7; 16]);
+        for kind in [Kind::Proxy, Kind::Intent] {
+            assert_eq!(parse(&name(kind, id)), Some((kind, id)));
+        }
+        for other in ["", "stored", "intent-", "intent-x"] {
+            assert_eq!(parse(other), None);
+        }
+    }
 }

@@ -58,6 +58,9 @@ pub struct Created {
     pub sandbox: Arc<Sandbox>,
     /// For the listener of LCH-15.
     pub net: Option<Net>,
+    /// For the listener of ADP-01. `None` without isolation, as it is made in the
+    /// view of the sandbox.
+    pub intent: Option<()>,
     /// For the project's file system. `None` if nothing is to be enforced.
     pub rules: Option<Rules>,
 }
@@ -155,6 +158,7 @@ fn create_as(
         ending: false.into(),
         unchanged: false.into(),
         proxy: Mutex::default(),
+        intent: Mutex::default(),
         disk: Mutex::new(disk),
         rules: Mutex::default(),
         asks: Mutex::default(),
@@ -198,6 +202,7 @@ fn create_as(
     Ok(Created {
         sandbox,
         net: Some(grant.net.clone()),
+        intent: isolated.then_some(()),
         rules,
     })
 }

@@ -27,6 +27,7 @@ pub const TESTS: &[(&str, fn())] = &[
     ("e25_a_conflict", a_conflict),
     ("e25_moved_or_removed", moved),
     ("cmt07_the_rules_of_the_grant", rules),
+    ("cmt07_the_rules_after_a_crash_at_the_end", half_ended),
     ("cmt10_the_prompt", prompt),
     ("cmt11_discard_and_the_log", discard),
     ("cmt06_the_grant_is_asked_about", the_grant),
@@ -532,6 +533,37 @@ fn rules() {
     assert!(!o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("does not have the rules"), "{}", text(&o));
     forget_states();
+    finish(d);
+}
+
+/// A daemon that is killed while it ends a sandbox leaves one that nobody observes any more.
+fn half_ended() {
+    let d = Daemon::start();
+    plant();
+    let grant = format!("{HOME}/commits.toml");
+    fs::write(&grant, GRANT).unwrap();
+    let script = "import time; open('late', 'w').write('1'); time.sleep(60)";
+    let args = [
+        "run", "--grant", &grant, "--", "python3", "-I", "-c", script,
+    ];
+    let mut c = command(&args);
+    let mut agent = c.stdin(Stdio::null()).spawn().unwrap();
+    wait_for(|| {
+        states()
+            .iter()
+            .any(|s| Path::new(&format!("{s}/upper/late")).exists())
+    });
+    let id = states()[0].rsplit('/').next().unwrap().to_owned();
+    d.crash();
+    thrianta_bpf::unload::unload().unwrap();
+    let d = Daemon::start();
+    agent.wait().unwrap();
+    let why = audit().into_iter().filter(|e| e.class == C::SandboxKilled);
+    let why: Vec<_> = why.map(|e| detail(&e)).collect();
+    assert!(why.iter().any(|w| w.contains("not observed")), "{why:?}");
+    let o = commit(&[&id, "--yes"]);
+    assert!(o.status.success() && exists("late"), "{}", text(&o));
+    assert!(detail(&last(C::CommitApplied)).contains("1 changes applied"));
     finish(d);
 }
 

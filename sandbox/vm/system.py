@@ -245,7 +245,7 @@ def isolated():
                        cwd=PROJECT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     check("a sandbox starts and the agent works in it", r.returncode == 0 and r.stdout.startswith("{"), r.stdout + r.stderr)
     got = json.loads(r.stdout)
-    check("nothing of the system is visible", got["visible"] == got["marker"] == got["special"] == [], [got[k] for k in ("visible", "marker", "special")])
+    check("nothing of the system is visible", got["visible"] == got["marker"] == [] and got["special"] == ["/run/thrianta/intent.sock"], [got[k] for k in ("visible", "marker", "special")])
     check("nor anything in /var but certificates", got["var"] == var, got["var"])
     check(f"none of {len(sockets)} sockets can be reached", len(sockets) > 10 and set(got["sockets"].values()) <= {"ENOENT", "ECONNREFUSED"}, got["sockets"])
     check("only its own places are writable", got["writable"] == ["/dev/shm", "/home/agent", "/tmp", "/workspace"], got["writable"])
@@ -643,6 +643,22 @@ unlisted = "deny"
         new = lambda: [e for e in events()[count:] if e["class"] == "net.egress"]
         check("and is still recorded", wait(new), log())
         wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
+    say = """import json, socket, sys
+for id in sys.stdin:
+    s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect("/run/thrianta/intent.sock")
+    s.sendall(json.dumps(dict(type="tool_call_start", tool_call_id=id.strip(), tool="Bash", args_summary="ls")).encode() + b"\\n")
+    print(s.recv(10), flush=True)
+"""
+    q = subprocess.Popen(["thrianta-sandbox", "run", "--kind", "change", "--grant", grant, "--", "python3", "-I", "-c", say], cwd=PROJECT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    for id in ("before", "after"):
+        q.stdin.write(id + "\n"); q.stdin.flush()
+        line = q.stdout.readline()
+        check(f"a tool call is recorded {id} a restart of the daemon", "ok" in line and any(e.get("tool_call_id") == id and e["source"] == "agent_reported" for e in events()), [line, log()])
+        if id == "before":
+            root("systemctl", "restart", "thriantad")
+            wait(lambda: sh("thrianta-sandbox", "ls")[0] == 0)
+    q.stdin.close(); q.wait(20)
+    root("systemctl", "reset-failed", "thriantad")  # it refuses more than 5 starts in 10 s, and there are more to come
     root("systemctl", "stop", "thriantad")
     out = again()
     check("without a daemon, nothing gets out", "200" not in out, out)

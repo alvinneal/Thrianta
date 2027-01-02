@@ -319,6 +319,10 @@ which says where the old one is. Nothing does it for you:
     sudo thrianta-sandbox audit archive
     sudo systemctl start thriantad
 
+A sandbox has a socket, `/run/thrianta/intent.sock`, where the hook of an agent can
+report each tool call. These records are marked `agent_reported`: they are what the
+agent says, and it can lie. What the kernel saw is recorded in any case.
+
 ## What it protects
 
 Tested by attacks on Linux 6.1, 7.0 and 7.3 and on complete Fedora, Ubuntu, Debian,

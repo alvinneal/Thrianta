@@ -15,6 +15,7 @@ mod cgroup;
 mod commit;
 mod create;
 mod disk;
+mod intent;
 mod keys;
 mod log;
 mod monitor;
@@ -41,12 +42,9 @@ use std::{
     ffi::OsString,
     fs::{self, DirBuilder, File, OpenOptions},
     io,
-    os::{
-        fd::OwnedFd,
-        unix::{
-            fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _},
-            net::UnixListener,
-        },
+    os::unix::{
+        fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _},
+        net::UnixListener,
     },
     path::Path,
     process::ExitCode,
@@ -59,10 +57,7 @@ use std::{
 };
 use thrianta_audit::{AuditError, PublicKey, Signer};
 use thrianta_bpf::observe::{Observer, Start};
-use thrianta_common::{
-    event::{EventClass, Severity},
-    id::SandboxId,
-};
+use thrianta_common::event::{EventClass, Severity};
 use thrianta_policy::Engine;
 use thrianta_sys::stub::{Stub, fork_patient_stub};
 
@@ -149,7 +144,7 @@ fn explain(e: AuditError) -> Box<dyn Error> {
 }
 
 fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
-    let mut proxies = store::restored();
+    let mut kept = store::restored();
     // Until the threads start, only one may do something: umask is shared by all of them,
     // and the self test forks.
     thrianta_sys::umask(0o077); // DMN-02
@@ -226,10 +221,13 @@ fn run() -> Result<std::convert::Infallible, Box<dyn Error>> {
     // Before `reconcile`, which starts threads: this changes the umask. Who
     // connects already now waits until `serve`.
     let listener = listen()?;
-    reconcile(&shared, saved, &mut proxies)?;
+    reconcile(&shared, saved, &mut kept)?;
     // Of sandboxes that are gone. Closing them ends their proxies.
-    for id in proxies.into_keys() {
-        store::forget(id);
+    for id in kept.proxies.into_keys() {
+        store::forget(store::Kind::Proxy, id);
+    }
+    for id in kept.intents.into_keys() {
+        store::forget(store::Kind::Intent, id);
     }
 
     let monitored = shared.clone();
@@ -340,7 +338,7 @@ fn prove_programs_run(
 fn reconcile(
     shared: &Arc<Shared>,
     saved: Vec<Saved>,
-    proxies: &mut HashMap<SandboxId, OwnedFd>,
+    restored: &mut store::Restored,
 ) -> Result<(), Box<dyn Error>> {
     let mut saved: HashMap<_, _> = saved.into_iter().map(|s| (s.meta.sandbox_id, s)).collect();
     let observed = shared.observer.observed();
@@ -371,16 +369,27 @@ fn reconcile(
                     ending: false.into(),
                     unchanged: false.into(),
                     proxy: Mutex::default(),
+                    intent: Mutex::default(),
                     disk: Mutex::new(disk),
                     asks: Mutex::new(Asks::restored(rules.as_ref())),
                     rules: Mutex::new(rules),
                 });
                 shared.sandboxes.resume(sandbox.clone());
-                if let Some(socket) = proxies.remove(&id) {
+                if let Some(socket) = restored.proxies.remove(&id) {
                     proxy::follow(shared, &sandbox, socket)?;
                 }
                 if let Some(rules) = lock(&sandbox.rules).as_ref() {
                     rules.start_again(shared, &sandbox);
+                }
+                let isolated = sandbox.meta.upper_mb.is_some();
+                if let Some(listener) = restored.intents.remove(&id) {
+                    intent::follow(shared, &sandbox, listener)?;
+                } else if isolated {
+                    let what =
+                        "daemon restarted; tool calls of the agent are not recorded any more";
+                    shared
+                        .log
+                        .daemon(Some(ids), EventClass::AuditGap, Severity::Low, what);
                 }
                 let what = "daemon restarted; events from before the restart may be missing";
                 shared
@@ -391,6 +400,15 @@ fn reconcile(
             other => {
                 cg.kill_and_wait()?;
                 cg.remove()?;
+                // CMT-07: also if the daemon was killed while it ended this one. Otherwise its
+                // changes could not be applied, and would be discarded without a record.
+                if let Some(Saved {
+                    meta,
+                    rules: Some(rules),
+                }) = &other
+                {
+                    shared.sandboxes.retire(meta, rules)?;
+                }
                 let ids = other.map(|s| (id, s.meta.task_id));
                 let what = format!("sandbox {id} was not fully set up or not observed");
                 shared
