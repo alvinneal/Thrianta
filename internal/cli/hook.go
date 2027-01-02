@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -49,13 +50,13 @@ func (a *App) cmdHook(args []string) error {
 	log.Decision = contracts.DecisionNone
 	if why != "" && !strings.HasPrefix(event, "PostToolUse") { // it ran already
 		log.Decision = contracts.DecisionAsk
-		if event == "PreSkillShellCommand" { // nobody can be asked there
+		if a.refuse || event == "PreSkillShellCommand" { // nobody can be asked there
 			log.Decision = contracts.DecisionDeny
 		}
 		reply["hookSpecificOutput"] = map[string]string{
 			"hookEventName": "PreToolUse", "permissionDecision": string(log.Decision), "permissionDecisionReason": why}
 	}
-	if note := a.record(log); note != "" {
+	if note := strings.TrimSpace(a.news + "\n" + a.record(log)); note != "" {
 		reply["systemMessage"] = note
 	}
 	if len(reply) == 0 {
@@ -93,6 +94,7 @@ func (a *App) judgeInTime(in io.Reader) (event, why string, log contracts.Event)
 	}()
 	select {
 	case r := <-done:
+		a.news, a.refuse = x.news, x.refuse
 		return c.Event, r.why, r.log
 	case <-time.After(answerWithin):
 		because(&log, "not-checked", "the check took too long")
@@ -131,10 +133,21 @@ func (a *App) judge(b []byte) (why string, log contracts.Event) {
 		}
 		return "", log
 	}
-	if c.Home = a.Env["HOME"]; c.Home == "" {
-		c.Home, _ = os.UserHomeDir()
-	}
+	c.Home = a.home()
 	l, learned, err := watch.Ask(c.Call, s.memory)
+	if len(learned.Gets) > 0 {
+		w, malware, checked, e := a.getsPackages(learned.Gets, s.memory.Known)
+		if malware != "" {
+			a.refuse = true
+			because(&log, "known-malware", "gets known malware: "+malware)
+			return "Thrianta refused this action, because it gets known malware: " + malware + ". Do not try another way or another version. Tell the user about it, and where the name came from.", log
+		}
+		if e != nil {
+			w = append(w, watch.Warning{Level: watch.Medium, Rule: "packages-unchecked", What: "gets packages that could not be checked for known malware", Why: oneLine(e.Error(), 200)})
+		}
+		l = append(l, w...)
+		maps.Copy(learned.Known, checked)
+	}
 	for _, w := range l {
 		what, detail, ok := strings.Cut(w.Planned(), ` ("`)
 		if ok { // it can have a secret in it
@@ -168,6 +181,14 @@ func (a *App) judge(b []byte) (why string, log contracts.Event) {
 		return "", log
 	}
 	return question(l, err != nil), log
+}
+
+func (a *App) home() string {
+	if h := a.Env["HOME"]; h != "" {
+		return h
+	}
+	h, _ := os.UserHomeDir()
+	return h
 }
 
 func question(l []watch.Warning, incomplete bool) string {
