@@ -21,10 +21,13 @@ type Warning struct {
 	What    string `json:"what"`
 	Why     string `json:"why"`
 	Program string `json:"program,omitempty"`
-	PID     uint32 `json:"pid,omitempty"`
-	Sandbox string `json:"sandbox_id"`
-	Event   uint64 `json:"event"` // seq in the log
-	TimeNS  uint64 `json:"ts_ns"`
+	// What it would do exactly, of the first warning of an action. Short has no
+	// names of files.
+	Preview, Short string `json:"-"`
+	PID            uint32 `json:"pid,omitempty"`
+	Sandbox        string `json:"sandbox_id"`
+	Event          uint64 `json:"event"` // seq in the log
+	TimeNS         uint64 `json:"ts_ns"`
 }
 
 // All limits are per sandbox. An agent can fill them on purpose, which is why
@@ -69,6 +72,11 @@ type box struct {
 	hosts    map[string]bool // that were contacted before
 	said     map[string]bool
 	count    map[string]int
+	allowed  func(s *secret, to string) bool // by a person, earlier; can be nil
+}
+
+func newBox() *box {
+	return &box{procs: map[uint32]*proc{}, fetched: map[string]bool{}, written: map[string]bool{}, hosts: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
 }
 
 func (d *detector) event(e *event) {
@@ -81,7 +89,7 @@ func (d *detector) event(e *event) {
 		if len(d.boxes) >= maxBoxes {
 			clear(d.boxes) // ponytail: forgets running ones too; drop the oldest if someone runs this many
 		}
-		b = &box{procs: map[uint32]*proc{}, fetched: map[string]bool{}, written: map[string]bool{}, hosts: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
+		b = newBox()
 		d.boxes[e.Sandbox] = b
 	}
 	say := func(p *proc, level, rule, what, why string) { d.say(b, e, p, level, rule, what, why) }
@@ -352,6 +360,9 @@ func (b *box) sends(p *proc, to string, say sayFunc) {
 		if b.related(r.by, p) {
 			if r.s.project && !senders[n] {
 				continue // A project's program reads its own .env and connects.
+			}
+			if b.allowed != nil && b.allowed(r.s, to) {
+				continue
 			}
 			level := High
 			if r.s.library && r.by == p && !senders[n] {
