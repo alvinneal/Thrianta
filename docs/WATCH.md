@@ -5,7 +5,9 @@ the same rules.
 
 `thrianta watch` reads the event log of the [sandbox](../sandbox/README.md) and
 warns about risky actions. **It only advises. It blocks nothing**, and a missing
-warning is no proof that all is well. Stopping an agent is the sandbox's job.
+warning is no proof that all is well. Stopping an agent is the sandbox's job: its
+own rules already ask before a connection to a new host after a secret was read, and
+before many changes are applied.
 
     thrianta-sandbox events ID | thrianta watch          # live
     sudo cat /var/lib/thrianta/audit/audit-DATE.jsonl | thrianta watch
@@ -43,6 +45,8 @@ connects events.
 - **Command lines count too.** The sandbox reports only the first read of a file
   and the first connection to an address, so a second `curl` to a known server is
   seen only as a program that started.
+- **Connections through the proxy have a name, but no program.** So a host counts
+  only if it was not contacted before the secret was read, and the warning is `medium`.
 - **The text inside `sh -c` is not searched.** It can mention a command without
   running it, and what it does run has events of its own.
 - **Names are not trusted.** A program is known by its file, not by what it calls
@@ -60,7 +64,7 @@ connects events.
 - `git push` to another repository, a post through `gh`, and DNS are not covered.
 - Whoever joins the live stream late misses what happened before. The agent is then
   recognized by its path, or not at all.
-- When the sandbox sends all traffic through its proxy (its phase 2), connections
-  have to be taken from the proxy's events. That is still to be done.
+- A secret that is sent to a host that was contacted before is not noticed if only
+  the proxy saw it, because the agent contacts its model all the time.
 - Programs that use a cloud login through a library give a `medium` warning
   although they may be allowed to.

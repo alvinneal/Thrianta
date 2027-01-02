@@ -1,0 +1,60 @@
+id: antigravity-cli
+name: Antigravity CLI
+kind: agent
+binaries: [agy]
+process_names: [agy]
+supports_hooks: "true"
+hook_mechanism: "hooks.json (PreToolUse, PostToolUse, PreInvocation, PostInvocation, SessionStart, Stop) at user, project and plugin level"
+verified: true
+source: "antigravity.google/docs/hooks, /docs/mcp, /docs/cli/getting-started and /docs/permissions (checked 2027-01-02). The Antigravity app and IDE are other programs and are not in the registry yet"
+vendor_install_dirs:
+  windows: ["%LOCALAPPDATA%/agy/bin"]
+vendor_install_source: "docs: getting-started, default binary location, checked 2027-01-02. On macOS and Linux it is ~/.local/bin, which is searched anyway"
+env_credentials: [GEMINI_API_KEY]
+configs:
+  - role: mcp
+    format: mcp_json
+    scope: user
+    paths: {all: ["~/.gemini/config/mcp_config.json"]}
+    verified: true
+    source: "docs: global MCP configuration, shared with the Antigravity app and IDE"
+  - role: mcp
+    format: mcp_json
+    scope: project
+    paths: {all: ["{project}/.agents/mcp_config.json"]}
+    verified: true
+    source: "docs: workspace MCP configuration"
+  - role: hooks
+    format: hooks_json
+    scope: user
+    paths: {all: ["~/.gemini/config/hooks.json"]}
+    verified: true
+    source: "docs: global hooks"
+  - role: hooks
+    format: hooks_json
+    scope: project
+    paths: {all: ["{project}/.agents/hooks.json"]}
+    verified: true
+    source: "docs: workspace hooks"
+  - role: settings
+    format: json
+    scope: user
+    paths: {all: ["~/.gemini/antigravity-cli/settings.json"]}
+    verified: true
+    source: "docs: CLI settings"
+  - role: presence
+    format: dir
+    scope: user
+    paths: {all: ["~/.gemini/antigravity-cli"]}
+    verified: true
+    source: "docs: data folder of the CLI; observed on Linux with version 1.6.7"
+  - role: credentials
+    format: json
+    scope: user
+    paths: {all: ["~/.gemini/antigravity/mcp_oauth_tokens.json"]}
+    verified: true
+    source: "docs: OAuth tokens of MCP servers"
+coverage_notes:
+  - scope: "antigravity-cli:plugins"
+    status: unavailable
+    reason: "MCP servers and hooks bundled in Antigravity plugins (~/.gemini/config/plugins) are not read yet"

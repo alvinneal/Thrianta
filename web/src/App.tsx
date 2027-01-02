@@ -1,6 +1,6 @@
-import { Activity, Bot, EyeOff, GitCompareArrows, LayoutDashboard, NotebookText, OctagonX, Play, Search, TriangleAlert, Wrench } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { type Data, number, setPaused, time, useAddress, useData } from "./data";
+import { Activity, Bot, EyeOff, GitCompareArrows, LayoutDashboard, NotebookText, Search, TriangleAlert, Wrench } from "lucide-react";
+import { type ReactNode, useEffect } from "react";
+import { type Data, number, useAddress, useData } from "./data";
 import { Disturbance } from "./Disturbance";
 import { MemoryPage, ToolsPage } from "./control";
 import { ActivityPage } from "./activity";
@@ -8,14 +8,12 @@ import { AgentsPage } from "./agents";
 import { ChangesPage, CoveragePage } from "./pages";
 import { ProblemsPage } from "./problems";
 import { OverviewPage } from "./overview";
-import { Button, Select } from "./ui";
+import { Stop, useProps } from "./shared";
 
 const pages = {
   overview: ["Overview", LayoutDashboard], problems: ["Problems", TriangleAlert], activity: ["Activity", Activity],
   agents: ["Agents", Bot], tools: ["Tools", Wrench], memory: ["Memory", NotebookText], changes: ["Changes", GitCompareArrows], coverage: ["Not checked", EyeOff],
 } as const;
-const ranges: [string, string][] = [["1h", "Last hour"], ["24h", "Last 24 hours"], ["", "Last 7 days"], ["all", "All time"]];
-const seconds: Record<string, number> = { "1h": 3600, "24h": 86400, "": 604800 };
 
 function Rabbit() {
   return <svg viewBox="0 0 24 24" aria-hidden className="size-7 fill-accent"><path d="M8.2 13.2C5.6 9.6 4.6 5 6 2.6c2.4.6 4.4 4.4 5 8.6h2c.6-4.2 2.6-8 5-8.6 1.4 2.4.4 7-2.2 10.6a5.8 5.8 0 1 1-7.6 0Z" /></svg>;
@@ -32,43 +30,14 @@ export function App() {
   return <Main data={data} off={problem ? message ?? "Not live: Thrianta was stopped" : ""} />;
 }
 
-function Stop({ paused }: { paused: boolean }) {
-  const [wait, setWait] = useState(false), [error, setError] = useState("");
-  useEffect(() => { setWait(false); setError(""); }, [paused]);
-  const Icon = paused ? Play : OctagonX;
-  return (
-    <>
-      {error && <p role="alert" className="order-last basis-full text-sm font-medium text-failed-text first-letter:uppercase">{error}</p>}
-      <button type="button" disabled={wait} title={paused ? undefined : "Something looks suspicious? This refuses every new action of all agents."}
-        onClick={async () => { setWait(true); const e = await setPaused(!paused); setError(e); if (e) setWait(false); }}
-        className={"inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium whitespace-nowrap disabled:opacity-60 " + (paused ? "border-transparent bg-text text-panel hover:opacity-85" : "border-transparent bg-failed-wash text-failed-text hover:border-failed")}>
-        <Icon className="size-4" aria-hidden />{paused ? "Let agents go on" : "Stop all agents"}
-      </button>
-    </>
-  );
-}
-
 function Main({ data, off }: { data: Data; off: string }) {
   const { page, params, go } = useAddress();
-  const newest = data.actions[0]?.t ?? data.made, oldest = data.actions[data.actions.length - 1]?.t ?? data.made - 3600;
-  const range = params.range ?? "", agent = params.agent ?? "";
-  const zoom = Number(params.from) > 0 && Number(params.to) > Number(params.from);
-  const to = zoom ? Number(params.to) : Math.max(data.made, newest) + 1;
-  const wanted = zoom ? Number(params.from) : range in seconds ? to - seconds[range] : oldest;
-  const from = zoom ? wanted : Math.max(wanted, oldest - 60); // no empty time before the first action
-  const actions = useMemo(() => data.actions.filter((a) => a.t >= from && a.t <= to && (!agent || a.agent === agent)), [data, from, to, agent]);
-  const agents = useMemo(() => [...new Set(data.actions.map((a) => a.agent))].sort(), [data]);
+  const props = useProps(data, params, go), { actions } = props;
 
   useEffect(() => { document.title = (page in pages ? pages[page as keyof typeof pages][0] + " | " : "") + "Thrianta"; }, [page]);
   if (page === "start") return <Disturbance data={data} onOpen={() => go("overview")} onProblem={(title) => go("problems", { open: title })} />;
 
   const at = page in pages ? (page as keyof typeof pages) : "overview";
-  const controls = <>
-    {agents.length > 1 && <Select label="Agent" value={agent} onChange={(v) => go(undefined, { agent: v })} options={[["", "All agents"], ...agents.map((a): [string, string] => [a, a])]} />}
-    {zoom ? <Button onClick={() => go(undefined, { from: "", to: "" })} label="Remove the chosen time">{time(from)} to {time(to)}<span aria-hidden>×</span></Button>
-      : <Select label="Time" value={range} onChange={(v) => go(undefined, { range: v })} options={ranges} />}
-  </>;
-  const props = { data, actions, from, to, params, go, controls, onZoom: (a: number, b: number) => go(undefined, { from: String(Math.round(a)), to: String(Math.round(b)) }) };
   const all = data.nodes.filter((x) => x.kind === "Agent"), chips: [string, string, () => void][] = [
     ["Agents running", `${all.filter((x) => x.on).length} of ${all.length}`, () => go("agents")],
     ["Actions", number(actions.length), () => go("activity")],

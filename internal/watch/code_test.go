@@ -174,7 +174,8 @@ func FuzzCode(f *testing.F) {
 			lang = "py"
 		}
 		w := &planned{home: "/h", cwd: "/h/x", vars: map[string][]string{}, new: Memory{Fetched: map[string]bool{}, Known: map[string]bool{}, Secrets: map[string]bool{}, Sent: map[string]bool{}}}
-		w.b = &box{agent: &proc{}, fetched: map[string]bool{}, written: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
+		w.b = newBox()
+		w.b.agent = &proc{}
 		w.say = func(*proc, string, string, string, string) {}
 		w.shell = &proc{up: w.b.agent}
 		w.b.allowed = w.allowed

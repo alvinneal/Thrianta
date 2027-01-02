@@ -1,6 +1,6 @@
 # How far are we with the OWASP list?
 
-Counted on 2026-12-30 against the guidelines of the
+Counted on 2026-12-30, and updated on 2027-01-02 for the check of packages, against the guidelines of the
 [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
 The goal is 7 of the 10 risks. **Today it is 7 of 10: ASI01, ASI04, ASI05, ASI06, ASI08,
 ASI09 and ASI10**, by the rule below and counted for the best case. ASI02 is next, with one
@@ -11,17 +11,19 @@ gives no pass mark and certifies nobody.
 
 ## How it was counted
 
-The best case was counted: Linux, with all three parts, although they are not joined yet.
+The best case was counted: Linux, with all three parts, although the sandbox is not joined with the others yet.
 
 - **Hook**: `thrianta hook`, `watch` and `thrianta-textcheck` (this branch)
-- **Guard**: `agentsbom` and `agentguard` (the other repository, see `MERGE_PLAN.md`)
+- **Guard**: `thrianta sbom` and `thrianta-guard` (see `SUPPLY_CHAIN.md`)
 - **Sandbox**: `origin/sandbox` at `c04e7f9`, and three draft pull requests on top of
   it: the commit gate (#2), the signed log (#3) and the tool calls (#4, tested at `09255e5`).
   So far they have only run in test VMs
 
 **Agents that count: Claude Code and GitHub Copilot CLI**, the two that the hook supports
-(decided on 2026-12-28). With Codex, Gemini CLI, Cursor and all others the hook does
-nothing, so for them every mark that rests on it falls away. Copilot was tried on a Mac
+when it was counted (decided on 2026-12-28). It now has support for Codex, Gemini CLI and
+Antigravity CLI too, but the marks were not checked for them: see [HOOK.md](HOOK.md) for what
+each of them cannot do. With Cursor and all others the hook does nothing, so for them every
+mark that rests on it falls away. Copilot was tried on a Mac
 and in a Linux container, without a login and with a stand-in for the model.
 
 | Mark | Means |
@@ -99,7 +101,7 @@ S below falls away.
 | # | Guideline | Mark | Why |
 |---|---|---|---|
 | 1 | Origin and SBOM | partly | there is an SBOM, and signed origins are checked; many packages have none, and plugins and images are not checked for one |
-| 2 | Allow, pin and check dependencies | yes | nothing starts without approval, known malware never; look-alikes are a warning |
+| 2 | Allow, pin and check dependencies | yes | no MCP server starts without approval, known malware never. Before an agent gets packages from npm or PyPI, the hook refuses known malware, also what only the lock file names, and asks about look-alikes. It knows only what is on the list of malware, and without a lock file not what a package brings along |
 | 3 | Containment | yes | servers run in a sandbox or container, also on macOS; not yet run on Intel or AMD Linux |
 | 4 | Secure prompts and memory | yes | instruction files need approval; the memory of Claude Code is checked, and each version is kept. Copilot keeps none on this computer |
 | 5 | Secure communication between agents | partly | messages from other programs are refused by a setting that `hook --settings` gives, and helpers stay inside one program; no proven identities or signatures |
@@ -197,7 +199,7 @@ S below falls away.
 | Signed log that has the tool calls, too: **done**, to be reviewed and merged | ASI10 | Alvin |
 | The agent never gets the real key: the only "no" of ASI02 | ASI02, for API keys | both |
 | Rights for each tool, in the kernel | nothing more for the count; ASI02, 1 | Alvin, needs a design |
-| Merge the guard and the sandbox | what is marked S or rests on the guard, such as ASI04 and 05 | both |
+| Join the sandbox with the rest | what is marked S or rests on the guard, such as ASI04 and 05 | both |
 
 The first four are described in [SANDBOX_NEEDS.md](SANDBOX_NEEDS.md).
 

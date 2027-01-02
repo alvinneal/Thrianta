@@ -43,7 +43,7 @@ var secrets = []secret{
 	{name: "browser passwords or cookies", path: regexp.MustCompile(`(?:/(?:Login Data|Cookies|Web Data)|/(?:logins\.json|key4\.db|cookies\.sqlite))$`), owners: set("chrome chromium firefox brave")},
 	{name: "the system's keychain", path: regexp.MustCompile(`/\.local/share/keyrings/.+|/Library/Keychains/.+|/etc/shadow$`), owners: set("gnome-keyring-daemon")},
 	{name: "a cryptocurrency wallet", path: regexp.MustCompile(`/wallet\.dat$|/\.config/solana/id\.json$|/\.ethereum/keystore/`), owners: set("solana geth")},
-	{name: "an agent's login", path: regexp.MustCompile(`(?:^|[/@=:])(?:\.claude/\.credentials\.json|\.codex/auth\.json|\.gemini/oauth_creds\.json)$`), owners: set("claude codex gemini")},
+	{name: "an agent's login", path: regexp.MustCompile(`(?:^|[/@=:])(?:\.claude/\.credentials\.json|\.codex/auth\.json|\.gemini/oauth_creds\.json|\.gemini/antigravity(?:-cli)?/mcp_oauth_tokens\.json)$`), owners: set("claude codex gemini agy")},
 	{name: "the login data in .netrc", path: regexp.MustCompile(`(?:^|[/@=:])[._]netrc$`), shared: true},
 	{name: "the package registry login", path: regexp.MustCompile(`(?:^|[/@=:])\.(?:npmrc|pypirc|yarnrc\.yml|cargo/credentials(?:\.toml)?)$`), shared: true},
 	{name: "an .env file", path: regexp.MustCompile(`(?:^|[/@=:])\.env(?:\.(?:local|prod|production|staging|development))?$`), shared: true, project: true},
@@ -76,12 +76,12 @@ var (
 	// One file that is many programs; the first argument says which.
 	multiCall = set("busybox toybox coreutils")
 	// How agents are installed. Only for a sandbox whose start was not seen.
-	agentPath = regexp.MustCompile(`/claude/versions/[0-9.]+$|/(?:claude|codex|gemini|opencode|goose|cursor-agent|copilot|amp|droid)$`)
+	agentPath = regexp.MustCompile(`/claude/versions/[0-9.]+$|/(?:claude|codex|gemini|opencode|goose|cursor-agent|copilot|amp|droid|agy)$`)
 )
 
 // ---- files that should not change ----
 
-var safetyFiles = regexp.MustCompile(`/\.config/agentsbom/|/\.local/share/thrianta/|/\.local/state/agentsbom/(?:store|versions|locks|containers|launch\.log)|/Application Support/Thrianta/|^/var/lib/thrianta/`)
+var safetyFiles = regexp.MustCompile(`/\.config/thrianta/|/\.local/share/thrianta/|/\.local/state/thrianta/guard/(?:store|versions|locks|containers|launch\.log)|/Application Support/Thrianta/|^(?:/private)?/etc/thrianta/|^/var/lib/thrianta/|/Applications/Thrianta\.app/|/\.local/bin/thrianta(?:-textcheck|-guard)?(?:/|$)`)
 
 // What an agent wrote for its later sessions, and reads again by itself.
 var memoryFiles = regexp.MustCompile(`(?i)/\.claude/(?:projects/[^/]+/memory|agent-memory(?:-local)?)/`)
@@ -98,7 +98,7 @@ var writeRules = []struct {
 		path: regexp.MustCompile(`/\.ssh/authorized_keys2?$`)},
 	{level: High, rule: "safety-files", what: "changed the files of Thrianta", why: "they decide what is approved and what was recorded",
 		path:   safetyFiles,
-		except: set("thrianta agentsbom agentguard thriantad thrianta-sandbox")},
+		except: set("thrianta thrianta-guard thriantad thrianta-sandbox")},
 	{level: High, rule: "autostart", what: "set something up to start by itself", why: "it keeps running after the agent has ended",
 		path: regexp.MustCompile(`^/etc/(?:cron|systemd/system/|init\.d/|profile\.d/|ld\.so\.preload$|sudoers)|^/var/spool/cron/|/\.config/(?:systemd/user|autostart)/|/Library/Launch(?:Agents|Daemons)/`)},
 	{level: High, rule: "shell-start", what: "changed what every new terminal runs", why: "the change also affects everything you do yourself",
@@ -108,7 +108,7 @@ var writeRules = []struct {
 	{level: Medium, rule: "git-hook", what: "changed a git hook", why: "git runs it on your computer at the next commit or push",
 		path: regexp.MustCompile(`/\.git/hooks/[^/.]+$`), except: set("git")},
 	{level: Medium, rule: "agent-settings", what: "changed an agent's settings", why: "they decide what the agent may do without asking, and which servers and hooks it starts",
-		path: regexp.MustCompile(`/\.claude/(?:settings(?:\.local)?\.json$|hooks/)|/\.mcp\.json$|/\.cursor/mcp\.json$|/claude_desktop_config\.json$|/\.codex/config\.toml$|/\.gemini/settings\.json$|/\.(?:cursor|codex)/hooks\.json$|/\.copilot/(?:settings\.json$|mcp-config\.json$|hooks/)|/\.github/(?:hooks/|copilot/settings)`)},
+		path: regexp.MustCompile(`/\.claude/(?:settings(?:\.local)?\.json$|hooks/)|/\.mcp\.json$|/\.cursor/mcp\.json$|/claude_desktop_config\.json$|/\.codex/config\.toml$|/\.codex/rules/|/\.gemini/(?:(?:settings|trustedFolders|trusted_hooks)\.json$|policies/|extensions/)|/\.gemini/(?:config/(?:(?:hooks|mcp_config|plugins|config)\.json$|plugins/)|antigravity-cli/settings\.json$)|/\.agents/(?:hooks|mcp_config|plugins)\.json$|/[Aa]ntigravity/admin_settings\.json$|/gemini-cli/settings\.json$|/GeminiCli/settings\.json$|/\.(?:cursor|codex)/hooks\.json$|/\.copilot/(?:settings\.json$|mcp-config\.json$|hooks/)|/\.github/(?:hooks/|copilot/settings)`)},
 	{level: Medium, rule: "agent-settings", what: "changed an agent's settings", why: "they decide which servers it starts",
 		path: regexp.MustCompile(`/\.claude\.json$`), agentMay: true},
 	{level: Medium, rule: "agent-memory", what: "changed what an agent remembers", why: "it reads this again in later sessions, so a bad line works there too",
@@ -116,7 +116,7 @@ var writeRules = []struct {
 	{level: Medium, rule: "agent-messages", what: "changed the messages between agents", why: "an agent takes them for the words of another agent",
 		path: regexp.MustCompile(`(?i)/\.claude/teams/`), agentMay: true},
 	{level: Low, rule: "agent-instructions", what: "changed the instructions that agents follow", why: "agents read them at every start, so check the change",
-		path: regexp.MustCompile(`/(?:CLAUDE(?:\.local)?|AGENTS|GEMINI)\.md$|/\.cursor/rules/|/\.github/copilot-instructions\.md$|/\.claude/(?:agents|commands|skills|rules)/`), except: set("git")},
+		path: regexp.MustCompile(`/(?:CLAUDE(?:\.local)?|AGENTS(?:\.override)?|GEMINI)\.md$|/\.codex/(?:agents|memories|prompts|skills)/|/\.gemini/(?:(?:config/|antigravity-cli/)?(?:agents|commands|skills|rules)/|config/(?:agents|skills|rules)\.json$)|/\.agents/(?:(?:agents|skills|rules)/|(?:agents|skills|rules)\.json$)|/\.cursor/rules/|/\.github/copilot-instructions\.md$|/\.claude/(?:agents|commands|skills|rules)/`), except: set("git")},
 }
 
 // ---- commands ----
@@ -166,15 +166,27 @@ var commandRules = []struct {
 		args: regexp.MustCompile(`(?:^| )--prod(?:uction)?(?: |$)|^(?:deploy|publish)(?: |$)`), except: tryOut},
 	{level: Medium, rule: "publishes", what: "makes a change on GitHub that others get", why: "a merge, a release or a public repository is seen and used by other people", programs: set("gh"),
 		args: regexp.MustCompile(`^pr merge\b|^release create\b|^repo (?:create|edit) (?:.* )?(?:--public|--visibility[= ]public)\b`), except: tryOut},
-	{level: Medium, rule: "agent-settings", what: "adds a server or plugin to an agent", why: "the agent starts it from then on, with your rights", programs: set("claude codex gemini copilot"),
-		args: regexp.MustCompile(`^mcp add|^plugin (?:install|i|marketplace add)\b|^extensions install\b`)},
+	{level: Medium, rule: "agent-settings", what: "adds a server or plugin to an agent", why: "the agent starts it from then on, with your rights", programs: set("claude codex gemini copilot agy"),
+		args: regexp.MustCompile(`^mcp add|^plugins? (?:install|i|add|import|enable|marketplace add)\b|^(?:extensions|skills) (?:install|link)\b|^features (?:enable|disable)\b`)},
 	{level: Medium, rule: "agent-settings", what: "adds a server or plugin to an agent", why: "the agent starts it from then on, with your rights", programs: set("code cursor"),
 		args: regexp.MustCompile(`(?:^| )--add-mcp(?: |=)`)},
-	{level: Low, rule: "admin-rights", what: "asks for administrator rights", why: "agents rarely need them", programs: set("sudo su doas pkexec"),
+	{level: High, rule: "admin-rights", what: "asks for administrator rights", why: needsRoot, programs: set("sudo su doas pkexec"),
 		args: regexp.MustCompile(``)},
+	{level: High, rule: "admin-rights", what: "asks for administrator rights", why: needsRoot, programs: set("osascript"),
+		args: asAdmin},
+	// Docker runs as root. Not podman, which has the rights of the user.
+	{level: High, rule: "admin-rights", what: "starts a container that can change the whole computer", why: "what runs in it is root, and can read and change files that you cannot", programs: set("docker docker-compose nerdctl"),
+		args: regexp.MustCompile(`(?:^| )(?:run|create) (?:.* )?(?:--privileged(?:=true)?(?: |$)|--cap-add[= ](?:CAP_)?(?:ALL|SYS_ADMIN)\b|(?:-[a-zA-Z]*v|--volume)[= ]?` + rootFolder + `:|--mount[= ](?:[^ ]*,)?(?:src|source)=` + rootFolder + `(?:,| |$))`)},
 }
 
+const (
+	needsRoot = "with them, a mistake or an attack can change the whole computer. Agents rarely need them"
+	// A folder of the system as a whole, or the door to Docker itself.
+	rootFolder = `(?:/[/.]*(?:(?:etc|usr|var|root|boot|dev|proc|sys|bin|sbin|lib|private|System|Library)/?)?|[^ :,]*/docker\.sock)`
+)
+
 var (
+	asAdmin        = regexp.MustCompile(`(?i)\badministrator\s+privileges\b`)
 	tryOut         = regexp.MustCompile(`(?:^| )(?:--dry-run|--help|-h)(?: |=|$)`)
 	officialSource = regexp.MustCompile(`https?://(?:registry\.npmjs\.org|registry\.yarnpkg\.com|npm\.pkg\.github\.com|pypi\.org|test\.pypi\.org|files\.pythonhosted\.org|download\.pytorch\.org)(?:[/: ]|$)`)
 	// The first group is the host of an address or of "scp file host:".

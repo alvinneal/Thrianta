@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/alvinneal/Thrianta/internal/contracts"
@@ -107,7 +108,10 @@ func sortedIDs(b *builder) []string {
 func dropFolderOnlyAgents(b *builder) {
 	linked := map[string]bool{}
 	for _, e := range b.edges {
-		linked[e.From], linked[e.To] = true, true
+		// That a key is set does not say that there is a program for it.
+		if slices.ContainsFunc(e.Evidence, func(v contracts.Evidence) bool { return v.Scanner != scannerCred }) {
+			linked[e.From], linked[e.To] = true, true
+		}
 	}
 	var dropped []string
 	for _, id := range sortedIDs(b) {

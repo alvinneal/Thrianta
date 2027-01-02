@@ -99,6 +99,7 @@ type dashboard struct {
 	Seen     []blindSpot  `json:"seen"` // looked at in full
 	Tools    []pageTool   `json:"tools"`
 	Notes    []pageNote   `json:"notes"`
+	Health   []health     `json:"health"`
 }
 
 // dashboard collects what the page shows.
@@ -153,8 +154,15 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 			Why:      "Whoever changes these steers your agents in every project.", Do: []string{"Run “thrianta check” to see what there is.", "If you trust it, run the line above."}})
 	}
 	for _, f := range a.switchedOff() {
-		add(problem{Label: "Changed agent", Urgent: true, Title: "Thrianta is switched off for Claude Code", Part: f,
-			Happened: []string{"This file has “disableAllHooks”. Where it applies, Claude Code does not ask Thrianta about anything."},
+		agent, has := "Claude Code", "“disableAllHooks”"
+		if filepath.Base(filepath.Dir(f)) == ".gemini" {
+			agent, has = "Gemini CLI", "“hooksConfig” with “enabled” set to false"
+		}
+		if filepath.Base(f) == "hooks.json" {
+			agent, has = "Antigravity CLI", "our hook with “enabled” set to false"
+		}
+		add(problem{Label: "Changed agent", Urgent: true, Title: "Thrianta is switched off for " + agent, Part: f,
+			Happened: []string{"This file has " + has + ". Where it applies, " + agent + " does not ask Thrianta about anything."},
 			Why:      "A project can bring such a file with it, and then an agent works there without any protection.",
 			Do:       []string{"Remove that line, if you did not add it yourself.", "Look at what agents did in that folder."}})
 	}
@@ -270,18 +278,23 @@ func (a *App) dashboard(dir string, now time.Time) (*dashboard, error) {
 	}
 	slices.SortStableFunc(p.Problems, func(x, y problem) int { return cmp.Compare(rank(x), rank(y)) })
 	p.markChecked(dir, now)
+	p.Health = a.health(p)
 	return p, nil
 }
 
 // takesMessages reports whether other programs can write to a running session of
 // Claude Code. A project cannot undo a "refuse" in the settings of the user.
 func (a *App) takesMessages() bool {
+	m, err := readSettings(a.claudeSettings())
+	return err != nil || string(m[inbound]) != `"refuse"`
+}
+
+func (a *App) claudeSettings() string {
 	d := a.Env["CLAUDE_CONFIG_DIR"]
 	if d == "" {
 		d = filepath.Join(a.home(), ".claude")
 	}
-	m, err := readSettings(filepath.Join(d, "settings.json"))
-	return err != nil || string(m[inbound]) != `"refuse"`
+	return filepath.Join(d, "settings.json")
 }
 
 // actions fills the list of actions, and the problems that come from them.

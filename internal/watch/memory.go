@@ -29,6 +29,8 @@ type Memory struct {
 	Warned int64 `json:"warned_at,omitempty"`
 	// That was not long ago, so there are more questions.
 	Careful bool `json:"-"`
+	// The packages that the action downloads. The caller looks them up.
+	Gets []Get `json:"-"`
 }
 
 func (m Memory) Empty() bool {

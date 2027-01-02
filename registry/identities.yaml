@@ -23,6 +23,8 @@ identities:
   - {name: codex, npm: ["@openai/codex"], paths: ["~/.codex/packages/"], verified: true,
      source: "npm bin map; standalone install dir observed on Linux 2026-12-21"}
   - {name: gemini, npm: ["@google/gemini-cli"], verified: true, source: "npm bin map"}
+  - {name: agy, confirm_dirs: {all: ["~/.gemini/antigravity-cli"]}, verified: true,
+     source: "one binary without package or Go build information; folder observed on Linux with version 1.6.7, 2027-01-02"}
   - name: copilot
     npm: ["@github/copilot"]
     shim_paths: ["/copilot-shim/"]

@@ -60,14 +60,17 @@ type event struct {
 			Mode  uint32 `json:"mode"`
 		} `json:"file"`
 		Net *struct {
-			IP   netip.Addr `json:"ip"`
-			Port uint16     `json:"port"`
+			Host  text            `json:"host"`
+			IP    netip.Addr      `json:"ip"`
+			Port  uint16          `json:"port"`
+			Ended json.RawMessage `json:"ended"` // a second event, when the connection is over
 		} `json:"net"`
 		Other *struct {
 			Detail text `json:"detail"`
 		} `json:"other"`
 	} `json:"target"`
-	Flags uint32 `json:"flags"`
+	Decision string `json:"decision"`
+	Flags    uint32 `json:"flags"`
 }
 
 // flagExecCheck marks a check before an exec, which is no proof that it ran.

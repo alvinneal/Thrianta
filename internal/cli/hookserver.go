@@ -15,6 +15,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/alvinneal/Thrianta/internal/discovery"
 	"github.com/alvinneal/Thrianta/internal/redact"
 	"github.com/alvinneal/Thrianta/internal/watch"
 )
@@ -62,7 +65,7 @@ func (a *App) home() string {
 // serverSettings reads the settings again each time: a project can change them.
 func (a *App) serverSettings(cwd string) ([]serverSetting, error) {
 	project := a.Env["CLAUDE_PROJECT_DIR"] // the agent can be in another folder by now
-	if project == "" {
+	if project == "" || a.agent == agentCodex || a.agent == agentAntigravity {
 		project = cwd
 	}
 	var all []serverSetting
@@ -75,7 +78,11 @@ func (a *App) serverSettings(cwd string) ([]serverSetting, error) {
 			return err
 		}
 		for _, n := range slices.Sorted(maps.Keys(l)) {
-			all = append(all, serverSetting{notInName.ReplaceAllString(n, "_"), from, l[n]})
+			name := notInName.ReplaceAllString(n, "_")
+			if a.agent == agentCodex {
+				name = codexServer(n)
+			}
+			all = append(all, serverSetting{name, from, l[n]})
 		}
 		return nil
 	}
@@ -88,9 +95,25 @@ func (a *App) serverSettings(cwd string) ([]serverSetting, error) {
 	if a.agent == agentCopilot {
 		file, shared = filepath.Join(a.copilotHome(), "mcp-config.json"), []string{".mcp.json", ".github/mcp.json", ".vscode/mcp.json"}
 	}
+	if a.agent == agentCodex {
+		file, shared = filepath.Join(a.codexHome(), "config.toml"), []string{".codex/config.toml"}
+	}
+	if a.agent == agentGemini {
+		file, shared = filepath.Join(a.geminiHome(), "settings.json"), []string{".gemini/settings.json"}
+	}
+	if a.agent == agentAntigravity {
+		file, shared = filepath.Join(a.antigravityHome(), "mcp_config.json"), []string{".agents/mcp_config.json"}
+	}
 	user, err := readSettings(file)
 	if err != nil {
 		return nil, err
+	}
+	if a.agent == agentCodex {
+		err = add("", user["mcp_servers"])
+		user = nil // its "projects" are something else
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := add("", user["mcpServers"]); err != nil {
 		return nil, err
@@ -105,9 +128,16 @@ func (a *App) serverSettings(cwd string) ([]serverSetting, error) {
 			return nil, err
 		}
 		for _, f := range shared {
-			m, err := readSettings(filepath.Join(d, f))
+			f = filepath.Join(d, filepath.FromSlash(f))
+			if f == file {
+				continue
+			}
+			m, err := readSettings(f)
 			if err != nil {
 				return nil, err
+			}
+			if a.agent == agentCodex {
+				m = map[string]json.RawMessage{"servers": m["mcp_servers"]}
 			}
 			if err := errors.Join(add(d, m["mcpServers"]), add(d, m["servers"])); err != nil {
 				return nil, err
@@ -146,10 +176,10 @@ func (a *App) findServer(tool, cwd string) (server, error) {
 			s.starts = strings.TrimPrefix(s.starts+" or "+t, " or ")
 		}
 		// A new password is not a new server.
-		for _, k := range []string{"env", "headers"} {
+		for _, k := range []string{"env", "headers", "http_headers"} {
 			m, _ := x[k].(map[string]any)
 			for n, v := range m {
-				if t, _ := v.(string); k == "headers" || redact.IsSecretName(n) || redact.LooksLikeSecretValue(t) {
+				if t, _ := v.(string); k != "env" || redact.IsSecretName(n) || redact.LooksLikeSecretValue(t) {
 					m[n] = nil
 				}
 			}
@@ -179,13 +209,31 @@ func readSettings(f string) (map[string]json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	if filepath.Ext(f) == ".toml" {
+		var x map[string]any
+		if toml.Unmarshal(b, &x) != nil { // its error can quote a secret
+			return nil, errors.New("the settings in " + filepath.Base(f) + " cannot be read")
+		}
+		if b, err = json.Marshal(x); err != nil {
+			return nil, err
+		}
+	}
 	var m map[string]json.RawMessage
-	return m, json.Unmarshal(b, &m)
+	if err = json.Unmarshal(b, &m); err != nil { // some agents allow comments in it
+		err = json.Unmarshal(discovery.StripJSONC(b), &m)
+	}
+	return m, err
 }
 
 // starts says what a server is, without secrets.
 func starts(x map[string]any) string {
-	if u, _ := x["url"].(string); u != "" {
+	u, _ := x["url"].(string)
+	for _, k := range []string{"httpUrl", "serverUrl"} { // of Gemini CLI and Antigravity
+		if s, _ := x[k].(string); s != "" {
+			u = s
+		}
+	}
+	if u != "" {
 		u, _ = redact.URL(u)
 		return "connects to " + strconv.Quote(oneLine(u, 200))
 	}

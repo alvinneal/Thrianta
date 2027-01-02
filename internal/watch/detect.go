@@ -69,9 +69,14 @@ type box struct {
 	fetched  map[string]bool // files written by a download program
 	written  map[string]bool // files with the name of a program that may read secrets
 	pipes    []*proc         // recent programs that are of interest in a pipe
+	hosts    map[string]bool // that were contacted before
 	said     map[string]bool
 	count    map[string]int
 	allowed  func(s *secret, to string) bool // by a person, earlier; can be nil
+}
+
+func newBox() *box {
+	return &box{procs: map[uint32]*proc{}, fetched: map[string]bool{}, written: map[string]bool{}, hosts: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
 }
 
 func (d *detector) event(e *event) {
@@ -84,7 +89,7 @@ func (d *detector) event(e *event) {
 		if len(d.boxes) >= maxBoxes {
 			clear(d.boxes) // ponytail: forgets running ones too; drop the oldest if someone runs this many
 		}
-		b = &box{procs: map[uint32]*proc{}, fetched: map[string]bool{}, written: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
+		b = newBox()
 		d.boxes[e.Sandbox] = b
 	}
 	say := func(p *proc, level, rule, what, why string) { d.say(b, e, p, level, rule, what, why) }
@@ -95,6 +100,9 @@ func (d *detector) event(e *event) {
 		delete(d.boxes, e.Sandbox)
 	case "audit.gap":
 		say(nil, Medium, "missing-events", "some events were lost", "warnings can be missing for that time")
+	}
+	if n := e.Target.Net; e.Class == "net.egress" && e.Source == "proxy" && e.Decision == "allow" && n != nil && n.Ended == nil {
+		b.egress(string(n.Host), say)
 	}
 	if e.Proc == nil || e.Source != "kernel" {
 		return
@@ -367,6 +375,22 @@ func (b *box) sends(p *proc, to string, say sayFunc) {
 	}
 }
 
+// egress handles a connection through the proxy of the sandbox. Its event does
+// not say which program made it, and the agent talks to its model all the time.
+// So only a host that was not contacted before the secret was read counts.
+func (b *box) egress(host string, say sayFunc) {
+	host = strings.ToLower(host)
+	if host == "" || b.hosts[host] {
+		return
+	}
+	b.remember(b.hosts, host)
+	for _, r := range b.reads {
+		if !r.s.project {
+			say(nil, Medium, "sends-secret", "a program contacted "+quote(host)+" for the first time after "+r.s.name+" was read", "the secret can have been sent there")
+		}
+	}
+}
+
 func (b *box) write(p *proc, file string, say sayFunc) {
 	n := p.name()
 	for _, r := range writeRules {
@@ -435,6 +459,7 @@ func (b *box) exec(p *proc, say sayFunc) {
 		for _, a := range args {
 			if host := remote(n, a); host != "" {
 				b.sends(p, quote(host), say)
+				b.remember(b.hosts, strings.ToLower(host)) // the proxy reports it again
 				break
 			}
 		}

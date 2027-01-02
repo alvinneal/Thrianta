@@ -19,6 +19,8 @@ type Call struct {
 	Home  string          `json:"-"`
 	// The folders in ~/.claude/projects that belong to the session. Empty: not known.
 	Memory []string `json:"-"`
+	// The agent does not say what it types into a program that runs already.
+	Typed bool `json:"-"`
 }
 
 // Ask returns why a person should be asked before the call runs: the warnings
@@ -28,17 +30,18 @@ type Call struct {
 func Ask(c Call, old Memory) (out []Warning, learned Memory, err error) {
 	d := &detector{warn: func(w Warning) {
 		// Only lines in a log, but worth a question.
-		if w.Rule == "admin-rights" || w.Rule == "agent-instructions" || old.Careful && w.Level == Low {
+		if w.Rule == "agent-instructions" || old.Careful && w.Level == Low {
 			w.Level = Medium
 		}
 		if w.Level != Low {
 			out = append(out, w)
 		}
 	}}
-	w := &planned{home: strings.TrimRight(slashes(c.Home), "/"), cwd: slashes(c.Cwd), vars: map[string][]string{}, old: old, memory: c.Memory}
+	w := &planned{home: strings.TrimRight(slashes(c.Home), "/"), cwd: slashes(c.Cwd), vars: map[string][]string{}, old: old, memory: c.Memory, typed: c.Typed}
 	w.began = w.cwd
 	w.new = Memory{Fetched: map[string]bool{}, Known: map[string]bool{}, Secrets: map[string]bool{}, Sent: map[string]bool{}}
-	w.b = &box{agent: &proc{}, fetched: map[string]bool{}, written: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
+	w.b = newBox()
+	w.b.agent = &proc{}
 	w.say = func(p *proc, level, rule, what, why string) {
 		if w.within != "" {
 			what += ", with a command in " + quote(w.within)
@@ -156,7 +159,16 @@ func (w *planned) call(c Call) error {
 		if url == "" {
 			return bare
 		}
-		_, err := w.program(&command{}, []string{"curl", url}, w.shell, 0)
+		argv := []string{"curl", url}
+		more, _ := in["urls"].([]any) // of Gemini CLI
+		for _, x := range more {
+			s, ok := x.(string)
+			if !ok {
+				return bare
+			}
+			argv = append(argv, s)
+		}
+		_, err := w.program(&command{}, argv, w.shell, 0)
 		return err
 	}
 	return nil
@@ -211,6 +223,7 @@ type planned struct {
 	within string            // the script that is judged now
 
 	memory   []string // see Call
+	typed    bool     // see Call
 	old, new Memory
 	line     pipeState
 	last     []string // what the last pipe found
@@ -221,6 +234,7 @@ type pipeState struct {
 	download bool     // one of them reads from the internet, or a downloaded file
 	file     string   // that file
 	found    []string // secrets that a search in it names
+	piped    bool     // there is a program before this one
 }
 
 const (
@@ -290,7 +304,7 @@ func (w *planned) list(l []pipeline, depth int) error {
 				if file, ok := p.script(); ok && file == "" {
 					w.runs(p, w.line.file)
 				}
-				decoded = decoded || decoder(p)
+				decoded, w.line.piped = decoded || decoder(p), true
 				w.line.download = w.line.download || fetchers[p.name()]
 			}
 		}
@@ -556,13 +570,33 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 	if script {
 		w.runs(p, file)
 	}
+	if w.typed && script && file == "" && !w.line.piped && c.input == "" && len(c.subs) == 0 &&
+		!slices.ContainsFunc(c.redir, func(r redirect) bool { return strings.HasPrefix(r.op, "<") }) &&
+		!slices.ContainsFunc(p.argv[1:], func(a string) bool { return a == "--version" || a == "--help" || a == "-V" || a == "-h" || a == "-v" }) {
+		w.say(p, High, "hidden-command", "starts "+quote(n)+" and can then type commands into it", "this agent does not show Thrianta what it types there")
+	}
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "hook") && !slices.Contains(p.argv, "--settings") {
 		w.say(p, High, "safety-files", "talks to the hook of Thrianta", "it can change what Thrianta remembers about this session")
 	}
-	if path.Base(p.argv[0]) == "thrianta" && (slices.Contains(p.argv, "resume") || slices.ContainsFunc(p.argv, func(a string) bool { return strings.HasPrefix(strings.TrimLeft(a, "-"), "accept") }) ||
-		slices.Contains(p.argv, "memory") && slices.Contains(p.argv, "confirm") ||
-		slices.Contains(p.argv, "tools") && slices.ContainsFunc(p.argv, func(a string) bool { return a == "allow" || a == "ask" || a == "block" || a == "reset" })) {
-		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents, their notes or tools are now", "only you should decide that")
+	if own := path.Base(p.argv[0]); (own == "thrianta" || own == "thrianta-guard") && slices.ContainsFunc(p.argv[1:], func(raw string) bool {
+		a, _, _ := strings.Cut(strings.TrimLeft(raw, "-"), "=")
+		return a == "resume" || a == "approve" || a == "rollback" || a == "protect" || a == "confirm" || strings.HasPrefix(a, "accept") ||
+			slices.Contains(p.argv, "tools") && (a == "allow" || a == "ask" || a == "block" || a == "reset") ||
+			own == "thrianta" && raw != a && slices.Contains(p.argv, "dashboard") && strings.HasPrefix(a, "app") // what the desktop app starts
+	}) {
+		w.say(p, High, "safety-files", "lets stopped agents go on, or approves how the agents, their notes, tools or servers are now", "only you should decide that")
+	}
+	if own := path.Base(p.argv[0]); own == "thrianta-sandbox" {
+		args := p.argv[1:]
+		if i := slices.Index(args, "--"); i >= 0 { // what it starts
+			args = args[:i]
+		}
+		if slices.Contains(args, "approve") || slices.Contains(args, "resume") {
+			w.say(p, High, "safety-files", "answers a question of the sandbox, or lets a stopped agent go on", "only you should decide that")
+		}
+	}
+	if n == "osascript" && asAdmin.MatchString(c.input) { // its arguments have a rule
+		w.say(p, High, "admin-rights", "asks for administrator rights", needsRoot)
 	}
 	if path.Base(p.argv[0]) == "thrianta" && slices.Contains(p.argv, "dashboard") && (!slices.Contains(p.argv, "--json") || slices.ContainsFunc(p.argv, func(a string) bool { return strings.HasPrefix(strings.TrimLeft(a, "-"), "json=") })) {
 		w.say(p, Medium, "safety-files", "opens the dashboard of Thrianta", "whoever has its address can let stopped agents go on, and mark problems as checked")
@@ -636,6 +670,7 @@ func (w *planned) files(p *proc, n string, c *command) (after func()) {
 		}
 	}
 	w.installsNew(p, n, plain)
+	w.gets(p)
 	if installers[n] {
 		for _, f := range plain {
 			w.runs(p, f)
@@ -955,6 +990,14 @@ func riskyTool(name string) (rule string) {
 var patchFile = regexp.MustCompile(`(?m)^\*\*\* (Add File|Update File|Delete File|Move to): (.+?)\s*$`)
 
 // patch is about files changed by a text that begins with "*** Begin Patch".
+// PatchFiles are the files that a patch changes.
+func PatchFiles(s string) (l []string) {
+	for _, m := range patchFile.FindAllStringSubmatch(s, -1) {
+		l = append(l, m[2])
+	}
+	return l
+}
+
 func (w *planned) patch(s string) error {
 	l := patchFile.FindAllStringSubmatch(s, -1)
 	if len(l) == 0 {

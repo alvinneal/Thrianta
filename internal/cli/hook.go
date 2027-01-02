@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -32,7 +33,8 @@ const (
 func (a *App) cmdHook(args []string) error {
 	fs := a.flags("hook")
 	settings := fs.Bool("settings", false, "print the settings for Claude Code")
-	fs.StringVar(&a.agent, "agent", agentClaude, "the agent that starts it: claude or copilot")
+	fs.StringVar(&a.agent, "agent", agentClaude, "the agent that starts it: claude, copilot, codex, gemini or antigravity")
+	app := fs.Bool("app", false, "ask in the desktop app if it runs")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -40,15 +42,34 @@ func (a *App) cmdHook(args []string) error {
 	if len(pos) > 0 {
 		return usageError{"hook: no arguments expected"}
 	}
-	if a.agent != agentClaude && a.agent != agentCopilot {
-		return usageError{"hook: the agent is claude or copilot"}
+	if a.agent != agentClaude && a.agent != agentCopilot && !a.cannotAsk() {
+		return usageError{"hook: the agent is claude, copilot, codex, gemini or antigravity"}
 	}
+	if *app && a.agent == agentCopilot { // which goes on if a hook takes long
+		return usageError{"hook: --app does not work with Copilot"}
+	}
+	*app = *app || a.cannotAsk()
 	if *settings {
-		return a.hookSettings()
+		return a.hookSettings(*app)
 	}
 	in := a.In
 	if in == nil {
 		in = os.Stdin
+	}
+	if a.agent == agentGemini || a.agent == agentAntigravity {
+		b, err := io.ReadAll(io.LimitReader(in, maxCall+1))
+		if err != nil {
+			b = nil
+		}
+		if a.agent == agentGemini {
+			b = geminiInput(b)
+		} else {
+			var judged bool
+			if b, judged = a.antigravityInput(b); !judged {
+				return nil
+			}
+		}
+		in = bytes.NewReader(b)
 	}
 	event, why, reply, log := a.judgeInTime(in)
 	if event == "UserPromptSubmit" {
@@ -57,7 +78,7 @@ func (a *App) cmdHook(args []string) error {
 			log.Decision = contracts.DecisionDeny
 		}
 		a.record(log)
-		if a.agent == agentCopilot { // which does not listen here
+		if a.agent == agentCopilot || a.agent == agentAntigravity && why == "" { // Copilot does not listen here
 			return nil
 		}
 		if why == "" {
@@ -78,7 +99,14 @@ func (a *App) cmdHook(args []string) error {
 			fmt.Fprintln(a.Out, string(b))
 			return nil
 		}
-		b, err := json.Marshal(map[string]any{"decision": "block", "reason": why, "hookSpecificOutput": map[string]any{"hookEventName": event, "suppressOriginalPrompt": true}})
+		block := map[string]any{"decision": "block", "reason": why}
+		if !a.cannotAsk() { // Codex then ignores it all
+			block["hookSpecificOutput"] = map[string]any{"hookEventName": event, "suppressOriginalPrompt": true}
+		}
+		if a.agent == agentAntigravity {
+			block = antigravityHold(why)
+		}
+		b, err := json.Marshal(block)
 		if err != nil {
 			return err
 		}
@@ -91,9 +119,31 @@ func (a *App) cmdHook(args []string) error {
 		if a.refuse || event == "PreSkillShellCommand" { // nobody can be asked there
 			decision = "deny"
 		}
-		log.Decision = contracts.Decision(decision)
-		reply = map[string]any{"hookSpecificOutput": map[string]string{
-			"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why}}
+		if decision == "ask" && *app && event == "PreToolUse" {
+			answer := a.askApp(why, &log)
+			if answer != "" && a.paused() != nil { // meanwhile
+				answer = "deny"
+			}
+			switch answer {
+			case "once", "task":
+				because(&log, "app", "the person allowed it in the app")
+				log.Decision, why = contracts.DecisionAsk, ""
+			case "deny":
+				because(&log, "app", "the person denied it in the app")
+				decision, why = "deny", "The user denied this action in the Thrianta app. Do not try another way. Ask the user how to go on."
+			case "late":
+				because(&log, "app", "nobody answered in the app")
+				decision, why = "deny", "Thrianta asked the user about this action, and nobody answered in time, so it is denied. Do not try another way. Tell the user about it."
+			}
+		}
+		if decision == "ask" && why != "" && a.cannotAsk() {
+			decision, why = "deny", refusal(why, &log)
+		}
+		if why != "" {
+			log.Decision = contracts.Decision(decision)
+			reply = map[string]any{"hookSpecificOutput": map[string]string{
+				"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why}}
+		}
 	}
 	if a.orders && event != "PreSkillShellCommand" {
 		h, _ := reply["hookSpecificOutput"].(map[string]string)
@@ -131,6 +181,12 @@ func (a *App) cmdHook(args []string) error {
 			return copilotWarning(person)
 		}
 		return nil
+	}
+	if a.agent == agentGemini {
+		reply = geminiReply(reply)
+	}
+	if a.agent == agentAntigravity {
+		reply = antigravityReply(reply, a.returned)
 	}
 	b, err := json.Marshal(reply)
 	if err != nil {
@@ -170,7 +226,7 @@ func (a *App) judgeInTime(in io.Reader) (event, why string, after map[string]any
 	}()
 	select {
 	case x := <-done:
-		a.news, a.hint, a.orders, a.refuse = x.app.news, x.app.hint, x.app.orders, x.app.refuse
+		a.news, a.hint, a.orders, a.refuse, a.call, a.session = x.app.news, x.app.hint, x.app.orders, x.app.refuse, x.app.call, x.app.session
 		return x.event, x.why, x.after, x.log
 	case <-time.After(answerWithin):
 		if log.Action = actionPlan; c.Event == "UserPromptSubmit" {
@@ -210,6 +266,11 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		return "", unsure, nil, log
 	}
 	if event = c.Event; event == "UserPromptSubmit" {
+		if a.agent == agentCodex && c.Sub != "" { // the agent wrote it, for a helper
+			describe(&log, a.agentName(), watch.Call{Cwd: c.Cwd}, c.Session, "")
+			log.Action, log.Resource = actionPrompt, "from the agent to a helper"
+			return event, "", nil, log
+		}
 		// The log says that there was a message, with a fingerprint that fits to
 		// the text in the history of the agent.
 		describe(&log, a.agentName(), watch.Call{Cwd: c.Cwd}, c.Session, "")
@@ -224,6 +285,10 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 			id := fmt.Sprintf("said %d", time.Now().UnixNano())
 			s.add(sessionLine{id, &watch.Memory{Said: oneLine(strings.ToValidUTF8(redact.Value(clean[2]), "?"), maxSaid)}})
 			s.add(sessionLine{ID: id})
+		}
+		if a.agent == agentAntigravity && s.stillHeld(c.Prompt, false) {
+			because(&log, "key-typed", "an earlier message had a key in it")
+			return event, heldBefore, nil, log
 		}
 		if !s.showsKey(c.Prompt) {
 			if a.agent == agentClaude && !s.memory.Known["memory"] { // once in a session
@@ -242,6 +307,10 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 			return event, "", nil, log
 		}
 		because(&log, "key-typed", "had a key in it")
+		if a.agent == agentAntigravity {
+			s.stillHeld(c.Prompt, true)
+			return event, "Thrianta held this message back, because there seems to be a key in it. Antigravity keeps it in this conversation, and would send it with the next message to the company that runs the model. Start a new conversation with /clear and leave the key out, or send the same message again if you want that.", nil, log
+		}
 		return event, "Thrianta held this message back, because there seems to be a key in it. It would go to the company that runs the model, and stay in the history of this session. Take the key out, or send the same message again if you want that.", nil, log
 	}
 	var noName error
@@ -249,9 +318,13 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		c.Tool, noName = a.copilotTool(c.Tool, c.Cwd)
 		c.Session = a.rootSession(c.Session, c.Parent)
 	}
+	if a.agent == agentCodex {
+		codexCall(&c.Call)
+	}
 	if c.ID == "" && event != "PreSkillShellCommand" { // older versions of Copilot give none
 		c.ID = fmt.Sprintf("%016x", paceKey([]byte(c.Tool), c.Input))
 	}
+	a.call, a.session = c.Call, c.Session
 	describe(&log, a.agentName(), c.Call, c.Session, c.ID)
 	_, rights, noRights := a.toolRights()
 	right := rightOf(rights, c.Tool)
@@ -283,6 +356,9 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 		p, ok := s.open[c.ID]
 		if ok {
 			s.add(sessionLine{ID: c.ID})
+		}
+		if a.agent == agentAntigravity {
+			json.Unmarshal(c.Result, &a.returned)
 		}
 		var all []string
 		for _, r := range []json.RawMessage{c.Result, c.Output, c.Error} {
@@ -349,6 +425,19 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	}
 	if w := a.changedAgent(); w != nil {
 		l = append(l, *w)
+	}
+	if len(learned.Gets) > 0 {
+		w, malware, checked, e := a.getsPackages(learned.Gets, s.memory.Known)
+		if malware != "" {
+			a.refuse = true
+			because(&log, "known-malware", "gets known malware: "+malware)
+			return event, "Thrianta refused this action, because it gets known malware: " + malware + ". Do not try another way or another version. Tell the user about it, and where the name came from.", nil, log
+		}
+		if e != nil {
+			w = append(w, watch.Warning{Level: watch.Medium, Rule: "packages-unchecked", What: "gets packages that could not be checked for known malware", Why: oneLine(e.Error(), 200)})
+		}
+		l = append(l, w...)
+		maps.Copy(learned.Known, checked)
 	}
 	risky := len(l) > 0 || right == rightAsk
 	noServers := noName
@@ -450,7 +539,7 @@ func (a *App) judge(in io.Reader) (event, why string, after map[string]any, log 
 	return event, text.String(), nil, log
 }
 
-func (a *App) hookSettings() error {
+func (a *App) hookSettings(app bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -462,6 +551,8 @@ func (a *App) hookSettings() error {
 	const tools = "Bash|Monitor|Read|Grep|Write|Edit|NotebookEdit|WebFetch|WebSearch|mcp__.*"
 	if _, err := textCheckProgram(); err != nil {
 		fmt.Fprintln(a.Err, "Note: thrianta-textcheck is not beside this program, so what the agent reads is not checked. See docs/TEXTCHECK.md.")
+	} else if !a.textModel() {
+		fmt.Fprintln(a.Err, "Note: the model of the text check is not installed, so what the agent reads is not checked. See docs/TEXTCHECK.md.")
 	}
 	e := json.NewEncoder(a.Out)
 	e.SetIndent("", "  ")
@@ -469,9 +560,26 @@ func (a *App) hookSettings() error {
 	if a.agent == agentCopilot {
 		return e.Encode(copilotSettings(exe))
 	}
+	if a.cannotAsk() {
+		if a.GOOS == "windows" {
+			return errors.New("the hooks for Codex, Gemini CLI and Antigravity do not work on Windows yet: the app cannot be asked there")
+		}
+		if a.agent == agentGemini {
+			return e.Encode(geminiSettings(exe))
+		}
+		if a.agent == agentAntigravity {
+			return e.Encode(antigravitySettings(exe))
+		}
+		return e.Encode(codexSettings(exe))
+	}
+	before := hook(tools, 10)
+	if app {
+		before[0]["hooks"].([]object)[0]["args"] = []string{"hook", "--app"}
+		before[0]["hooks"].([]object)[0]["timeout"] = appWait
+	}
 	// Without this, any program of the user can write to a running session.
 	return e.Encode(object{inbound: "refuse", "hooks": object{
-		"PreToolUse":           hook(tools, 10),
+		"PreToolUse":           before,
 		"PostToolUse":          hook(tools, 30), // remembers that it ran, and checks what it returned
 		"PostToolUseFailure":   hook(tools, 30),
 		"PreSkillShellCommand": hook("Bash", 10),

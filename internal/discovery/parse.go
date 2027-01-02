@@ -31,7 +31,7 @@ func decodeTree(data []byte, format string) (map[string]any, error) {
 			return nil, fmt.Errorf("yaml: %w", sanitizeErr(err))
 		}
 	default: // all JSON flavours accept JSONC
-		dec := json.NewDecoder(bytes.NewReader(stripJSONC(data)))
+		dec := json.NewDecoder(bytes.NewReader(StripJSONC(data)))
 		dec.UseNumber()
 		if err := dec.Decode(&root); err != nil {
 			return nil, fmt.Errorf("json: %w", sanitizeErr(err))
@@ -64,9 +64,9 @@ func sanitizeErr(err error) error {
 	return errors.New("malformed document")
 }
 
-// stripJSONC removes // and /* */ comments and trailing commas outside
+// StripJSONC removes // and /* */ comments and trailing commas outside
 // strings, turning JSONC (VS Code, OpenCode) into JSON.
-func stripJSONC(in []byte) []byte {
+func StripJSONC(in []byte) []byte {
 	out := make([]byte, 0, len(in))
 	inStr, esc := false, false
 	for i := 0; i < len(in); i++ {

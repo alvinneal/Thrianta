@@ -17,6 +17,7 @@ import (
 	"github.com/alvinneal/Thrianta/internal/fsview"
 	"github.com/alvinneal/Thrianta/internal/platform"
 	"github.com/alvinneal/Thrianta/internal/store"
+	"github.com/alvinneal/Thrianta/internal/watch"
 )
 
 // App holds CLI state. Tests construct it directly with a custom
@@ -25,11 +26,14 @@ type App struct {
 	In       io.Reader // nil: standard input
 	Out, Err io.Writer
 	Env      map[string]string
-	agent    string // that started the hook
-	news     string // about the memory of the agent, for the person
-	hint     string // and for the agent, with a message of the person
-	orders   bool   // and something in it seems to give orders
-	refuse   bool   // the hook does not ask, but refuses
+	agent    string     // that started the hook
+	news     string     // about the memory of the agent, for the person
+	hint     string     // and for the agent, with a message of the person
+	returned string     // by the action, if an answer has to repeat it
+	orders   bool       // and something in it seems to give orders
+	refuse   bool       // the hook does not ask, but refuses
+	call     watch.Call // that the hook is about
+	session  string     // of the agent
 	GOOS     string
 	Cwd      string
 
@@ -70,12 +74,14 @@ Usage:
   thrianta inventory disable <id|name> [--enable]
   thrianta inventory remove <id|name>
   thrianta inventory export [--json]
+  thrianta sbom [DIR...] [--addons] [--image FILE]... [--for NAME] [--packages] [--code] [--osv DIR] [--approve | --check] [--json]
+                                        what MCP servers, plugins and skills consist of (thrianta sbom --help says more)
   thrianta graph [--format text|json|dot]
   thrianta changes [--since <scan-id>] [--all] [--json]
   thrianta coverage [--scan <scan-id>] [--json]
   thrianta audit verify [--json]
   thrianta watch [FILE] [--json]        warn about risky actions in a sandbox's event log (default: standard input)
-  thrianta hook [--settings]            for Claude Code: ask before a risky action (--settings prints how to set it up)
+  thrianta hook [--settings]            ask before a risky action (--settings prints how to set it up; --agent copilot, codex, gemini or antigravity)
   thrianta actions [--all] [--json]     what the hook asked about and what happened then; checks that its log was not changed
   thrianta tools [allow|ask|block|reset NAME...]    what each connected tool may do without a question, or change that
   thrianta memory [--check] [--json]    what Claude Code remembers between sessions, and who changed it (--check looks for orders in it)
@@ -105,6 +111,9 @@ func (a *App) Run(args []string) int {
 		fmt.Fprintln(a.Err, cw)
 		return 2
 	}
+	if errors.Is(err, errNotApproved) {
+		return 3
+	}
 	var ue usageError
 	code := 1
 	if errors.As(err, &ue) || errors.Is(err, flag.ErrHelp) {
@@ -133,6 +142,8 @@ func (a *App) dispatch(args []string) error {
 	switch cmd {
 	case "scan":
 		return a.cmdScan(rest)
+	case "sbom":
+		return a.cmdSBOM(rest)
 	case "inventory", "inv":
 		if len(rest) == 0 {
 			return usageError{"inventory: subcommand required"}

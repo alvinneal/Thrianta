@@ -5,6 +5,10 @@
 *.test
 *.out
 /web/node_modules/
+/web/app/dist/
+/web/src-tauri/target/
+/web/src-tauri/gen/
+/web/src-tauri/bin/
 
 # Thrianta runtime data (normally in the OS data dir; never commit a copy)
 *.db

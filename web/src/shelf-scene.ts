@@ -13,7 +13,7 @@ export function createView(canvas: HTMLCanvasElement, labels: Map<string, HTMLEl
   let bases: { id: string; o: Mesh }[] = [], tops: [number, number, number][] = [], shape = "";
   const stage = createStage(canvas, labels, on, {
     size: [wide, deep], first: startAngle, view: [0.76, 0.65], points: () => tops, step: () => false, paint: () => paint(),
-    room: () => (canvas.clientWidth < 640 ? { head: 50, below: 56, left: 14, right: 14 } : { head: 84, below: 66, left: 132, right: 24 }),
+    room: () => (innerWidth < 640 ? /* as max-sm, which hides the names */ { head: 50, below: 56, left: 14, right: 14 } : { head: 84, below: 66, left: 132, right: 24 }),
   });
   const { m, mesh, places, solid, now, next } = stage, looks = { normal: m.bar, good: m.lamp, asked: m.asked, failed: m.failed };
   const paint = () => { for (const b of bases) b.o.material = b.id === now.over || b.id === now.chosen ? m.chosen : m.dark; };

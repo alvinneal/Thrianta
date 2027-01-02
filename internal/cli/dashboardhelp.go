@@ -33,6 +33,14 @@ var helps = map[string]help{
 		do: []string{"Replace the key: make a new one, and remove the old one everywhere it was accepted."}},
 	"destroys": {kind: "Deleted files", why: "Deleted or overwritten files do not go to the trash, so they can be lost for good.",
 		do: []string{"Check that nothing you need is missing.", "If something is, stop working on that disk and get it back from Time Machine, a backup or git."}},
+	"known-malware": {kind: "Package", why: "This package is on the public list of known malware. Thrianta refused the command, so it was not downloaded by it.",
+		do: []string{"Find out where AGENT got the name from: a typing mistake, a web page, or a file of the project.", "If the package was installed before, remove it, and replace the keys and passwords it could read."}},
+	"look-alike": {kind: "Package", why: "Attackers publish packages that are called almost like a well-known one, and wait for typing mistakes.",
+		do: []string{"Compare the name letter by letter with the one you wanted.", "If it was the wrong one, remove it, and replace the keys and passwords it could read."}},
+	"maybe-malware": {kind: "Package", why: "Some versions of this package were malware. The command did not say which version it gets.",
+		do: []string{"Look at which version was installed, and compare it with the entry of the package on osv.dev.", "Ask AGENT to name an exact version that is fine."}},
+	"packages-unchecked": {kind: "Package", why: "The list of known malware, or the list of packages in the project, could not be read.",
+		do: []string{"To replace the list of known malware, run: thrianta-guard update --all"}},
 	"new-server": {kind: "Connected server", why: "A connected server gives the agent new abilities. It gets what the agent sends to it, and what it answers can influence the agent.",
 		do: []string{"Find out who connected it, and remove it from the settings of AGENT if it was not you."}},
 	"changed-server": {kind: "Connected server", urgent: true, why: "Its command, address or variables are different from when you allowed it. Another program can hide behind a name that you trust.",
@@ -89,7 +97,7 @@ var helps = map[string]help{
 		do: []string{"Check the address. If you do not know it, remove the packages and install them from the usual source."}},
 	"package-check": {kind: "Packages", why: "Without this check, a changed package is not noticed.",
 		do: []string{"Turn the check on again, and install the packages once more."}},
-	"admin-rights": {kind: "Administrator rights", why: "With these rights, a mistake or an attack can change the whole system. Agents rarely need them.",
+	"admin-rights": {kind: "Administrator rights", urgent: true, why: "With these rights, a mistake or an attack can change the whole system. Agents rarely need them.",
 		do: []string{"Check what the command changed."}},
 	"over-limit": {kind: "Too much at once", why: "An agent that is stuck or out of control does that. It can cost money and do a lot of damage quickly.",
 		do: []string{"Look at what AGENT did in that time, and end the session if it repeats itself."}},
@@ -138,6 +146,12 @@ func agentName(s string) string {
 		return "Claude Code"
 	case "copilot-cli":
 		return "GitHub Copilot CLI"
+	case "codex-cli":
+		return "Codex CLI"
+	case "gemini-cli":
+		return "Gemini CLI"
+	case "antigravity-cli":
+		return "Antigravity CLI"
 	case byYou:
 		return "You"
 	}

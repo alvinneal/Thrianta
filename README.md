@@ -12,6 +12,8 @@ How discovery works, step by step: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md
 
 To see it at work on a made-up computer: `go run ./cmd/thrianta-demo`, see [docs/DEMO.md](docs/DEMO.md).
 
+To install it with the questions for Claude Code and the desktop app: [docs/INSTALL.md](docs/INSTALL.md).
+
 ## Quick start
 
 ```sh
@@ -127,11 +129,12 @@ Results are grouped, and each group says what it holds:
 | `inventory add --name N [--exec PATH] [--config PATH]... [--tag T]` or `--file agent.yaml` | Register an agent by hand. Its declared configs are parsed on every scan. |
 | `inventory edit \| tag \| disable \| remove <id\|name>` | Manage entries. Tags and disable also work on detected entities. |
 | `inventory export` | The full inventory as schema-versioned JSON. |
+| `sbom [DIR...] [--addons]` | What MCP servers, plugins and skills consist of, with known malware, look-alike names and suspicious code. `--approve` and `--check` notice changes. See [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md). |
 | `graph [--format text\|json\|dot]` | Relationships. `dot` renders with Graphviz: configured edges dashed, observed solid, both bold. |
 | `changes [--since <scan-id>] [--all]` | Differences between scans. `--all` includes process start/stop. |
 | `coverage [--all] [--scan <scan-id>]` | What the scan could not see, most serious first. `--all` also lists the checks that were complete. |
 | `watch [FILE]` | Warn about risky actions in the event log of the [sandbox](sandbox/README.md). Only advises, blocks nothing. See [docs/WATCH.md](docs/WATCH.md). |
-| `hook` | For Claude Code, and for Copilot CLI: pause and ask you before a risky action, and warn if a web page gives orders to the agent. `hook --settings` prints how to set it up. See [docs/HOOK.md](docs/HOOK.md). |
+| `hook` | For Claude Code, Copilot CLI, Codex CLI, Gemini CLI and Antigravity CLI: pause and ask you before a risky action, and warn if a web page gives orders to the agent. `hook --settings` prints how to set it up. See [docs/HOOK.md](docs/HOOK.md). |
 | `check` | Are the agents still as you approved them, and does the hook still ask? `--accept` approves them. |
 | `pause`, `resume` | Something looks suspicious: stop all agents that use the hook at once, or let them go on. |
 | `tools [allow\|ask\|block\|reset NAME...]` | What each tool of a connected server may do without a question. See [docs/HOOK.md](docs/HOOK.md#connected-servers-mcp). |
@@ -139,6 +142,7 @@ Results are grouped, and each group says what it holds:
 | `actions [--all]` | What the hook asked about, and what happened then. Also checks that its log was not changed. |
 | `dashboard [--no-open]` | All of this live in your browser: a landing picture of your agents, then what to check and why, what agents did over time, what each of them can reach, which tools it may use, what it noted for itself, what changed, and what could not be checked. Only this computer can open it, with a key that works once. In it you can stop all agents, mark a problem as checked, and make the right of a tool stricter. It uploads nothing. Ctrl-C stops it, and it stops by itself 15 minutes after the page is closed. |
 | `thrianta-textcheck [FILE]` | A separate program: warn if a text gives orders to an agent, with a small model on this computer. See [docs/TEXTCHECK.md](docs/TEXTCHECK.md). |
+| `thrianta-guard` | A separate program for Linux and macOS: start MCP servers only as you approved them, in a sandbox, and agents only with approved plugins. It can stop them, and go back to earlier versions. See [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md#start-only-what-you-approved-in-a-sandbox). |
 | `schema [<name>]` | The data contracts: list, field table, or JSON Schema with `--json`. |
 | `audit verify` | Recompute the audit log's hash chain and compare it with the database. |
 
@@ -164,7 +168,7 @@ Five direct dependencies, each justified in [docs/decisions.md](docs/decisions.m
 
 ## What it recognizes
 
-- **Agents with a registry entry**, whose config files, MCP servers, hooks and credentials are parsed: Claude Code, Claude Desktop, Codex CLI, GitHub Copilot CLI, Cursor, Gemini CLI, OpenCode, VS Code, plus Ollama and the GitHub CLI as integrations.
+- **Agents with a registry entry**, whose config files, MCP servers, hooks and credentials are parsed: Claude Code, Claude Desktop, Codex CLI, GitHub Copilot CLI, Cursor, Gemini CLI, Antigravity CLI, OpenCode, VS Code, plus Ollama and the GitHub CLI as integrations.
 - **AI extensions inside editors** (VS Code, Cursor, VSCodium): GitHub Copilot, Claude Code, Codex, Gemini Code Assist, Cline, Roo Code, Continue and others, or any extension that adds a chat participant or model provider. An extension is marked running when its helper process runs inside the editor. Locations come from `registry/*.yaml` and are marked `verified` only when checked against vendor documentation.
 - **Agents known by program name:** aider, goose, amp, crush, qwen, cline, auggie, droid, jules, kiro-cli, kimi, openhands, plandex, codebuff, Open Interpreter, llm, aichat, sgpt, mods.
 - **Any other running agent, by behaviour:** a process that starts MCP servers, runs an agent framework (Claude Agent SDK, LangGraph, LangChain, CrewAI, AutoGen, OpenAI Agents SDK, smolagents, Pydantic AI, LlamaIndex, Mastra, Semantic Kernel, Strands, Google ADK, Letta, Agno, mcp-agent, fast-agent), or talks to a local model runtime.

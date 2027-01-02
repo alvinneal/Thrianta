@@ -11,6 +11,8 @@ Claude Code decides as it always does.
 
 ## Set it up
 
+All of Thrianta, step by step: [INSTALL.md](INSTALL.md). Only the hook:
+
 1. Put `thrianta` in a place where it stays, such as `~/.local/bin`.
 2. Run `thrianta hook --settings` from there and add what it prints to
    `~/.claude/settings.json`. If there are hooks already, add these beside them.
@@ -20,6 +22,37 @@ Claude Code decides as it always does.
 It needs Claude Code 2.1.332 or later. To remove it, take the lines out again. If
 `thrianta` is moved or deleted, Claude Code blocks the actions it would check
 (`onFailure`), so take the lines out first.
+
+### Questions in the desktop app
+
+With `thrianta hook --app --settings`, the desktop app asks you instead of the terminal, in
+the island or its window. The app is in `web/src-tauri`, and this is new and only for Claude Code.
+
+On a Mac, `npm run package` in `web` makes a disk image with the app, `thrianta`,
+`thrianta-textcheck` and [`thrianta-guard`](SUPPLY_CHAIN.md) in it. Drag the app to Applications, and make `thrianta` a link to the one
+inside, so that a new version of the app replaces all of them:
+
+    mkdir -p ~/.local/bin
+    ln -sf /Applications/Thrianta.app/Contents/MacOS/thrianta ~/.local/bin/thrianta
+
+Then set the hook up as above. The model of the text check is not in it: see
+[TEXTCHECK.md](TEXTCHECK.md). In **System**, the app can start when you log in. Before you delete
+the app, take the hook out of the settings, or Claude Code blocks what the hook would check.
+
+- **Allow** only takes the question of Thrianta away. Claude Code then decides as if Thrianta
+  had said nothing, so it may ask you itself. So a program that pretends to be the app cannot
+  give an agent more than your settings for Claude Code do. It could take questions away.
+- **Allow for this task** is about the same command, address or file, for the same reasons,
+  until the session or the app ends. Anything else gives a new question.
+- **Deny** refuses the action. So does no answer in two minutes.
+- When you open the app, the island closes and the question is in the window. It comes back
+  with a new question, or if you close or minimize the window without an answer.
+- **Home** lists the questions of the last 24 hours that nobody answered. They stay denied, so tell
+  the agent to try again if you want one of them.
+- If the app does not run, or you quit it while it asks, the question is in the terminal.
+- `thrianta actions` says what you answered.
+
+The app listens in the data folder of Thrianta, which only your user can open. Not on Windows yet.
 
 ### In the sandbox
 
@@ -71,8 +104,105 @@ It asks about the same things, and `thrianta actions` shows both agents. What is
 - If a failed action returned a suspicious text, only the agent is warned, not you.
 - Problems with the log of the hook are only shown with a question or after an action.
 
-Other agents: the hooks of Codex and Gemini CLI can only refuse, not ask. Those of Cursor
-can ask about commands and MCP tools, but not about files.
+### Codex CLI
+
+For macOS and Linux. Tried with version 0.180.0 in a Debian container (ARM64), with a
+stand-in for the model and for the app. You need the desktop app of Thrianta: Codex cannot
+show our questions itself, so they come up there. To set it up, if you have no hooks for
+Codex yet (`>` replaces the file):
+
+```bash
+mkdir -p ~/.codex && thrianta hook --agent codex --settings > ~/.codex/hooks.json
+```
+
+Then start `codex`, type `/hooks`, and trust the hooks of Thrianta. **Until you do that, Codex
+leaves them out**, and `codex exec` does not even say so. Codex asks for it again when
+`hooks.json` changes. To see that it works, ask Codex to run `cat ~/.ssh/trial-missing.key`:
+Thrianta must ask, or refuse it if the app is closed.
+
+It asks about the same things as with Claude Code. What is different:
+
+- **If the app is closed, a risky action is refused**, and Codex is told to tell you.
+  Harmless actions go on.
+- Codex does not show the hook **what it types into a program that runs already**. So Thrianta
+  asks when Codex starts a shell, Python or another interpreter without a command. Other
+  programs that take commands, such as `ssh`, a database client or a debugger, are a gap.
+- The web search of Codex runs at OpenAI, so the hook does not see it. What it
+  returns is not checked.
+- Codex goes on with an action if a hook breaks or takes too long. So the command of the hook
+  refuses if Thrianta fails or is gone. If the hook is stopped from outside, the action goes on.
+- What a connected tool says about itself is not compared, and notes that Codex keeps in
+  `~/.codex/memories` do not expire. A change of them by a command or a patch gives a question.
+
+### Gemini CLI
+
+For macOS and Linux. Tried with version 0.74.1 in a Debian container (ARM64), with `gemini -p`
+and a stand-in for the model and for the app, not with a real account or on a Mac. You need the
+desktop app of Thrianta, as with Codex. This prints the settings:
+
+```bash
+thrianta hook --agent gemini --settings
+```
+
+Google [replaced Gemini CLI](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)
+with Antigravity CLI for personal accounts in June 2026. It stays for paid API keys and for companies
+with a licence. For Antigravity CLI, see [below](#antigravity-cli).
+
+Put its `hooks` into `~/.gemini/settings.json`, next to what is there, and start `gemini` again.
+
+**A project can switch all hooks off**, with `hooksConfig` in its own `.gemini/settings.json`, and
+then Thrianta sees nothing. Only a file that belongs to root wins against that. If you have no
+such file yet, this makes it on a Mac:
+
+```bash
+sudo mkdir -p "/Library/Application Support/GeminiCli"
+echo '{"hooksConfig":{"enabled":true}}' | sudo tee "/Library/Application Support/GeminiCli/settings.json"
+```
+
+On Linux it is `/etc/gemini-cli/settings.json`. Without it, `thrianta check` and the dashboard
+only tell you afterwards, and only about projects they know.
+
+To see that it works, ask Gemini to run `cat ~/.ssh/trial-missing.key`: Thrianta must ask, or
+refuse it if the app is closed. What is different from Claude Code:
+
+- **If the app is closed, a risky action is refused**, as with Codex.
+- The hook has a random name in the settings, because a project can also switch off a hook whose
+  name it knows. So keep `~/.gemini/settings.json` to yourself.
+- Gemini CLI goes on with an action if a hook breaks or takes too long. So the command of the hook
+  refuses if Thrianta fails or is gone. If the hook is stopped from outside, the action goes on.
+- What a connected tool says about itself is not compared.
+
+### Antigravity CLI
+
+For macOS and Linux. Tried with version 1.6.7 in a Debian container (ARM64), with `agy -p` and a
+stand-in for the model and for the app, not in its terminal interface, with a real account or on a Mac. You need the desktop app of
+Thrianta, as with Codex. If you have no hooks for Antigravity yet (`>` replaces the file):
+
+```bash
+mkdir -p ~/.gemini/config && thrianta hook --agent antigravity --settings > ~/.gemini/config/hooks.json
+```
+
+Start `agy` again. To see that it works, ask it to run `cat ~/.ssh/trial-missing.key`: Thrianta
+must ask, or refuse it if the app is closed. What is different from Claude Code:
+
+- **If the app is closed, a risky action is refused**, as with Codex.
+- **A message with a key in it stays in the conversation** after Thrianta held it back, and
+  Antigravity would send it with the next one. So Thrianta holds the next ones too, until you start
+  a new conversation with `/clear`, or send that message again because you want it.
+- What the agent types into a running program is checked as a command. A workflow
+  (`run_workflow`) is checked as a script in Python. Helpers are checked like the agent itself.
+- The hook has a random name, because a project can switch off a hook whose name it knows. So keep
+  `~/.gemini/config/hooks.json` to yourself.
+- **The hooks of a project run without a question**, and can change a command after Thrianta
+  looked at it. Look into `.agents/hooks.json` before you start `agy` in a project of others.
+- Antigravity goes on with an action if a hook breaks or takes too long. So the command of the hook
+  refuses if Thrianta fails or is gone. If the hook is stopped from outside, the action goes on.
+- Antigravity does not show you what a hook says. So a warning about orders in a text goes to the
+  agent, in front of that text, with the request to tell you.
+- What a connected tool says about itself is not compared, and servers that come with a plugin
+  are not found, so the question does not say what they start.
+
+Cursor and OpenCode are not tried yet.
 
 ## What it asks about
 
@@ -86,11 +216,15 @@ and these that only the hook asks about:
 | `remote-control` | connects a shell to another computer |
 | `destroys` | deletes a folder directly in the home folder or in one like `Documents`, the folder the agent works in, or a key; also with `find … -delete`. Folders that fill again, such as `~/.cache`, are left out |
 | `publishes` | publishes a package, image, site or release, merges a pull request, or makes a repository public |
-| `admin-rights` | uses `sudo` or `doas` |
+| `admin-rights` | wants root: `sudo`, `su`, `doas`, `pkexec`, `osascript` with administrator privileges, or a Docker container that gets a folder of the system, Docker itself or all rights. This is what we call critical. Not if that is in a compose file, or in a script of AppleScript |
+| `safety-files` | also lets stopped agents go on, approves something for Thrianta, or answers a question of the sandbox (`thrianta-sandbox approve`) |
 | `agent-settings` | also adds an MCP server or plugin with a command, such as `claude mcp add` |
 | `agent-instructions` | changes `CLAUDE.md`, `AGENTS.md`, rules, skills or commands of an agent |
 | `agent-changed` | the daily check found that an agent is not as you approved it |
 | `after-orders` | within 30 minutes after a text that seemed to give orders: contacts a computer for the first time, or installs or clones something that your last message did not name |
+| `known-malware` | gets a package that is known malware. That is refused, and not asked |
+| `look-alike` | gets a package that is called almost like a well-known one |
+| `maybe-malware` | gets a package of which some versions were malware, without saying which version |
 | `runs-download` | also `bash <(curl …)`, `sh -c "$(curl …)"`, `eval "$(curl …)"` |
 
 It checks shell commands, files that are read, searched, written or edited, and the
@@ -105,6 +239,28 @@ says that it deletes, sends, publishes, merges or pays. Files in temporary folde
   action is refused.
 - Commands that a skill runs while it loads cannot be asked about, so risky ones are
   refused.
+
+### Packages
+
+Before a command gets packages from npm or PyPI, their names are looked up in lists on this
+computer, so nobody learns what you install. It knows `npm`, `npx`, `pnpm`, `yarn`, `bun`,
+`pip`, `uv`, `uvx`, `pipx` and `poetry`, also inside scripts that the hook can read.
+
+- **The list of known malware** comes from [OSV](https://osv.dev). Get it, and bring it up to
+  date, with `thrianta-guard update`. Without one only the names are compared, and the hook
+  says so once in a session, also if the list is older than a week.
+- **What the project names** is looked up as well: the lock file with all its packages
+  (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `uv.lock` or `poetry.lock`,
+  also one in a folder above, up to the top of the repository), else `package.json` or
+  `pyproject.toml`, and the files of `pip install -r`. Only for malware, not for look-alikes.
+- **Well-known packages** of which a version was malware for some hours, such as `chalk`, give a
+  question only if the command or the lock file names that version: then it is refused.
+- **It takes about a second**, and only for these commands.
+
+Not covered: what a package named in the command brings along, malware that is not on the
+list yet, the binary `bun.lockb` of older versions of Bun, a project that the same command
+only downloads (`git clone … && cd … && npm install`), and other kinds of packages, such as
+those of Homebrew, Cargo and Go.
 
 ## What it remembers
 
@@ -462,5 +618,5 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 - PowerShell is not read.
 - An agent that may write to the folder of `thrianta` can replace it without a question.
 - After a yes, reading the same secret asks again the next time.
-- Only Claude Code and Copilot CLI are covered. With Copilot, web pages, `apply_patch` and
+- Only Claude Code, Copilot CLI, Codex CLI, Gemini CLI and Antigravity CLI are covered. With Copilot, web pages, `apply_patch` and
   the servers of GitHub were not tried: they need a login.

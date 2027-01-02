@@ -42,21 +42,31 @@ function Detail({ data, actions, params, go, chosen }: Props & { chosen: string 
   );
 }
 
-export function OverviewPage(props: Props) {
-  const { data, actions, from, to, params, go, onZoom, controls } = props;
-  const urgent = data.problems.filter((p) => p.urgent).length, n = data.problems.length;
-  const title = urgent ? count(urgent, "thing needs", "things need") + " your attention now" : n ? "Nothing urgent, " + count(n, "thing") + " to check" : "Nothing to check";
+// The picture and what it says about the chosen part. It stands in a grid, also in the desktop app.
+export function Computer(props: Props) {
+  const { data, actions, from, to, params, go } = props;
   const first = useMemo(() => onBoard(data, actions)[0]?.id ?? work[0], [data, actions]);
   const chosen = params.on && (params.on === gate || work.includes(params.on) || data.nodes.some((x) => x.id === params.on)) ? params.on : first;
   return (
     <>
+      <section aria-label="Your computer" className="surface relative h-[30rem] overflow-hidden rounded-3xl sm:h-[36rem] xl:h-auto xl:min-h-[36rem]">
+        <div className="pointer-events-none absolute top-5 left-6 z-10 max-w-[17rem]"><h2 className="text-lg font-semibold tracking-tight">Your computer</h2><p className="text-sm text-soft max-sm:hidden">Agents in front, what they did behind them. Point at a part to see more.</p></div>
+        <Suspense fallback={<p className="grid size-full place-items-center text-soft">Building the picture</p>}><Machine data={data} actions={actions} from={from} to={to} chosen={chosen} onPick={(id) => go(undefined, { on: id }, true)} /></Suspense>
+      </section>
+      <Detail {...props} chosen={chosen} />
+    </>
+  );
+}
+
+export function OverviewPage(props: Props) {
+  const { data, actions, from, to, go, onZoom, controls } = props;
+  const urgent = data.problems.filter((p) => p.urgent).length, n = data.problems.length;
+  const title = urgent ? count(urgent, "thing needs", "things need") + " your attention now" : n ? "Nothing urgent, " + count(n, "thing") + " to check" : "Nothing to check";
+  return (
+    <>
       <div className="flex flex-wrap items-start justify-between gap-x-8"><Heading title={title} about={urgent ? "An agent may have done something harmful, or somebody may have tried to hide it." : n ? "Make sure that you expected each of them." : "That holds for what Thrianta can see. “Not checked” lists what it cannot."} /><div className="mb-6 flex flex-wrap gap-2.5">{controls}</div></div>
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_23rem]">
-        <section aria-label="Your computer" className="surface relative h-[30rem] overflow-hidden rounded-3xl xl:h-auto xl:min-h-[36rem]">
-          <div className="pointer-events-none absolute top-5 left-6 z-10 max-w-[17rem]"><h2 className="text-lg font-semibold tracking-tight">Your computer</h2><p className="text-sm text-soft max-sm:hidden">Agents in front, what they did behind them. Point at a part to see more.</p></div>
-          <Suspense fallback={<p className="grid size-full place-items-center text-soft">Building the picture</p>}><Machine data={data} actions={actions} from={from} to={to} chosen={chosen} onPick={(id) => go(undefined, { on: id }, true)} /></Suspense>
-        </section>
-        <Detail {...props} chosen={chosen} />
+        <Computer {...props} />
         <div className="grid min-w-0 gap-5 xl:col-span-2 xl:grid-cols-2">
           <Panel title="Over time" about="Drag across the chart to zoom in." side={<Legend list={actions} onPick={(s) => go("activity", { status: s })} />}>
             {actions.length ? <Timeline list={actions} from={from} to={to} onZoom={onZoom} /> : <Empty>{data.actions.length ? "No actions in this time. Choose a longer time above." : "No agent is recorded yet. Run “thrianta hook --settings” and follow the steps."}</Empty>}

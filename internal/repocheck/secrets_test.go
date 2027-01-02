@@ -48,13 +48,13 @@ func walk(t *testing.T, fn func(rel string, data []byte)) {
 		rel := filepath.ToSlash(strings.TrimPrefix(p, root+string(filepath.Separator)))
 		if d.IsDir() {
 			switch rel {
-			case ".git", "dist", ".idea", ".vscode", "web/node_modules":
+			case ".git", "dist", ".idea", ".vscode", "web/node_modules", "web/app/dist", "web/src-tauri/target", "web/src-tauri/gen":
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if rel == "thrianta" || rel == "thrianta.exe" || strings.HasSuffix(rel, ".test") {
-			return nil // gitignored build output
+		if rel == ".git" || rel == "thrianta" || rel == "thrianta.exe" || strings.HasSuffix(rel, ".test") {
+			return nil // a file in a second working copy, or gitignored build output
 		}
 		info, err := d.Info()
 		if err != nil || !info.Mode().IsRegular() || info.Size() > 4<<20 {

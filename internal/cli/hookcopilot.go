@@ -53,8 +53,15 @@ func (a *App) copilotTool(tool, cwd string) (string, error) {
 }
 
 func (a *App) agentName() string {
-	if a.agent == agentCopilot {
+	switch a.agent {
+	case agentCopilot:
 		return "copilot-cli"
+	case agentCodex:
+		return "codex-cli"
+	case agentGemini:
+		return "gemini-cli"
+	case agentAntigravity:
+		return "antigravity-cli"
 	}
 	return "claude-code"
 }

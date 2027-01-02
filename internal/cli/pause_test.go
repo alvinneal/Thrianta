@@ -64,7 +64,8 @@ func TestTrust(t *testing.T) {
 
 	// The risk is the first thing in a question.
 	has(ask("s", "cat ~/.ssh/id_rsa; crontab x"), `"🟥 HIGH RISK 🟥\nThrianta paused this action`, "Judge what it does")
-	if got := ask("s", "sudo ls"); !strings.Contains(got, `"🟨 Please check\nThrianta paused`) || strings.Contains(got, "Judge what") {
+	has(ask("s", "sudo ls"), `"🟥 HIGH RISK 🟥\n`, "administrator rights") // root is what we call critical
+	if got := ask("s", "npm publish"); !strings.Contains(got, `"🟨 Please check\nThrianta paused`) || strings.Contains(got, "Judge what") {
 		t.Error(got)
 	}
 

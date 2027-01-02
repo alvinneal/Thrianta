@@ -149,6 +149,13 @@ func (a *App) checker() (string, error) {
 	return textCheckProgram()
 }
 
+// textModel reports whether there is a model for the text check, be it damaged
+// or not complete: only without its folder nobody installed one.
+func (a *App) textModel() bool {
+	_, err := os.Lstat(filepath.Join(filepath.FromSlash(a.resolver().ThriantaDataDir()), "textcheck"))
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 // textCheckProgram is the program beside this one. Its own folder is the only
 // place that is searched.
 func textCheckProgram() (string, error) {

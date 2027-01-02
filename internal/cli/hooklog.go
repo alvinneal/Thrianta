@@ -37,6 +37,7 @@ func describe(e *contracts.Event, name string, c watch.Call, session, id string)
 		Path     string          `json:"path"`
 		URL      string          `json:"url"`
 		Paths    json.RawMessage `json:"paths"` // of Copilot: one or a list
+		Patch    string          `json:"patch"` // of Codex
 	}
 	what := ""
 	if json.Unmarshal(c.Input, &in) == nil {
@@ -48,7 +49,7 @@ func describe(e *contracts.Event, name string, c watch.Call, session, id string)
 		case "WebFetch":
 			what, _ = redact.URL(in.URL)
 		case "Read", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit":
-			what = redact.Value(in.FilePath + in.Notebook + in.Path + strings.Trim(string(in.Paths), `"`))
+			what = redact.Value(in.FilePath + in.Notebook + in.Path + strings.Trim(string(in.Paths), `"`) + strings.Join(watch.PatchFiles(in.Patch), ", "))
 		}
 	}
 	if r := []rune(strings.ToValidUTF8(what, "?")); len(r) > maxResource {
