@@ -40,7 +40,8 @@ func Ask(c Call, old Memory) (out []Warning, learned Memory, err error) {
 	w := &planned{home: strings.TrimRight(slashes(c.Home), "/"), cwd: slashes(c.Cwd), vars: map[string][]string{}, old: old, memory: c.Memory, typed: c.Typed}
 	w.began = w.cwd
 	w.new = Memory{Fetched: map[string]bool{}, Known: map[string]bool{}, Secrets: map[string]bool{}, Sent: map[string]bool{}}
-	w.b = &box{agent: &proc{}, fetched: map[string]bool{}, written: map[string]bool{}, said: map[string]bool{}, count: map[string]int{}}
+	w.b = newBox()
+	w.b.agent = &proc{}
 	w.say = func(p *proc, level, rule, what, why string) {
 		if w.within != "" {
 			what += ", with a command in " + quote(w.within)
