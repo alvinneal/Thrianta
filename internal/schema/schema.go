@@ -36,7 +36,7 @@ func All() []Doc {
 		{"scan", "Scan", "Metadata of one scan run.", contracts.SchemaVersion, reflect.TypeOf(contracts.Scan{})},
 		{"manual-entry", "Manual entry", "A hand-registered entity ('thrianta inventory add'). Survives rescans.", contracts.SchemaVersion, reflect.TypeOf(contracts.ManualEntry{})},
 		{"annotation", "Annotation", "User tags, notes and disabled flag attached to a detected entity.", contracts.SchemaVersion, reflect.TypeOf(contracts.Annotation{})},
-		{"audit-record", "Audit record", "One line of audit.jsonl: an append-only, SHA-256 hash-chained record. hash = sha256 of the canonical JSON of the record with hash empty; prev_hash links to the previous record.", fmt.Sprint(audit.RecordVersion), reflect.TypeOf(audit.Record{})},
+		{"audit-record", "Audit record", "One line of audit.jsonl or actions.jsonl: an append-only, SHA-256 hash-chained record. hash = sha256 of the canonical JSON of the record with hash empty; prev_hash links to the previous record.", fmt.Sprint(audit.RecordVersion), reflect.TypeOf(audit.Record{})},
 		{"event", "Runtime event", "Normalized runtime event shared by later phases (gateways, policy, telemetry). Phase 1 defines it and provides a writer only.", contracts.EventSchemaVersion, reflect.TypeOf(contracts.Event{})},
 	}
 }

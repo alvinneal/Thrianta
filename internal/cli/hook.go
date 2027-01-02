@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alvinneal/Thrianta/internal/contracts"
+	"github.com/alvinneal/Thrianta/internal/redact"
 	"github.com/alvinneal/Thrianta/internal/watch"
 )
 
@@ -42,16 +44,24 @@ func (a *App) cmdHook(args []string) error {
 	if in == nil {
 		in = os.Stdin
 	}
-	event, why := a.judgeInTime(in)
-	if why == "" || strings.HasPrefix(event, "PostToolUse") {
+	event, why, log := a.judgeInTime(in)
+	reply := map[string]any{}
+	log.Decision = contracts.DecisionNone
+	if why != "" && !strings.HasPrefix(event, "PostToolUse") { // it ran already
+		log.Decision = contracts.DecisionAsk
+		if event == "PreSkillShellCommand" { // nobody can be asked there
+			log.Decision = contracts.DecisionDeny
+		}
+		reply["hookSpecificOutput"] = map[string]string{
+			"hookEventName": "PreToolUse", "permissionDecision": string(log.Decision), "permissionDecisionReason": why}
+	}
+	if note := a.record(log); note != "" {
+		reply["systemMessage"] = note
+	}
+	if len(reply) == 0 {
 		return nil
 	}
-	decision := "ask"
-	if event == "PreSkillShellCommand" { // nobody can be asked there
-		decision = "deny"
-	}
-	b, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
-		"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why}})
+	b, err := json.Marshal(reply)
 	if err != nil {
 		return err
 	}
@@ -60,33 +70,46 @@ func (a *App) cmdHook(args []string) error {
 }
 
 // judgeInTime asks before Claude Code stops waiting for an answer.
-func (a *App) judgeInTime(in io.Reader) (event, why string) {
+func (a *App) judgeInTime(in io.Reader) (event, why string, log contracts.Event) {
+	log.Action = actionPlan
 	b, err := io.ReadAll(io.LimitReader(in, maxCall+1))
 	if err != nil || len(b) > maxCall {
-		return "", unsure
+		because(&log, "not-checked", "the action could not be read")
+		return "", unsure, log
 	}
 	var c struct {
 		Event string `json:"hook_event_name"`
 	}
 	json.Unmarshal(b, &c)
-	done := make(chan string, 1)
+	type answer struct {
+		why string
+		log contracts.Event
+	}
+	done := make(chan answer, 1)
 	x := *a // copied here: this goes on while the other one still works
-	go func() { done <- x.judge(b) }()
+	go func() {
+		why, log := x.judge(b)
+		done <- answer{why, log}
+	}()
 	select {
-	case why = <-done:
-		return c.Event, why
+	case r := <-done:
+		return c.Event, r.why, r.log
 	case <-time.After(answerWithin):
-		return c.Event, unsure
+		because(&log, "not-checked", "the check took too long")
+		return c.Event, unsure, log
 	}
 }
 
-// judge returns why a person should be asked before an action.
-func (a *App) judge(b []byte) (why string) {
+// judge returns why a person should be asked before an action, and what the log
+// says about it.
+func (a *App) judge(b []byte) (why string, log contracts.Event) {
 	defer func() {
 		if recover() != nil {
 			why = unsure
+			because(&log, "not-checked", "the check failed")
 		}
 	}()
+	log.Action = actionPlan
 	var c struct {
 		watch.Call
 		Event   string `json:"hook_event_name"`
@@ -94,19 +117,38 @@ func (a *App) judge(b []byte) (why string) {
 		ID      string `json:"tool_use_id"`
 	}
 	if json.Unmarshal(b, &c) != nil || c.Tool == "" {
-		return unsure
+		because(&log, "not-checked", "the action could not be read")
+		return unsure, log
 	}
+	describe(&log, c.Call, c.Session, c.ID)
 	s, noMemory := a.openSession(c.Session)
 	if strings.HasPrefix(c.Event, "PostToolUse") { // it ran, so it was allowed
+		if log.Action = actionRan; c.Event == "PostToolUseFailure" {
+			log.Action = actionFailed
+		}
 		if _, ok := s.open[c.ID]; ok {
 			s.add(sessionLine{ID: c.ID})
 		}
-		return ""
+		return "", log
 	}
 	if c.Home = a.Env["HOME"]; c.Home == "" {
 		c.Home, _ = os.UserHomeDir()
 	}
 	l, learned, err := watch.Ask(c.Call, s.memory)
+	for _, w := range l {
+		what, detail, ok := strings.Cut(w.Planned(), ` ("`)
+		if ok { // it can have a secret in it
+			clean, _ := redact.Args([]string{"sh", "-c", strings.TrimSuffix(detail, `")`)})
+			what += ` ("` + oneLine(redact.Value(clean[2]), 200) + `")`
+		}
+		because(&log, w.Rule, what)
+		if w.Short != "" {
+			because(&log, "preview", w.Short)
+		}
+	}
+	if err != nil {
+		because(&log, "unclear", "the action could not be understood")
+	}
 	skill := c.Event == "PreSkillShellCommand"
 	if !learned.Empty() && !(skill && len(l) > 0) { // a risky command of a skill does not run
 		if e := s.add(sessionLine{c.ID, &learned}); e != nil {
@@ -117,14 +159,15 @@ func (a *App) judge(b []byte) (why string) {
 	}
 	if len(l) == 0 {
 		if err != nil {
-			return unsure
+			return unsure, log
 		}
 		if noMemory != nil {
-			return "Thrianta could not read or write what it remembers about this session (" + strconv.Quote(noMemory.Error()) + "), so it may miss a danger that comes from an earlier step."
+			because(&log, "no-memory", "the memory of the session could not be used")
+			return "Thrianta could not read or write what it remembers about this session (" + strconv.Quote(noMemory.Error()) + "), so it may miss a danger that comes from an earlier step.", log
 		}
-		return ""
+		return "", log
 	}
-	return question(l, err != nil)
+	return question(l, err != nil), log
 }
 
 func question(l []watch.Warning, incomplete bool) string {

@@ -167,3 +167,6 @@ Many Linux systems give each user a group of their own and make new files writab
 
 ## 2026-12-26 The hook remembers earlier steps of a session
 A download that is run later and a secret that is sent later were not noticed, because each action was judged alone. Each session now has a file to which the hooks only add lines, since several can run at the same time; there is no lock and no database. The hook before an action writes what the action would do, and the hook after it that it ran, so a refused read of a key does not count. A secret that is only named in program text is not remembered: on our own sessions that gave most of the needless questions. If the memory cannot be used, the hook asks.
+
+## 2026-12-27 The hook keeps a log
+`actions.jsonl` has every action the hook sees, before and after, as `event` records in the chain format of `audit.jsonl`. It is a file of its own: `audit.jsonl` is read completely each time it is opened, which is too slow for a program that runs twice per action. A second file has the length and the last hash, so that adding a record needs only the last line. A changed end is reported at once and the log is set aside, so that one damaged line does not stop the log for good. It is not signed: a key that the hook can use, every program of the user can use. If the log fails, actions go on, because it protects nothing by itself.

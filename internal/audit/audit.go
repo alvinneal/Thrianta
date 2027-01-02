@@ -45,7 +45,7 @@ type Record struct {
 	Seq      uint64          `json:"seq" doc:"Sequence number, starting at 1, with no gaps."`
 	Time     time.Time       `json:"time" doc:"Time the record was written (UTC)."`
 	Actor    string          `json:"actor" doc:"Who caused the record: user@host, or a component."`
-	Type     string          `json:"type" doc:"Record type: scan.started, scan.finished, scan.failed, inventory.change, inventory.annotate, manual.add, manual.edit, manual.remove."`
+	Type     string          `json:"type" doc:"Record type: scan.started, scan.finished, scan.failed, inventory.change, inventory.annotate, manual.add, manual.edit, manual.remove; in actions.jsonl hook.action (the payload is an event), log.restarted, log.continued."`
 	Payload  json.RawMessage `json:"payload" doc:"Type-specific details. Never contains secret values."`
 	PrevHash string          `json:"prev_hash" doc:"hash of the previous record (64 zeros for the first record)."`
 	Hash     string          `json:"hash" doc:"sha256 (hex) of the canonical JSON of this record with hash set to \"\"."`

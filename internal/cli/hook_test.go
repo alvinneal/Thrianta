@@ -53,6 +53,7 @@ func TestHook(t *testing.T) {
 		{call("PreToolUse", "cat ~/.ssh/id_rsa '\x1b[2J"), "ask", "could not check"},
 		{call("PreToolUse", "cat '/x\x1b[2J/.ssh/id_rsa'"), "ask", `\x1b[2J`},
 		{call("PreSkillShellCommand", "cat ~/.ssh/id_rsa"), "deny", "reads an SSH private key"},
+		{strings.NewReader(`{"hook_event_name":"PostToolUse"}`), "", ""},
 		{strings.NewReader(""), "ask", "could not check"},
 		{strings.NewReader("{}"), "ask", "could not check"},
 		{strings.NewReader(`{"tool_input":{}}`), "ask", "could not check"},

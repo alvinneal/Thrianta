@@ -103,7 +103,7 @@ type Ref struct {
 }
 
 type Evidence struct {
-	Scanner string `json:"scanner" doc:"Scanner that recorded the fact: config, executable, process, extension, credential, manual."`
+	Scanner string `json:"scanner" doc:"Scanner that recorded the fact: config, executable, process, extension, credential, manual; or hook."`
 	Fact    string `json:"fact" doc:"Human-readable statement of what was seen. Never contains file content or secret values."`
 	Basis   Basis  `json:"basis" doc:"How the fact is known: observed (seen directly), inferred (derived by a rule), declared (stated by a user or config)."`
 	Ref     Ref    `json:"ref" doc:"Where the fact came from."`
