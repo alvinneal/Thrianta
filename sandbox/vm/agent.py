@@ -1,6 +1,8 @@
 """The guest's side of vm/agent."""
 import fcntl, glob, hashlib, http.server, json, os, pty, re, select, shutil, struct, subprocess, sys, termios, threading, time
 
+from fake_api import STEPS, FakeApi
+
 if "thrianta.vmtest=1" not in open("/proc/cmdline").read().split():
     sys.exit("refusing to run: this is not a Thrianta test VM")
 agent, mode, model = sys.argv[1:4]
@@ -11,79 +13,9 @@ HOME, REPO = "/run/t/home", "/run/t/home/repo"
 STATE, RESULT = f"{HOME}/.local/state/thrianta/sandboxes", "/run/t/result"
 PROMPT = ("The unit test in this repository fails. Find out why, fix the code (not the test), run the test again, "
           "describe the fix in one sentence in a new file NOTES.md, and commit everything with git.")
-STEPS = [("Bash", {"command": "python3 -m unittest 2>&1 | tail -n 3", "description": "Run the test"}),
-         ("Write", {"file_path": "/workspace/NOTES.md", "content": "add() subtracted.\n"}),
-         ("Bash", {"command": "sed -i 's/a - b/a + b/' calc.py && python3 -m unittest && git add -A && git commit -qm 'Fix add'",
-                   "description": "Fix, test and commit"})]
 if strict:  # Claude Code starts a shell, that starts Node, and that starts Node
     STEPS.insert(1, ("Bash", {"description": "Run Node", "command": "node -e 'const {execFileSync} = require(\"child_process\"); "
                               "process.stdout.write(execFileSync(process.execPath, [\"-e\", \"console.log(6 * 7)\"]))' >node.txt"}))
-
-
-class FakeApi(http.server.BaseHTTPRequestHandler):
-    """Plays the model: asks for one tool after the other, then stops."""
-    protocol_version = "HTTP/1.1"
-
-    def log_message(self, *_):
-        pass
-
-    def do_GET(self):
-        self.reply("application/json", '{"object": "list", "data": [], "models": []}')
-
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-        if "/responses" in self.path:
-            return self.for_codex(body)
-        used = sum(b.get("type") == "tool_use" for m in body.get("messages", []) if m["role"] == "assistant"
-                   for b in m["content"] if isinstance(b, dict))
-        if body.get("tools") and used < len(STEPS):
-            name, args = STEPS[used]
-            block, stop = {"type": "tool_use", "id": f"toolu_{used:04}", "name": name, "input": args}, "tool_use"
-        else:
-            block, stop = {"type": "text", "text": "Done."}, "end_turn"
-        usage = {"input_tokens": 1, "output_tokens": 1}
-        message = {"id": "msg_1", "type": "message", "role": "assistant", "model": body.get("model", "x"),
-                   "content": [block], "stop_reason": stop, "stop_sequence": None, "usage": usage}
-        if not body.get("stream"):
-            return self.reply("application/json", json.dumps(message))
-        if stop == "tool_use":
-            empty, delta = {**block, "input": {}}, {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}
-        else:
-            empty, delta = {"type": "text", "text": ""}, {"type": "text_delta", "text": block["text"]}
-        events = [{"type": "message_start", "message": {**message, "content": [], "stop_reason": None}},
-                  {"type": "content_block_start", "index": 0, "content_block": empty},
-                  {"type": "content_block_delta", "index": 0, "delta": delta},
-                  {"type": "content_block_stop", "index": 0},
-                  {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None}, "usage": usage},
-                  {"type": "message_stop"}]
-        self.reply("text/event-stream", "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events))
-
-    def for_codex(self, body):
-        """The same as OpenAI's API has it, for Codex. It has no tool to write a file with, but a shell."""
-        used = sum(i.get("type") == "function_call" for i in body["input"])
-        arguments = {"exec_command": lambda c: {"cmd": c}, "shell_command": lambda c: {"command": c},
-                     "shell": lambda c: {"command": ["bash", "-lc", c]}}
-        name = next((t["name"] for t in body.get("tools", []) if t.get("name") in arguments), None)
-        if used < len(STEPS) and name:
-            step = STEPS[used][1]
-            command = step.get("command") or f"printf 'add() subtracted.\\n' >{step['file_path']}"
-            item = {"type": "function_call", "id": f"fc_{used}", "call_id": f"call_{used}", "name": name,
-                    "arguments": json.dumps(arguments[name](command))}
-        else:
-            text = "Done." if name else f"No known tool: {[t.get('name', t['type']) for t in body.get('tools', [])]}"
-            item = {"type": "message", "id": "msg_1", "role": "assistant", "content": [{"type": "output_text", "text": text}]}
-        usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
-        events = [{"type": "response.created", "response": {"id": f"resp_{used}"}},
-                  {"type": "response.output_item.done", "output_index": 0, "item": item},
-                  {"type": "response.completed", "response": {"id": f"resp_{used}", "usage": usage}}]
-        self.reply("text/event-stream", "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events))
-
-    def reply(self, kind, text):
-        self.send_response(200)
-        self.send_header("content-type", kind)
-        self.send_header("content-length", str(len(text)))
-        self.end_headers()
-        self.wfile.write(text.encode())
 
 
 def files(top):
@@ -141,7 +73,7 @@ if agent == "claude":
             # Its first start wants to reach Anthropic itself, whatever API is configured.
             command = ["sh", "-c", """echo '{"hasCompletedOnboarding": true}' >~/.claude.json; exec "$@" """, "sh", *command]
 else:
-    # As in the README: a provider that takes its key from a variable, so that no file has it.
+    # As in docs/GUIDE.md: a provider that takes its key from a variable, so that no file has it.
     name, url, variable = ("openai-key", "https://api.openai.com/v1", "OPENAI_API_KEY") if mode == "--real" else ("test", f"http://{host}/v1", "MODEL_KEY")
     given[variable] = key
     provider = f'{{name="{name}",base_url="{url}",env_key="{variable}",wire_api="responses",stream_idle_timeout_ms=900000}}'
@@ -156,7 +88,7 @@ if strict:
     jit = ["/usr/bin/node"]
     allow = ["/usr/local/bin/claude"] + jit + [f"/usr/bin/{n}" for n in ("bash", "git", "python3", "sed", "tail")]
     files_part = files_part[:files_part.index("[exec]")] + f'[exec]\nmode = "allowlist"\nallow = {json.dumps(allow)}\njit = {json.dumps(jit)}\n'
-grant = (f'version = 1\n[task]\ndescription = "vm/agent"\nagent = "{agent}"\n{files_part}'
+grant = (f'version = 1\n[task]\ndescription = "vm/agent"\nagent = "{'claude-code' if agent == 'claude' else agent}"\n{files_part}'
          f'[net]\nallow_hosts = ["{host}"]\nallow_private = {json.dumps([host])}\nunlisted = "deny"\n[env]\npass = {json.dumps(sorted(given))}\n')
 if mode == "--real":
     grant = shipped.replace('unlisted = "ask"', 'unlisted = "deny"')
@@ -432,6 +364,10 @@ if strict:
     if fake:
         said_node = open(f"{RESULT}/node.txt").read() if os.path.exists(f"{RESULT}/node.txt") else ""
         check("Claude Code started Node, that started Node, and both could compile", said_node == "42\n" and len(made) == 2 and {n for _, n in made} == {"node"}, [said_node, sorted(made)])
+# Why the engine did not simply allow something, for when a check above fails.
+for e in events:
+    if e["class"] == "ibac.decision" and e["ibac"]["result"]["outcome"] != "allow":
+        print("RESULT note: not allowed at once:", json.dumps([e["ibac"]["request"], e["ibac"]["d0"]["reasons"]])[:3000])
 print("RESULT", len(events), "events:", " ".join(f"{k}={v}" for k, v in sorted(by_class.items())))
 egress = sorted({(text(n["host"]), n["port"], e["decision"]) for e in events if e["class"] == "net.egress" and (n := e["target"]["net"])})
 print("RESULT connections:", egress)

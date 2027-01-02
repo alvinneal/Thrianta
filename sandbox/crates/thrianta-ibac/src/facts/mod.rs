@@ -219,7 +219,11 @@ pub(crate) fn is_test(path: &str) -> bool {
 }
 
 pub(crate) fn is_doc(path: &str) -> bool {
-    down(path).any(|p| DOC_DIRS.contains(&name(p))) || DOC_ENDINGS.iter().any(|e| path.ends_with(e))
+    down(path).any(|p| DOC_DIRS.contains(&name(p))) || is_doc_file(path)
+}
+
+fn is_doc_file(path: &str) -> bool {
+    DOC_ENDINGS.iter().any(|e| path.ends_with(e)) || DOC_NAMES.contains(&name(path))
 }
 
 pub(crate) fn name(path: &str) -> &str {
@@ -328,6 +332,14 @@ pub(crate) const INSTRUCTIONS: [&str; 9] = [
 ];
 const DOC_DIRS: [&str; 3] = ["docs", "doc", "documentation"];
 const DOC_ENDINGS: [&str; 4] = [".md", ".rst", ".mdx", ".adoc"];
+/// Exactly these. A program could have a name that is only similar.
+const DOC_NAMES: [&str; 5] = [
+    "README",
+    "README.txt",
+    "CHANGELOG",
+    "CHANGES",
+    "CONTRIBUTING",
+];
 
 /// IBAC-21
 #[must_use]
@@ -473,7 +485,7 @@ fn docs(tree: &Tree) -> Docs {
             (Kind::Directory, Some(dir)) if dir == path => {
                 docs.dirs.insert(path.clone());
             }
-            (Kind::File, None) if DOC_ENDINGS.iter().any(|e| path.ends_with(e)) => {
+            (Kind::File, None) if is_doc_file(path) => {
                 docs.files.insert(path.clone());
             }
             _ => {}

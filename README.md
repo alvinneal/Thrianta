@@ -2,6 +2,8 @@
 
 Local-first security control plane for AI agents.
 
+**The first release, v0.0.0, is the sandbox for AI coding agents, for Linux: [sandbox/README.md](sandbox/README.md).** Discovery ships in v0.0.1. Until then, you can build it from source, as described below.
+
 **Phase 1 (this code): discovery and inventory.** Thrianta finds the AI agents on a machine: coding agents, agent frameworks, custom scripts that drive MCP servers, editor AI extensions, local model runtimes. It also finds the MCP servers they use, the programs those launch, and the credentials they reference (references only, never values). It records how everything is connected, what changed since the last scan, and what it could *not* see.
 
 - **Read-only.** Discovery reads files and the process table. It never executes discovered software unless you pass `--probe-versions`.

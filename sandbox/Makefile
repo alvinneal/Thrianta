@@ -5,8 +5,8 @@
 CARGO := cargo --offline --locked
 BOX   := vm/box fedora
 
-.PHONY: check images fetch program fmt fmt-fix clippy test speed deny audit vm-test system-test fuzz-smoke
-check: fmt clippy test deny audit vm-test system-test fuzz-smoke
+.PHONY: check images fetch program fmt fmt-fix clippy test speed third-party third-party-fix deny audit vm-test system-test fuzz-smoke
+check: fmt clippy test third-party deny audit vm-test system-test fuzz-smoke
 
 # Some of them: make images IMAGES="static fedora"
 images:
@@ -36,6 +36,11 @@ test:
 P99_MS ?= 1
 speed:
 	$(BOX) env THRIANTA_P99_MS=$(P99_MS) $(CARGO) test --release -p thrianta-ibac --test rules -- --exact ibac53_a_decision_is_fast --nocapture
+# Whose code is in the program, and the texts of their licences: packaging/THIRD-PARTY.
+third-party:
+	$(BOX) python3 -I packaging/third-party --check
+third-party-fix:
+	THR_RW=1 $(BOX) python3 -I packaging/third-party
 deny:
 	THR_NET=1 $(BOX) cargo deny --locked check
 audit:

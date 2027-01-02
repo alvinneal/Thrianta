@@ -97,6 +97,8 @@ pub fn run(args: &RunArgs<'_>) -> ExitCode {
     let result = grant.map_err(|e| e.to_string()).and_then(|grant| {
         if args.isolate {
             let ready = task::settle(grant, args.kind, &args.task, &args.project)?;
+            // After the thread that has worked out the rules.
+            thrianta_sys::ns::alone().map_err(|e| e.to_string())?;
             let outcome = thrianta_run::run(&Task {
                 declared: ready.declared,
                 grant: ready.grant,

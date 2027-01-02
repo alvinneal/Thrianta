@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Writes packaging/THIRD-PARTY: whose code is in the program, and the texts of its licences.
+Runs in vm/box, from the sources that `make fetch` has loaded; `make third-party` calls it.
+    packaging/third-party          writes it
+    packaging/third-party --check  fails if it is not up to date"""
+import json, os, re, subprocess, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = f"{HERE}/THIRD-PARTY"
+A_TEXT = re.compile(r"(?i)(licen[cs]e|copying|copyright|notice|unlicense)")
+HEAD = """The program thrianta-sandbox is under the Apache License 2.0; see LICENSE. It is one static
+file, so it has the code of others in it. This is all of it, and what their licences ask to
+be passed on with it. Made by packaging/third-party. A part without a text of its own below is
+under the Apache License 2.0, whose text is in LICENSE, or has a licence that asks for none here.
+
+libelf is a part of elfutils, and may be used under the GNU LGPL, version 3 or later. You may
+link this program again with a libelf of your own: the source of the program and how it is
+built are at https://github.com/alvinneal/Thrianta, in the directory sandbox. In our copy of
+libelf, one function has another name (sandbox/vm/Containerfile.static). Its source is at
+https://sourceware.org/elfutils/.
+"""
+
+
+def crates():
+    """What is linked into the program: no build scripts, no macros, nothing of our own."""
+    meta = json.loads(subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", "x86_64-unknown-linux-musl",
+         "--features", "thrianta-cli/static"], stdout=subprocess.PIPE, check=True, cwd=f"{HERE}/..").stdout)
+    packages = {p["id"]: p for p in meta["packages"]}
+    nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
+    macro = lambda i: any("proc-macro" in t["kind"] for t in packages[i]["targets"])
+    seen, todo = set(), [i for i, p in packages.items() if p["name"] == "thrianta-cli"]
+    while todo:
+        if (i := todo.pop()) not in seen:
+            seen.add(i)
+            todo += [d["pkg"] for d in nodes[i]["deps"] if any(k["kind"] is None for k in d["dep_kinds"]) and not macro(d["pkg"])]
+    return sorted((packages[i] for i in seen if packages[i]["source"]), key=lambda p: (p["name"], p["version"]))
+
+
+def main():
+    read = lambda path: open(path, encoding="utf-8").read().strip("\n")
+    parts, texts = [], {}
+
+    def add(name, licence, files):
+        parts.append((name, licence))
+        for path in files:
+            text = read(path)
+            texts.setdefault(" ".join(text.split()), (text, []))[1].append(name)
+
+    for p in crates():
+        where, name, licence = os.path.dirname(p["manifest_path"]), f"{p['name']} {p['version']}", p["license"]
+        files = [f"{where}/{f}" for f in sorted(os.listdir(where)) if A_TEXT.match(f) and os.path.isfile(f"{where}/{f}")]
+        if not licence or not files and licence != "Apache-2.0":
+            sys.exit(f"{name} ({licence}) comes without the text of its licence")
+        add(name, licence, files)
+        if p["name"] == "libbpf-sys":
+            c = where
+    own = f"{HERE}/licenses"
+    add("libbpf", "BSD-2-Clause", [f"{c}/libbpf/LICENSE.BSD-2-Clause"])
+    add("libelf", "LGPL-3.0-or-later", [f"{c}/elfutils/COPYING-LGPLV3", f"{own}/GPL-3.0"])
+    add("zlib", "Zlib", [f"{c}/zlib/LICENSE"])
+    add("zstd", "BSD-3-Clause", [f"{own}/zstd"])
+    add("musl", "MIT", [f"{own}/musl"])
+    add("the standard library of Rust", "MIT OR Apache-2.0", [f"{own}/rust"])
+    add("libgcc", "GPL-3.0-or-later WITH GCC-exception-3.1", [])
+
+    line = "=" * 80
+    out = [HEAD, *(f"{name}: {licence}" for name, licence in parts), ""]
+    for text, names in texts.values():
+        out += [line, "For " + ", ".join(names), line, "", text, ""]
+    out = "\n".join(out)
+    if sys.argv[1:] == ["--check"]:
+        if not os.path.exists(OUT) or open(OUT, encoding="utf-8").read() != out:
+            sys.exit("packaging/THIRD-PARTY is not up to date: run `make third-party-fix`")
+    else:
+        open(OUT, "w", encoding="utf-8").write(out)
+    print(f"{len(parts)} parts, {len(texts)} texts")
+
+
+main()

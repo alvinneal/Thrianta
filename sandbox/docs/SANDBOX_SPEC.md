@@ -576,7 +576,7 @@ pub struct Event {
     pub attribution: Attribution,    // Cgroup | Lineage | None
     pub source: Source,              // Kernel | Proxy | Daemon | AgentReported
     pub class: EventClass,           // see below
-    pub proc: Option<ProcInfo>,      // pid, ppid, tgid, uid (sandbox view), exe, argv (≤ 16 args, ≤ 4 KiB total, truncated flag, secrets masked), argv_hash, start_time
+    pub proc: Option<ProcInfo>,      // pid, ppid, tgid, uid (sandbox view), exe, argv (≤ 256 args, ≤ 4 KiB total, truncated flag, secrets masked), argv_hash, start_time
     pub target: Option<Target>,      // path (bytes, lossy-escaped for display), other_path (rename: new path; link: existing file; symlink: target text), xattr (name, for file.setattr), dev, ino, mode | host, port, ip | other
     pub decision: Decision,          // Allow | Deny | Ask | AskApproved | AskDenied | Observed
     pub rule_id: Option<String>,     // which grant rule / Cedar policy id decided it

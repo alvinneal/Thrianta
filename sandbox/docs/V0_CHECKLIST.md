@@ -15,15 +15,25 @@ itself are in [RELEASING.md](RELEASING.md).
 | 8 | `.npmrc` read at launch (IR-16) | done | none |
 | 9 | A real `npm install` in a VM, with a registry in the VM | done: `npm install` with a question, the commit, and `npm ci` with the registry in the grant | none |
 | 10 | Debian: "no cgroup is left" failed once after a kill (DMN-11) | not seen again in 120 rounds on Debian's kernel, and no process was left in any; cause not proven, the test records it now | none planned |
-| 11 | Ubuntu 24.04: once no output for 600 s in CI | cause not known | none planned |
-| 12 | Complete systems green with the scopes; then the warning in the README goes (Q10) | green on all seven at 20e41af | the text in the README |
-| 13 | Full run on Fedora, then the last CI run | Fedora: 134 of 134 with row 14a. CI on ec03580: the complete systems failed in one check, whose text was out of date, and E59 failed on xfs with Red Hat's kernel; both fixed, needs one more push | about 90 min in CI |
+| 11 | Ubuntu 24.04: once no output for 600 s in CI | cause not proven; passed since. A hang now says in which stage, and shows the console | none planned |
+| 12 | Complete systems green with the scopes; then the warning in the README goes (Q10) | done: green on all seven, last at 20e41af; the warning is gone | none |
+| 13 | Full run on Fedora, then the last CI run | Fedora: 134 of 134 on c54eb00. CI on 84e9000 and ec03580: two tests were out of date, and E59 failed on xfs with Red Hat's kernel; all corrected | one push, about 90 min in CI |
 | 14 | Smaller ones: tests for programs that make root, secret stores and own files; `doctor` says how to turn on BPF LSM on each system | done; the commands of `doctor` were not run on each system | none |
 | 14a | Refused connections say why, in the answer and in the terminal, with `policy explain N`, without root for one's own sandboxes (PRX-07); tests that cannot run count as skipped | done | none |
 
+Items 3 to 8 have passed on Fedora, and partly on Linux 6.1. CI has not run them yet.
+
+Added by Neal on 31 December, for the release itself, in this order:
+
+| | Item | State |
+|---|---|---|
+| 15 | A pass over the help texts of all commands | done: one page with all commands, and `COMMAND --help` for each |
+| 16 | A short README | done; the details are in [GUIDE.md](GUIDE.md) and [DEVELOPING.md](DEVELOPING.md) |
+| 17 | A clean machine: a fresh Ubuntu VM, installed from a draft release, with Claude Code | the test is written (`tests/install/vm`, with a throwaway key) and CI has to run it. Nobody without an account can download a draft, so the VM gets the same files from a server of its own |
+| 18 | The real signing key ([The key](RELEASING.md#the-key)) | done on 1 January |
+| 19 | The tag | open, after everything above |
+| 20 | Claude Code runs `env` before its first command, which counted as reading a secret (IBAC-41) | done as decided by Neal: its own credential is an exception, see [GUIDE.md](GUIDE.md) |
+
 ## For v0.1
 
-Not a complete list. What was moved there earlier stands in [DECISIONS.md](DECISIONS.md).
-
-- Send the signatures of the log off the machine. Until then, root can forge it.
-- Tool calls of the agent as events of the log (pull request 4 by anorak1709).
+In [V0.1.md](V0.1.md).

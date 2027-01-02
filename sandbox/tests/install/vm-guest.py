@@ -163,6 +163,77 @@ print('done')""")
     check("its change is kept", len(made) == 1 and open(made[0]).read() == "after", made)
 
 
+def claude():
+    """What the README says, with the real Claude Code where its own installer puts it. Only its API is not
+    the real one: it is on this machine, so a grant has to name it, as for any private address."""
+    version, = os.listdir(f"{T}/claude")
+    versions, home_bin = os.path.expanduser("~/.local/share/claude/versions"), os.path.expanduser("~/.local/bin")
+    os.makedirs(versions); os.makedirs(home_bin, exist_ok=True)
+    os.rename(f"{T}/claude/{version}", f"{versions}/{version}")
+    os.symlink(f"{versions}/{version}", f"{home_bin}/claude")
+    repo, state = os.path.expanduser("~/app"), lambda: set(os.listdir(CHANGES))
+    os.mkdir(repo)
+    for name, text in {"calc.py": "def add(a, b):\n    return a - b\n", ".gitignore": "__pycache__/\n",
+                       "test_calc.py": "import unittest\nfrom calc import add\n\n\nclass Test(unittest.TestCase):\n"
+                                       "    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n"}.items():
+        open(f"{repo}/{name}", "w").write(text)
+    names = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in (("NAME", "Test"), ("EMAIL", "test@example.com"))}
+    env = {**os.environ, **names, "PATH": f"{home_bin}:{os.environ['PATH']}", "ANTHROPIC_API_KEY": "fake-key-for-the-fake-api",
+           "ANTHROPIC_BASE_URL": "http://model.internal:8080", "DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+    here = lambda *args: sh(*args, cwd=repo, env=env)
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "Start"]):
+        code, out = here("git", *args)
+        check(f"git {args[0]}", code == 0, out)
+    code, out = here("thrianta-sandbox", "run", "--kind", "review", "--", "claude", "--version")
+    check("run -- claude, with the rules that come with the program", code == 0 and version in out, [code, out])
+    code, out = here("thrianta-sandbox", "run", "--task", "Fix the failing test", "--class", "fix", "--path", "calc.py", "--yes", "--", "claude", "--version")
+    check("run --task makes rules and shows them", code == 0 and version in out and "/workspace/calc.py" in out, [code, out])
+
+    must("the fake API", "sudo", "sh", "-c", "echo 127.0.0.1 model.internal >>/etc/hosts && "
+         f"systemd-run --unit=test-api --uid=65534 python3 -I -c \"$(cat {T}/fake_api.py)\" 8080")
+    check("it answers", wait(lambda: sh("curl", "-fsS", "http://model.internal:8080/")[0] == 0), sh("journalctl", "-u", "test-api", "--no-pager")[1])
+    grant = here("thrianta-sandbox", "grant")[1] + "\n"
+    for old, new in ((r'^allow_hosts = .*$', 'allow_hosts = ["model.internal:8080"]\nallow_private = ["model.internal:8080"]'),
+                     (r'^  "ANTHROPIC_API_KEY",$', '  "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL",'),
+                     (r'^\[fs\]$', f'[fs]\nextra_ro_binds = ["~/.local/share/claude/versions/{version}"]')):
+        grant, n = re.subn(old, lambda _: new, grant, flags=re.M)
+        check("the printed rules can be changed", n == 1, [old, grant])
+    mine = os.path.expanduser("~/.config/thrianta/claude-code.toml")
+    open(mine, "w").write(grant)
+    before, listed = state(), {n: open(f"{repo}/{n}").read() for n in ("calc.py", "test_calc.py")}
+    code, out = here("thrianta-sandbox", "run", "--grant", mine, "--kind", "change", "--",
+                     f"/home/agent/.local/share/claude/versions/{version}", "-p", "The unit test fails. Fix the code, and commit with git.",
+                     "--dangerously-skip-permissions", "--no-session-persistence", "--max-budget-usd", "1")
+    check("Claude Code does a task", code == 0 and "Done." in out, [code, out])
+    check("the project is as before", all(open(f"{repo}/{n}").read() == t for n, t in listed.items()) and not os.path.exists(f"{repo}/NOTES.md"))
+    new = [i for i in state() - before if os.path.exists(f"{CHANGES}/{i}/upper/NOTES.md")]
+    check("its changes are kept", len(new) == 1, [new, out])
+    if not new:
+        return
+    sandbox, = new
+    code, out = here("thrianta-sandbox", "diff")
+    check("diff lists the sandbox", code == 0 and sandbox in out, out)
+    code, out = here("thrianta-sandbox", "diff", sandbox)
+    print("    ", out.replace("\n", "\n     "), flush=True)
+    check("diff ID lists its changes", code == 0 and "calc.py" in out and "NOTES.md" in out, "see above")
+    code, out = here("thrianta-sandbox", "commit", sandbox, "--yes")
+    check("--yes does not take over what needs an answer", code != 0 and not os.path.exists(f"{repo}/NOTES.md"), [code, out])
+    # In a terminal, as most people do.
+    at_terminal = ("import os, pty, sys\nseen, said = b'', False\n"
+                   "def read(fd):\n    global seen, said\n    data = os.read(fd, 65536); seen += data\n"
+                   "    if not said and b'Your answer: ' in seen:\n        said = True; os.write(fd, b'yes\\n')\n"
+                   "    return data\nsys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:], read)))")
+    code, out = here("python3", "-I", "-c", at_terminal, "thrianta-sandbox", "commit", sandbox, "calc.py", "NOTES.md")
+    check("commit takes over a part, and nothing in it needs an answer of its own", code == 0 and "! " not in out, [code, out])
+    code, out = here("python3", "-I", "-B", "-c", "import sys; sys.path.insert(0, '.'); import calc; sys.exit(calc.add(2, 3) != 5)")
+    check("the project is fixed", code == 0 and os.path.exists(f"{repo}/NOTES.md"), out)
+    code, out = here("thrianta-sandbox", "discard", sandbox, "--yes")
+    check("discard removes the rest", code == 0 and sandbox not in state(), out)
+    code, out = sh("sudo", "thrianta-sandbox", "audit", "verify")
+    check("the log is whole", code == 0 and "No change was found" in out, out)
+    must("without the fake API", "sudo", "systemctl", "stop", "test-api")
+
+
 def until(p, is_it):
     """All lines up to the one that is meant. Others can come first: ext4 has no instant copy, and the user is told so."""
     lines = []
@@ -217,6 +288,6 @@ def purge():
     check("what is the user's stays", glob.glob(f"{CHANGES}/*/upper/README") and os.path.exists(GRANT))
 
 
-{"prepare": prepare, "turn-off": turn_off, "turn-on": turn_on, "install": install, "task": task, "update": update,
+{"prepare": prepare, "turn-off": turn_off, "turn-on": turn_on, "install": install, "task": task, "claude": claude, "update": update,
  "uninstall": uninstall, "purge": purge}[step]()
 sys.exit(1 if failed else 0)

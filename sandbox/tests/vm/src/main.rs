@@ -103,7 +103,7 @@ fn main() -> ExitCode {
         ]
     };
     // Either a part, such as 1/2, or for development parts of names. Only a
-    // run by parts counts as passed: vm/test sees to it that all of them ran.
+    // run by parts says VM-TESTS-PASSED: vm/test sees to it that all of them ran.
     let arg = std::env::args().nth(2).unwrap_or_else(|| "1/1".into());
     let part = arg
         .split_once('/')
@@ -152,13 +152,18 @@ fn main() -> ExitCode {
         "{ran} of {} tests, {failed} failed, {skipped} skipped",
         tests.len()
     );
-    // Checked by the script outside: a VM that dies early prints no such line.
-    if failed == 0 && part.is_some() {
-        println!("VM-TESTS-PASSED {arg}");
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    if ran == 0 && part.is_none() {
+        println!("no test has {arg} in its name, or none of them can run here");
+        return ExitCode::FAILURE;
     }
+    if failed > 0 {
+        return ExitCode::FAILURE;
+    }
+    // Checked by the script outside: a VM that dies early prints no such line.
+    if part.is_some() {
+        println!("VM-TESTS-PASSED {arg}");
+    }
+    ExitCode::SUCCESS
 }
 
 struct Skipped(String);

@@ -318,3 +318,15 @@ Status: done on 1 Jan 2027, with tests through the daemon: `flow/new-host`, `dep
 - `Evidence::d0().notes()` of the question about the **whole** commit can have notes too, and not only those about one file. They belong into the list of what is only noted.
 - **To test on your side, once for each way into the engine:** a connection (`flow/new-host`), a file of a commit (`deps/new`), a commit as a whole (`content/weaker`), and an alarm. Then every rule is reachable, as the test in the engine shows that each
   of them is about one of these.
+
+## IR-18 Records that could not be used are a gap for every sandbox (AUD-04, IBAC-51)
+Status: done in bd9c9e5, as proposed. Found on 1 Jan 2027 while merging the signed log.
+
+**What.** `report_losses` in `monitor.rs` reports "kernel records could not be used" with the ids zero. `LocalEngine::observe` passes an event to the engine of its sandbox, and there is none for zero. So no engine
+learns of it, and `flow/new-host-after-gap` does not ask.
+
+**Why.** What was lost can be that a secret was read. Lost events of the kernel's buffer are reported for their sandbox, and are right.
+
+**Proposed.** As where the kernel programs were removed: one `audit.gap` for each sandbox that runs, next to the one with the ids zero.
+
+**Not needed for AUD-07 and for clock jumps.** The engine gets events before they are in the log, so a changed log takes nothing from it.

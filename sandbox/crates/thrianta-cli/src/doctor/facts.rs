@@ -45,6 +45,8 @@ pub struct Facts {
     /// What is wrong with the program file (DOC-06).
     pub exe_problems: Option<Vec<String>>,
     pub crashes_stay_inside: Option<bool>,
+    /// Where the sandbox shows it.
+    pub git: bool,
 }
 
 pub fn gather(project: &Path) -> Facts {
@@ -83,6 +85,9 @@ pub fn gather(project: &Path) -> Facts {
             .unwrap_or_else(|_| project.into())
             .to_string_lossy()
             .into_owned(),
+        git: ["/usr/bin/git", "/usr/local/bin/git"]
+            .iter()
+            .any(|p| Path::new(p).is_file()),
         crashes_stay_inside: thrianta_sys::ns::crashes_stay_inside().ok(),
         exe_problems: std::env::current_exe()
             .and_then(|p| program::problems(&p))

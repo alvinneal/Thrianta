@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs or removes the sandbox on a systemd machine. Not for real use yet:
-# so far only the test VMs (vm/system) run it.
+# Installs or removes the sandbox on a systemd machine. The install.sh of a release calls it,
+# after it has checked everything, and so do the test VMs (vm/system).
 #   install.sh install FILE USER  FILE is thrianta-sandbox; USER may create sandboxes.
 #                                 Also for a new version, while sandboxes run. If it does
 #                                 not start, the version from before is put back (DMN-03).

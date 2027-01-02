@@ -1935,6 +1935,12 @@ Written down in one place, as some of them were only said and others stood in ot
 - **Git history is not rewritten without asking first,** also not for commits that are not pushed.
 - **Commits have no attribution to Claude,** as author, co-author or in the message.
 
+## 2026-12-31 A complete system that hangs says where (TST-05; asked for by Neal)
+Ubuntu 24.04 gave no output for 600 s in CI, once. `vm/system-boot.sh` now has stages: each start, the kernel, the copy of the tests, and each step. Each says when
+it begins and has a limit of its own. At the limit, a process beside the script names the stage, asks the VM over ssh for its jobs and processes, shows the end of the serial
+console, and ends it. The console is also shown if a step fails. Tried with a VM and an ssh that were made up, as complete systems do not run on the laptop.
+**Possible cause, not proven:** if a VM restarts without closing the connection, `ssh` waited for ever. Only Ubuntu 24.04 restarts. ssh asks every 10 s now if the other side is there.
+
 ## 2026-12-31 "No cgroup is left" failed once on Debian 13 (DMN-09, DMN-11, TST-05) `decided-alone`
 CI run 52967277665, step `after`: 15 s after a `kill` that had succeeded, something named `sbx-` was in `thrianta.slice`. The test did not say what. It does now: the processes in it, and the state of the unit.
 
@@ -1949,6 +1955,23 @@ CI run 52967277665, step `after`: 15 s after a `kill` that had succeeded, someth
 Also none in 100 rounds with `daemon-reload` and changes of the slice all the time, and in 100 with two other sandboxes that start and end all the time, on 6.12.
 
 **What follows from the code.** `kill` succeeds only when the daemon has taken the sandbox off its list, and it does that only after it has removed the cgroup. The kernel does not remove a cgroup with a process in it. In CI, `kill` had succeeded. So no process of that sandbox can have survived in it, and what was there must have been made again, without a process. Only systemd does that. This is a conclusion, not an observation: **the cause is not proven.** If it happens again, the test shows it. `vm/scopes debian=100` repeats the rounds.
+
+## 2026-12-31 The warning in the README is gone (Q10; decided by Neal)
+"Do not install it" stood there until the complete systems had passed with the scopes. All seven did, on `48c2a66` and `ea3c8c2`, and no process was left after a kill in the loops on Debian 13. "v0 is a preview" and the text
+about the engine that runs as root stay.
+
+## 2026-12-31 Every merge into `main` is one commit (decided by Neal)
+- **One new commit with the files of `ibac`,** and not its history. 64 commits of 24 to 30 December name Claude as a co-author, and are public on `sandbox` and `ibac`. They stay as they are there, and do not get into `main`.
+- **No attribution to Claude** in it, nor in any new commit on any branch.
+- **`Co-authored-by` only for people whose work is in it,** with the noreply address of their GitHub account. No other trailers.
+- `main` is pushed when `V0_CHECKLIST.md` is done and the commit gate has passed on the complete systems. How: `RELEASING.md`.
+
+## 2026-12-31 The licences of others are in the package (PKG-01) `decided-alone`
+A release had only our own `LICENSE`. The program is static, so it has 98 crates in it, and libelf, libbpf, zlib, zstd and musl. The MIT and BSD licences ask that their text comes with a program.
+- **`packaging/third-party` writes `packaging/THIRD-PARTY`** from `Cargo.lock` and the sources: what is linked, without build scripts and macros. A crate without a licence text is an error, unless it is under Apache 2.0, whose text we have. CI fails if the file is not up to date.
+- The texts of musl (from its release 1.2.6), zstd, the standard library of Rust, and the GPL 3, which the LGPL of libelf refers to, are in `packaging/licenses`, as no crate has them.
+- It is in the release, and stays in `/usr/lib/thrianta/packaging` after the installation.
+- **This is no legal advice.** For libelf, the way chosen is the LGPL 3 with a public source, so that anybody can link the program again.
 
 ## 2026-12-30 The log is signed (AUD-03 to AUD-05), by anorak1709, merged 2026-12-31
 - **A checkpoint is an ordinary record** with the class `audit.checkpoint`. Its signature covers the number and the
@@ -2103,6 +2126,12 @@ Decided by Neal in the policy design; this is how.
 - `decided-alone`: what the rules only note is a list called "Also". It does not repeat what is outside of the scope.
 - `thrianta-run` depends on `thrianta-ibac`, without its default features. It was in the program already.
 
+## 2027-01-01 Help texts, README, and a clean machine (V0_CHECKLIST 15 to 17) `decided-alone`
+- **`--help` is one page,** and `COMMAND --help` has the details, as `help COMMAND` does. Wrong usage shows only how that command is called, no more 150 lines. `--help` counts only right after the command: what follows `--` is the agent's.
+- **The README is short.** What it had about using the sandbox is in `GUIDE.md`, and about building it in `DEVELOPING.md`.
+- **The clean machine is a step of `tests/install/vm` on Ubuntu,** in CI: BPF LSM turned on as `install.sh check` says, installed from a signed release, then the real Claude Code where its own installer puts it, `diff`, `commit`, `discard`. The model is a fake one (`vm/fake_api.py`), so there is no key. The real key for releases is checked before the tag.
+- Found with it on the first try, in the small VM of `vm/agent --fake`: Claude Code 2.1.358 runs `env` when it prepares its first shell. Item 20 of the checklist.
+
 ## 2027-01-01 A real `npm install` as a test (LCH-04, PRX-01, PRX-03, CMT-10)
 - **The registry is in the VM**, under the name and port of the real one, with TLS and two packages made by the test. One has an
   install script that also tries what it may not do. Nothing comes from the internet. The key is made in the VM.
@@ -2186,6 +2215,20 @@ Answers "Open for Neal" above. **Decided by the owner:** the conservative defaul
 - Files that say what the cgroup allows, as lxcfs makes them, would be right, but they need a whole `/proc` with the rest hidden file by file. That is
   not for v0.
 
+## 2027-01-01 Less memory for tests on a laptop
+Asked for by Neal. Measured with a limit of 1800 MB for all containers together: a first build of the program in release mode, `vm/build`,
+clippy, all unit tests, and the real Claude Code in a VM of 2 GB. All passed, and the kernel ended nothing.
+- **Tests start with 1800 MB for them, and not only with 2500.** So 4.8 GB have to be free, of which 3 GB stay for the user's programs, as
+  before. Nothing below 1800 was tried. CI has no limit and did not change.
+- **As many compilers as fit,** one for each 1200 MB. With more, they end each other at the limit.
+- **Not with this little:** building the fuzz targets, where one compiler took 2 GB. CI does that. Not measured: the whole suite in the VMs.
+
+## 2027-01-01 What the first run on a clean machine showed (V0_CHECKLIST 17) `decided-alone`
+- **Claude Code works there from installation to `commit`.** Three checks failed because of the test: it gave `run --task` no `--class` in a script, and it expected `--yes` to be enough for a commit.
+- **The question `history/rewritten` stays as it is, as a known issue.** The kernel reports 16 arguments, and Claude Code puts more options than that before the name of the git command. What is not seen counts as a rewrite. To
+  ask less would mean trusting what is not seen.
+- The tests of `install.sh` use Rocky's own server, as its list of mirrors was empty for a while.
+
 ## 2027-01-01 CI on c54eb00: two causes, neither in the product (AUD-04, IBAC-51, TST-05; `decided-alone`)
 - **"The network survives when the daemon is restarted" failed on all seven systems.** After a restart there is an `audit.gap`, and since IR-13 the engine
   decides about hosts of the grant too. So `flow/new-host-after-gap` asks before the next connection, as written here on 31 December. The test
@@ -2193,6 +2236,35 @@ Answers "Open for Neal" above. **Decided by the owner:** the conservative defaul
   question like a user.
 - **The image with Red Hat's kernel could not be built,** as Rocky Linux' list of mirrors was empty. Then the packages come from the server that is in
   Rocky's own configuration. Signatures are checked in both cases.
+
+## 2027-01-01 256 arguments of a command instead of 16 (EVT-01, IBAC-51; `decided-alone`)
+Replaces "The question `history/rewritten` stays as it is" above. Every commit after Claude Code had worked had this question, also if nothing but plain reads such as `git ls-files` had run: Claude Code puts up to
+90 arguments before the name of a git command, and what is not seen counts as a rewrite.
+- **The kernel reported enough already,** 4096 bytes. Only the daemon stopped at 16 arguments. It takes 256 now (64 were not enough), still within these 4096 bytes, so a record can hardly become longer.
+- **No rule became weaker:** it sees more, and what is cut off still counts.
+
+## 2027-01-01 The first release is 0.0.0
+Decided by Neal. The tag is `sandbox-v0.0.0`; 0.1 is the name of the release with the local judge. It contains `thrianta-sandbox` only: the daemon, the
+proxy and the engine are parts of this one program. The discovery tool `thrianta` (Go) is built from source, as the README says.
+
+## 2027-01-01 `run --task` waits until its helper thread is gone (LCH-01, IBAC-10; `decided-alone`)
+CI on aa6f763: "cannot fork: this process has 2 threads". The task is worked out in a thread with a larger stack, and the kernel can count a thread for a moment after
+it was joined: 160 of 20000 times in a test, and 0 with the wait. So some starts with `--task` failed, without an agent having run. The start waits for it, at most a
+second. The check before the fork did not change.
+
+## 2027-01-01 A helper thread that does not end: no start (LCH-01)
+Asked for by Neal. Completes the entry above.
+- **The thread was joined before already.** That is not enough: the kernel wakes the one that joins before it stops counting the other. So the wait stays.
+- **After a second, `run` refuses by itself** and says that the agent was not started. Before, only the fork refused. Its own check is as it was, and counts for everybody.
+- `crates/thrianta-sys/tests/alone.rs` holds a thread alive past the wait: no start, no fork. It has no main of the test harness, as that has threads of its own.
+
+## 2027-01-01 For the release 0.0.0
+Decided by Neal.
+- **256 arguments of a command stay** (EVT-01). 19 of 27 git commands of Claude Code were longer than 64.
+- **A release is made from `main` only.** The build for a tag fails if its commit is not on `main`.
+- **Discovery ships in v0.0.1.** README, GUIDE and the release notes say so.
+- **The key of the releases** was made by Neal, and checked with the minisign of Ubuntu 24.04 and 26.04 and of Debian. CI checks it on all of Tier 1.
+- **Claude Code on a clean machine: on Fedora too,** and not only on Ubuntu. Its API is the fake one on both, so CI needs no key.
 
 ## 2027-01-01 Tool calls in the log, on the commit gate for v0 (ADP-01, ADP-02, ADP-05)
 From pull request 4, which was made on another commit gate.

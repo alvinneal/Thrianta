@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 
-# The same containers and VMs as on a developer machine; see sandbox/README.md. Several
+# The same containers and VMs as on a developer machine; see sandbox/docs/DEVELOPING.md. Several
 # jobs at once: the complete systems of Tier 1 (DST-01) take as long as everything else.
 jobs:
   systems:
@@ -43,6 +43,7 @@ jobs:
       - run: make images IMAGES="static fedora ubuntu k61 el10"
       - run: make fetch
       - run: make fmt clippy test
+      - run: make third-party
       - run: make deny audit
       - run: make vm-test
       - run: make fuzz-smoke

@@ -21,7 +21,7 @@ fuzz_target!(|data: &[u8]| {
     record[..2].copy_from_slice(&ABI.to_ne_bytes());
     record[2] = kind as u8 + 1;
     if let Ok(Record::Event(e)) = decode(&record) {
-        assert!(e.argv.len() <= 16);
+        assert!(e.argv.len() <= 256);
         let json = serde_json::to_string(&e.target).unwrap();
         assert_eq!(serde_json::from_str::<Target>(&json).unwrap(), e.target);
     }

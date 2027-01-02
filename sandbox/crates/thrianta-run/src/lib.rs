@@ -406,7 +406,7 @@ pub fn run(task: &Task<'_>) -> Result<Outcome, RunError> {
         eprintln!(
             "thrianta-sandbox: a program in the sandbox wanted a user namespace of its own, and was\n\
              refused. If the task needs it, set nested_userns = true under [options] in the grant.\n\
-             That opens much more of the kernel to the agent; see the README first."
+             That opens much more of the kernel to the agent; see docs/GUIDE.md first."
         );
     }
     let code = stub.wait().map_err(io::Error::from)?;

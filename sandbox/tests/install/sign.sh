@@ -42,6 +42,8 @@ sign() { # NAME yes|no TEXT [ARGUMENT]
   else echo "FAIL  $what: $got, uploaded: $up"; cat out; failed=1; fi
 }
 good; cp -R draft again; good; diff -r draft again; echo "ok    the same input gives the same files"
+d=thrianta-sandbox-1.2.3; tar -xzf draft/$d-linux-x86_64.tar.gz
+cmp $d/LICENSE repo/LICENSE; cmp $d/packaging/THIRD-PARTY repo/sandbox/packaging/THIRD-PARTY; echo "ok    the licences are in it"
 sign "a good draft" yes "--draft=false"
 [ "$(minisign -V -Q -P "$(sed -n 2p key.pub)" -x uploaded -m draft/SHA256SUMS)" = "thrianta-sandbox 1.2.3" ]
 for w in sandbox sandbox-release; do

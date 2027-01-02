@@ -99,6 +99,8 @@ boot_option() {
 # good TEXT, or bad TEXT with what to do about it on stdin.
 good() { say "  ok    $1"; }
 bad() { say "  FAIL  $1"; sed '/^$/d; s/^/          /'; failed=1; }
+# The same, for what the sandbox can do without.
+warn() { say "  warn  $1"; sed '/^$/d; s/^/          /'; }
 
 # DST-01, DST-02, DOC-03: what can be seen without root and without the program.
 # `thrianta-sandbox doctor` looks more closely once it is installed.
@@ -192,6 +194,14 @@ M
     bad "not installed:$tools" <<M
 $(packages $tools)
 $(case $tools in *minisign*) say "minisign checks that a release was signed by its author. There is no way around it." ;; esac)
+M
+  fi
+
+  # Where the sandbox shows it.
+  if [ -x "$fs/usr/bin/git" ] || [ -x "$fs/usr/local/bin/git" ]; then good "git"
+  else warn "git is not installed" <<M
+Thrianta does not need it, but most agents use it.
+$(packages git)
 M
   fi
   return "$failed"

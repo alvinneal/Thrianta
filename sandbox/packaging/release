@@ -45,8 +45,8 @@ dir=$name-$version
 mkdir "$work/$dir"
 install -m 0755 "$program" "$work/$dir/$name"
 install -m 0644 "$here/../../LICENSE" "$work/$dir/LICENSE"
-for part in install.sh systemd apparmor grants; do
-  mkdir -p "$work/$dir/packaging"
+mkdir "$work/$dir/packaging"
+for part in install.sh systemd apparmor grants THIRD-PARTY; do
   cp -R "$here/$part" "$work/$dir/packaging/"
 done
 chmod -R u=rwX,go=rX "$work/$dir"

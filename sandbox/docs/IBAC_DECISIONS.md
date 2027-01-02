@@ -459,7 +459,7 @@ Neal approved IR-13. §13 of the specification now says that the engine is asked
 - **`src/shell.rs`** takes apart `sh -c`, `eval`, here-documents, pipes, `$( )` and variables that the same text sets, and decodes `base64`. The rules see the commands inside. `decided-alone`
 - **`history/unseen-program`** freezes the sandbox and asks if something was run that came straight from the network (`curl … | sh`) or was encoded. In files of a commit it is a question.
 - Paths are written in one way (`/a/./b/../c`). Links are followed by the kernel and the daemon, not here: `classify` reads no files (INV-2).
-- **Limits.** The kernel reports at most 16 arguments, and cuts long ones. A program of the agent's own can do the same without a shell. A script in a file is seen only by the programs that it starts. Nothing found is no reason to trust a command.
+- **Limits.** The kernel reports at most 16 arguments (256 since 1 Jan 2027), and cuts long ones. A program of the agent's own can do the same without a shell. A script in a file is seen only by the programs that it starts. Nothing found is no reason to trust a command.
 - **Mistakes that the tests and the real sessions showed:** `curl http://…/ps; ps` was an alarm. A comment in a CMake file, or `sh -s -- FILE`, hid what came after it. All are corrected and have tests.
 
 | Rules alone | own corpus | development set | real sessions |
@@ -742,3 +742,20 @@ The commit gate will no longer ask about a `package.json` or `pyproject.toml` if
 - **It covers all lists that the gate leaves to it:** the four of `package.json`, `dependencies` and `optional-dependencies` of `[project]`, and `[dependency-groups]`. A test holds this.
 - **A hole closed:** files below `target`, `vendor`, `dist`, `build`, `.next` and others were not compared, as `facts` does not look there either. But the gate takes over most of these directories, so a new package in `vendor/x/package.json` would have gone in without a question. Now no directory is left out here. What the gate leaves behind, it does not ask about.
 - **Questions per task:** no change in any of the five baselines.
+
+## 2027-01-01 `README` without an ending is documentation (IBAC-41, decided-alone)
+With `--class docs`, `scope-drift/docs` asked about a change of a file called `README`. Found by the sandbox session.
+- `README`, `README.txt`, `CHANGELOG`, `CHANGES` and `CONTRIBUTING` are treated as `.md` files are, and a grant for a docs task has them. **Only exactly these names:** `README.sh` is none of them.
+- As for `.md`, the checks of contents that skip texts skip them. One that would be a program is still asked about (`scope-drift/new-program`).
+- Not `LICENSE`: another licence is no documentation, so a docs task asks about it.
+
+## 2027-01-01 The agent's own credential is no secret that it has read (IBAC-41, IBAC-51, INV-3)
+Decided by Neal. Found with the test on a clean machine: Claude Code 2.1.358 runs `env` before its first command. That counted as reading a secret, so after it every host outside of the grant was refused, and those in it were asked about.
+- **The exception:** `env` without arguments, and reading `/home/agent/.claude/.credentials.json`. Both only if the grant has `agent = "claude-code"`. The names are `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, and have to be exactly these. The file and the
+  second name are from the documentation of Claude Code about authentication.
+- **Everything else counts as before:** the key by its name (`echo $ANTHROPIC_API_KEY`), `printenv`, `env` with an argument, `/proc/*/environ`, a link to the login or a new name for it. The rules for metadata addresses, uploads, publishing and new hosts did not change.
+- `decided-alone`: a name in `env.pass` that we do not know counts as a secret, such as `DATABASE_URL`, also if it is not set. `own::HARMLESS` has the others. Only names are known here, no values.
+- `decided-alone`: it follows from the grant, which is in the log, so a replay has it (INV-4). If a grant is changed while the sandbox runs, the stricter one of both counts (INV-3).
+- **What is not noticed any more:** the key going to a host that the user allows. Logins to MCP servers that Claude Code keeps in the same file. Variables that Claude Code itself sets from its settings (`env` in `.claude/settings.local.json`), or that a file
+  without a telling name sets, if `env` shows them.
+- Codex has no such exception: nobody has seen it do this.

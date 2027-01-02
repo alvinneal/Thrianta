@@ -17,6 +17,7 @@ use crate::{
         tighten::{Limit, MAX_LIMITS, What},
     },
     npmrc::Npmrc,
+    own::Own,
     request::Request,
     rules::{Finding, Rules, Task},
     session::Session,
@@ -223,7 +224,9 @@ impl<'a> Run<'a> {
             } else {
                 Digest::of_json("task", &(&context.task, &context.npmrc))?
             },
-            session: Session::default().with_npmrc(context.npmrc.clone()),
+            session: Session::default()
+                .with_npmrc(context.npmrc.clone())
+                .with_own(Own::of(&grant)),
             context,
         })
     }
@@ -245,7 +248,8 @@ impl<'a> Run<'a> {
         let session = std::mem::take(&mut self.session);
         match Self::new(self.decider, self.rules, context) {
             Ok(new) => {
-                let session = session.with_npmrc(npmrc);
+                let own = session.own().meet(new.session.own());
+                let session = session.with_npmrc(npmrc).with_own(own);
                 *self = Self { session, ..new };
             }
             Err(e) => {
