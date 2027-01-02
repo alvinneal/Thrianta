@@ -132,6 +132,7 @@ Results are grouped, and each group says what it holds:
 | `coverage [--all] [--scan <scan-id>]` | What the scan could not see, most serious first. `--all` also lists the checks that were complete. |
 | `schema [<name>]` | The data contracts: list, field table, or JSON Schema with `--json`. |
 | `audit verify` | Recompute the audit log's hash chain and compare it with the database. |
+| `watch [FILE]` | Warn about risky actions in the event log of the [sandbox](sandbox/README.md). Only advises, blocks nothing. See [docs/WATCH.md](docs/WATCH.md). |
 
 Every command accepts `--json` (machine-readable output) and `--data-dir DIR`.
 

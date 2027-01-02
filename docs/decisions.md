@@ -158,3 +158,6 @@ Decided by the owner. It is deterministic and analysable, and the sandbox specif
 
 ## 2026-12-28 A group with only you in it may write
 Many Linux systems give each user a group of their own and make new files writable by it (umask 002). The check before Thrianta starts a program took that for "writable by other users", so the version probes did not run there. A group may now write if it is the main group of the user, has the same name, lists nobody else and is nobody else's main group, by `/etc/passwd` and `/etc/group`. Whatever is unclear is refused. Members that only a directory service such as LDAP knows are not seen. Also, the sticky bit now excuses only a folder that everyone can write to, never a file.
+
+## 2026-12-24 Warnings from the sandbox's event log are rules in Go, and only advise
+`thrianta watch` reads the events as text instead of being part of the root daemon: it needs no privileges, a mistake in it cannot weaken the sandbox, and it can read the log of another system later. It has no way to allow anything (compare POL-09 of the sandbox specification). Rules come before a model because they are exact, free and explain themselves; a small model for text that an agent reads can be added beside them. `docs/WATCH.md` lists the rules and what they miss.
