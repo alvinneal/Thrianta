@@ -98,7 +98,8 @@ pub fn mask_argv(argv: &[RawBytes]) -> (Vec<RawBytes>, bool) {
         // `sh -c`, `bash -lc`: what follows is a script, not one value.
         shell = text.len() <= 5 && text.starts_with(b"-") && text.ends_with(b"c");
         let masked = ranges.apply(text);
-        found |= masked.is_some();
+        // What is masked already stays as it is, and is no finding.
+        found |= masked.as_deref().is_some_and(|m| m != text);
         out.push(masked.map_or_else(|| arg.clone(), RawBytes));
     }
     (out, found)
@@ -1056,6 +1057,15 @@ mod tests {
         assert!(found);
         assert_eq!(out[0], argv[0]);
         assert_eq!(out[1].0, b"TOKEN=***");
+    }
+
+    /// Found by fuzzing.
+    #[test]
+    fn evt05_what_is_masked_already_is_no_finding() {
+        for argv in [&["KEY=***"][..], &["x", "--token", "***"]] {
+            assert_eq!(mask(argv), argv);
+        }
+        assert_eq!(mask(&["KEY=***", "KEY=abc"]), ["KEY=***", "KEY=***"]);
     }
 
     /// SEC-19: the agent chooses the input, up to 4 KiB at a time.

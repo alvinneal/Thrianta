@@ -2289,3 +2289,7 @@ From pull request 4, which was made on another commit gate.
   start that nobody observes, ended it, and forgot the rules. Then its changes could not be applied, and `discard` left no record.
 - Now they are kept there too, as for a sandbox that ended while the daemon was down.
 - Found by `cmt11_discard_and_the_log`, which failed once in 14 runs. `cmt07_the_rules_after_a_crash_at_the_end` does it every time.
+
+## 2027-01-02 What is masked already is no finding (EVT-05)
+- `mask_argv` replaced the `***` in `KEY=***` by `***`, and said that it had masked something. No secret was shown; the log could
+  say "masked" about a command that was recorded as it was. Found by fuzzing (`redact`).
