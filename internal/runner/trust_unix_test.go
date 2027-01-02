@@ -38,6 +38,73 @@ func TestProbeRefusesWritableBinaries(t *testing.T) {
 	}
 }
 
+// Only a group that the user is alone in may write.
+func TestOwnGroup(t *testing.T) {
+	const passwd = "root:x:0:0:root:/root:/bin/sh\nann:x:1000:1000::/home/ann:/bin/sh\nbob:x:1001:1001::/home/bob:/bin/sh\n"
+	dir := t.TempDir()
+	p, g := filepath.Join(dir, "passwd"), filepath.Join(dir, "group")
+	for _, c := range []struct {
+		name, passwd, group string
+		gid                 uint32
+		want                bool
+	}{
+		{"own group", passwd, "root:x:0:\nann:x:1000:\n", 1000, true},
+		{"the user is listed too", passwd, "ann:x:1000:ann\n", 1000, true},
+		{"another member", passwd, "ann:x:1000:bob\n", 1000, false},
+		{"the user and another", passwd, "ann:x:1000:ann,bob\n", 1000, false},
+		{"main group of another", passwd + "eve:x:1002:1000::/:/bin/sh\n", "ann:x:1000:\n", 1000, false},
+		{"second name, same ids", passwd + "eve:x:1000:1000::/:/bin/sh\n", "ann:x:1000:\n", 1000, false},
+		{"shared group", "ann:x:1000:100::/:/bin/sh\n", "users:x:100:\n", 100, false},
+		{"not the main group", passwd, "ann:x:1000:\ndocker:x:999:ann\n", 999, false},
+		{"group of another user", passwd, "ann:x:1000:\nbob:x:1001:\n", 1001, false},
+		{"group listed twice", passwd, "ann:x:1000:\nall:x:1000:bob\n", 1000, false},
+		{"unknown group", passwd, "root:x:0:\n", 1000, false},
+		{"unknown user", "root:x:0:0::/:/bin/sh\n", "ann:x:1000:\n", 1000, false},
+		{"cut line", passwd, "ann:x:1000\n", 1000, false},
+		{"users from NIS", passwd + "+::::::\n", "ann:x:1000:\n", 1000, false},
+		{"groups from NIS", passwd, "ann:x:1000:\n+:::\n", 1000, false},
+		{"empty", "", "", 1000, false},
+	} {
+		os.WriteFile(p, []byte(c.passwd), 0o600)
+		os.WriteFile(g, []byte(c.group), 0o600)
+		if got := ownGroup(p, g, 1000, c.gid); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+	if ownGroup(p, filepath.Join(dir, "none"), 1000, 1000) || ownGroup(filepath.Join(dir, "none"), g, 1000, 1000) {
+		t.Error("a missing file")
+	}
+}
+
+func TestCheckTrustedModes(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "x")
+	if err := os.WriteFile(bin, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var st syscall.Stat_t
+	if err := syscall.Stat(bin, &st); err != nil {
+		t.Fatal(err)
+	}
+	own := ownGroup("/etc/passwd", "/etc/group", uint32(os.Getuid()), st.Gid)
+	t.Log("alone in the group:", own)
+	for _, c := range []struct {
+		dir, file os.FileMode
+		want      bool
+	}{
+		{0o755, 0o755, true}, {0o775, 0o775, own}, {0o755, 0o775, own}, {0o775, 0o755, own},
+		{0o777, 0o755, false}, {0o755, 0o777, false}, {0o755, 0o702, false},
+		{0o777 | os.ModeSticky, 0o755, true}, {0o755, 0o777 | os.ModeSticky, false},
+	} {
+		os.Chmod(dir, c.dir)
+		os.Chmod(bin, c.file)
+		if err := checkTrusted(bin); (err == nil) != c.want {
+			t.Errorf("folder %v, file %v: %v", c.dir, c.file, err)
+		}
+	}
+	os.Chmod(dir, 0o700)
+}
+
 func TestProbeKillsChildrenOnTimeout(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "child.pid")

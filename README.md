@@ -10,7 +10,7 @@ Local-first security control plane for AI agents.
 - **No secret values, ever.** Credentials appear as name, location and `value_present`. Arguments, URLs and command lines are redacted before they are stored.
 - **Honest.** Every fact says how it is known (seen directly, stated in a config, or deduced by a rule), and every blind spot is listed by `thrianta coverage` with a reason.
 
-How discovery works, step by step: **[docs/DISCOVERY.md](docs/DISCOVERY.md)**. The data formats: **[docs/SCHEMA.md](docs/SCHEMA.md)**.
+How discovery works, step by step: **[docs/DISCOVERY.md](docs/DISCOVERY.md)**. What is different on macOS: **[docs/MACOS.md](docs/MACOS.md)**. The data formats: **[docs/SCHEMA.md](docs/SCHEMA.md)**.
 
 ## Quick start
 

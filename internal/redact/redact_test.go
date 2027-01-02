@@ -60,12 +60,12 @@ func TestCanaryNeverSurvives(t *testing.T) {
 }
 
 func TestIsSecretName(t *testing.T) {
-	for _, n := range []string{"GITHUB_TOKEN", "OPENAI_API_KEY", "api-key", "Authorization", "X-API-Key", "DB_PASSWORD", "client_secret", "accessToken", "refreshToken", "token", "AWS_SECRET_ACCESS_KEY", "BRAVE_API_KEY", "GITHUB_PERSONAL_ACCESS_TOKEN", "PGPASSWORD", "X-Auth", "Cookie", "MYSQL_PWD", "client-secret", "privateKey", "AWS_SESSION_TOKEN"} {
+	for _, n := range []string{"GITHUB_TOKEN", "OPENAI_API_KEY", "api-key", "Authorization", "X-API-Key", "DB_PASSWORD", "client_secret", "accessToken", "refreshToken", "token", "AWS_SECRET_ACCESS_KEY", "BRAVE_API_KEY", "GITHUB_PERSONAL_ACCESS_TOKEN", "PGPASSWORD", "X-Auth", "Cookie", "DB_PASS", "MYSQL_PWD", "client-secret", "privateKey", "AWS_SESSION_TOKEN"} {
 		if !IsSecretName(n) {
 			t.Errorf("%s should be secret", n)
 		}
 	}
-	for _, n := range []string{"PATH", "HOME", "SSH_AUTH_SOCK", "DEBUG", "PORT", "LOG_LEVEL", "NODE_ENV", "verbose", "y", "MEMORY_FILE_PATH", "API_KEY_FILE", "AWS_ACCESS_KEY_ID", "bearer_token_env_var", "max_tokens", "PGHOST", "X-Figma-Region", "keyboard", "oauth", "DISABLE_TELEMETRY", "expiresAt", "PWD", "OLDPWD"} {
+	for _, n := range []string{"PATH", "HOME", "SSH_AUTH_SOCK", "DEBUG", "PORT", "LOG_LEVEL", "NODE_ENV", "verbose", "y", "MEMORY_FILE_PATH", "API_KEY_FILE", "AWS_ACCESS_KEY_ID", "bearer_token_env_var", "max_tokens", "PGHOST", "X-Figma-Region", "keyboard", "oauth", "DISABLE_TELEMETRY", "expiresAt", "PWD", "OLDPWD", "GIT_ASKPASS", "SSH_ASKPASS", "SUDO_ASKPASS"} {
 		if IsSecretName(n) {
 			t.Errorf("%s should not be secret", n)
 		}
