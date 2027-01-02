@@ -35,6 +35,10 @@ type App struct {
 	json    bool
 	st      *store.Store
 	log     *audit.Log
+
+	// What the hook found out while it judged an action.
+	news   string // for the person, without a question
+	refuse bool   // not a question, but a no
 }
 
 func New(out, errw io.Writer, env map[string]string) *App {

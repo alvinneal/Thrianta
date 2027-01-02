@@ -136,6 +136,8 @@ Results are grouped, and each group says what it holds:
 | `hook --settings` | Print the settings that make Claude Code ask before a risky action. See [docs/HOOK.md](docs/HOOK.md). |
 | `watch [FILE]` | Warn about risky actions in the event log of the [sandbox](sandbox/README.md). Only advises, blocks nothing. See [docs/WATCH.md](docs/WATCH.md). |
 
+`thrianta` never uses the network. A program of its own, `thrianta-guard update`, gets the list of known malware that the hook compares packages with (Linux and macOS, `go build ./cmd/thrianta-guard`).
+
 Every command accepts `--json` (machine-readable output) and `--data-dir DIR`.
 
 **Data location:** `~/.local/share/thrianta` (Linux), `~/Library/Application Support/Thrianta` (macOS), `%LOCALAPPDATA%\Thrianta` (Windows), or `$THRIANTA_HOME`. It must be outside any project directory. It contains `thrianta.db` (SQLite) and `audit.jsonl` (hash-chained log), both readable by you only.
