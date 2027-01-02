@@ -71,6 +71,34 @@ list yet, the binary `bun.lockb` of older versions of Bun, a project that the sa
 only downloads (`git clone … && cd … && npm install`), and other kinds of packages, such as
 those of Homebrew, Cargo and Go.
 
+### Connected servers (MCP)
+
+The hook asks once for each server, at its first use, and says what it starts or connects
+to. It asks again if
+
+- **the server is set up in another way** than when you allowed it: another command,
+  address or variable in `~/.claude.json` or the project's `.mcp.json`. So a project cannot
+  put another program behind a name you trust. A new password alone does not count.
+- **its name looks like one you know**, such as `githud` or `git-hub` for `github`.
+- **a tool describes itself differently** than when you allowed it, or takes other input. The
+  question shows what is new. An agent believes these texts, so a server that was harmless
+  at first can use them to mislead it later.
+
+What you allowed is in `servers.jsonl` and `tools.jsonl` in the data folder. Delete the files
+to be asked anew.
+
+The hook starts no server for this. It reads the descriptions in the history that Claude Code
+keeps of the session, which is not a documented format. If a text is not there, the hook says
+once in a session that it cannot check this server.
+
+Limits: the agent has read a text before it uses the tool, so an order in it can already have
+worked, also through another tool. What a new tool says about itself is not judged, and a new
+tool of a server you allowed gives no question, unless its name says that it sends or deletes.
+The general instructions of a server are not checked. If the program of a server is replaced in
+the same place and its tools say the same as before, that is not noticed. The settings of
+plugins, of connectors from claude.ai and of `--mcp-config` are not read: for those, only the
+name counts. What a server does by itself is not limited by the hook.
+
 ## What it remembers
 
 Within one session of Claude Code, also for its subagents:
@@ -133,5 +161,5 @@ This is a question, not a wall. The sandbox is what holds a program that wants t
 - An MCP server chooses the names of its tools, so a malicious one can hide what they do.
 - PowerShell is not read.
 - An agent that may write to the folder of `thrianta` can replace it without a question.
-- Not here yet: connected servers, texts that give orders, and other agents than
-  Claude Code.
+- Not here yet: a right for each tool of a server, texts that give orders, and other
+  agents than Claude Code.

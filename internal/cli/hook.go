@@ -117,6 +117,8 @@ func (a *App) judge(b []byte) (why string, log contracts.Event) {
 		Event   string `json:"hook_event_name"`
 		Session string `json:"session_id"`
 		ID      string `json:"tool_use_id"`
+		History string `json:"transcript_path"`
+		Sub     string `json:"agent_id"`
 	}
 	if json.Unmarshal(b, &c) != nil || c.Tool == "" {
 		because(&log, "not-checked", "the action could not be read")
@@ -131,6 +133,7 @@ func (a *App) judge(b []byte) (why string, log contracts.Event) {
 		if _, ok := s.open[c.ID]; ok {
 			s.add(sessionLine{ID: c.ID})
 		}
+		a.serverRan(c.Tool, c.Session+" "+c.ID)
 		return "", log
 	}
 	c.Home = a.home()
@@ -147,6 +150,21 @@ func (a *App) judge(b []byte) (why string, log contracts.Event) {
 		}
 		l = append(l, w...)
 		maps.Copy(learned.Known, checked)
+	}
+	w, noServers := a.newServer(c.Call, c.Session+" "+c.ID)
+	if w != nil {
+		l = append(l, *w)
+	}
+	if noServers != nil {
+		because(&log, "no-servers", "the connected server could not be checked")
+	}
+	if w, unseen := a.toolSays(c.Call, c.Session+" "+c.ID, c.History, c.Sub); w != nil {
+		l = append(l, *w)
+	} else if server, _, _ := strings.Cut(strings.TrimPrefix(c.Tool, "mcp__"), "__"); unseen != nil && !s.memory.Known["unseen "+server] {
+		because(&log, "not-checked", "what a connected tool says about itself could not be checked")
+		a.news = strings.TrimSpace(a.news + "\nThrianta cannot check what the tools of " + strconv.Quote(oneLine(server, 80)) + " say about themselves (" + strconv.Quote(unseen.Error()) + "), so it would not notice a change.")
+		s.add(sessionLine{"unseen " + c.ID, &watch.Memory{Known: map[string]bool{"unseen " + server: true}}})
+		s.add(sessionLine{ID: "unseen " + c.ID})
 	}
 	for _, w := range l {
 		what, detail, ok := strings.Cut(w.Planned(), ` ("`)
@@ -171,6 +189,9 @@ func (a *App) judge(b []byte) (why string, log contracts.Event) {
 		}
 	}
 	if len(l) == 0 {
+		if noServers != nil {
+			return "Thrianta could not check whether you know this connected server (" + strconv.Quote(noServers.Error()) + ").", log
+		}
 		if err != nil {
 			return unsure, log
 		}
@@ -180,7 +201,7 @@ func (a *App) judge(b []byte) (why string, log contracts.Event) {
 		}
 		return "", log
 	}
-	return question(l, err != nil), log
+	return question(l, err != nil || noServers != nil), log
 }
 
 func (a *App) home() string {
