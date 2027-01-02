@@ -55,6 +55,8 @@ func isInteractiveShell(p platform.Process) bool {
 var notAgentNames = setOf("firefox", "firefox-bin", "firefox-esr", "isolated web co", "web content", "chrome", "chromium", "chromium-browser",
 	"google-chrome", "chrome_crashpad_handler", "brave", "brave-browser", "msedge", "microsoft-edge", "safari", "vivaldi", "vivaldi-bin",
 	"opera", "epiphany", "webkitwebprocess", "webkitnetworkprocess", "librewolf", "zen", "arc",
+	"google chrome", "google chrome canary", "microsoft edge", "brave browser", // macOS names
+	"com.apple.webkit.networking", "com.apple.webkit.webcontent", "com.docker.backend",
 	"curl", "wget", "http", "https", "xh", "httpie", "nc", "ncat", "socat", "telnet", "ssh", "websocat", "grpcurl",
 	"nginx", "caddy", "haproxy", "traefik", "envoy", "docker-proxy", "rootlessport", "slirp4netns", "pasta", "kubectl",
 	"nodemon", "tsx", "ts-node", "concurrently", "turbo", "nx", "make", "just", "task", "cargo", "go", "gradle", "mvn",
@@ -62,7 +64,8 @@ var notAgentNames = setOf("firefox", "firefox-bin", "firefox-esr", "isolated web
 	"ionice", "stdbuf", "flock", "script", "direnv", "mise", "asdf", "devbox", "nix-shell", "conda", "mamba")
 
 var browserNames = setOf("firefox", "firefox-bin", "firefox-esr", "librewolf", "chrome", "chromium", "chromium-browser", "google-chrome",
-	"brave", "brave-browser", "msedge", "microsoft-edge", "safari", "vivaldi", "vivaldi-bin", "opera", "epiphany", "zen", "arc")
+	"brave", "brave-browser", "msedge", "microsoft-edge", "safari", "vivaldi", "vivaldi-bin", "opera", "epiphany", "zen", "arc",
+	"google chrome", "google chrome canary", "microsoft edge", "brave browser", "com.apple.webkit.networking", "com.apple.webkit.webcontent")
 
 // inBrowser reports a process that belongs to a web browser: a chat page
 // in a browser talking to a local model is not an agent on this machine.

@@ -162,6 +162,8 @@ func (a *App) resolver() platform.PathResolver { return platform.NewResolver(a.G
 
 // DataDir returns the data dir, validating that it is not inside the
 // current project (principle 5: control plane stays outside the workspace).
+// The home folder, or one above it, is not a project: the default data dir is
+// in it, and a new terminal starts there.
 func (a *App) DataDir() (string, error) {
 	d := a.dataDir
 	if d == "" {
@@ -176,7 +178,7 @@ func (a *App) DataDir() (string, error) {
 	}
 	if a.Cwd != "" {
 		root := projectRoot(a.Cwd)
-		if inside(d, root) {
+		if inside(d, root) && !inside(filepath.FromSlash(a.resolver().Home()), root) {
 			return "", fmt.Errorf("data dir %s is inside the project %s; the audit log and database must live outside any project or workspace", d, root)
 		}
 	}

@@ -7,6 +7,9 @@ supports_hooks: unknown
 hook_mechanism: "plugins (config \"plugins\" array); lifecycle hooks not confirmed in the docs checked"
 verified: true
 source: "opencode.ai/docs/config and /docs/mcp-servers (checked 2026-12-19; V2 config schema)"
+vendor_install_dirs:
+  all: ["~/.opencode/bin"]
+vendor_install_source: "opencode.ai/install script, checked 2026-12-22"
 configs:
   - role: mcp
     format: opencode

@@ -1778,6 +1778,12 @@
   "coverage": [
     {
       "scanner": "config",
+      "scope": "agent:antigravity-cli",
+      "status": "complete",
+      "reason": "no config found at any known location"
+    },
+    {
+      "scanner": "config",
       "scope": "agent:claude-code",
       "status": "partial",
       "reason": "config found and read; 1 of 9 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
@@ -1804,7 +1810,7 @@
       "scanner": "config",
       "scope": "agent:cursor",
       "status": "partial",
-      "reason": "not found; 5 of 5 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
+      "reason": "no config found at any known location; 5 of 5 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
@@ -1816,7 +1822,7 @@
       "scanner": "config",
       "scope": "agent:github-cli",
       "status": "partial",
-      "reason": "not found; 2 of 2 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
+      "reason": "no config found at any known location; 2 of 2 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
@@ -1828,13 +1834,19 @@
       "scanner": "config",
       "scope": "agent:opencode",
       "status": "partial",
-      "reason": "not found; 3 of 7 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
+      "reason": "no config found at any known location; 3 of 7 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
     },
     {
       "scanner": "config",
       "scope": "agent:vscode",
       "status": "partial",
       "reason": "config found and read; 3 of 7 config locations are not confirmed in vendor docs, so a config kept elsewhere could be missed"
+    },
+    {
+      "scanner": "config",
+      "scope": "antigravity-cli:plugins",
+      "status": "unavailable",
+      "reason": "MCP servers and hooks bundled in Antigravity plugins (~/.gemini/config/plugins) are not read yet"
     },
     {
       "scanner": "config",

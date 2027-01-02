@@ -147,3 +147,14 @@ Managed workspaces are built in `sandbox/` following `sandbox/docs/SANDBOX_SPEC.
 
 ## 2026-12-24 Policy language: Cedar
 Decided by the owner. It is deterministic and analysable, and the sandbox specification already builds on it (`sandbox/docs/SANDBOX_SPEC.md` §7). The fallback, a small custom evaluator, is dropped.
+
+## 2026-12-22 macOS: sockets through libproc, applications by folder
+- TCP sockets are read with `proc_pidinfo`/`proc_pidfdinfo`, the interface `lsof` uses, so nothing is executed. This replaces the coverage gap from 2026-12-19. `github.com/ebitengine/purego` becomes a direct dependency for it; gopsutil already needed it on macOS, so nothing new is downloaded. The `socket_fdinfo` decoder has no build tag and is tested on every OS; a live test reads the test's own sockets on each CI runner.
+- Desktop applications are matched by exact folder name (`mac_apps`). Program names are compared without case, so Claude Desktop (`Claude`) used to count as Claude Code (`claude`).
+- `/usr/bin/git` and `/usr/bin/python3` are not probed when the Xcode command line tools are missing: they are placeholders that open an install dialog.
+- Applications are identified by bundle identifier first. Cursor 3.35.11 is downloaded as `Grok Build.app`, with the program, name and identifier unchanged, so matching the folder name alone missed it.
+- Installer layouts were checked with the vendors' macOS builds (npm, curl installers, zip downloads) on 2026-12-22. `amp` moved to the npm package `@ampcode/cli`; `jules` installs a Go program with main module `jules-cli`; the curl installer of `droid` leaves nothing that identifies it, so it is confirmed by `~/.factory`, which exists after its first run.
+- Versions of pipx, uv and Homebrew programs are read from the name of the package's metadata or version folder, so `--probe-versions` is not needed for them.
+
+## 2026-12-28 A group with only you in it may write
+Many Linux systems give each user a group of their own and make new files writable by it (umask 002). The check before Thrianta starts a program took that for "writable by other users", so the version probes did not run there. A group may now write if it is the main group of the user, has the same name, lists nobody else and is nobody else's main group, by `/etc/passwd` and `/etc/group`. Whatever is unclear is refused. Members that only a directory service such as LDAP knows are not seen. Also, the sticky bit now excuses only a folder that everyone can write to, never a file.
